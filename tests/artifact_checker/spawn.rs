@@ -1,5 +1,40 @@
 use super::*;
 
+#[test]
+fn nested_witness_bytes_remain_bound_across_checked_ipc() {
+    let source = r#"
+module nested_ipc;
+action verify(
+    witness values: NestedValues<Vec<u8>, 2, 3, 32>,
+    witness verifier_data_hash: Hash,
+    witness message: Hash,
+    witness pubkey: [u8; 32],
+    witness signature: [u8; 64],
+) -> bool {
+    let bytes = values[0];
+    ckb::require_cell_data_hash(source::cell_dep(3), verifier_data_hash);
+    verifier::btc::bip340::require_signature_from_cell_dep(3, message, pubkey, signature);
+    require bytes.len() == 3;
+    require bytes[2] == 204;
+    true
+}
+"#;
+    let options = CompileOptions { target: Some("riscv64-elf".into()), ..Default::default() };
+    let ordinary =
+        compile(source, CompileOptions { artifact_assurance: cellscript::ArtifactAssurance::Compiled, ..options.clone() }).unwrap();
+    let verified = Fixture::from_result(compile(source, options).unwrap());
+    assert_eq!(ordinary.artifact_bytes, verified.artifact);
+    verified.check().unwrap();
+
+    let elf = parse_elf(&verified.artifact, CheckerBudgets::default().instructions).unwrap();
+    let spawn = verified.record.entries.iter().find(|entry| entry.id == "runtime:__ckb_spawn_with_fd1").unwrap();
+    let owned = |address| verified.record.blocks.iter().any(|block| block.owner_entry == spawn.id && block.range.contains(address));
+    let pid_address = elf.instructions.iter().find(|word| owned(word.address) && word.word == 0x01810293).unwrap();
+    let mut wrong_output = verified.clone();
+    wrong_output.replace_machine_word(pid_address.address, 0x04810293);
+    rejects_spawn(&wrong_output);
+}
+
 fn fixture(diagnostics: cellscript::CompilerDiagnostics, explicit: bool) -> Fixture {
     let invocation = if explicit {
         "verifier::btc::bip340::require_signature_from_cell_dep(3, message, pubkey, signature)"

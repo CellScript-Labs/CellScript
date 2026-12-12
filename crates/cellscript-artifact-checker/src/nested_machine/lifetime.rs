@@ -1440,6 +1440,32 @@ impl Proof<'_> {
                             }
                             next.clear();
                         }
+                        Value::Constant(syscall @ (2601 | 2602 | 2604 | 2605 | 2608)) => {
+                            let (address, width) = match syscall {
+                                2601 => {
+                                    // SPAWN reads a four-word SpawnArgs. The third
+                                    // word identifies its parent process-ID output.
+                                    let Value::Stack(args) = state.registers[14] else {
+                                        return Err(invalid("SPAWN requires private stack argument storage"));
+                                    };
+                                    if args < floor || args.checked_add(32).is_none_or(|end| end > frame) {
+                                        return Err(invalid("SPAWN arguments leave the private frame"));
+                                    }
+                                    (state.memory.get(&(args + 16)).copied().unwrap_or(Value::Unknown), 8)
+                                }
+                                2602 => (state.registers[11], 1),  // WAIT returns an exit byte.
+                                2604 => (state.registers[10], 16), // PIPE returns two descriptors.
+                                2605 => (state.registers[12], 8),  // WRITE updates the transferred length.
+                                2608 => (Value::Unknown, 0),       // CLOSE has no memory output.
+                                _ => unreachable!(),
+                            };
+                            // Forget the entire possible write, including on a
+                            // merged path whose syscall may have failed.
+                            let destination = write(address, width, floor, frame, &protected, pc)?;
+                            state.forget(destination, width);
+                            state.registers[10] = Value::Unknown;
+                            self.returning_syscalls.entry(pc).or_insert(true);
+                        }
                         Value::Constant(2051 | 2052 | 2061 | 2062 | 2071 | 2072 | 2073 | 2074 | 2081 | 2082 | 2083 | 2092) => {
                             let size = write(state.registers[11], 8, floor, frame, &protected, pc)?;
                             let Some(Value::Constant(width)) = state.memory.get(&size).copied() else {
