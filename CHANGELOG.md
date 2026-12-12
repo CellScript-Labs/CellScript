@@ -14,6 +14,11 @@ Runtime access labels now distinguish a dynamic selector, a bounded scan
 and an access with no index from the literal index zero. Native library
 consumers can use the VM runner without enabling the CLI.
 
+The CKB adapter now checks the entire prepared unsigned ProtocolBundle
+transaction before calling SDK unlockers. A changed witness rejects before
+the SDK resolves input groups, even when the transaction hash and byte
+length stay the same. Signed evidence still checks the original preparation.
+
 The concentrated pool SDK discovers confirmed pools from admitted keys
 and the deployed Type code. It recovers each pool's genesis OutPoint,
 checks both live reserves, and feeds the existing tick and quote builders.

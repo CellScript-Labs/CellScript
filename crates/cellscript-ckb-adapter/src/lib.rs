@@ -2083,6 +2083,9 @@ pub fn unlock_protocol_bundle_transaction(
     tx_dep_provider: &dyn TransactionDependencyProvider,
     unlockers: &HashMap<ScriptId, Box<dyn ScriptUnlocker>>,
 ) -> Result<(TransactionView, ProtocolBundleSignedTransactionEvidence)> {
+    // A witness-only edit preserves the raw transaction hash. Check the
+    // complete prepared bytes before the SDK can consult any signer.
+    protocol_bundle::validate_prepared_unsigned_transaction(unsigned_tx, preparation)?;
     let (signed_tx, remaining) = unlock_tx(unsigned_tx.clone(), tx_dep_provider, unlockers)?;
     if !remaining.is_empty() {
         bail!("{} ProtocolBundle Lock Script Group(s) remain locked after SDK unlockers", remaining.len());

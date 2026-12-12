@@ -1649,7 +1649,10 @@ fn validate_dependency_resolution_binding(
     Ok(())
 }
 
-fn validate_prepared_unsigned_transaction(tx: &TransactionView, preparation: &ProtocolBundleReadyToSignEvidence) -> Result<()> {
+pub(super) fn validate_prepared_unsigned_transaction(
+    tx: &TransactionView,
+    preparation: &ProtocolBundleReadyToSignEvidence,
+) -> Result<()> {
     let serialized = tx.data();
     if preparation.schema != "cellscript-protocol-bundle-ready-to-sign-v1"
         || preparation.state != "ReadyToSignProtocolBundleTx"

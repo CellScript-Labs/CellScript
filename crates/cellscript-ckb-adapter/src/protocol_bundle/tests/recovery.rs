@@ -21,6 +21,34 @@ use std::{
 static NEXT_JOURNAL: AtomicU64 = AtomicU64::new(0);
 
 #[test]
+fn unlock_checks_the_complete_unsigned_transaction_before_sdk_dispatch() {
+    use ckb_sdk::{traits::dummy_impls::DummyTransactionDependencyProvider, unlock::UnlockError};
+
+    let fixture = Fixture::new(51, 900, 100, 1_000_000_000, false);
+    let tx = &fixture.transaction;
+    let prepared = protocol_bundle_ready_to_sign_evidence(tx, &fixture.materialization, &fixture.live, &fixture.dependencies).unwrap();
+    let unlock = |candidate: &TransactionView| {
+        crate::unlock_protocol_bundle_transaction(candidate, &prepared, &DummyTransactionDependencyProvider, &HashMap::new())
+            .unwrap_err()
+    };
+    // The unchanged transaction reaches SDK group resolution. The dummy
+    // provider always stops it there, before any keys are involved.
+    assert!(matches!(unlock(tx).downcast_ref::<UnlockError>(), Some(UnlockError::TxDep(_))));
+
+    let witness = WitnessArgs::from_slice(&tx.witnesses().get(0).unwrap().raw_data()).unwrap();
+    let changed = witness.as_builder().lock(Some(Bytes::from_static(&[1, 3])).pack()).build();
+    let replaced = tx.as_advanced_builder().set_witnesses(vec![changed.as_bytes().pack()]).build();
+    assert_eq!(replaced.data().as_slice().len(), tx.data().as_slice().len());
+    assert_ne!(replaced.data().as_slice(), tx.data().as_slice());
+    let appended = tx.as_advanced_builder().witness(Bytes::new().pack()).build();
+    for candidate in [replaced, appended] {
+        assert_eq!(candidate.hash(), tx.hash());
+        let error = unlock(&candidate);
+        assert!(error.to_string().contains("signing preparation is not bound"), "{error}");
+    }
+}
+
+#[test]
 fn one_sided_placement_and_refund_intents_keep_explicit_owner_spend_authority() {
     let placement = Fixture::new(51, 900, 100, 1_000_000_000, false);
     let mut parameters = placement.intent_parameters(AmountEncoding::U128Le);

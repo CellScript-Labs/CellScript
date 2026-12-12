@@ -343,9 +343,13 @@ The signing path is an ordered state machine:
 
 1. `protocol_bundle_ready_to_sign_evidence` requires exact live-input and
    live-dependency evidence.
-2. `unlock_protocol_bundle_transaction` runs caller-supplied CKB SDK unlockers,
-   rejects remaining Lock Groups, preserves the raw transaction and all
-   compiler-owned witness fields, and records only changed witness lock indexes.
+2. `unlock_protocol_bundle_transaction` checks the preparation against the raw
+   transaction hash, the hash of the complete unsigned serialization and its
+   byte length before invoking the CKB SDK. Changing a witness, even without
+   changing its length, requires a fresh preparation. After the SDK unlockers
+   return, the adapter rejects remaining Lock groups, rechecks the unsigned
+   binding, requires the same raw transaction and compiler-owned witness fields,
+   and records the indexes of changed witness lock fields.
 3. `dry_run_signed_protocol_bundle` executes those signed bytes and upgrades
    signature verification from pending to node-verified.
 4. `test_signed_protocol_bundle` binds tx-pool cycles and the node-computed fee
