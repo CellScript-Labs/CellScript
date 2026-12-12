@@ -4,21 +4,21 @@
       "edition": "2027",
       "elf_sha256": "fdc815715c0a95dad8e61fb8bf7111a35d4b06ae90f192e016a88169e4d22ae2",
       "exit_code": 0,
-      "interface_hash": "0ff7751b6cc3c080458d792b7407b665241a614e9c9b467dd389ed4b5d0694ff",
+      "interface_hash": "3695b49718cdcba07cdf9e3d571880f54c238d1a9a6e45a373c37dcf2e6a613d",
       "name": "bytes",
       "source": "module structured_nested_bytes;\nfn payload_size(values: NestedValues<Vec<u8>, 2, 8, 64>) -> u64 { return values[0].len(); }\naction verify(witness values: NestedValues<Vec<u8>, 2, 8, 64>) -> u64 {  require payload_size(values) == 2; return 0; }\n",
       "source_sha256": "ac5d0a67c25313190fed238aa25a18db3323e17ea6df9bbf895f1fd683144512",
-      "typed_semantics_hash": "a1d45ea7adfe75bcd4238263b682a76e53c2627fce4d3edb9c4e01e224245c66"
+      "typed_semantics_hash": "7e12135ec19602b770372708b779532ff4d6fff3c6f8e092d510c9fca2531e7c"
     },
     {
       "edition": "2027",
-      "elf_sha256": "6d60a901c3e35c7b9764633ea3176311d732c95993f747e298ad4dd927cc35ea",
+      "elf_sha256": "48c8fcdd4cecf3e9d2ade04f155bdb6f7083cf73fc06ecab29e8527ee45b9be6",
       "exit_code": 0,
-      "interface_hash": "086044c09c704c884cfe1f059580316c05c6ed376d3ce93e11d558684801a943",
+      "interface_hash": "373223ae41cc86141b2ba0682053b0645d798dedc623c6972e08fb2398a9c5a5",
       "name": "records",
       "source": "module structured_nested_records;\nstruct Entry { key: u64, payload: Vec<u8>, }\nfn key(entry: NestedRecordView<Entry, 8>) -> u64 { return entry.key; }\nfn inspect(values: NestedValues<Entry, 2, 8, 128>) -> bool { let entry = values[0]; return (key(entry) == 42) && (entry.payload[0] == 7); }\naction verify(witness values: NestedValues<Entry, 2, 8, 128>) -> u64 {  require inspect(values); return 0; }\n",
       "source_sha256": "7277c5e0ceb7f7fc47293a61e345587632557b85715b9f041b0aa9a4ed9be3e1",
-      "typed_semantics_hash": "2e6fea9b6ce0a22ee8cbf78612e4a43acc5e4760ecf3e4bb9996df5a0a738f0a"
+      "typed_semantics_hash": "1673dd43fb8ddb3e965a7ec88d38254b5e8489020bbde9f789ca85bd77bc2742"
     }
   ],
   "edition": "2027",

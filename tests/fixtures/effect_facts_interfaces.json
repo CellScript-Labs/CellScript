@@ -57,12 +57,12 @@
           }
         ],
         "constants": [],
-        "deployment_contract_hash": "f31a0a2d1442547475680cc54265e83b252f3e2f495a0934d4161908d682746e",
+        "deployment_contract_hash": "cda6e03cfdb4d6d02a43603b8c5f598b65926f05331abcaecd7ef4e72b8cfea5",
         "edition": "2027",
         "module": "cellscript::effect_wire_fixture",
         "module_identity": "blake2b:7e6f1fae2befb64dc454e60f8a7d6cddb07aa0baae8dd2646159442163f8b08a",
         "runtime_contract": {
-          "compatibility_profile_id": "cellscript-resolved-compatibility-profile-v1-cellscript-source-semantics-2027-0.33-authoring-v14-target-ckb-primitive-default-entry-cellscript-entry-witness-v1-placement-cellscript-witnessargs-input-type-v2-metadata-79-2-1-4",
+          "compatibility_profile_id": "cellscript-resolved-compatibility-profile-v1-cellscript-source-semantics-2027-0.33-authoring-v14-target-ckb-primitive-default-entry-cellscript-entry-witness-v1-placement-cellscript-witnessargs-input-type-v2-metadata-80-2-1-4",
           "lock_args_abi": "ckb-script-args-typed-fixed-bytes",
           "source_encoding": "ckb-source-group-high-bit",
           "spawn_ipc_abi": "ckb-vm-v2-spawn-ipc-syscalls-2601-2608",
@@ -172,12 +172,12 @@
           }
         ],
         "constants": [],
-        "deployment_contract_hash": "f31a0a2d1442547475680cc54265e83b252f3e2f495a0934d4161908d682746e",
+        "deployment_contract_hash": "cda6e03cfdb4d6d02a43603b8c5f598b65926f05331abcaecd7ef4e72b8cfea5",
         "edition": "2027",
         "module": "cellscript::effect_wire_fixture",
         "module_identity": "blake2b:7e6f1fae2befb64dc454e60f8a7d6cddb07aa0baae8dd2646159442163f8b08a",
         "runtime_contract": {
-          "compatibility_profile_id": "cellscript-resolved-compatibility-profile-v1-cellscript-source-semantics-2027-0.33-authoring-v14-target-ckb-primitive-default-entry-cellscript-entry-witness-v1-placement-cellscript-witnessargs-input-type-v2-metadata-79-2-1-4",
+          "compatibility_profile_id": "cellscript-resolved-compatibility-profile-v1-cellscript-source-semantics-2027-0.33-authoring-v14-target-ckb-primitive-default-entry-cellscript-entry-witness-v1-placement-cellscript-witnessargs-input-type-v2-metadata-80-2-1-4",
           "lock_args_abi": "ckb-script-args-typed-fixed-bytes",
           "source_encoding": "ckb-source-group-high-bit",
           "spawn_ipc_abi": "ckb-vm-v2-spawn-ipc-syscalls-2601-2608",
@@ -287,12 +287,12 @@
           }
         ],
         "constants": [],
-        "deployment_contract_hash": "f31a0a2d1442547475680cc54265e83b252f3e2f495a0934d4161908d682746e",
+        "deployment_contract_hash": "cda6e03cfdb4d6d02a43603b8c5f598b65926f05331abcaecd7ef4e72b8cfea5",
         "edition": "2027",
         "module": "cellscript::effect_wire_fixture",
         "module_identity": "blake2b:7e6f1fae2befb64dc454e60f8a7d6cddb07aa0baae8dd2646159442163f8b08a",
         "runtime_contract": {
-          "compatibility_profile_id": "cellscript-resolved-compatibility-profile-v1-cellscript-source-semantics-2027-0.33-authoring-v14-target-ckb-primitive-default-entry-cellscript-entry-witness-v1-placement-cellscript-witnessargs-input-type-v2-metadata-79-2-1-4",
+          "compatibility_profile_id": "cellscript-resolved-compatibility-profile-v1-cellscript-source-semantics-2027-0.33-authoring-v14-target-ckb-primitive-default-entry-cellscript-entry-witness-v1-placement-cellscript-witnessargs-input-type-v2-metadata-80-2-1-4",
           "lock_args_abi": "ckb-script-args-typed-fixed-bytes",
           "source_encoding": "ckb-source-group-high-bit",
           "spawn_ipc_abi": "ckb-vm-v2-spawn-ipc-syscalls-2601-2608",
@@ -397,12 +397,12 @@
           }
         ],
         "constants": [],
-        "deployment_contract_hash": "f31a0a2d1442547475680cc54265e83b252f3e2f495a0934d4161908d682746e",
+        "deployment_contract_hash": "cda6e03cfdb4d6d02a43603b8c5f598b65926f05331abcaecd7ef4e72b8cfea5",
         "edition": "2027",
         "module": "cellscript::effect_wire_fixture",
         "module_identity": "blake2b:7e6f1fae2befb64dc454e60f8a7d6cddb07aa0baae8dd2646159442163f8b08a",
         "runtime_contract": {
-          "compatibility_profile_id": "cellscript-resolved-compatibility-profile-v1-cellscript-source-semantics-2027-0.33-authoring-v14-target-ckb-primitive-default-entry-cellscript-entry-witness-v1-placement-cellscript-witnessargs-input-type-v2-metadata-79-2-1-4",
+          "compatibility_profile_id": "cellscript-resolved-compatibility-profile-v1-cellscript-source-semantics-2027-0.33-authoring-v14-target-ckb-primitive-default-entry-cellscript-entry-witness-v1-placement-cellscript-witnessargs-input-type-v2-metadata-80-2-1-4",
           "lock_args_abi": "ckb-script-args-typed-fixed-bytes",
           "source_encoding": "ckb-source-group-high-bit",
           "spawn_ipc_abi": "ckb-vm-v2-spawn-ipc-syscalls-2601-2608",
@@ -514,12 +514,12 @@
           }
         ],
         "constants": [],
-        "deployment_contract_hash": "f31a0a2d1442547475680cc54265e83b252f3e2f495a0934d4161908d682746e",
+        "deployment_contract_hash": "cda6e03cfdb4d6d02a43603b8c5f598b65926f05331abcaecd7ef4e72b8cfea5",
         "edition": "2027",
         "module": "cellscript::effect_wire_fixture",
         "module_identity": "blake2b:7e6f1fae2befb64dc454e60f8a7d6cddb07aa0baae8dd2646159442163f8b08a",
         "runtime_contract": {
-          "compatibility_profile_id": "cellscript-resolved-compatibility-profile-v1-cellscript-source-semantics-2027-0.33-authoring-v14-target-ckb-primitive-default-entry-cellscript-entry-witness-v1-placement-cellscript-witnessargs-input-type-v2-metadata-79-2-1-4",
+          "compatibility_profile_id": "cellscript-resolved-compatibility-profile-v1-cellscript-source-semantics-2027-0.33-authoring-v14-target-ckb-primitive-default-entry-cellscript-entry-witness-v1-placement-cellscript-witnessargs-input-type-v2-metadata-80-2-1-4",
           "lock_args_abi": "ckb-script-args-typed-fixed-bytes",
           "source_encoding": "ckb-source-group-high-bit",
           "spawn_ipc_abi": "ckb-vm-v2-spawn-ipc-syscalls-2601-2608",

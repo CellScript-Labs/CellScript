@@ -2,39 +2,39 @@
   "cases": [
     {
       "edition": "2027",
-      "elf_sha256": "8880200d10ca6fe5711ae84c0d2e88ab349625b9037f0182f8d527dd3167f31f",
-      "interface_hash": "a759c7e2c604d5419cc814a4ee9b76a089586d39b06ebb9f05c8af05b19bb660",
+      "elf_sha256": "214c35881d090e4404be2a5a106a2cdae2b2ac823a5af1b3c73046f344d444ca",
+      "interface_hash": "f59217dac6726178144c89b2dbcbdd2583b2666ac0091941c39c577c1a260ce3",
       "name": "BOUNDED_CONSUME_RUNTIME_ENTRY",
       "source": "\nmodule bounded_consume_runtime_entry;\n\nresource Token has store, consume {\n    amount: u64,\n}\n\naction verify(input inputs: BoundedCellSet<Token, 2>) -> u64 {\n    \n        consume_each token in inputs {\n            require token.amount > 0;\n        }\n        return 0;\n}\n",
       "source_sha256": "06cf03538e7eba0e31f3428249548b349c87fe385af554c81f4b469383ba56ba",
-      "typed_semantics_hash": "e506c0f0fbfdc2f4f86d9d2b7483e2d2f8315ee2a1fade8baf12e793b4b5d072"
+      "typed_semantics_hash": "ae88192b26701e8f99f83156bccb16df2778e9961d687afe282d7cf1c448739a"
     },
     {
       "edition": "2027",
-      "elf_sha256": "e64a7d8f6aa9da414d4201a768d5fcc91256ec313923132aa099b7b8ab9ec1da",
-      "interface_hash": "3bbfb3eb7079d51e72849035222a54eff11bf5b5acd4842e53097bd0200ff1a8",
+      "elf_sha256": "a099bd60eb04cfa745f23c2455362ba8c2ceb3b8dd27af251f8d3a52af285cf7",
+      "interface_hash": "02d3f67de8a08758eb97ecdc8cecdaa88af94f66bcd527676e52c7de1a856730",
       "name": "BOUNDED_CREATE_RUNTIME_ENTRY",
       "source": "\nmodule bounded_create_runtime_entry;\n\nstruct Plan {\n    owner: Address,\n    amount: u64,\n}\n\nresource Token has store, create\nwith_capacity_floor(10000000000)\n{\n    amount: u64,\n}\n\naction verify(witness plans: BoundedList<Plan, 2>) -> u64 {\n    \n        create_each plan in plans {\n            require plan.amount > 0;\n            create Token { amount: plan.amount, } with_lock(plan.owner)\n        }\n        return 0;\n}\n",
       "source_sha256": "ab12288ebd3280635323158768bfa9efd331d586607fa39066605a35ac205e74",
-      "typed_semantics_hash": "5cd93e957c6715d9e00b5f2652d3a53db47c8c3e982e288da86202d7206c55b1"
+      "typed_semantics_hash": "699b12f8eec5f9782ff5419254fc7b02f608e82858265c6679163da19cf86cc3"
     },
     {
       "edition": "2027",
-      "elf_sha256": "bb25b6781de194800b727f694650d7b5ccc6161ad294cc4c0d2e87c4f75d4065",
-      "interface_hash": "ee260f47f803018091ffd64417c5ce39814e09d7b0ecc3d256c954959034d7d6",
+      "elf_sha256": "035e4c19278d65fa8adfec5581116e945cfd1e2adbf581ec502e63dee02c275c",
+      "interface_hash": "ef730a0a36a643629d75cf016f0fec3417c98e2986bc15a20fc6eef0fc1fc185",
       "name": "BOUNDED_COLLECTION_FAIL_CLOSED_ENTRY",
       "source": "\nmodule bounded_collection_fail_closed_entry;\n\nresource Token has store, consume {\n    amount: u64,\n    memo: String,\n}\n\naction verify(input inputs: BoundedCellSet<Token, 2>) -> u64 {\n    \n        consume_each token in inputs {\n            require false;\n            require token.amount > 0;\n        }\n        return 0;\n}\n",
       "source_sha256": "e1c0c95029d302a3c362d857e44081b0227fb062618028c831ce4df3cf2a2a8f",
-      "typed_semantics_hash": "55fd698802a469ef68dfcc0c44d2020b0e4316cbe3fd7055b591000bb3a2465d"
+      "typed_semantics_hash": "3b76a911fb4146316eed6acb04a8144933f85411bb00d9ee31955aec153423ea"
     },
     {
       "edition": "2027",
-      "elf_sha256": "a6f839faccd047481bfb4fd29ac7401f8b5578c8d728c46b6847add03cfa578d",
-      "interface_hash": "29e5021f51e67553ba2dc1e624c88ba4fb81bc026362a75c25de10fda8bd7365",
+      "elf_sha256": "035e4c19278d65fa8adfec5581116e945cfd1e2adbf581ec502e63dee02c275c",
+      "interface_hash": "40f42e29c811c7add6a216ae0deb107c6a0f2f8ed9348bcfd05d6299bc8b7a66",
       "name": "BOUNDED_CREATE_FAIL_CLOSED_ENTRY",
       "source": "\nmodule bounded_create_fail_closed_entry;\n\nstruct Plan {\n    amount: u64,\n}\n\nresource Token has store, create {\n    amount: u64,\n}\n\naction verify(witness plans: BoundedList<Plan, 2>) -> u64 {\n    \n        create_each plan in plans {\n            require false;\n            create Token { amount: plan.amount, }\n        }\n        return 0;\n}\n",
       "source_sha256": "c7a20b8502ed35075286b4a9ee81c821a7748e43d78fe9968c0e9efd3aebcb57",
-      "typed_semantics_hash": "1765a6247d47eef223017c128e9b32a9b4d708ae027c916a975bc1591c6afdfe"
+      "typed_semantics_hash": "4399284fadcb3237969b685ab5889eb0f4106da3f0193ebbf7854ea39643b8f0"
     }
   ],
   "edition": "2027",
