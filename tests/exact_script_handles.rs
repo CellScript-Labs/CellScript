@@ -108,6 +108,34 @@ fn fixture(result: &cellscript::CompileResult, handle: Vec<u8>, dep_data: Bytes)
 }
 
 #[test]
+fn swapped_equal_width_entry_parameters_change_identity_even_when_the_wire_still_decodes() {
+    let first = r#"module handles::order;
+public action verify(witness paid: u64, witness due: u64) {
+    require paid >= due;
+}
+"#;
+    let second = first.replace("paid: u64, witness due", "due: u64, witness paid");
+    let original = compile(first);
+    let revised = compile(&second);
+    let encode = |result: &cellscript::CompileResult, left, right| {
+        result.metadata.actions[0].entry_witness_args(&[EntryWitnessArg::U64(left), EntryWitnessArg::U64(right)]).unwrap()
+    };
+    let original_bytes = encode(&original, 9, 7);
+    assert_eq!(original_bytes, encode(&revised, 9, 7));
+    let run = |result: &cellscript::CompileResult, bytes: Vec<u8>| {
+        let mut fixture = build_simple_fixture(Bytes::new(), 1, 1);
+        fixture.witnesses = vec![packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(bytes)).pack()).build().as_bytes()];
+        execute_cellscript_script(strip_vm_abi_trailer(&result.artifact_bytes), &fixture).exit_code
+    };
+    assert_eq!(run(&original, original_bytes.clone()), 0);
+    assert_eq!(run(&revised, original_bytes), 5);
+    assert_eq!(run(&revised, encode(&revised, 7, 9)), 0);
+    assert_ne!(original.metadata.interface_hash, revised.metadata.interface_hash);
+    let abi = |result: &cellscript::CompileResult| cellscript::script_handle::compile_metadata_abi_hash(&result.metadata).unwrap();
+    assert_ne!(abi(&original), abi(&revised));
+}
+
+#[test]
 fn exact_verifier_handle_executes_and_rejects_every_substitution_class() {
     let dep_data = Bytes::from_static(DEP_DATA);
     let handle = verifier_handle(blake2b_256(&dep_data));
