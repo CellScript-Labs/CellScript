@@ -25,13 +25,14 @@ pub(super) fn body_resource_conservation_obligations(
     type_layouts: &MetadataTypeLayouts,
     availability: &MetadataPreludeAvailability,
     params: &[ir::IrParam],
-    cell_type_kinds: &HashMap<String, ir::IrTypeKind>,
+    resource_policies: &crate::metadata_layout::ResourcePolicies,
 ) -> Vec<TransactionResourceObligation> {
     let resource_param_types = params
         .iter()
         .filter_map(|param| {
             let type_name = named_type_name(&param.ty)?;
-            (cell_type_kinds.get(type_name) == Some(&ir::IrTypeKind::Resource)).then_some((param.binding.id, type_name.to_string()))
+            (resource_policies.get(type_name) == Some(&crate::metadata_layout::ResourcePolicy::default()))
+                .then_some((param.binding.id, type_name.to_string()))
         })
         .collect::<HashMap<_, _>>();
     if resource_param_types.is_empty() {
@@ -46,7 +47,9 @@ pub(super) fn body_resource_conservation_obligations(
                 ir::IrInstruction::Consume { operand: ir::IrOperand::Var(var) } => {
                     let type_name = resource_param_types.get(&var.id).cloned().or_else(|| {
                         named_type_name(&var.ty)
-                            .filter(|type_name| cell_type_kinds.get(*type_name) == Some(&ir::IrTypeKind::Resource))
+                            .filter(|type_name| {
+                                resource_policies.get(*type_name) == Some(&crate::metadata_layout::ResourcePolicy::default())
+                            })
                             .map(str::to_string)
                     });
                     if let Some(type_name) = type_name {
@@ -55,7 +58,7 @@ pub(super) fn body_resource_conservation_obligations(
                 }
                 ir::IrInstruction::Create { pattern, .. }
                     if matches!(pattern.operation.as_str(), "create" | "output")
-                        && cell_type_kinds.get(&pattern.ty) == Some(&ir::IrTypeKind::Resource) =>
+                        && resource_policies.get(&pattern.ty) == Some(&crate::metadata_layout::ResourcePolicy::default()) =>
                 {
                     created_outputs.entry(pattern.ty.clone()).or_default().push(pattern.clone());
                 }
@@ -73,7 +76,7 @@ pub(super) fn body_resource_conservation_obligations(
         let Some(type_name) = named_type_name(&param.ty) else {
             continue;
         };
-        if cell_type_kinds.get(type_name) != Some(&ir::IrTypeKind::Resource) {
+        if resource_policies.get(type_name) != Some(&crate::metadata_layout::ResourcePolicy::default()) {
             continue;
         }
         let entry = consumed_params.entry(type_name.to_string()).or_default();
@@ -83,7 +86,7 @@ pub(super) fn body_resource_conservation_obligations(
     }
     for pattern in &body.create_set {
         if !matches!(pattern.operation.as_str(), "create" | "output")
-            || cell_type_kinds.get(&pattern.ty) != Some(&ir::IrTypeKind::Resource)
+            || resource_policies.get(&pattern.ty) != Some(&crate::metadata_layout::ResourcePolicy::default())
         {
             continue;
         }
@@ -107,16 +110,32 @@ pub(super) fn body_resource_conservation_obligations(
                 .map(|layouts| layouts.keys().cloned().collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(", "))
                 .unwrap_or_else(|| "<unknown>".to_string());
             let checked_detail = explicit_pools::checked_detail(body, source_dispositions, type_name, &consumed, &created)
-                .filter(|_| created.iter().all(|pattern| metadata_can_verify_create_output_fields(pattern, type_layouts, availability)
-                    && metadata_can_verify_output_lock(pattern, availability)))
-                .or_else(|| resource_conservation_checked_detail(name, body, type_layouts, availability, params, type_name, &consumed, &created, &fields));
+                .filter(|_| {
+                    created.iter().all(|pattern| {
+                        metadata_can_verify_create_output_fields(pattern, type_layouts, availability)
+                            && metadata_can_verify_output_lock(pattern, availability)
+                    })
+                })
+                .or_else(|| {
+                    resource_conservation_checked_detail(
+                        name,
+                        body,
+                        type_layouts,
+                        availability,
+                        params,
+                        type_name,
+                        &consumed,
+                        &created,
+                        &fields,
+                    )
+                });
             Some(TransactionResourceObligation {
                 category: "transaction-invariant",
                 feature: format!("resource-conservation:{}", type_name),
                 status: if checked_detail.is_some() { "checked-runtime" } else { "runtime-required" },
                 detail: checked_detail.unwrap_or_else(|| {
                     format!(
-                        "Runtime verifier must prove '{}' resource conservation across {} consumed Input cell(s) and {} created Output cell(s); resource-conservation=runtime-required",
+                        "Prove '{}' conservation (inputs {}, outputs {}), resource-conservation=runtime-required",
                         type_name,
                         consumed.len(),
                         created.len()

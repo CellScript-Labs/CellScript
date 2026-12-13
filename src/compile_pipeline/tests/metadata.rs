@@ -39,11 +39,11 @@
         let source = r#"
 module test;
 
-resource Coin has store {
+pub resource Coin has store {
     amount: u64,
 }
 
-action bad(witness amount: u64,  output out: Coin) {
+pub action bad(witness amount: u64,  output out: Coin) {
 
         std::cell::preserve_capacity(out, amount)
 }
@@ -61,7 +61,7 @@ action bad(witness amount: u64,  output out: Coin) {
         let source = r#"
 module bounded_sha256;
 
-action verify(
+pub action verify(
     witness input: Hash,
     witness other: Hash,
     witness siblings: [Hash; 16],
@@ -155,7 +155,7 @@ action verify(
         let program = r#"
 module test::raw_codec;
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
 
         let input = source::group_input(0);
         let quantity = ckb::cell_data_u32_le(input, 0);
@@ -258,7 +258,7 @@ action inspect() -> u64 {
             r#"
 module test::timepoint;
 
-action now() -> u64 {
+pub action now() -> u64 {
 
         return env::current_timepoint();
 }
@@ -279,7 +279,7 @@ action now() -> u64 {
             r#"
 module test::timepoint;
 
-action now() -> u64 {
+pub action now() -> u64 {
 
         return env::current_timepoint();
 }
@@ -358,11 +358,11 @@ action now() -> u64 {
         let source = r#"
 module ckb_capacity_surface;
 
-resource Receipt {
+pub resource Receipt {
     amount: u64,
 }
 
-action mint(witness amount: u64) -> Receipt {
+pub action mint(witness amount: u64) -> Receipt {
 
         let receipt = create Receipt {
             amount: amount,
@@ -416,7 +416,7 @@ hash_type = "type"
             r#"
 module type_hash_deploy_manifest;
 
-action add(witness a: u64, witness b: u64) -> u64 {
+pub action add(witness a: u64, witness b: u64) -> u64 {
 
         a + b
 }
@@ -444,13 +444,13 @@ action add(witness a: u64, witness b: u64) -> u64 {
             r#"
 module hash_type_dsl;
 
-resource Token has store, replace, relock
+pub resource Token has store, replace, relock
 with_default_hash_type(Data1)
 {
     amount: u64,
 }
 
-action mint(witness amount: u64) -> Token {
+pub action mint(witness amount: u64) -> Token {
 
         create Token { amount: amount, }
 }
@@ -470,7 +470,7 @@ action mint(witness amount: u64) -> Token {
             r#"
 module test;
 
-action main() -> u64 {
+pub action main() -> u64 {
 
         return env::current_timepoint();
 }
@@ -596,12 +596,12 @@ action main() -> u64 {
         let source = r#"
 module test;
 
-enum OfferState {
+pub enum OfferState {
     Live,
     Filled,
 }
 
-resource Offer has store {
+pub resource Offer has store {
     state: OfferState,
     price: u64,
     note: u64,
@@ -611,7 +611,7 @@ flow Offer.state {
     Live -> Filled;
 }
 
-action fill(input input: Offer,  output output: Offer) {
+pub action fill(input input: Offer,  output output: Offer) {
     transition input.state: Live -> output.state: Filled;
 
         if input.price > 0 {
@@ -635,12 +635,12 @@ action fill(input input: Offer,  output output: Offer) {
         let source = r#"
 module test;
 
-enum OfferState {
+pub enum OfferState {
     Live,
     Filled,
 }
 
-resource Offer has store {
+pub resource Offer has store {
     state: OfferState,
     price: u64,
     note: u64,
@@ -650,7 +650,7 @@ flow Offer.state {
     Live -> Filled;
 }
 
-action fill(input input: Offer,  output output: Offer) {
+pub action fill(input input: Offer,  output output: Offer) {
     transition input.state: Live -> output.state: Filled;
 
         if input.price > 0 {
@@ -670,11 +670,11 @@ action fill(input input: Offer,  output output: Offer) {
         let source = r#"
 module test;
 
-resource Token has store, replace, relock, consume {
+pub resource Token has store, replace, relock, consume {
     amount: u64,
 }
 
-action transfer_token(input token: Token, witness to: Address,  output next_token: Token) {
+pub action transfer_token(input token: Token, witness to: Address,  output next_token: Token) {
 
         std::lifecycle::transfer(token, next_token, to) {
             amount,
@@ -731,11 +731,11 @@ action transfer_token(input token: Token, witness to: Address,  output next_toke
         let source = r#"
 module test;
 
-resource Config {
+pub resource Config {
     digest: Hash,
 }
 
-lock config_guard() {
+pub lock config_guard() {
 
         let config = read_ref::<Config>();
         require config.digest == Hash::zero();
@@ -799,18 +799,18 @@ lock config_guard() {
         let source = r#"
 module test;
 
-invariant token_conservation {
+pub invariant token_conservation {
     trigger: type_group;
     scope: group;
     reads: group_inputs<Token>.amount, group_outputs<Token>.amount;
     assert_invariant(true, "token amount is conserved");
 }
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action run() -> u64 {
+pub action run() -> u64 {
 
         return 0;
 }
@@ -840,7 +840,7 @@ action run() -> u64 {
         let source = r#"
 module test;
 
-invariant token_conservation {
+pub invariant token_conservation {
     trigger: type_group;
     scope: group;
     reads: group_inputs<Token>.amount, group_outputs<Token>.amount;
@@ -848,11 +848,11 @@ invariant token_conservation {
     assert_sum(group_outputs<Token>.amount) <= assert_sum(group_inputs<Token>.amount);
 }
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action run() -> u64 {
+pub action run() -> u64 {
 
         return 0;
 }
@@ -917,25 +917,25 @@ action run() -> u64 {
         let source = r#"
 module test;
 
-invariant xudt_group_transfer_conservation {
+pub invariant xudt_group_transfer_conservation {
     trigger: type_group;
     scope: group;
     reads: group_inputs<Token>.amount, group_outputs<Token>.amount;
     assert_sum(group_outputs<Token>.amount) == assert_sum(group_inputs<Token>.amount);
 }
 
-invariant xudt_group_mint_delta {
+pub invariant xudt_group_mint_delta {
     trigger: type_group;
     scope: group;
     reads: group_inputs<Token>.amount, group_outputs<Token>.amount;
     assert_delta(group_outputs<Token>.amount, minted);
 }
 
-resource Token {
+pub resource Token {
     amount: u128,
 }
 
-action transfer(input token: Token, witness to: Address,  output next_token: Token) {
+pub action transfer(input token: Token, witness to: Address,  output next_token: Token) {
 
     xudt::require_group_amount_conserved();
 
@@ -946,7 +946,7 @@ action transfer(input token: Token, witness to: Address,  output next_token: Tok
     } with_lock(to)
 }
 
-action mint(input existing: Token, witness minted: u128, witness to: Address,  output token: Token) {
+pub action mint(input existing: Token, witness minted: u128, witness to: Address,  output token: Token) {
 
     xudt::require_group_amount_minted(minted);
 
@@ -1029,18 +1029,18 @@ action mint(input existing: Token, witness minted: u128, witness to: Address,  o
         let source = r#"
 module test;
 
-invariant xudt_group_transfer_conservation {
+pub invariant xudt_group_transfer_conservation {
     trigger: type_group;
     scope: group;
     reads: group_inputs<Token>.amount, group_outputs<Token>.amount;
     assert_sum(group_outputs<Token>.amount) == assert_sum(group_inputs<Token>.amount);
 }
 
-resource Token {
+pub resource Token {
     amount: u128,
 }
 
-action transfer(input token: Token, witness to: Address,  output next_token: Token) {
+pub action transfer(input token: Token, witness to: Address,  output next_token: Token) {
 
     consume token;
 
@@ -1049,7 +1049,7 @@ action transfer(input token: Token, witness to: Address,  output next_token: Tok
     } with_lock(to)
 }
 
-action mint(witness minted: u128, witness to: Address,  output token: Token) {
+pub action mint(witness minted: u128, witness to: Address,  output token: Token) {
 
     create token = Token {
         amount: minted,
@@ -1133,18 +1133,18 @@ action mint(witness minted: u128, witness to: Address,  output token: Token) {
         let source = r#"
 module test;
 
-invariant xudt_group_transfer_conservation {
+pub invariant xudt_group_transfer_conservation {
     trigger: type_group;
     scope: group;
     reads: group_inputs<Token>.amount, group_outputs<Token>.amount;
     assert_sum(group_outputs<Token>.amount) == assert_sum(group_inputs<Token>.amount);
 }
 
-resource Token {
+pub resource Token {
     amount: u128,
 }
 
-action mint(witness minted: u128, witness to: Address,  output token: Token) {
+pub action mint(witness minted: u128, witness to: Address,  output token: Token) {
 
     create token = Token {
         amount: minted,
@@ -1175,18 +1175,18 @@ action mint(witness minted: u128, witness to: Address,  output token: Token) {
         let source = r#"
 module test;
 
-invariant xudt_group_mint_delta {
+pub invariant xudt_group_mint_delta {
     trigger: type_group;
     scope: group;
     reads: group_inputs<Token>.amount, group_outputs<Token>.amount;
     assert_delta(group_outputs<Token>.amount, minted);
 }
 
-resource Token {
+pub resource Token {
     amount: u128,
 }
 
-action run() -> u64 {
+pub action run() -> u64 {
 
         return 0;
 }
@@ -1215,18 +1215,18 @@ action run() -> u64 {
         let source = r#"
 module test;
 
-invariant xudt_group_mint_delta {
+pub invariant xudt_group_mint_delta {
     trigger: type_group;
     scope: group;
     reads: group_inputs<Token>.amount, group_outputs<Token>.amount;
     assert_delta(group_outputs<Token>.amount, minted);
 }
 
-resource Token {
+pub resource Token {
     amount: u128,
 }
 
-action run() -> u64 {
+pub action run() -> u64 {
 
         return 0;
 }
@@ -1260,29 +1260,29 @@ action run() -> u64 {
         let source = r#"
 module test;
 
-invariant nft_uniqueness {
+pub invariant nft_uniqueness {
     trigger: explicit_entry;
     scope: transaction;
     reads: outputs<Nft>.id;
     assert_distinct(outputs<Nft>.id);
 }
 
-invariant selected_token_delta {
+pub invariant selected_token_delta {
     trigger: explicit_entry;
     scope: selected_cells;
     reads: input<Token>.amount, output<Token>.amount;
     assert_delta(Token.amount, expected_delta);
 }
 
-resource Nft {
+pub resource Nft {
     id: Hash,
 }
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action run() -> u64 {
+pub action run() -> u64 {
 
         return 0;
 }
@@ -1318,18 +1318,18 @@ action run() -> u64 {
         let source = r#"
 module test;
 
-invariant lock_scans_transaction {
+pub invariant lock_scans_transaction {
     trigger: lock_group;
     scope: transaction;
     reads: inputs<Token>.amount, outputs<Token>.amount;
     assert_sum(outputs<Token>.amount) <= assert_sum(inputs<Token>.amount);
 }
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action run() -> u64 {
+pub action run() -> u64 {
 
         return 0;
 }
@@ -1390,18 +1390,18 @@ action run() -> u64 {
         let source = r#"
 module test;
 
-invariant flag_distinct {
+pub invariant flag_distinct {
     trigger: type_group;
     scope: group;
     reads: group_inputs<Flag>.enabled, group_outputs<Flag>.enabled;
     assert_distinct(group_outputs<Flag>.enabled);
 }
 
-resource Flag {
+pub resource Flag {
     enabled: bool,
 }
 
-action run() -> u64 {
+pub action run() -> u64 {
 
         return 0;
 }
@@ -1417,16 +1417,16 @@ action run() -> u64 {
         let source = r#"
 module test;
 
-invariant token_conservation {
+pub invariant token_conservation {
     reads: group_inputs<Token>.amount;
     assert_invariant(true, "token amount is conserved");
 }
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action run() -> u64 {
+pub action run() -> u64 {
 
         return 0;
 }
@@ -1442,18 +1442,18 @@ action run() -> u64 {
         let source = r#"
 module test;
 
-invariant token_conservation {
+pub invariant token_conservation {
     trigger: type_group;
     scope: group;
     reads: group_inputs<Token>.amount, group_outputs<Token>.amount;
     assert_invariant(1, "token amount is conserved");
 }
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action run() -> u64 {
+pub action run() -> u64 {
 
         return 0;
 }
@@ -1469,18 +1469,18 @@ action run() -> u64 {
         let source = r#"
 module test;
 
-invariant config_digest {
+pub invariant config_digest {
     trigger: explicit_entry;
     scope: selected_cells;
     reads: cell_dep;
     assert_invariant(read_ref::<Config>().digest == Hash::zero(), "config digest must be zero");
 }
 
-resource Config {
+pub resource Config {
     digest: Hash,
 }
 
-action run() -> u64 {
+pub action run() -> u64 {
 
         return 0;
 }
@@ -1496,14 +1496,14 @@ action run() -> u64 {
         let source = r#"
 module test;
 
-resource Token has store, replace
+pub resource Token has store, replace
     identity(field(id))
 {
     id: u64,
     amount: u64,
 }
 
-action rotate(input old: Token, witness amount: u64) -> Token {
+pub action rotate(input old: Token, witness amount: u64) -> Token {
 
         replace_unique::<Token>(identity = field(id)) old { id: old.id, amount: amount }
 }
@@ -1591,12 +1591,12 @@ action rotate(input old: Token, witness amount: u64) -> Token {
         let source = r#"
 module test;
 
-shared Ledger has store {
+pub resource Ledger has store contention(shared) {
     balance: u64,
     owner: Address,
 }
 
-action credit(input ledger_before: Ledger, witness delta: u64,  output ledger_after: Ledger) {
+pub action credit(input ledger_before: Ledger, witness delta: u64,  output ledger_after: Ledger) {
 
         require ledger_after.owner == ledger_before.owner;
         require ledger_after.balance == ledger_before.balance + delta;
@@ -1642,7 +1642,7 @@ action credit(input ledger_before: Ledger, witness delta: u64,  output ledger_af
         let source = r#"
 	module test;
 
-resource NFT has store, destroy {
+pub resource NFT has store, destroy {
     token_id: u64,
     owner: Address,
     metadata_hash: Hash,
@@ -1650,7 +1650,7 @@ resource NFT has store, destroy {
     royalty_bps: u16,
 }
 
-action transfer(input nft_before: NFT, witness to: Address,  output nft_after: NFT) {
+pub action transfer(input nft_before: NFT, witness to: Address,  output nft_after: NFT) {
 
         require nft_before.owner != to, "cannot transfer to self";
         require nft_after.token_id == nft_before.token_id;
@@ -1693,14 +1693,14 @@ action transfer(input nft_before: NFT, witness to: Address,  output nft_after: N
         let source = r#"
 module test;
 
-resource Collection has store {
+pub resource Collection has store {
     name: String,
     creator: Address,
     total_supply: u64,
     max_supply: u64,
 }
 
-action mint(input collection_before: Collection,  output collection_after: Collection) {
+pub action mint(input collection_before: Collection,  output collection_after: Collection) {
 
         require collection_after.name == collection_before.name;
         require collection_after.creator == collection_before.creator;
@@ -1739,7 +1739,7 @@ action mint(input collection_before: Collection,  output collection_after: Colle
         let source = r#"
 module test;
 
-resource NFT has store {
+pub resource NFT has store {
     token_id: u64,
     owner: Address,
     metadata_hash: Hash,
@@ -1747,13 +1747,13 @@ resource NFT has store {
     royalty_bps: u16,
 }
 
-resource Collection has store {
+pub resource Collection has store {
     creator: Address,
     total_supply: u64,
     max_supply: u64,
 }
 
-action batch(input collection_before: Collection, witness recipients: [Address; 4], witness metadata_hashes: [Hash; 4],  output collection_after: Collection, output nft0: NFT) {
+pub action batch(input collection_before: Collection, witness recipients: [Address; 4], witness metadata_hashes: [Hash; 4],  output collection_after: Collection, output nft0: NFT) {
 
         let first_token_id = collection_before.total_supply + 1;
         require collection_after.creator == collection_before.creator;
@@ -1826,18 +1826,18 @@ action batch(input collection_before: Collection, witness recipients: [Address; 
         let source = r#"
 module enum_schema;
 
-enum LockType {
+pub enum LockType {
     Absolute,
     Relative,
 }
 
-resource TimeLock {
+pub resource TimeLock {
     owner: Address,
     lock_type: LockType,
     unlock_height: u64,
 }
 
-action create_lock(witness owner: Address) -> TimeLock {
+pub action create_lock(witness owner: Address) -> TimeLock {
 
         let lock = create TimeLock {
             owner: owner,
@@ -1864,18 +1864,18 @@ action create_lock(witness owner: Address) -> TimeLock {
         let source = r#"
 module payload_enum_schema;
 
-enum AssetType {
+pub enum AssetType {
     Native,
     Token(Hash),
 }
 
-resource LockedAsset {
+pub resource LockedAsset {
     asset_type: AssetType,
     amount: u64,
     lock_hash: Hash,
 }
 
-action lock_asset(witness asset_type: AssetType, witness amount: u64) -> LockedAsset {
+pub action lock_asset(witness asset_type: AssetType, witness amount: u64) -> LockedAsset {
 
         let locked = create LockedAsset {
             asset_type: asset_type,
@@ -1885,7 +1885,7 @@ action lock_asset(witness asset_type: AssetType, witness amount: u64) -> LockedA
         locked
 
 }
-lock asset_matches(protected locked_asset: LockedAsset, witness expected: Hash) {
+pub lock asset_matches(protected locked_asset: LockedAsset, witness expected: Hash) {
 
         locked_asset.lock_hash == expected
 }
@@ -1928,19 +1928,19 @@ lock asset_matches(protected locked_asset: LockedAsset, witness expected: Hash) 
         let source = r#"
 module audit::nested_schema;
 
-struct Owner {
+pub struct Owner {
     pubkey: Hash,
     flags: [u8; 2],
 }
 
-resource Token has store {
+pub resource Token has store {
     owner: Owner,
     pair: (u64, Owner),
     checkpoints: [(Owner, u64); 2],
     amount: u64,
 }
 
-action value() -> u64 {
+pub action value() -> u64 {
 
         return 1;
 }
@@ -1984,11 +1984,11 @@ action value() -> u64 {
 module audit::type_id;
 
 #[type_id("cellscript::asset::Token:v1")]
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 
-action value() -> u64 {
+pub action value() -> u64 {
 
         return 1;
 }
@@ -2016,20 +2016,20 @@ action value() -> u64 {
 module audit::type_id_create;
 
 #[type_id("cellscript::asset::Token:v1")]
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 
-resource PlainToken has store {
+pub resource PlainToken has store {
     amount: u64,
 }
 
-action mint(witness amount: u64) -> Token {
+pub action mint(witness amount: u64) -> Token {
 
         return create Token { amount: amount, };
 
 }
-action mint_plain(witness amount: u64) -> PlainToken {
+pub action mint_plain(witness amount: u64) -> PlainToken {
 
         return create PlainToken { amount: amount, };
 }
@@ -2062,11 +2062,11 @@ action mint_plain(witness amount: u64) -> PlainToken {
 module audit::type_id;
 
 #[type_id("cellscript::asset::TokenSnapshot:v1")]
-struct TokenSnapshot {
+pub struct TokenSnapshot {
     amount: u64,
 }
 
-action value() -> u64 {
+pub action value() -> u64 {
 
         return 1;
 }
@@ -2085,12 +2085,12 @@ action value() -> u64 {
         let program = r#"
 module test;
 
-enum PoolState {
+pub enum PoolState {
     Idle,
     Active,
 }
 
-resource Pool has store {
+pub resource Pool has store {
     state: PoolState,
     reserve: u64,
 }
@@ -2100,7 +2100,7 @@ flow Pool.state {
     Active -> Idle;
 }
 
-action activate(input input: Pool,  output output: Pool) {
+pub action activate(input input: Pool,  output output: Pool) {
     transition input.state: Idle -> output.state: Active;
 
         require output.reserve == input.reserve;
@@ -2133,12 +2133,12 @@ action activate(input input: Pool,  output output: Pool) {
         let program = r#"
 module test;
 
-enum SwapState {
+pub enum SwapState {
     Pending,
     Claimed,
 }
 
-resource SwapLock has store {
+pub resource SwapLock has store {
     state: SwapState,
     participant: Address,
 }
@@ -2149,7 +2149,7 @@ flow SwapLock.state {
     Pending -> Claimed;
 }
 
-action claim(input swap: SwapLock, witness participant: Address,  output output: SwapLock) {
+pub action claim(input swap: SwapLock, witness participant: Address,  output output: SwapLock) {
     transition swap.state: Pending -> output.state: Claimed;
 
         require participant == swap.participant;
@@ -2181,11 +2181,11 @@ action claim(input swap: SwapLock, witness participant: Address,  output output:
         let program = r#"
 module test;
 
-resource Vault has store {
+pub resource Vault has store {
     owner: Address,
 }
 
-action inspect(input vault: Vault,  output output: Vault) {
+pub action inspect(input vault: Vault,  output output: Vault) {
 
         require output.owner == vault.owner;
 }
@@ -2205,13 +2205,13 @@ action inspect(input vault: Vault,  output output: Vault) {
         let program = r#"
 module audit::identity_type_id;
 
-resource Token has store
+pub resource Token has store
     identity(ckb_type_id)
 {
     amount: u64,
 }
 
-action mint(witness amount: u64) -> Token {
+pub action mint(witness amount: u64) -> Token {
 
         create Token { amount: amount, }
 }
@@ -2229,13 +2229,13 @@ action mint(witness amount: u64) -> Token {
         let program = r#"
 module audit::identity_singleton;
 
-resource Config has store
+pub resource Config has store
     identity(singleton_type)
 {
     value: u64,
 }
 
-action init(witness value: u64) -> Config {
+pub action init(witness value: u64) -> Config {
 
         create Config { value: value, }
 }
@@ -2253,13 +2253,13 @@ action init(witness value: u64) -> Config {
         let program = r#"
 module audit::identity_script_args;
 
-resource Token has store
+pub resource Token has store
     identity(script_args)
 {
     amount: u64,
 }
 
-action mint(witness amount: u64) -> Token {
+pub action mint(witness amount: u64) -> Token {
 
         create Token { amount: amount, }
 }
@@ -2277,11 +2277,11 @@ action mint(witness amount: u64) -> Token {
         let source = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-invariant positive_outputs {
+pub invariant positive_outputs {
     trigger: type_group;
     scope: group;
     reads: group_outputs<Token>.amount;
@@ -2290,14 +2290,14 @@ invariant positive_outputs {
     }
 }
 
-invariant one_claim {
+pub invariant one_claim {
     trigger: explicit_entry;
     scope: transaction;
     reads: outputs<Token>.amount;
     count(outputs<Token> where amount == 7) == 1;
 }
 
-action run() -> u64 {
+pub action run() -> u64 {
 
         return 0;
 }
@@ -2333,18 +2333,18 @@ action run() -> u64 {
         let source = r#"
 module payload::output_field;
 
-enum AssetType {
+pub enum AssetType {
     Native,
     Token(Hash),
     NFT(Hash, u64),
 }
 
-resource LockedAsset has store, create {
+pub resource LockedAsset has store, create {
     asset_type: AssetType,
     amount: u64,
 }
 
-action lock_asset(witness asset_type: AssetType, witness amount: u64,  output locked: LockedAsset) {
+pub action lock_asset(witness asset_type: AssetType, witness amount: u64,  output locked: LockedAsset) {
 
         require amount > 0;
         create locked = LockedAsset { asset_type, amount, }

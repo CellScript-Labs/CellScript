@@ -12,26 +12,26 @@ fn erase_markers(fixture: &mut Fixture) {
 #[test]
 fn bounded_scalar_arithmetic_binds_cell_fields_and_named_nested_helpers() {
     let cell = r#"module scalar_cell_view;
-resource Token has store { amount: u64, }
-fn adjusted(before: InputView<Token>, delta: u64) -> u64 {
+pub resource Token has store { amount: u64, }
+pub fn adjusted(before: InputView<Token>, delta: u64) -> u64 {
     let value = before.data.amount;
     if delta == 0 { return value; }
     return value + delta;
 }
-action inspect() -> u64 {
+pub action inspect() -> u64 {
 
     require adjusted(ckb::input::<Token>(0), 4) == 7;
     return 0;
 }"#;
     let nested = r#"module scalar_nested_view;
 data_shape Messages { element: Vec<u8>, limits { items: 2, payload_bytes: 8, encoded_bytes: 32 } }
-fn adjusted(message: Messages::Item, delta: u64) -> u64 {
+pub fn adjusted(message: Messages::Item, delta: u64) -> u64 {
     let value = message.len();
     if delta == 0 { return value; }
     return value + delta;
 }
-fn forward(messages: Messages) -> u64 { return adjusted(messages[0], 4); }
-action inspect(witness messages: Messages) -> u64 {
+pub fn forward(messages: Messages) -> u64 { return adjusted(messages[0], 4); }
+pub action inspect(witness messages: Messages) -> u64 {
     require forward(messages) == 7;
     return 0;
 }"#;
@@ -166,7 +166,7 @@ private fn indexed_amount(tag: u64) -> u64 {
     return amount + (narrow as u64);
 }
 
-public action verify(witness first: bool, witness expected: u64) -> u64 {
+pub action verify(witness first: bool, witness expected: u64) -> u64 {
     let tag: u64 = if first { 2 } else { 3 };
     let first_amount = indexed_amount(tag);
     let second_amount = indexed_amount(4);
@@ -221,13 +221,13 @@ private fn matches(enabled: bool, index: u64, expected: u64) -> bool {
     return true;
 }
 
-public action basic(witness expected: u64) -> u64 {
+pub action basic(witness expected: u64) -> u64 {
     require matches(false, 0, expected);
     require matches(false, 1, expected);
     return 0;
 }
 
-public action polling(witness expected: u64) -> u64 {
+pub action polling(witness expected: u64) -> u64 {
     require matches(true, 0, expected);
     require matches(true, 1, expected);
     return 0;

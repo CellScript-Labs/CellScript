@@ -5,11 +5,11 @@ collections Work {{ limits {{ bytes: 4096, allocations: 16 }},
     values: Vec<{ty}> {{ items: 32 }},
     flags: Vec<bool> {{ items: 4 }}
 }}
-fn read(work: &Work, a: {ty}, b: {ty}) -> {ty} {{
+pub fn read(work: &Work, a: {ty}, b: {ty}) -> {ty} {{
     let value = a + b;
     return work.values.get(0) + value;
 }}
-action inspect(witness a: {ty}, witness b: {ty}, witness flag: bool, witness shift: u64, witness expected: [{ty}; 13]) -> u64 {{
+pub action inspect(witness a: {ty}, witness b: {ty}, witness flag: bool, witness shift: u64, witness expected: [{ty}; 13]) -> u64 {{
     let mut work = Work::new();
     let mut current = a;
     let saved = current;
@@ -58,7 +58,7 @@ pub fn comparison_source(ty: &str) -> String {
 collections Work {{ limits {{ bytes: 512, allocations: 4 }},
     flags: Vec<bool> {{ items: 8 }}
 }}
-action inspect(witness a: {ty}, witness b: {ty}, witness expected: u64) -> u64 {{
+pub action inspect(witness a: {ty}, witness b: {ty}, witness expected: u64) -> u64 {{
     let mut work = Work::new();
     work.flags.reserve(8);
     let mut actual: u64 = 0;

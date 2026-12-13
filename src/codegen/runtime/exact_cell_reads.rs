@@ -344,8 +344,6 @@ impl CodeGenerator {
         const RA: usize = 560;
         const DEP: usize = 568;
         const SPAWN_ARGS: usize = 576;
-        const PID: usize = 608;
-        const EXIT: usize = 616;
         let frame: i64 = if returning { 624 } else { 576 };
         let symbol = if returning { "__ckb_spawn_wait_cell_dep_hex4" } else { "__ckb_exec_cell_dep_hex4" };
         self.emit_global(symbol);
@@ -418,35 +416,7 @@ impl CodeGenerator {
             self.emit_stack_store("t0", SPAWN_ARGS);
             self.emit_sp_addi("t0", ARGV);
             self.emit_stack_store("t0", SPAWN_ARGS + 8);
-            self.emit_sp_addi("t0", PID);
-            self.emit_stack_store("t0", SPAWN_ARGS + 16);
-            self.emit_stack_store("zero", SPAWN_ARGS + 24);
-            self.emit_stack_store("zero", PID);
-            self.emit_stack_store("zero", EXIT);
-            self.emit_sp_addi("a4", SPAWN_ARGS);
-            self.emit("li a5, 0");
-            self.emit(format!("li a7, {}", ckb_abi::syscall::SPAWN));
-            self.emit("ecall");
-            self.emit(format!("bnez a0, {failed}"));
-            self.emit_stack_load("a0", PID);
-            self.emit_sp_addi("a1", EXIT);
-            self.emit(format!("li a7, {}", ckb_abi::syscall::WAIT));
-            self.emit("ecall");
-            self.emit(format!("bnez a0, {failed}"));
-            self.emit_stack_load_byte("t0", EXIT);
-            // Only a successful WAIT makes the child byte meaningful. Keep
-            // all earlier transport errors on the existing failure path.
-            let rejected = self.child_rejection.map(|code| (self.fresh_label("spawn_child_rejected"), code));
-            let target = rejected.as_ref().map_or(&failed, |(label, _)| label);
-            self.emit(format!("bnez t0, {target}"));
-            self.emit("li a0, 0");
-            let finish = done.as_ref().expect("returning label");
-            self.emit(format!("j {finish}"));
-            if let Some((label, code)) = rejected {
-                self.emit_label(&label);
-                self.emit(format!("li a0, {code}"));
-                self.emit(format!("j {finish}"));
-            }
+            self.emit_spawn_wait_tail(SPAWN_ARGS, &failed, done.as_ref().expect("returning label"));
         } else {
             self.emit("li a4, 4");
             self.emit_sp_addi("a5", ARGV);
@@ -461,6 +431,69 @@ impl CodeGenerator {
         self.emit_stack_load("ra", RA);
         self.emit_large_addi("sp", "sp", frame);
         self.emit("ret");
+    }
+
+    /// a0 is the same dependency index whose data hash was checked by the caller.
+    /// SpawnArgs occupies [0,32), then PID, exit, padding, and the saved ra.
+    pub(super) fn emit_runtime_spawn_no_args(&mut self, enabled: bool) {
+        let symbol = "__ckb_spawn_wait_cell_dep_no_args";
+        self.emit_global(symbol);
+        self.emit_label(symbol);
+        if !enabled {
+            self.emit_fail(CellScriptRuntimeError::SyscallFailed);
+            return;
+        }
+        let failed = self.fresh_label("spawn_no_args_failed");
+        let done = self.fresh_label("spawn_no_args_done");
+        self.emit_large_addi("sp", "sp", -64);
+        self.emit_stack_store("ra", 56);
+        self.emit(format!("li a1, {CKB_SOURCE_CELL_DEP}"));
+        self.emit("li a2, 0");
+        self.emit("li a3, 0");
+        self.emit_stack_store("zero", 0);
+        self.emit_stack_store("zero", 8);
+        self.emit_spawn_wait_tail(0, &failed, &done);
+        self.emit_label(&failed);
+        self.emit(format!("li a0, {}", CellScriptRuntimeError::SyscallFailed.code()));
+        self.emit_label(&done);
+        self.emit_stack_load("ra", 56);
+        self.emit_large_addi("sp", "sp", 64);
+        self.emit("ret");
+    }
+
+    // The caller sets a0..a3 and argc/argv. The two words after SpawnArgs
+    // remain private until WAIT has written the child exit byte.
+    fn emit_spawn_wait_tail(&mut self, base: usize, failed: &str, finish: &str) {
+        let pid = base + 32;
+        let exit = base + 40;
+        self.emit_sp_addi("t0", pid);
+        self.emit_stack_store("t0", base + 16);
+        self.emit_stack_store("zero", base + 24);
+        self.emit_stack_store("zero", pid);
+        self.emit_stack_store("zero", exit);
+        self.emit_sp_addi("a4", base);
+        self.emit("li a5, 0");
+        self.emit(format!("li a7, {}", ckb_abi::syscall::SPAWN));
+        self.emit("ecall");
+        self.emit(format!("bnez a0, {failed}"));
+        self.emit_stack_load("a0", pid);
+        self.emit_sp_addi("a1", exit);
+        self.emit(format!("li a7, {}", ckb_abi::syscall::WAIT));
+        self.emit("ecall");
+        self.emit(format!("bnez a0, {failed}"));
+        self.emit_stack_load_byte("t0", exit);
+        // Only a successful WAIT makes the child byte meaningful. Keep
+        // all earlier transport errors on the existing failure path.
+        let rejected = self.child_rejection.map(|code| (self.fresh_label("spawn_child_rejected"), code));
+        let target = rejected.as_ref().map_or(failed, |(label, _)| label);
+        self.emit(format!("bnez t0, {target}"));
+        self.emit("li a0, 0");
+        self.emit(format!("j {finish}"));
+        if let Some((label, code)) = rejected {
+            self.emit_label(&label);
+            self.emit(format!("li a0, {code}"));
+            self.emit(format!("j {finish}"));
+        }
     }
 
     /// a0=SourceView; byte reads additionally take a1=offset. a0=value,

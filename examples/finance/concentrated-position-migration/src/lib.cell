@@ -1,9 +1,9 @@
 module finance_concentrated_position_migration;
 
-private const MAX_AMOUNT: u64 = 1000000000000;
-private const ORDER_MAGIC: u64 = 3544427659395093315; // CSPR-V01, little-endian.
+const MAX_AMOUNT: u64 = 1000000000000;
+const ORDER_MAGIC: u64 = 3544427659395093315; // CSPR-V01, little-endian.
 
-public struct PositionMigrationOrder has fixed, serializable {
+pub struct PositionMigrationOrder has fixed, serializable {
     magic: u64,
     genesis: Hash,
     source_pool: Hash,
@@ -30,7 +30,7 @@ public struct PositionMigrationOrder has fixed, serializable {
 
 // Check the canonical command and bounds before any predecessor or authority
 // checks. The caller owns authorization and settlement of the specified Cells.
-public fn valid_order(order: PositionMigrationOrder) -> bool {
+pub fn valid_order(order: PositionMigrationOrder) -> bool {
     if !and {
         order.magic == ORDER_MAGIC,
         order.genesis != Hash::zero(),
@@ -74,9 +74,9 @@ public fn valid_order(order: PositionMigrationOrder) -> bool {
     };
 }
 
-private const PERMIT_MAGIC: u64 = 3544427659361538883; // CSPP-V01, little-endian.
+const PERMIT_MAGIC: u64 = 3544427659361538883; // CSPP-V01, little-endian.
 
-private struct PositionMigrationPermit has fixed, serializable {
+struct PositionMigrationPermit has fixed, serializable {
     magic: u64,
     genesis: Hash,
     source_pool: Hash,
@@ -87,7 +87,7 @@ private struct PositionMigrationPermit has fixed, serializable {
 
 // All three authority values come from the verifier's deployment. The command
 // supplies a CellDep coordinate, while the deployment pins its full Type hash.
-public fn valid_permit(order: PositionMigrationOrder, genesis: Hash, policy_type: Hash, immutable_lock_code: Hash) -> bool {
+pub fn valid_permit(order: PositionMigrationOrder, genesis: Hash, policy_type: Hash, immutable_lock_code: Hash) -> bool {
     if ((!valid_order(order)) || (genesis != order.genesis) ||
         (policy_type != order.policy_type) || (immutable_lock_code == Hash::zero()) ||
         (order.policy_dep_index >= ckb::cell_count(source::cell_dep(0)))) {

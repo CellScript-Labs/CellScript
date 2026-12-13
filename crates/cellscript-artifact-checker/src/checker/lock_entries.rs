@@ -18,7 +18,7 @@ pub(super) fn validate(typed: &TypedSemanticRecord, selected: &str) -> Result<()
                 }
                 let Some(schema) = param.ty.strip_prefix('&').map(str::trim) else { return invalid() };
                 if protected.replace(param).is_some()
-                    || !typed.types.iter().any(|ty| ty.name == schema && matches!(ty.kind.as_str(), "resource" | "shared" | "receipt"))
+                    || !typed.types.iter().any(|ty| ty.name == schema && matches!(ty.kind.as_str(), "resource"))
                 {
                     return invalid();
                 }
@@ -38,7 +38,7 @@ pub(super) fn validate(typed: &TypedSemanticRecord, selected: &str) -> Result<()
             "lockargs" if !param.mutable && !param.reference => {}
             "default" if !param.mutable && param.reference => {
                 let Some(schema) = param.ty.strip_prefix('&').map(str::trim) else { return invalid() };
-                if !typed.types.iter().any(|ty| ty.name == schema && matches!(ty.kind.as_str(), "resource" | "shared" | "receipt")) {
+                if !typed.types.iter().any(|ty| ty.name == schema && matches!(ty.kind.as_str(), "resource")) {
                     return invalid();
                 }
                 let matching = entry.cell_bindings.iter().filter(|binding| binding.binding == param.name).collect::<Vec<_>>();

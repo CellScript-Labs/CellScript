@@ -4,6 +4,42 @@ use crate::error::{CompileError, Result, Span};
 use std::collections::HashSet;
 
 impl TypeChecker<'_> {
+    pub(super) fn exported_loan_diagnostics(&self, module: &crate::ast::Module) -> Vec<CompileError> {
+        let mut errors = Vec::new();
+        for item in module.items.iter().chain(&module.interface_templates) {
+            let crate::ast::Item::Function(function) = item else { continue };
+            if !module.visibility_of(&function.name).is_exported() {
+                continue;
+            }
+            for param in &function.params {
+                let schema = crate::cell_data_view::ast_transaction_schema(&param.ty);
+                let raw = matches!(param.ty.as_context_view(), Some(crate::ast::ContextView::Source));
+                if !raw && schema.is_none() {
+                    continue;
+                }
+                if !function.type_params.is_empty() || param.source != ParamSource::Default || param.is_mut || param.is_ref {
+                    errors.push(CompileError::new(
+                        "exported transaction views require direct immutable parameters on a non-generic helper",
+                        param.span,
+                    ));
+                    continue;
+                }
+                let Some(schema) = schema else { continue };
+                let exported = self
+                    .resolver
+                    .and_then(|resolver| {
+                        let owner = resolver.resolve_type_identity(&module.name, schema)?;
+                        Some(resolver.module(&owner.module)?.visibility_of(&owner.name).is_exported())
+                    })
+                    .unwrap_or_else(|| module.visibility_of(schema).is_exported());
+                if !exported {
+                    errors.push(CompileError::new(format!("exported transaction view requires a public resource schema. Export '{schema}' or make the helper private"),param.span));
+                }
+            }
+        }
+        errors
+    }
+
     pub(super) fn entry_source_diagnostics(&self, module: &crate::ast::Module) -> Vec<CompileError> {
         let mut diagnostics = Vec::new();
         for item in &module.items {
@@ -13,7 +49,7 @@ impl TypeChecker<'_> {
                 _ => continue,
             };
             for param in params.iter().filter(|param| param.source == ParamSource::Default && !param.is_read_ref) {
-                let source = if Self::base_type_name(&param.ty).and_then(|name| self.resolve_cell_type_kind(name)).is_some() {
+                let source = if Self::base_type_name(&param.ty).and_then(|name| self.resolve_resource_policy(name)).is_some() {
                     "input"
                 } else {
                     "witness"
@@ -124,6 +160,9 @@ impl TypeChecker<'_> {
             && param.source == ParamSource::Default
             && !param.is_ref
             && !param.is_mut;
+        if source_helper {
+            self.require_effect(callable_name, false, param.span, "source-view helper must be observation-only");
+        }
         if !source_helper && crate::cell_data_view::invocation_local(&param.ty) {
             return Err(CompileError::new(
                 "ExactCellSelection and CellDataView must be constructed locally. SourceView requires an immutable helper parameter",
@@ -196,11 +235,11 @@ impl TypeChecker<'_> {
             }
             let Some(name) = Self::base_type_name(&param.ty) else {
                 return Err(CompileError::new(
-                    format!("input action parameter '{}' must name a Cell-backed resource, shared cell, or receipt type", param.name),
+                    format!("input action parameter '{}' must name a Cell-backed resource", param.name),
                     param.span,
                 ));
             };
-            if self.resolve_cell_type_kind(name).is_none() {
+            if self.resolve_resource_policy(name).is_none() {
                 return Err(CompileError::new(
                     format!(
                         "input action parameter '{}' references non-Cell type {}; input only marks a consumed transaction input Cell",
@@ -271,14 +310,11 @@ impl TypeChecker<'_> {
                 };
                 let Some(name) = Self::base_type_name(inner) else {
                     return Err(CompileError::new(
-                        format!(
-                            "protected lock parameter '{}' must name a Cell-backed resource, shared cell, or receipt type",
-                            param.name
-                        ),
+                        format!("protected lock parameter '{}' must name a Cell-backed resource", param.name),
                         param.span,
                     ));
                 };
-                if self.resolve_cell_type_kind(name).is_none() {
+                if self.resolve_resource_policy(name).is_none() {
                     return Err(CompileError::new(
                         format!(
                             "protected lock parameter '{}' references non-Cell type {}; protected only marks the current lock invocation's Cell spend surface",
@@ -465,7 +501,7 @@ impl TypeChecker<'_> {
                 param.span,
             ));
         }
-        if Self::base_type_name(&param.ty).and_then(|name| self.resolve_cell_type_kind(name)).is_some() {
+        if Self::base_type_name(&param.ty).and_then(|name| self.resolve_resource_policy(name)).is_some() {
             return Err(CompileError::new(
                 format!(
                     "cell-backed parameter '{}' cannot use leading 'mut'; use named action outputs (`action(input before: {}, output after: {})`) with explicit lifecycle policies or the consume/create kernel",

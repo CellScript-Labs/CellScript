@@ -16,35 +16,35 @@ use finance_inventory_share::{InventoryShareConfig, InventoryShareQuote, MINIMUM
     inventory_share_scope, quote_inventory_shares};
 use finance_layouts::{AssetData, ShareData};
 
-private const MAX_AMOUNT: u128 = 1000000000000;
+const MAX_AMOUNT: u128 = 1000000000000;
 
-private const ENTRY_BYTES: u64 = 80;
+const ENTRY_BYTES: u64 = 80;
 
-private const RETURN_ENTRY_BYTES: u64 = 96;
+const RETURN_ENTRY_BYTES: u64 = 96;
 
-private const SHARE_ENTRY_BYTES: u64 = 112;
+const SHARE_ENTRY_BYTES: u64 = 112;
 
-private const DEFERRED_ENTRY_BYTES: u64 = 104;
+const DEFERRED_ENTRY_BYTES: u64 = 104;
 
 // Callback flags use the lifecycle selector minus one. Return permission
 // flags occupy a separate range and require the corresponding callback flag.
-private const AFTER_ADD: u64 = 8;
-private const AFTER_REMOVE: u64 = 32;
-private const BEFORE_SWAP: u64 = 64;
-private const AFTER_SWAP: u64 = 128;
-private const RETURN_BEFORE_SWAP: u64 = 1024;
-private const RETURN_AFTER_SWAP: u64 = 2048;
-private const RETURN_AFTER_ADD: u64 = 4096;
-private const RETURN_AFTER_REMOVE: u64 = 8192;
-private const RETURN_PROFILE_MASK: u64 = 15592;
+const AFTER_ADD: u64 = 8;
+const AFTER_REMOVE: u64 = 32;
+const BEFORE_SWAP: u64 = 64;
+const AFTER_SWAP: u64 = 128;
+const RETURN_BEFORE_SWAP: u64 = 1024;
+const RETURN_AFTER_SWAP: u64 = 2048;
+const RETURN_AFTER_ADD: u64 = 4096;
+const RETURN_AFTER_REMOVE: u64 = 8192;
+const RETURN_PROFILE_MASK: u64 = 15592;
 
-private const BOOK_BYTES: u64 = 72;
+const BOOK_BYTES: u64 = 72;
 
-private const CONFIG_BYTES: u64 = 120;
+const CONFIG_BYTES: u64 = 120;
 
-private const SHARE_CONFIG_BYTES: u64 = 128;
+const SHARE_CONFIG_BYTES: u64 = 128;
 
-public resource InventoryConfig has store {
+pub resource InventoryConfig has store {
     asset_a: Hash,
     asset_b: Hash,
     authority: Hash,
@@ -53,13 +53,13 @@ public resource InventoryConfig has store {
     maximum_rebate: u64,
 }
 
-public struct InventoryDeployment {
+pub struct InventoryDeployment {
     custody: Hash,
     asset: Hash,
     signer: Hash,
 }
 
-private struct InventoryTerms {
+struct InventoryTerms {
     asset_a: Hash,
     asset_b: Hash,
     authority: Hash,
@@ -68,17 +68,17 @@ private struct InventoryTerms {
     maximum_rebate: u64,
 }
 
-public struct InventoryShareTerms {
+pub struct InventoryShareTerms {
     share_code: Hash,
     shares: u64,
     a_limit: u64,
 }
 
-private fn no_shares() -> InventoryShareTerms {
+fn no_shares() -> InventoryShareTerms {
     return new InventoryShareTerms { share_code: Hash::zero(), shares: 0, a_limit: 0 };
 }
 
-public struct InventoryIntent {
+pub struct InventoryIntent {
     mode: u64,
     specified: u64,
     limit: u64,
@@ -86,13 +86,13 @@ public struct InventoryIntent {
     rebate: u64,
 }
 
-private struct AssetPair {
+struct AssetPair {
     valid: bool,
     prior: u128,
     next: u128,
 }
 
-private struct Lane {
+struct Lane {
     valid: bool,
     curve: u64,
     wallet: u64,
@@ -100,7 +100,7 @@ private struct Lane {
     protocol: u64,
 }
 
-private struct AdjustmentAuthority {
+struct AdjustmentAuthority {
     lock: Hash,
     permissions: u64,
     maximum_charge: u64,
@@ -108,7 +108,7 @@ private struct AdjustmentAuthority {
 }
 // The holding Lock delegates every change to the exact pool Type. All ten
 // protected inputs include the book and the same transaction's vault siblings.
-public lock hold() {
+pub lock hold() {
     require ckb::cell_count(source::group_input(0)) == 10;
     let held = source::group_input(0);
     let args = ckb::cell_lock_args32(held);
@@ -119,21 +119,21 @@ public lock hold() {
     return true;
 }
 
-private fn custody_hash(code: Hash, pool: Hash) -> Hash {
+fn custody_hash(code: Hash, pool: Hash) -> Hash {
     let book = source::output(0);
     ckb::require_cell_lock_script_hash_type(book, code, 4);
     ckb::require_cell_lock_args32(book, pool.0);
     return ckb::cell_lock_hash(book);
 }
 
-private fn output_vault(index: u64, asset: Hash, lock: Hash) -> bool {
+fn output_vault(index: u64, asset: Hash, lock: Hash) -> bool {
     let output = source::output(index);
     ckb::require_cell_lock_hash(output, lock);
     ckb::require_cell_type_hash(output, asset);
     return ckb::cell_data_size(output) == 16;
 }
 
-private fn prior_terms(profile: u64) -> InventoryTerms {
+fn prior_terms(profile: u64) -> InventoryTerms {
     if profile == 3 {
         let data = ckb::input::<InventoryShareConfig>(11).data;
         return new InventoryTerms { asset_a: data.asset_a, asset_b: data.asset_b, authority: data.authority,
@@ -144,7 +144,7 @@ private fn prior_terms(profile: u64) -> InventoryTerms {
         permissions: data.permissions, maximum_charge: data.maximum_charge, maximum_rebate: data.maximum_rebate };
 }
 
-private fn next_terms(profile: u64) -> InventoryTerms {
+fn next_terms(profile: u64) -> InventoryTerms {
     if profile == 3 {
         let data = ckb::output::<InventoryShareConfig>(11).data;
         return new InventoryTerms { asset_a: data.asset_a, asset_b: data.asset_b, authority: data.authority,
@@ -155,15 +155,15 @@ private fn next_terms(profile: u64) -> InventoryTerms {
         permissions: data.permissions, maximum_charge: data.maximum_charge, maximum_rebate: data.maximum_rebate };
 }
 
-public fn valid_inventory_genesis(deployment: InventoryDeployment, pool: Hash) -> bool {
+pub fn valid_inventory_genesis(deployment: InventoryDeployment, pool: Hash) -> bool {
     return valid_genesis(deployment, pool, 1);
 }
 
-public fn valid_inventory_return_genesis(deployment: InventoryDeployment, pool: Hash) -> bool {
+pub fn valid_inventory_return_genesis(deployment: InventoryDeployment, pool: Hash) -> bool {
     return valid_genesis(deployment, pool, 2);
 }
 
-public fn valid_inventory_share_genesis(deployment: InventoryDeployment, pool: Hash, share_code: Hash, minimum_code: Hash) -> bool {
+pub fn valid_inventory_share_genesis(deployment: InventoryDeployment, pool: Hash, share_code: Hash, minimum_code: Hash) -> bool {
     if !valid_genesis(deployment, pool, 3) || (share_code == Hash::zero()) || (minimum_code == Hash::zero()) {
         return false;
     }
@@ -183,7 +183,7 @@ public fn valid_inventory_share_genesis(deployment: InventoryDeployment, pool: H
         share_output(14, share_code, scope, MINIMUM_SHARES as u128);
 }
 
-private fn share_output(index: u64, code: Hash, scope: Hash, amount: u128) -> bool {
+fn share_output(index: u64, code: Hash, scope: Hash, amount: u128) -> bool {
     let cell = source::output(index);
     if (ckb::cell_data_size(cell) != 80) || !ckb::cell_has_type(cell) {
         return false;
@@ -193,11 +193,11 @@ private fn share_output(index: u64, code: Hash, scope: Hash, amount: u128) -> bo
     return ckb::output::<ShareData>(index).data.amount == amount;
 }
 
-private fn granted(permissions: u64, capability: u64) -> bool {
+fn granted(permissions: u64, capability: u64) -> bool {
     return (permissions & capability) != 0;
 }
 
-private fn valid_return_permissions(permissions: u64) -> bool {
+fn valid_return_permissions(permissions: u64) -> bool {
     return ((permissions & RETURN_PROFILE_MASK) == permissions) &&
         (!granted(permissions, RETURN_BEFORE_SWAP) || granted(permissions, BEFORE_SWAP)) &&
         (!granted(permissions, RETURN_AFTER_SWAP) || granted(permissions, AFTER_SWAP)) &&
@@ -205,7 +205,7 @@ private fn valid_return_permissions(permissions: u64) -> bool {
         (!granted(permissions, RETURN_AFTER_REMOVE) || granted(permissions, AFTER_REMOVE));
 }
 
-public fn valid_initial_permissions(deployment: InventoryDeployment, governor: Hash, ceiling: u64) -> bool {
+pub fn valid_initial_permissions(deployment: InventoryDeployment, governor: Hash, ceiling: u64) -> bool {
     let origin = source::input(0);
     ckb::require_cell_lock_script_hash_type(origin, deployment.signer, 4);
     ckb::require_cell_lock_hash(origin, governor);
@@ -214,7 +214,7 @@ public fn valid_initial_permissions(deployment: InventoryDeployment, governor: H
         ((config.permissions & ceiling) == config.permissions);
 }
 
-public fn update_inventory_permissions(deployment: InventoryDeployment, pool: Hash, governor: Hash, ceiling: u64,
+pub fn update_inventory_permissions(deployment: InventoryDeployment, pool: Hash, governor: Hash, ceiling: u64,
 permissions: u64, revision: u64) -> bool {
     if (ckb::cell_count(source::input(0)) != 13) || (ckb::cell_count(source::output(0)) != 13) {
         return false;
@@ -271,7 +271,7 @@ permissions: u64, revision: u64) -> bool {
     return true;
 }
 
-private fn valid_genesis(deployment: InventoryDeployment, pool: Hash, profile: u64) -> bool {
+fn valid_genesis(deployment: InventoryDeployment, pool: Hash, profile: u64) -> bool {
     let configuration_bytes = if profile == 3 { SHARE_CONFIG_BYTES } else { CONFIG_BYTES };
     let outputs = if profile == 3 { 15 } else { 13 };
     if (ckb::cell_count(source::output(0)) != outputs) || (ckb::cell_data_size(source::output(0)) != BOOK_BYTES) || (ckb::cell_data_size(source::output(11)) != configuration_bytes) || ckb::cell_has_type(source::output(11)) {
@@ -312,7 +312,7 @@ private fn valid_genesis(deployment: InventoryDeployment, pool: Hash, profile: u
     return (ckb::output::<AssetData>(1).data.amount == state.reserve_a as u128) && (ckb::output::<AssetData>(2).data.amount == state.inventory_b as u128) && (ckb::output::<AssetData>(5).data.amount == 0) && (ckb::output::<AssetData>(6).data.amount == 0) && (ckb::output::<AssetData>(7).data.amount == 0) && (ckb::output::<AssetData>(8).data.amount == 0);
 }
 
-private fn asset_pair(index: u64, asset: Hash, lock: Hash) -> AssetPair {
+fn asset_pair(index: u64, asset: Hash, lock: Hash) -> AssetPair {
     let input = source::input(index);
     let output = source::output(index);
     ckb::require_cell_lock_hash(input, lock);
@@ -335,7 +335,7 @@ private fn asset_pair(index: u64, asset: Hash, lock: Hash) -> AssetPair {
     };
 }
 
-private fn invalid_lane() -> Lane {
+fn invalid_lane() -> Lane {
     return new Lane {
         valid: false,
         curve: 0,
@@ -345,7 +345,7 @@ private fn invalid_lane() -> Lane {
     };
 }
 
-private fn settle_lane(i: u64, sold: bool, asset: Hash, lock: Hash, wallet_lock: Hash, delta: InventoryDelta, reserved: u64) -> Lane {
+fn settle_lane(i: u64, sold: bool, asset: Hash, lock: Hash, wallet_lock: Hash, delta: InventoryDelta, reserved: u64) -> Lane {
     let principal = asset_pair(1 + i, asset, lock);
     let wallet = asset_pair(3 + i, asset, wallet_lock);
     let lp = asset_pair(5 + i, asset, lock);
@@ -390,7 +390,7 @@ private fn settle_lane(i: u64, sold: bool, asset: Hash, lock: Hash, wallet_lock:
     };
 }
 
-private fn plain_account(index: u64, lock: Hash) -> bool {
+fn plain_account(index: u64, lock: Hash) -> bool {
     let input = source::input(index);
     let output = source::output(index);
     ckb::require_cell_lock_hash(input, lock);
@@ -398,14 +398,14 @@ private fn plain_account(index: u64, lock: Hash) -> bool {
     return !ckb::cell_has_type(input) && !ckb::cell_has_type(output) && (ckb::cell_data_size(input) == 0) && (ckb::cell_data_size(output) == 0);
 }
 
-private fn permitted_delta(delta: InventoryDelta, config: AdjustmentAuthority, capability: u64) -> bool {
+fn permitted_delta(delta: InventoryDelta, config: AdjustmentAuthority, capability: u64) -> bool {
     if !valid_delta(delta) || (delta.charge > config.maximum_charge) || (delta.rebate > config.maximum_rebate) {
         return false;
     }
     return ((delta.charge == 0) && (delta.rebate == 0)) || granted(config.permissions, capability);
 }
 
-private fn valid_authority(intent: InventoryIntent, after: InventoryDelta, signer: Hash, wallet: Hash,
+fn valid_authority(intent: InventoryIntent, after: InventoryDelta, signer: Hash, wallet: Hash,
 config: AdjustmentAuthority, profile: u64) -> bool {
     let authority = source::input(12);
     ckb::require_cell_lock_script_hash_type(authority, signer, 4);
@@ -432,7 +432,7 @@ config: AdjustmentAuthority, profile: u64) -> bool {
     return (book_entry.size == entry_bytes) && (wallet_entry.size == entry_bytes) && (authority_entry.size == entry_bytes) && (witness::blake2b(book_entry) == witness::blake2b(wallet_entry)) && (witness::blake2b(book_entry) == witness::blake2b(authority_entry));
 }
 
-private fn inventory_roles(deployment: InventoryDeployment, pool: Hash, profile: u64, changing_supply: bool) -> Hash {
+fn inventory_roles(deployment: InventoryDeployment, pool: Hash, profile: u64, changing_supply: bool) -> Hash {
     let before = source::input(0);
     let after = source::output(0);
     let prior_config = source::input(11);
@@ -476,7 +476,7 @@ private fn inventory_roles(deployment: InventoryDeployment, pool: Hash, profile:
     return lock;
 }
 
-private fn inventory_authority(intent: InventoryIntent, after: InventoryDelta, deployment: InventoryDeployment, profile: u64) -> Hash {
+fn inventory_authority(intent: InventoryIntent, after: InventoryDelta, deployment: InventoryDeployment, profile: u64) -> Hash {
     let config = prior_terms(profile);
     let wallet = ckb::cell_lock_hash(source::input(3));
     ckb::require_cell_lock_script_hash_type(source::input(3), deployment.signer, 4);
@@ -492,19 +492,19 @@ private fn inventory_authority(intent: InventoryIntent, after: InventoryDelta, d
     return wallet;
 }
 
-public fn inventory_settlement_hash(intent: InventoryIntent, deployment: InventoryDeployment, pool: Hash) -> Hash {
+pub fn inventory_settlement_hash(intent: InventoryIntent, deployment: InventoryDeployment, pool: Hash) -> Hash {
     return settlement_hash(intent, new InventoryDelta { charge: 0, rebate: 0 }, deployment, pool, 1, 0);
 }
 
-public fn inventory_return_settlement_hash(intent: InventoryIntent, after: InventoryDelta, deployment: InventoryDeployment, pool: Hash) -> Hash {
+pub fn inventory_return_settlement_hash(intent: InventoryIntent, after: InventoryDelta, deployment: InventoryDeployment, pool: Hash) -> Hash {
     return settlement_hash(intent, after, deployment, pool, 2, 0);
 }
 
-public fn inventory_share_swap_hash(intent: InventoryIntent, after: InventoryDelta, deployment: InventoryDeployment, pool: Hash) -> Hash {
+pub fn inventory_share_swap_hash(intent: InventoryIntent, after: InventoryDelta, deployment: InventoryDeployment, pool: Hash) -> Hash {
     return settlement_hash(intent, after, deployment, pool, 3, 0);
 }
 
-public fn inventory_deferred_settlement_hash(intent: InventoryIntent, after: InventoryDelta, deployment: InventoryDeployment,
+pub fn inventory_deferred_settlement_hash(intent: InventoryIntent, after: InventoryDelta, deployment: InventoryDeployment,
 pool: Hash, amount: u64, index: u64, rebate_code: Hash) -> Hash {
     if amount > 0 {
         let config = prior_terms(4);
@@ -530,7 +530,7 @@ pool: Hash, amount: u64, index: u64, rebate_code: Hash) -> Hash {
     return settlement_hash(intent, after, deployment, pool, 4, amount);
 }
 
-private fn settlement_hash(intent: InventoryIntent, after: InventoryDelta, deployment: InventoryDeployment, pool: Hash, profile: u64,
+fn settlement_hash(intent: InventoryIntent, after: InventoryDelta, deployment: InventoryDeployment, pool: Hash, profile: u64,
 reserved: u64) -> Hash {
     let lock = inventory_roles(deployment, pool, profile, false);
     if lock == Hash::zero() {
@@ -592,7 +592,7 @@ reserved: u64) -> Hash {
     });
 }
 
-private struct LiquidityLane {
+struct LiquidityLane {
     valid: bool,
     stock_in: u64,
     stock_out: u64,
@@ -602,11 +602,11 @@ private struct LiquidityLane {
     extension_out: u64,
 }
 
-private fn invalid_liquidity_lane() -> LiquidityLane {
+fn invalid_liquidity_lane() -> LiquidityLane {
     return new LiquidityLane { valid: false, stock_in: 0, stock_out: 0, debit: 0, payout: 0, extension_in: 0, extension_out: 0 };
 }
 
-private fn liquidity_lane(i: u64, asset: Hash, lock: Hash, wallet_lock: Hash, prior_reserve: u64, next_reserve: u64,
+fn liquidity_lane(i: u64, asset: Hash, lock: Hash, wallet_lock: Hash, prior_reserve: u64, next_reserve: u64,
 fee_in: u64, fee_out: u64) -> LiquidityLane {
     let principal = asset_pair(1 + i, asset, lock);
     let wallet = asset_pair(3 + i, asset, wallet_lock);
@@ -640,19 +640,19 @@ fee_in: u64, fee_out: u64) -> LiquidityLane {
         payout: receive as u64, extension_in: credit as u64, extension_out: payout as u64 };
 }
 
-public fn inventory_adjustment_hash(intent: InventoryIntent, deployment: InventoryDeployment, pool: Hash, owner: Hash) -> Hash {
+pub fn inventory_adjustment_hash(intent: InventoryIntent, deployment: InventoryDeployment, pool: Hash, owner: Hash) -> Hash {
     return adjustment_hash(intent, deployment, pool, owner, no_shares(), 1);
 }
 
-public fn inventory_return_adjustment_hash(intent: InventoryIntent, deployment: InventoryDeployment, pool: Hash, owner: Hash) -> Hash {
+pub fn inventory_return_adjustment_hash(intent: InventoryIntent, deployment: InventoryDeployment, pool: Hash, owner: Hash) -> Hash {
     return adjustment_hash(intent, deployment, pool, owner, no_shares(), 2);
 }
 
-public fn inventory_share_adjustment_hash(intent: InventoryIntent, deployment: InventoryDeployment, pool: Hash, terms: InventoryShareTerms) -> Hash {
+pub fn inventory_share_adjustment_hash(intent: InventoryIntent, deployment: InventoryDeployment, pool: Hash, terms: InventoryShareTerms) -> Hash {
     return adjustment_hash(intent, deployment, pool, Hash::zero(), terms, 3);
 }
 
-private fn share_delta(terms: InventoryShareTerms, pool: Hash, wallet: Hash, stock_b: u64, add: bool) -> InventoryShareQuote {
+fn share_delta(terms: InventoryShareTerms, pool: Hash, wallet: Hash, stock_b: u64, add: bool) -> InventoryShareQuote {
     let supply = ckb::input::<InventoryShareConfig>(11).data.total_shares;
     let next = ckb::output::<InventoryShareConfig>(11).data.total_shares;
     let a = ckb::input::<AssetData>(5).data.amount;
@@ -698,7 +698,7 @@ private fn share_delta(terms: InventoryShareTerms, pool: Hash, wallet: Hash, sto
     return quote;
 }
 
-private fn adjustment_hash(intent: InventoryIntent, deployment: InventoryDeployment, pool: Hash, owner: Hash,
+fn adjustment_hash(intent: InventoryIntent, deployment: InventoryDeployment, pool: Hash, owner: Hash,
 terms: InventoryShareTerms, profile: u64) -> Hash {
     let changing_supply = (profile == 3) && ((intent.mode == 20) || (intent.mode == 21));
     let lock = inventory_roles(deployment, pool, profile, changing_supply);

@@ -63,8 +63,10 @@ pub(super) fn validate(
         _ => return invalid(),
     };
     if operation.opcode == "claim" {
-        let declared = input_type.claim_output.as_deref().unwrap_or("u64");
-        if input_type.kind != "receipt"
+        let Some(declared) = input_type.claim_output.as_deref() else {
+            return invalid();
+        };
+        if input_type.kind != "resource"
             || canonical_abi_type(declared) != canonical_abi_type(result_type) && !same_nominal_type(declared, result_type, typed)
         {
             return invalid();

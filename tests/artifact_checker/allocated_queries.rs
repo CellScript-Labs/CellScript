@@ -28,8 +28,8 @@ collections Work {{ limits {{ bytes: {bytes}, allocations: 8 }},
     totals: OrderedMap<u64, u64> {{ items: 4 }},
     keys: OrderedSet<u64> {{ items: 4 }}
 }}
-fn inspect(work: &Work) -> bool {{ {helper_checks} return true; }}
-action inspect_queries() -> u64 {{
+pub fn inspect(work: &Work) -> bool {{ {helper_checks} return true; }}
+pub action inspect_queries() -> u64 {{
     let mut work = Work::new();
     work.values.push(7);
     work.totals.insert(7, 9);

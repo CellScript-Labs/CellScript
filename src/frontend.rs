@@ -60,13 +60,13 @@ mod tests {
 
     #[test]
     fn current_edition_accepts_explicit_and_markerless_authoring() {
-        let implicit = "module demo;\naction main(witness value: u64) -> u64 {  return value; }";
+        let implicit = "module demo;\npub action main(witness value: u64) -> u64 {  return value; }";
         assert!(parse(implicit, CellScriptEdition::Edition2027).is_ok());
 
-        let explicit = "module demo;\naction main(witness value: u64) -> u64 {  return value; }";
+        let explicit = "module demo;\npub action main(witness value: u64) -> u64 {  return value; }";
         assert!(parse(explicit, CellScriptEdition::Edition2027).is_ok());
 
-        let concise = "module demo;\naction main(witness value: u64) -> u64 { return value; }";
+        let concise = "module demo;\npub action main(witness value: u64) -> u64 { return value; }";
         assert!(parse(concise, CellScriptEdition::Edition2027).is_ok());
     }
 
@@ -74,8 +74,8 @@ mod tests {
     fn authoring_frontend_keeps_legacy_lifecycle_and_source_entry_organization() {
         let consume = r#"
 module demo;
-resource Token has consume { amount: u64, }
-action main(input token: Token) {  consume token; }
+pub resource Token has consume { amount: u64, }
+pub action main(input token: Token) {  consume token; }
 "#;
         let module = parse(consume, CellScriptEdition::Edition2027).unwrap();
         let Item::Action(action) = module.items.last().unwrap() else { panic!("expected action") };
@@ -87,22 +87,22 @@ action main(input token: Token) {  consume token; }
 
         let multiple = r#"
 module demo;
-action first() {  return; }
-action second() {  return; }
+pub action first() {  return; }
+pub action second() {  return; }
 "#;
         assert_eq!(parse(multiple, CellScriptEdition::Edition2027).unwrap().items.len(), 2);
 
         let capability_only = r#"
 module demo;
-resource Token has consume { amount: u64, }
-action main(witness value: u64) -> u64 {  return value; }
+pub resource Token has consume { amount: u64, }
+pub action main(witness value: u64) -> u64 {  return value; }
 "#;
         assert!(parse(capability_only, CellScriptEdition::Edition2027).is_ok());
     }
 
     #[test]
     fn diagnostic_frontend_keeps_source_spans() {
-        let source = "module demo;\naction main(value: ) { return }";
+        let source = "module demo;\npub action main(value: ) { return }";
         let diagnostics = parse_diagnostics(source, CellScriptEdition::Edition2027).unwrap_err();
         assert_eq!(diagnostics.len(), 1);
         assert_ne!(diagnostics[0].span, Span::default());
@@ -112,9 +112,9 @@ action main(witness value: u64) -> u64 {  return value; }
     fn native_container_words_remain_ordinary_authoring_names() {
         let source = r#"
 module type_script;
-const lock_script: u64 = 3;
-fn type_script(value: u64) -> u64 { value + lock_script }
-action main(witness value: u64) -> u64 { return type_script(value); }
+pub const lock_script: u64 = 3;
+pub fn type_script(value: u64) -> u64 { value + lock_script }
+pub action main(witness value: u64) -> u64 { return type_script(value); }
 "#;
         let module = parse(source, CellScriptEdition::Edition2027).unwrap();
         let formatted = crate::fmt::format_default(&module).unwrap();
@@ -141,7 +141,7 @@ action main(witness value: u64) -> u64 { return type_script(value); }
 
     #[test]
     fn authoring_lock_constraint_blocks_keep_the_legacy_verification_model() {
-        let source = "module demo;\nlock owner(witness value: u64) { require value > 0;\n return true; }";
+        let source = "module demo;\npub lock owner(witness value: u64) { require value > 0;\n return true; }";
         let module = parse(source, CellScriptEdition::Edition2027).unwrap();
         let Item::Lock(lock) = module.items.last().unwrap() else { panic!("expected lock") };
         assert!(matches!(lock.body[0], ast::Stmt::Discard(ast::Expr::Require(_))));
@@ -155,12 +155,12 @@ action main(witness value: u64) -> u64 { return type_script(value); }
         let source = r#"
 module demo;
 
-resource Token has store, replace, relock {
+pub resource Token has store, replace, relock {
     owner: Address,
     amount: u64,
 }
 
-action transfer(
+pub action transfer(
         input token: Token,
         witness recipient: Address,
         output next: Token,
@@ -217,7 +217,7 @@ action transfer(
         assert!(error.message.contains("must name a Cell-backed"), "{error}");
         let witness_only = r#"
 module demo;
-action transfer(witness amount: u64) {
+pub action transfer(witness amount: u64) {
         require amount > 0;
     }
 "#;
@@ -233,8 +233,8 @@ action transfer(witness amount: u64) {
         let fresh = r#"
 module demo;
 #[type_id("demo::Token:v1")]
-resource Token has store, create, burn identity(ckb_type_id) { amount: u64, }
-action mint(
+pub resource Token has store, create, burn identity(ckb_type_id) { amount: u64, }
+pub action mint(
         witness amount: u64,
         witness recipient: Address,
         output next: Token,
@@ -278,8 +278,8 @@ action mint(
 
         let retire = r#"
 module demo;
-resource Note has store, consume, burn identity(field(note_id)) { note_id: u64, amount: u64, }
-action retire_note(input note: Note) {
+pub resource Note has store, consume, burn identity(field(note_id)) { note_id: u64, amount: u64, }
+pub action retire_note(input note: Note) {
         require note.amount == 0;
         retire note {
             absence = field(note_id);
@@ -299,8 +299,8 @@ action retire_note(input note: Note) {
 
         let reordered_outputs = r#"
 module demo;
-resource Token has store, create { amount: u64, }
-action mint(
+pub resource Token has store, create { amount: u64, }
+pub action mint(
         witness amount: u64,
         witness recipient: Address,
         output first: Token,
@@ -328,8 +328,8 @@ action mint(
     fn next_frontend_parses_checked_pool_surface_fail_closed() {
         let source = r#"
 module demo;
-resource Token has store, create, consume { owner: Address, amount: u64, }
-action merge(
+pub resource Token has store, create, consume { owner: Address, amount: u64, }
+pub action merge(
         input left: Token,
         input right: Token,
         witness recipient: Address,
@@ -374,11 +374,11 @@ action merge(
         let source = r#"
 module demo;
 
-resource Vault has store {
+pub resource Vault has store {
     owner: Address,
 }
 
-lock unlock(
+pub lock unlock(
         protected vault: Vault,
         lock_args owner: Address,
         witness claimed_owner: Address,
@@ -414,8 +414,8 @@ lock unlock(
 
     const BRANCH_REPLACEMENT: &str = r#"
 module branch_authoring;
-resource Token has store, replace, relock { id: u64, amount: u64, }
-action update(
+pub resource Token has store, replace, relock { id: u64, amount: u64, }
+pub action update(
         input token: Token,
         witness increment: bool,
         output next: Token,
@@ -528,8 +528,8 @@ action update(
     fn fresh_lock_targets_check_their_explicit_domains_in_the_lexical_scope() {
         let source = r#"
 module lock_domains;
-resource Token has store, create { amount: u64, }
-action mint(
+pub resource Token has store, create { amount: u64, }
+pub action mint(
         witness recipient: ScriptHash,
         output token: Token,
     ) {
@@ -603,8 +603,8 @@ action mint(
         let source = r#"
 module native_optimization;
 #[type_id("native_optimization::Token")]
-resource Token has store, create identity(ckb_type_id) { amount: u64, }
-action mint(
+pub resource Token has store, create identity(ckb_type_id) { amount: u64, }
+pub action mint(
         witness recipient: ScriptHash,
         output token: Token,
     ) {
@@ -641,16 +641,16 @@ action mint(
     fn contextual_disposition_words_remain_ordinary_callable_names() {
         let source = r#"
 module contextual_helpers;
-fn pool(value: u64) -> u64 { value }
-fn audit(value: u64) -> u64 { value }
-fn retire(value: u64) -> u64 { value }
-fn fresh(value: u64) -> u64 { value }
-fn effects(value: u64) -> u64 { value }
-fn entry(value: u64) -> u64 { value }
-fn verify(value: u64) -> u64 { value }
-fn enforce(value: u64) -> u64 { value }
-resource Token has store, create { amount: u64, }
-action mint(
+pub fn pool(value: u64) -> u64 { value }
+pub fn audit(value: u64) -> u64 { value }
+pub fn retire(value: u64) -> u64 { value }
+pub fn fresh(value: u64) -> u64 { value }
+pub fn effects(value: u64) -> u64 { value }
+pub fn entry(value: u64) -> u64 { value }
+pub fn verify(value: u64) -> u64 { value }
+pub fn enforce(value: u64) -> u64 { value }
+pub resource Token has store, create { amount: u64, }
+pub action mint(
         witness amount: u64,
         witness recipient: ScriptHash,
         output token: Token,
@@ -678,8 +678,8 @@ action mint(
     fn nested_relation_values_keep_all_source_and_execution_occurrences() {
         let source = r#"
 module nested_relations;
-resource Token has store, replace, relock { amount: u64, enabled: bool, }
-action update(
+pub resource Token has store, replace, relock { amount: u64, enabled: bool, }
+pub action update(
         input left: Token,
         input right: Token,
         output next_left: Token,
@@ -743,8 +743,8 @@ action update(
     fn branch_field_obligations_keep_the_output_role_identity() {
         let source = r#"
 module field_roles;
-resource Token has store { amount: u64, }
-action inspect(read before: Token, witness choose: bool,  output left: Token, output right: Token) {
+pub resource Token has store { amount: u64, }
+pub action inspect(read before: Token, witness choose: bool,  output left: Token, output right: Token) {
     if choose { preserve left from before { amount, } } else { preserve right from before { amount, } }
 }
 "#;
@@ -758,8 +758,8 @@ action inspect(read before: Token, witness choose: bool,  output left: Token, ou
     fn branch_field_obligations_agree_for_single_and_short_circuit_requirements() {
         let source = r#"
 module requirement_forms;
-resource Token has store { amount: u64, }
-action inspect(witness choose: bool,  output next: Token) {
+pub resource Token has store { amount: u64, }
+pub action inspect(witness choose: bool,  output next: Token) {
     if choose { require next.amount > 0; } else { require next.amount > 0 && true; }
 }
 "#;
@@ -774,8 +774,8 @@ action inspect(witness choose: bool,  output next: Token) {
     fn conditional_relation_values_materialize_each_sibling_field_read() {
         let source = r#"
 module conditional_values;
-resource Token has store, replace, relock { amount: u64, }
-action update(
+pub resource Token has store, replace, relock { amount: u64, }
+pub action update(
         input token: Token,
         witness increment: bool,
         output next: Token,
@@ -822,8 +822,8 @@ action update(
     fn fresh_values_register_nested_successors_without_duplicate_source_items() {
         let source = r#"
 module fresh_nested_relations;
-resource Token has store, create, replace, relock { amount: u64, enabled: bool, }
-action update(
+pub resource Token has store, create, replace, relock { amount: u64, enabled: bool, }
+pub action update(
         input token: Token,
         witness recipient: ScriptHash,
         output next: Token,
@@ -911,7 +911,7 @@ action update(
 
     #[test]
     fn branch_local_lifecycle_rejects_missing_duplicate_and_loop_dispositions() {
-        let prefix = "module branches; resource Note has store, consume, burn identity(field(id)) { id: u64, } action close(input note: Note, witness choose: bool)";
+        let prefix = "module branches; pub resource Note has store, consume, burn identity(field(id)) { id: u64, } pub action close(input note: Note, witness choose: bool)";
         for body in [
             "{ if choose { retire note { absence = field(id); } } }",
             "{ retire note { absence = field(id); } retire note { absence = field(id); } }",

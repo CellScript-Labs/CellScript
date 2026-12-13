@@ -10,8 +10,8 @@ use ckb_testtool::{
 
 const ORDINARY_LOCK: &str = r#"
 module protected_group::ordinary;
-resource Wallet { value: u64, }
-lock permit(protected wallet: Wallet) {
+pub resource Wallet { value: u64, }
+pub lock permit(protected wallet: Wallet) {
 
         wallet.value == 7
 }
@@ -19,8 +19,8 @@ lock permit(protected wallet: Wallet) {
 
 const NATIVE_LOCK: &str = r#"
 module protected_group::native;
-resource Wallet { value: u64, }
-lock permit(protected wallet: Wallet) {
+pub resource Wallet { value: u64, }
+pub lock permit(protected wallet: Wallet) {
         require wallet.value == 7;
         true
     }
@@ -28,7 +28,7 @@ lock permit(protected wallet: Wallet) {
 
 const FOREIGN_LOCK: &str = r#"
 module protected_group::foreign;
-lock permit() {  true }
+pub lock permit() {  true }
 "#;
 
 fn compile_lock(source: &str, edition: CellScriptEdition) -> CompileResult {

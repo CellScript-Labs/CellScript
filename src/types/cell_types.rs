@@ -1,4 +1,4 @@
-use super::{identity_condition, CellTypeKind, TypeChecker, TypeEnv};
+use super::{identity_condition, ResourcePolicy, TypeChecker, TypeEnv};
 use crate::ast::{parse_bounded_collection_type, BoundedCollectionKind, Capability, CapabilityOperation, Expr, IdentityPolicy, Type};
 use crate::error::{CompileError, Result, Span};
 use crate::resolve::TypeDef;
@@ -24,43 +24,25 @@ impl TypeChecker<'_> {
         }
     }
 
-    pub(super) fn is_receipt_type(&self, ty: &Type) -> bool {
-        Self::base_type_name(ty).and_then(|name| self.resolve_cell_type_kind(name)).is_some_and(|kind| kind == CellTypeKind::Receipt)
-    }
-
-    pub(super) fn resolve_cell_type_kind(&self, name: &str) -> Option<CellTypeKind> {
-        if let Some(kind) = self.cell_type_kinds.get(name).copied() {
-            return Some(kind);
+    pub(super) fn resolve_resource_policy(&self, name: &str) -> Option<ResourcePolicy> {
+        if let Some(policy) = self.resource_policies.get(name) {
+            return Some(policy.clone());
         }
         let (resolver, module) = (self.resolver?, self.current_module.as_ref()?);
         match resolver.resolve_type(module, name)? {
-            TypeDef::Resource(_) => Some(CellTypeKind::Resource),
-            TypeDef::Shared(_) => Some(CellTypeKind::Shared),
-            TypeDef::Receipt(_) => Some(CellTypeKind::Receipt),
+            TypeDef::Resource(def) => Some(ResourcePolicy::from(&def)),
             TypeDef::Struct(_) | TypeDef::Enum(_) => None,
         }
     }
 
-    pub(super) fn validate_receipt_claim_output(&self, output: &Type, span: Span) -> Result<()> {
-        let Some(type_name) = Self::base_type_name(output) else {
-            return Err(CompileError::new("receipt claim output must be a cell-backed resource or shared type", span));
-        };
-        match self.resolve_cell_type_kind(type_name) {
-            Some(CellTypeKind::Resource | CellTypeKind::Shared) => Ok(()),
-            Some(CellTypeKind::Receipt) => Err(CompileError::new("receipt claim output must not be another receipt", span)),
-            None => Err(CompileError::new("receipt claim output must be a cell-backed resource or shared type", span)),
+    pub(super) fn validate_claim_output(&self, output: &Type, span: Span) -> Result<()> {
+        let error = || CompileError::new("claim_to requires a named resource result", span);
+        let Type::Named(name) = output else { return Err(error()) };
+        let target = self.resolve_resource_policy(name).ok_or_else(error)?;
+        if target.claim_output.is_some() {
+            return Err(CompileError::new("claim_to cannot target a claimable resource", span));
         }
-    }
-
-    pub(super) fn resolve_receipt_claim_output(&self, name: &str) -> Option<Option<Type>> {
-        if let Some(output) = self.receipt_claim_outputs.get(name) {
-            return Some(output.clone());
-        }
-        let (resolver, module) = (self.resolver?, self.current_module.as_ref()?);
-        match resolver.resolve_type(module, name)? {
-            TypeDef::Receipt(receipt) => Some(receipt.claim_output),
-            TypeDef::Resource(_) | TypeDef::Shared(_) | TypeDef::Struct(_) | TypeDef::Enum(_) => None,
-        }
+        Ok(())
     }
 
     pub(super) fn require_named_linear_cell_operand(
@@ -93,8 +75,6 @@ impl TypeChecker<'_> {
         let (resolver, module) = (self.resolver?, self.current_module.as_ref()?);
         match resolver.resolve_type(module, name)? {
             TypeDef::Resource(resource) => Some(resource.capabilities.into_iter().collect()),
-            TypeDef::Shared(shared) => Some(shared.capabilities.into_iter().collect()),
-            TypeDef::Receipt(receipt) => Some(receipt.capabilities.into_iter().collect()),
             TypeDef::Struct(_) | TypeDef::Enum(_) => None,
         }
     }
@@ -106,8 +86,6 @@ impl TypeChecker<'_> {
         let (resolver, module) = (self.resolver?, self.current_module.as_ref()?);
         match resolver.resolve_type(module, name)? {
             TypeDef::Resource(resource) => Some(resource.identity),
-            TypeDef::Shared(shared) => Some(shared.identity),
-            TypeDef::Receipt(receipt) => Some(receipt.identity),
             TypeDef::Struct(_) | TypeDef::Enum(_) => None,
         }
     }

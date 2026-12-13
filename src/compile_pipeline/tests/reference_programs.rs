@@ -1,11 +1,11 @@
 const MUT_CELL_PARAM_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action bad(mut token: Token) {
+pub action bad(mut token: Token) {
 
         consume token;
 }
@@ -14,11 +14,11 @@ action bad(mut token: Token) {
 const MUT_READ_REF_PARAM_PROGRAM: &str = r#"
 module test;
 
-shared Config {
+pub resource Config contention(shared) {
     threshold: u64,
 }
 
-action bad(mut read cfg: Config) -> u64 {
+pub action bad(mut read cfg: Config) -> u64 {
 
         return cfg.threshold;
 }
@@ -27,11 +27,11 @@ action bad(mut read cfg: Config) -> u64 {
 const REDUNDANT_MUT_REF_PARAM_PROGRAM: &str = r#"
 module test;
 
-shared Pool {
+pub resource Pool contention(shared) {
     reserve: u64,
 }
 
-action bad(mut pool: &mut Pool) {
+pub action bad(mut pool: &mut Pool) {
 
         pool.reserve = pool.reserve + 1;
 }
@@ -40,11 +40,11 @@ action bad(mut pool: &mut Pool) {
 const FUNCTION_MUT_REF_PARAM_PROGRAM: &str = r#"
 module test;
 
-shared Pool {
+pub resource Pool contention(shared) {
     reserve: u64,
 }
 
-fn bad(pool: &mut Pool) -> u64 {
+pub fn bad(pool: &mut Pool) -> u64 {
     pool.reserve = pool.reserve + 1;
     return pool.reserve;
 }
@@ -53,11 +53,11 @@ fn bad(pool: &mut Pool) -> u64 {
 const LOCK_MUT_REF_PARAM_PROGRAM: &str = r#"
 module test;
 
-shared Pool {
+pub resource Pool contention(shared) {
     reserve: u64,
 }
 
-lock bad(pool: &mut Pool) {
+pub lock bad(pool: &mut Pool) {
 
         pool.reserve = pool.reserve + 1;
         return true;
@@ -67,11 +67,11 @@ lock bad(pool: &mut Pool) {
 const MUT_REF_LOCAL_ALIAS_PROGRAM: &str = r#"
 module test;
 
-shared Pool {
+pub resource Pool contention(shared) {
     reserve: u64,
 }
 
-action bad(pool: &mut Pool) -> u64 {
+pub action bad(pool: &mut Pool) -> u64 {
 
         let alias = pool;
         alias.reserve = alias.reserve + 1;
@@ -82,11 +82,11 @@ action bad(pool: &mut Pool) -> u64 {
 const MUT_REF_TUPLE_ALIAS_PROGRAM: &str = r#"
 module test;
 
-shared Pool {
+pub resource Pool contention(shared) {
     reserve: u64,
 }
 
-action bad(pool: &mut Pool) -> u64 {
+pub action bad(pool: &mut Pool) -> u64 {
 
         let pair = (pool, 0);
         pair.0.reserve = pair.0.reserve + 1;
@@ -97,11 +97,11 @@ action bad(pool: &mut Pool) -> u64 {
 const MUT_REF_IF_ALIAS_PROGRAM: &str = r#"
 module test;
 
-shared Pool {
+pub resource Pool contention(shared) {
     reserve: u64,
 }
 
-action bad(pool: &mut Pool, witness flag: bool) -> u64 {
+pub action bad(pool: &mut Pool, witness flag: bool) -> u64 {
 
         let alias = if flag { pool } else { pool };
         alias.reserve = alias.reserve + 1;
@@ -112,11 +112,11 @@ action bad(pool: &mut Pool, witness flag: bool) -> u64 {
 const MUT_REF_ASSIGN_ALIAS_PROGRAM: &str = r#"
 module test;
 
-shared Pool {
+pub resource Pool contention(shared) {
     reserve: u64,
 }
 
-action bad(pool: &mut Pool) -> u64 {
+pub action bad(pool: &mut Pool) -> u64 {
 
         let mut alias = read_ref::<Pool>();
         alias = pool;
@@ -127,11 +127,11 @@ action bad(pool: &mut Pool) -> u64 {
 const OWNED_LINEAR_FIELD_ASSIGN_PROGRAM: &str = r#"
 module test;
 
-resource Token has destroy {
+pub resource Token has destroy {
     amount: u64,
 }
 
-action bad() {
+pub action bad() {
 
         let mut token = create Token { amount: 1, };
         token.amount = 2;
@@ -142,11 +142,11 @@ action bad() {
 const LINEAR_LOCAL_REF_ALIAS_PROGRAM: &str = r#"
 module test;
 
-resource Token has destroy {
+pub resource Token has destroy {
     amount: u64,
 }
 
-action bad(input token: Token) -> u64 {
+pub action bad(input token: Token) -> u64 {
 
         let view = &token;
         destroy token;
@@ -157,11 +157,11 @@ action bad(input token: Token) -> u64 {
 const LINEAR_FIELD_LOCAL_REF_ALIAS_PROGRAM: &str = r#"
 module test;
 
-resource Token has destroy {
+pub resource Token has destroy {
     amount: u64,
 }
 
-action bad(input token: Token) -> u64 {
+pub action bad(input token: Token) -> u64 {
 
         let amount = &token.amount;
         destroy token;
@@ -172,11 +172,11 @@ action bad(input token: Token) -> u64 {
 const LINEAR_TUPLE_REF_ALIAS_PROGRAM: &str = r#"
 module test;
 
-resource Token has destroy {
+pub resource Token has destroy {
     amount: u64,
 }
 
-action bad(input token: Token) -> u64 {
+pub action bad(input token: Token) -> u64 {
 
         let pair = (&token, 0);
         destroy token;
@@ -187,11 +187,11 @@ action bad(input token: Token) -> u64 {
 const LINEAR_ARRAY_REF_ALIAS_PROGRAM: &str = r#"
 module test;
 
-resource Token has destroy {
+pub resource Token has destroy {
     amount: u64,
 }
 
-action bad(input token: Token) -> u64 {
+pub action bad(input token: Token) -> u64 {
 
         let refs = [&token];
         destroy token;
@@ -202,11 +202,11 @@ action bad(input token: Token) -> u64 {
 const LINEAR_IF_REF_ALIAS_PROGRAM: &str = r#"
 module test;
 
-resource Token has destroy {
+pub resource Token has destroy {
     amount: u64,
 }
 
-action bad(input token: Token, witness flag: bool) -> u64 {
+pub action bad(input token: Token, witness flag: bool) -> u64 {
 
         let view = if flag { &token } else { &token };
         destroy token;
@@ -217,11 +217,11 @@ action bad(input token: Token, witness flag: bool) -> u64 {
 const LINEAR_ASSIGN_REF_ALIAS_PROGRAM: &str = r#"
 module test;
 
-resource Token has destroy {
+pub resource Token has destroy {
     amount: u64,
 }
 
-action bad(input token: Token) -> u64 {
+pub action bad(input token: Token) -> u64 {
 
         let mut view = read_ref::<Token>();
         view = &token;
@@ -233,11 +233,11 @@ action bad(input token: Token) -> u64 {
 const LINEAR_ASSIGN_TUPLE_REF_ALIAS_PROGRAM: &str = r#"
 module test;
 
-resource Token has destroy {
+pub resource Token has destroy {
     amount: u64,
 }
 
-action bad(input token: Token) -> u64 {
+pub action bad(input token: Token) -> u64 {
 
         let mut pair = (read_ref::<Token>(), 0);
         pair = (&token, 0);
@@ -249,11 +249,11 @@ action bad(input token: Token) -> u64 {
 const LINEAR_ASSIGN_TUPLE_FIELD_REF_ALIAS_PROGRAM: &str = r#"
 module test;
 
-resource Token has destroy {
+pub resource Token has destroy {
     amount: u64,
 }
 
-action bad(input token: Token) -> u64 {
+pub action bad(input token: Token) -> u64 {
 
         let mut pair = (read_ref::<Token>(), 0);
         pair.0 = &token;
@@ -265,11 +265,11 @@ action bad(input token: Token) -> u64 {
 const ACTION_RETURN_REF_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action leak(input token: Token) -> &Token {
+pub action leak(input token: Token) -> &Token {
 
         return &token;
 }
@@ -278,11 +278,11 @@ action leak(input token: Token) -> &Token {
 const FUNCTION_RETURN_REF_PROGRAM: &str = r#"
 module test;
 
-struct Point {
+pub struct Point {
     x: u64,
 }
 
-fn leak(point: &Point) -> &Point {
+pub fn leak(point: &Point) -> &Point {
     return point;
 }
 "#;
@@ -290,11 +290,11 @@ fn leak(point: &Point) -> &Point {
 const FUNCTION_CELL_PARAM_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-fn bad(token: Token) -> u64 {
+pub fn bad(token: Token) -> u64 {
     return token.amount;
 }
 "#;
@@ -302,11 +302,11 @@ fn bad(token: Token) -> u64 {
 const FUNCTION_CELL_RETURN_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-    fn bad(amount: u64) -> Token {
+    pub fn bad(amount: u64) -> Token {
         return amount;
     }
 "#;
@@ -314,11 +314,11 @@ resource Token {
 const LOCK_CELL_PARAM_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-    lock bad(token: Token) {
+    pub lock bad(token: Token) {
 
             return true;
     }
@@ -327,11 +327,11 @@ resource Token {
 const LOCK_BARE_REF_PARAM_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-lock bad(token: &Token) {
+pub lock bad(token: &Token) {
 
         return (token.amount > 0);
 }
@@ -340,11 +340,11 @@ lock bad(token: &Token) {
 const CALLABLE_REFERENCE_TO_CELL_AGGREGATE_PARAM_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-fn bad(pair: &(Token, u64)) -> u64 {
+pub fn bad(pair: &(Token, u64)) -> u64 {
     return 0;
 }
 "#;
@@ -352,11 +352,11 @@ fn bad(pair: &(Token, u64)) -> u64 {
 const CALLABLE_MUT_REFERENCE_TO_CELL_AGGREGATE_PARAM_PROGRAM: &str = r#"
 module test;
 
-shared Pool {
+pub resource Pool contention(shared) {
     reserve: u64,
 }
 
-action bad(pool: &mut (Pool, u64)) -> u64 {
+pub action bad(pool: &mut (Pool, u64)) -> u64 {
 
         return 0;
 }
@@ -365,11 +365,11 @@ action bad(pool: &mut (Pool, u64)) -> u64 {
 const FUNCTION_VEC_CELL_PARAM_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-fn bad(tokens: Vec<Token>) -> u64 {
+pub fn bad(tokens: Vec<Token>) -> u64 {
     return 0;
 }
 "#;
@@ -377,11 +377,11 @@ fn bad(tokens: Vec<Token>) -> u64 {
 const STRUCT_VEC_REFERENCE_FIELD_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-struct Holder {
+pub struct Holder {
     views: Vec<&Token>,
 }
 "#;
@@ -389,11 +389,11 @@ struct Holder {
 const VEC_PUSH_REFERENCE_PROGRAM: &str = r#"
 module test;
 
-struct Point {
+pub struct Point {
     x: u64,
 }
 
-action bad(witness point: Point) -> u64 {
+pub action bad(witness point: Point) -> u64 {
 
         let points = Vec::new();
         points.push(&point);
@@ -404,11 +404,11 @@ action bad(witness point: Point) -> u64 {
 const CALLABLE_TUPLE_REFERENCE_PARAM_PROGRAM: &str = r#"
 module test;
 
-struct Point {
+pub struct Point {
     x: u64,
 }
 
-fn bad(pair: (&Point, u64)) -> u64 {
+pub fn bad(pair: (&Point, u64)) -> u64 {
     return pair.1;
 }
 "#;
@@ -416,11 +416,11 @@ fn bad(pair: (&Point, u64)) -> u64 {
 const CALLABLE_ARRAY_MUT_REFERENCE_PARAM_PROGRAM: &str = r#"
 module test;
 
-shared Pool {
+pub resource Pool contention(shared) {
     reserve: u64,
 }
 
-action bad(pools: [&mut Pool; 1]) {
+pub action bad(pools: [&mut Pool; 1]) {
 
 }
 "#;
@@ -428,11 +428,11 @@ action bad(pools: [&mut Pool; 1]) {
 const CALLABLE_NESTED_REFERENCE_PARAM_PROGRAM: &str = r#"
 module test;
 
-struct Point {
+pub struct Point {
     x: u64,
 }
 
-fn bad(view: &read_ref Point) -> u64 {
+pub fn bad(view: &read_ref Point) -> u64 {
     return view.x
 }
 "#;
@@ -440,11 +440,11 @@ fn bad(view: &read_ref Point) -> u64 {
 const ACTION_REF_PARAM_MODIFIER_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action bad(ref token: Token) {
+pub action bad(ref token: Token) {
     verification
         consume token
 }
@@ -453,11 +453,11 @@ action bad(ref token: Token) {
 const FUNCTION_REF_PARAM_MODIFIER_PROGRAM: &str = r#"
 module test;
 
-struct Point {
+pub struct Point {
     x: u64,
 }
 
-fn bad(ref point: Point) -> u64 {
+pub fn bad(ref point: Point) -> u64 {
     return point.x
 }
 "#;
@@ -465,7 +465,7 @@ fn bad(ref point: Point) -> u64 {
 const LOCK_REF_PARAM_MODIFIER_PROGRAM: &str = r#"
 module test;
 
-lock bad(ref owner: Address) {
+pub lock bad(ref owner: Address) {
     verification
         return true
 }
@@ -474,11 +474,11 @@ lock bad(ref owner: Address) {
 const SCHEMA_REFERENCE_FIELD_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-struct Holder {
+pub struct Holder {
     view: &Token,
 }
 "#;
@@ -486,11 +486,11 @@ struct Holder {
 const ENUM_REFERENCE_PAYLOAD_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-enum MaybeToken {
+pub enum MaybeToken {
     Some(&Token),
     None,
 }
@@ -499,7 +499,7 @@ enum MaybeToken {
 const IF_MISMATCH_PROGRAM: &str = r#"
 module test;
 
-action choose(witness flag: bool) -> u64 {
+pub action choose(witness flag: bool) -> u64 {
 
         let y = if flag { 1 } else { false };
         return 1;
@@ -509,11 +509,11 @@ action choose(witness flag: bool) -> u64 {
 const UNKNOWN_FIELD_PROGRAM: &str = r#"
 module test;
 
-struct Point {
+pub struct Point {
     x: u64,
 }
 
-action read(witness p: Point) -> u64 {
+pub action read(witness p: Point) -> u64 {
 
         return p.y;
 }
@@ -522,7 +522,7 @@ action read(witness p: Point) -> u64 {
 const DUPLICATE_RESOURCE_FIELD_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
     amount: u128,
 }
@@ -531,7 +531,7 @@ resource Token {
 const DUPLICATE_SHARED_FIELD_PROGRAM: &str = r#"
 module test;
 
-shared Pool {
+pub resource Pool contention(shared) {
     reserve: u64,
     reserve: u64,
 }
@@ -540,7 +540,7 @@ shared Pool {
 const DUPLICATE_RECEIPT_FIELD_PROGRAM: &str = r#"
 module test;
 
-receipt Grant {
+pub resource Grant {
     amount: u64,
     amount: u64,
 }
@@ -549,7 +549,7 @@ receipt Grant {
 const WILDCARD_STRUCT_FIELD_PROGRAM: &str = r#"
 module test;
 
-struct Point {
+pub struct Point {
     _: u64,
 }
 "#;
@@ -557,7 +557,7 @@ struct Point {
 const UNKNOWN_FUNCTION_PROGRAM: &str = r#"
 module test;
 
-action run(witness x: u64) -> u64 {
+pub action run(witness x: u64) -> u64 {
 
         return missing(x);
 }
@@ -566,9 +566,9 @@ action run(witness x: u64) -> u64 {
 const CONSTANT_PROGRAM: &str = r#"
 module test;
 
-const STEP: u64 = 3;
+pub const STEP: u64 = 3;
 
-action bump(witness x: u64) -> u64 {
+pub action bump(witness x: u64) -> u64 {
 
         return x + STEP;
 }
@@ -577,7 +577,7 @@ action bump(witness x: u64) -> u64 {
 const CAST_PROGRAM: &str = r#"
 module test;
 
-action widen(witness x: u16) -> u64 {
+pub action widen(witness x: u16) -> u64 {
 
         return x as u64;
 }
@@ -586,7 +586,7 @@ action widen(witness x: u16) -> u64 {
 const CHECKED_NARROWING_CAST_PROGRAM: &str = r#"
 module test;
 
-action narrow(witness x: u64) -> u8 {
+pub action narrow(witness x: u64) -> u8 {
 
         return x as u8;
 }
@@ -595,13 +595,13 @@ action narrow(witness x: u64) -> u8 {
 const U64_DIVISION_PROGRAM: &str = r#"
 module test;
 
-const U64_MAX: u64 = 18446744073709551615;
+pub const U64_MAX: u64 = 18446744073709551615;
 
-struct Token {
+pub struct Token {
     amount: u64,
 }
 
-action checked(witness token_a: Token, witness token_b: Token) -> u64 {
+pub action checked(witness token_a: Token, witness token_b: Token) -> u64 {
 
         require token_a.amount <= U64_MAX / token_b.amount;
         return token_a.amount / token_b.amount;
@@ -611,7 +611,7 @@ action checked(witness token_a: Token, witness token_b: Token) -> u64 {
 const ASSERT_PROGRAM: &str = r#"
 module test;
 
-action checked(witness x: u64) -> u64 {
+pub action checked(witness x: u64) -> u64 {
 
         require x > 0, "x must be positive";
         return x;
@@ -621,11 +621,11 @@ action checked(witness x: u64) -> u64 {
 const LOCK_BOUNDARY_CLASSIFICATION_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     owner: Address,
 }
 
-lock owner_guard(protected token:  Token, lock_args script_owner:  Address, witness claimed_owner:  Address) {
+pub lock owner_guard(protected token:  Token, lock_args script_owner:  Address, witness claimed_owner:  Address) {
 
         require script_owner == token.owner;
         require claimed_owner == token.owner;
@@ -636,11 +636,11 @@ lock owner_guard(protected token:  Token, lock_args script_owner:  Address, witn
 const ACTION_PROTECTED_PARAM_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     owner: Address,
 }
 
-action bad(protected token: Token) -> u64 {
+pub action bad(protected token: Token) -> u64 {
 
         return 0;
 }
@@ -649,11 +649,11 @@ action bad(protected token: Token) -> u64 {
 const LOCK_ARGS_PARAM_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     owner: Address,
 }
 
-lock bad(protected token: Token, lock_args owner: Address) {
+pub lock bad(protected token: Token, lock_args owner: Address) {
 
         require owner == token.owner;
     true
@@ -663,15 +663,15 @@ lock bad(protected token: Token, lock_args owner: Address) {
 const LOCK_ARGS_DYNAMIC_PARAM_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     owner: Address,
 }
 
-struct Owner {
+pub struct Owner {
     address: Address,
 }
 
-lock bad(protected token:  Token, lock_args owner:  Owner) {
+pub lock bad(protected token:  Token, lock_args owner:  Owner) {
 
         require owner.address == token.owner;
     true
@@ -681,7 +681,7 @@ lock bad(protected token:  Token, lock_args owner:  Owner) {
 const ACTION_REQUIRE_PROGRAM: &str = r#"
 module test;
 
-action bad(witness x: u64) -> bool {
+pub action bad(witness x: u64) -> bool {
 
         require x > 0;
         true
@@ -691,7 +691,7 @@ action bad(witness x: u64) -> bool {
 const ACTION_REQUIRE_MESSAGE_PROGRAM: &str = r#"
 module test;
 
-action checked(witness x: u64) -> bool {
+pub action checked(witness x: u64) -> bool {
 
         require x > 0, "x must be positive";
         true
@@ -701,7 +701,7 @@ action checked(witness x: u64) -> bool {
 const REQUIRE_DYNAMIC_MESSAGE_PROGRAM: &str = r#"
 module test;
 
-action bad(witness x: u64, witness msg: String) -> bool {
+pub action bad(witness x: u64, witness msg: String) -> bool {
 
         require x > 0, msg;
 }
@@ -710,7 +710,7 @@ action bad(witness x: u64, witness msg: String) -> bool {
 const FUNCTION_REQUIRE_PROGRAM: &str = r#"
 module test;
 
-fn bad(x: u64) -> bool {
+pub fn bad(x: u64) -> bool {
     require x > 0;
         true
 }
@@ -719,7 +719,7 @@ fn bad(x: u64) -> bool {
 const ASSERT_NON_BOOL_PROGRAM: &str = r#"
 module test;
 
-action bad(witness x: u64) -> u64 {
+pub action bad(witness x: u64) -> u64 {
 
         require x, "x must be boolean";
         return x;
@@ -729,7 +729,7 @@ action bad(witness x: u64) -> u64 {
 const ASSERT_DYNAMIC_MESSAGE_PROGRAM: &str = r#"
 module test;
 
-action bad(witness x: u64) -> u64 {
+pub action bad(witness x: u64) -> u64 {
 
         assert_invariant(x > 0, x);
         return x;
@@ -739,7 +739,7 @@ action bad(witness x: u64) -> u64 {
 const ASSERT_BINDING_PROGRAM: &str = r#"
 module test;
 
-action bad(witness x: u64) -> u64 {
+pub action bad(witness x: u64) -> u64 {
 
         let ok = assert_invariant(x > 0, "x must be positive");
         return x;
@@ -749,7 +749,7 @@ action bad(witness x: u64) -> u64 {
 const ASSERT_TAIL_RETURN_PROGRAM: &str = r#"
 module test;
 
-action bad(witness x: u64) -> bool {
+pub action bad(witness x: u64) -> bool {
 
         assert_invariant(x > 0, "x must be positive")
 }
@@ -758,7 +758,7 @@ action bad(witness x: u64) -> bool {
 const STRING_VALUE_PROGRAM: &str = r#"
 module test;
 
-action bad() -> String {
+pub action bad() -> String {
 
         return "not a lowered runtime value";
 }

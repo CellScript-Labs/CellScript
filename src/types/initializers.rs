@@ -1,4 +1,4 @@
-use super::{expr_span, is_state_storage_type, CellTypeKind, TypeChecker, TypeEnv};
+use super::{expr_span, is_state_storage_type, TypeChecker, TypeEnv};
 use crate::ast::{Expr, IdentityPolicy, Type};
 use crate::error::{CompileError, Result, Span};
 use std::collections::HashSet;
@@ -21,7 +21,7 @@ impl TypeChecker<'_> {
         let compatible_base = self.types_equal(&actual, &expected)
             || crate::cell_data_view::ast_schema(&actual).is_some_and(|schema| self.fixed_data_record_matches(schema, &init.ty));
         if !compatible_base
-            || self.resolve_cell_type_kind(&init.ty).is_some()
+            || self.resolve_resource_policy(&init.ty).is_some()
             || self.is_linear_type(&expected)
             || self.type_contains_reference(&expected)
             || self.payload_type_runtime_width(&expected, &mut HashSet::new()).is_none()
@@ -44,7 +44,7 @@ impl TypeChecker<'_> {
         let (Some(source), Some(target)) = (self.resolve_named_type_fields(schema), self.resolve_named_type_fields(record)) else {
             return false;
         };
-        self.resolve_cell_type_kind(record).is_none()
+        self.resolve_resource_policy(record).is_none()
             && self.fixed_data_record(schema)
             && source.len() == target.len()
             && source.iter().all(|(field, ty)| target.get(field).is_some_and(|other| self.types_equal(ty, other)))
@@ -66,7 +66,7 @@ impl TypeChecker<'_> {
         }
         let (Type::Named(left), Type::Named(right)) = (left, right) else { return Ok(false) };
         let ty = Type::Named(left.clone());
-        if self.resolve_cell_type_kind(left).is_some()
+        if self.resolve_resource_policy(left).is_some()
             || self.resolve_named_type_fields(left).is_none()
             || !self.types_equal(&ty, &Type::Named(right.clone()))
         {
@@ -91,7 +91,7 @@ impl TypeChecker<'_> {
             | Type::Address
             | Type::Hash => true,
             Type::Array(item, count) => **item == Type::U8 && *count > 0,
-            Type::Named(name) if self.resolve_cell_type_kind(name).is_none() => {
+            Type::Named(name) if self.resolve_resource_policy(name).is_none() => {
                 if let Some(variants) = self.resolve_enum_variant_fields(name) {
                     return variants.values().all(Vec::is_empty);
                 }
@@ -285,22 +285,16 @@ impl TypeChecker<'_> {
     }
 
     pub(super) fn require_create_target_cell_backed(&self, type_name: &str, span: Span) -> Result<()> {
-        match self.resolve_cell_type_kind(type_name) {
-            Some(CellTypeKind::Resource | CellTypeKind::Shared | CellTypeKind::Receipt) => Ok(()),
-            None => Err(CompileError::new(
-                format!("create target type '{}' must be a resource, shared, or receipt cell type", type_name),
-                span,
-            )),
+        match self.resolve_resource_policy(type_name) {
+            Some(_) => Ok(()),
+            None => Err(CompileError::new(format!("create target type '{}' must be a resource", type_name), span)),
         }
     }
 
     pub(super) fn require_read_ref_target_cell_backed(&self, type_name: &str, span: Span) -> Result<()> {
-        match self.resolve_cell_type_kind(type_name) {
-            Some(CellTypeKind::Resource | CellTypeKind::Shared | CellTypeKind::Receipt) => Ok(()),
-            None => Err(CompileError::new(
-                format!("read_ref target type '{}' must be a resource, shared, or receipt cell type", type_name),
-                span,
-            )),
+        match self.resolve_resource_policy(type_name) {
+            Some(_) => Ok(()),
+            None => Err(CompileError::new(format!("read_ref target type '{}' must be a resource", type_name), span)),
         }
     }
 }

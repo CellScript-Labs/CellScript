@@ -1,7 +1,7 @@
 const OPTIMIZER_PROGRAM: &str = r#"
 module test;
 
-action calc() -> u64 {
+pub action calc() -> u64 {
 
         return (2 + 3) * 4;
 }
@@ -10,7 +10,7 @@ action calc() -> u64 {
 const IF_PROGRAM: &str = r#"
 module test;
 
-action increment_if(witness flag: bool, witness x: u64) -> u64 {
+pub action increment_if(witness flag: bool, witness x: u64) -> u64 {
 
         if flag {
             let tmp = x + 1;
@@ -22,12 +22,12 @@ action increment_if(witness flag: bool, witness x: u64) -> u64 {
 const CALL_PROGRAM: &str = r#"
 module test;
 
-action double(witness x: u64) -> u64 {
+pub action double(witness x: u64) -> u64 {
 
         return x + x;
 
 }
-action run(witness y: u64) -> u64 {
+pub action run(witness y: u64) -> u64 {
 
         let z = double(y);
         return z;
@@ -37,7 +37,7 @@ action run(witness y: u64) -> u64 {
 const IF_EXPR_PROGRAM: &str = r#"
 module test;
 
-action choose(witness flag: bool, witness x: u64) -> u64 {
+pub action choose(witness flag: bool, witness x: u64) -> u64 {
 
         let y = if flag { x + 1 } else { x + 2 };
         return y;
@@ -47,7 +47,7 @@ action choose(witness flag: bool, witness x: u64) -> u64 {
 const IF_EXPR_FIXED_BYTE_CONST_PROGRAM: &str = r#"
 module test;
 
-action choose_zero(witness flag: bool, witness target: Address) -> bool {
+pub action choose_zero(witness flag: bool, witness target: Address) -> bool {
 
         let selected = if flag { Address::zero() } else { Address::zero() };
         return target == selected;
@@ -57,7 +57,7 @@ action choose_zero(witness flag: bool, witness target: Address) -> bool {
 const WHILE_PROGRAM: &str = r#"
 module test;
 
-action spin(witness flag: bool, witness x: u64) -> u64 {
+pub action spin(witness flag: bool, witness x: u64) -> u64 {
 
         while flag {
             let tmp = x + 1;
@@ -69,7 +69,7 @@ action spin(witness flag: bool, witness x: u64) -> u64 {
 const FOR_RANGE_PROGRAM: &str = r#"
 module test;
 
-action visit(witness n: u64) -> u64 {
+pub action visit(witness n: u64) -> u64 {
 
         for i in 0..n {
             let tmp = i + 1;
@@ -81,7 +81,7 @@ action visit(witness n: u64) -> u64 {
 const ASSIGN_PROGRAM: &str = r#"
 module test;
 
-action countdown(witness n: u64) -> u64 {
+pub action countdown(witness n: u64) -> u64 {
 
         let mut x: u64 = n;
         while x > 0 {
@@ -95,11 +95,11 @@ action countdown(witness n: u64) -> u64 {
 const LOOP_LOCAL_LINEAR_COMPLETE_PROGRAM: &str = r#"
 module test;
 
-resource Token has destroy {
+pub resource Token has destroy {
     amount: u64,
 }
 
-action ok(witness n: u64) {
+pub action ok(witness n: u64) {
 
         for i in 0..n {
             let out = create Token {
@@ -113,11 +113,11 @@ action ok(witness n: u64) {
 const LOOP_DROPPED_LOCAL_LINEAR_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action bad(witness n: u64) {
+pub action bad(witness n: u64) {
 
         for i in 0..n {
             let out = create Token {
@@ -130,11 +130,11 @@ action bad(witness n: u64) {
 const FOR_LOOP_PARENT_LINEAR_CHANGE_PROGRAM: &str = r#"
 module test;
 
-resource Token has destroy {
+pub resource Token has destroy {
     amount: u64,
 }
 
-action bad(input token: Token, witness n: u64) {
+pub action bad(input token: Token, witness n: u64) {
 
         for i in 0..n {
             destroy token;
@@ -146,11 +146,11 @@ action bad(input token: Token, witness n: u64) {
 const WHILE_LOOP_PARENT_LINEAR_CHANGE_PROGRAM: &str = r#"
 module test;
 
-resource Token has destroy {
+pub resource Token has destroy {
     amount: u64,
 }
 
-action bad(input token: Token, witness flag: bool) {
+pub action bad(input token: Token, witness flag: bool) {
 
         while flag {
             destroy token;
@@ -162,12 +162,12 @@ action bad(input token: Token, witness flag: bool) {
 const STRUCT_FIELD_PROGRAM: &str = r#"
 module test;
 
-struct Point {
+pub struct Point {
     x: u64,
     y: u64,
 }
 
-action tweak() -> u64 {
+pub action tweak() -> u64 {
 
         let mut p = new Point { x: 1, y: 2, };
         let a = p.x;
@@ -180,16 +180,16 @@ action tweak() -> u64 {
 const TEMPORARY_FIELD_ASSIGN_PROGRAM: &str = r#"
 module test;
 
-struct Point {
+pub struct Point {
     x: u64,
     y: u64,
 }
 
-fn point() -> Point {
+pub fn point() -> Point {
     return new Point { x: 1, y: 2, };
 }
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         point().x = 3;
         return 0;
@@ -199,11 +199,11 @@ action bad() -> u64 {
 const READ_REF_FIELD_ASSIGN_PROGRAM: &str = r#"
 module test;
 
-shared Config {
+pub resource Config contention(shared) {
     threshold: u64,
 }
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         read_ref::<Config>().threshold = 2;
         return 0;
@@ -213,11 +213,11 @@ action bad() -> u64 {
 const READ_REF_BINDING_FIELD_ASSIGN_PROGRAM: &str = r#"
 module test;
 
-shared Config {
+pub resource Config contention(shared) {
     threshold: u64,
 }
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         let mut cfg = read_ref::<Config>();
         cfg.threshold = 2;
@@ -228,11 +228,11 @@ action bad() -> u64 {
 const READ_ONLY_REF_FIELD_ASSIGN_PROGRAM: &str = r#"
 module test;
 
-struct Point {
+pub struct Point {
     x: u64,
 }
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         let mut point = new Point { x: 1, };
         let mut view = &point;

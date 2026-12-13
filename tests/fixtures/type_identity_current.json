@@ -2,13 +2,13 @@
   "cases": [
     {
       "edition": "2027",
-      "formatted": "module identity_syntax;\n\nstruct Types {\n    hash: Hash,\n    address: Address,\n    unit: (),\n    array: [u8; 16],\n    pair: (Hash, u64),\n    nested: Vec<(u64, [u8; 2])>,\n    view: WitnessBytesView<entry, 64>,\n    maximum: Family<340282366920938463463374607431768211455>,\n}\n",
+      "formatted": "module identity_syntax;\n\npub struct Types {\n    hash: Hash,\n    address: Address,\n    unit: (),\n    array: [u8; 16],\n    pair: (Hash, u64),\n    nested: Vec<(u64, [u8; 2])>,\n    view: WitnessBytesView<entry, 64>,\n    maximum: Family<340282366920938463463374607431768211455>,\n}\n",
       "kind": "syntax"
     },
     {
       "case": "empty",
-      "checked_projection_sha256": "8b15a163fccbd81745dda05008059ce6cfc031859cd0bed0cf3fef004f260495",
-      "declared_interface_hash": "55a20be6c1b80d450d821b53d86b9828a9af05bcc750d9a3a851e0a5183d3d28",
+      "checked_projection_sha256": "eff09fab5e977a42dc3b2bdd3693d9f355a557ecf73c8cf5573be404fc327f38",
+      "declared_interface_hash": "7baec29972e9d4f96ad1068ca45b0de4981d79f4a36017172d5559e490986eb1",
       "edition": "2027",
       "elf_sha256": "a38b7da3b07c73d7a0fe2300cef943e3f8b8a90f4a5c1b941406a0f943b1d6e7",
       "instantiations": [
@@ -82,8 +82,8 @@
     },
     {
       "case": "empty",
-      "checked_projection_sha256": "8b15a163fccbd81745dda05008059ce6cfc031859cd0bed0cf3fef004f260495",
-      "declared_interface_hash": "55a20be6c1b80d450d821b53d86b9828a9af05bcc750d9a3a851e0a5183d3d28",
+      "checked_projection_sha256": "eff09fab5e977a42dc3b2bdd3693d9f355a557ecf73c8cf5573be404fc327f38",
+      "declared_interface_hash": "7baec29972e9d4f96ad1068ca45b0de4981d79f4a36017172d5559e490986eb1",
       "edition": "2027",
       "elf_sha256": "2cf2f6ee929b41bbce082297b0c72bc70321edf469a7cfc07b3182cf225ef4b1",
       "instantiations": [
@@ -204,8 +204,8 @@
     },
     {
       "case": "nested",
-      "checked_projection_sha256": "3fb508cb9b1f493f974c8513c7f4f47bc50f91c5ee62a4a0fa2e9269f89ec0d9",
-      "declared_interface_hash": "948643a6ab5bb4c6bb67996f54ea9130ddf356f14531ce7c83b7d71e8aad8ede",
+      "checked_projection_sha256": "396256858dedeb693f941ec1ae246a292855c8e5ce69a36c6dbf585ef0ad8b86",
+      "declared_interface_hash": "aced8f6d95bda1f0af2bcbc3a775b8ed6ef13d9a0632955fd39aa97430ac245d",
       "edition": "2027",
       "elf_sha256": "c19cb7f80c5163ad74e83a4824d933b0e23483bb326f601f0962f7a474ef9dc3",
       "instantiations": [
@@ -324,8 +324,8 @@
     },
     {
       "case": "nested",
-      "checked_projection_sha256": "3fb508cb9b1f493f974c8513c7f4f47bc50f91c5ee62a4a0fa2e9269f89ec0d9",
-      "declared_interface_hash": "948643a6ab5bb4c6bb67996f54ea9130ddf356f14531ce7c83b7d71e8aad8ede",
+      "checked_projection_sha256": "396256858dedeb693f941ec1ae246a292855c8e5ce69a36c6dbf585ef0ad8b86",
+      "declared_interface_hash": "aced8f6d95bda1f0af2bcbc3a775b8ed6ef13d9a0632955fd39aa97430ac245d",
       "edition": "2027",
       "elf_sha256": "aeff92d476c70aec7116f6aeedaf5cdc3402071aa967b98399298e30144835c0",
       "instantiations": [

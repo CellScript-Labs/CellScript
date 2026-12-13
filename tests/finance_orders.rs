@@ -54,7 +54,7 @@ impl Programs {
             ("allocation_code_hash", [0; 32]),
         ] {
             let literal = hash.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
-            deployment.push_str(&format!("public fn {name}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
+            deployment.push_str(&format!("pub fn {name}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
         }
         std::fs::write(root.join("finance/deployment/src/lib.cell"), deployment).unwrap();
         let order = Program::compile(&root.join("finance/order"), "order", false);

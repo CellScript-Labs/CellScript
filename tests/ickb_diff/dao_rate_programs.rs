@@ -2,7 +2,7 @@ const DAO_THREE_INPUT_MIXED_DEPOSIT_RATE_CELLSCRIPT_ACTION: &str = "test_dao_thr
 const DAO_THREE_INPUT_MIXED_DEPOSIT_RATE_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_dao_three_input_mixed_deposit_rate;
 
-action test_dao_three_input_mixed_deposit_rate() -> u64 {
+pub action test_dao_three_input_mixed_deposit_rate() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input0 = source::group_input(0);
@@ -77,7 +77,7 @@ const DAO_THREE_INPUT_MIXED_WITHDRAW_RATE_CELLSCRIPT_ACTION: &str = "test_dao_th
 const DAO_THREE_INPUT_MIXED_WITHDRAW_RATE_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_dao_three_input_mixed_withdraw_rate;
 
-action test_dao_three_input_mixed_withdraw_rate() -> u64 {
+pub action test_dao_three_input_mixed_withdraw_rate() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input0 = source::group_input(0);
@@ -148,7 +148,7 @@ const DAO_THREE_INPUT_MIXED_BOTH_RATE_CELLSCRIPT_ACTION: &str = "test_dao_three_
 const DAO_THREE_INPUT_MIXED_BOTH_RATE_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_dao_three_input_mixed_both_rate;
 
-action test_dao_three_input_mixed_both_rate() -> u64 {
+pub action test_dao_three_input_mixed_both_rate() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input0 = source::group_input(0);
@@ -223,7 +223,7 @@ const DAO_THREE_INPUT_SECOND_MIXED_DEPOSIT_RATE_CELLSCRIPT_ACTION: &str = "test_
 const DAO_THREE_INPUT_SECOND_MIXED_DEPOSIT_RATE_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_dao_three_input_second_mixed_deposit_rate;
 
-action test_dao_three_input_second_mixed_deposit_rate() -> u64 {
+pub action test_dao_three_input_second_mixed_deposit_rate() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input0 = source::group_input(0);
@@ -298,7 +298,7 @@ const DAO_THREE_INPUT_SECOND_MIXED_WITHDRAW_RATE_CELLSCRIPT_ACTION: &str = "test
 const DAO_THREE_INPUT_SECOND_MIXED_WITHDRAW_RATE_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_dao_three_input_second_mixed_withdraw_rate;
 
-action test_dao_three_input_second_mixed_withdraw_rate() -> u64 {
+pub action test_dao_three_input_second_mixed_withdraw_rate() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input0 = source::group_input(0);
@@ -369,7 +369,7 @@ const DAO_THREE_INPUT_SECOND_MIXED_BOTH_RATE_CELLSCRIPT_ACTION: &str = "test_dao
 const DAO_THREE_INPUT_SECOND_MIXED_BOTH_RATE_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_dao_three_input_second_mixed_both_rate;
 
-action test_dao_three_input_second_mixed_both_rate() -> u64 {
+pub action test_dao_three_input_second_mixed_both_rate() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input0 = source::group_input(0);
@@ -445,7 +445,7 @@ const DAO_THREE_INPUT_SECOND_DEPOSIT_THIRD_WITHDRAW_RATE_CELLSCRIPT_ACTION: &str
 const DAO_THREE_INPUT_SECOND_DEPOSIT_THIRD_WITHDRAW_RATE_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_dao_three_input_second_deposit_third_withdraw_rate;
 
-action test_dao_three_input_second_deposit_third_withdraw_rate() -> u64 {
+pub action test_dao_three_input_second_deposit_third_withdraw_rate() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input0 = source::group_input(0);
@@ -521,7 +521,7 @@ const DAO_THREE_INPUT_SECOND_WITHDRAW_THIRD_DEPOSIT_RATE_CELLSCRIPT_ACTION: &str
 const DAO_THREE_INPUT_SECOND_WITHDRAW_THIRD_DEPOSIT_RATE_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_dao_three_input_second_withdraw_third_deposit_rate;
 
-action test_dao_three_input_second_withdraw_third_deposit_rate() -> u64 {
+pub action test_dao_three_input_second_withdraw_third_deposit_rate() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input0 = source::group_input(0);

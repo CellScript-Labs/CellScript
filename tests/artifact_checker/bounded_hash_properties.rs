@@ -38,18 +38,18 @@ fn hash_ranges(fixture: &Fixture, owner: &str) -> Vec<(u64, u64)> {
 #[test]
 fn typed_hash_results_keep_distinct_storage_and_reject_intervening_writes() {
     let source = r#"module hash_property_storage;
-resource Token has store { amount: u64, }
-fn noise(seed: u8) -> u64 { let value = 0;
+pub resource Token has store { amount: u64, }
+pub fn noise(seed: u8) -> u64 { let value = 0;
     return value;
 }
-fn same(before: InputView<Token>, after: OutputView<Token>) -> bool {
+pub fn same(before: InputView<Token>, after: OutputView<Token>) -> bool {
     let first = before.data_hash;
     let status = noise(0);
     if status != 0 { return false; }
     let second = after.data_hash;
     return first == second;
 }
-action inspect() -> u64 {
+pub action inspect() -> u64 {
     require same(ckb::input::<Token>(0), ckb::output::<Token>(0));
     return 0;
 }"#;
@@ -143,11 +143,11 @@ fn typed_hash_properties_bind_their_coordinate_arguments() {
     for property in ["data_hash", "lock_hash", "type_hash"] {
         let source = format!(
             r#"module hash_property_sources;
-resource Token has store {{ amount: u64, }}
-fn same(before: InputView<Token>, after: OutputView<Token>) -> bool {{
+pub resource Token has store {{ amount: u64, }}
+pub fn same(before: InputView<Token>, after: OutputView<Token>) -> bool {{
     return before.{property} == after.{property};
 }}
-action inspect() -> u64 {{
+pub action inspect() -> u64 {{
     require same(ckb::input::<Token>(0), ckb::output::<Token>(0));
     return 0;
 }}"#

@@ -90,8 +90,8 @@ fn direct_action_defined_policy_group_uses_its_own_receipt_profile() {
     use cellscript_artifact_checker::{EntryCellBindings, EntryCoverage};
     let source = r#"
 module absolute_direct_policy;
-resource Token has store { amount: u64, }
-action burn(witness value: u64) {
+pub resource Token has store { amount: u64, }
+pub action burn(witness value: u64) {
     require ckb::cell_count(source::group_input(0)) == 1;
     require ckb::cell_count(source::group_output(0)) == 0;
     ckb::require_cell_type_hash(source::input(1), ckb::current_script_hash());
@@ -642,10 +642,10 @@ fn direct_type_group_rejects_actual_receipt_bundle_byte_substitution() {
 fn certified_frame_copies_pin_the_bounded_copy_helper_store_sequence() {
     const NESTED_SOURCE: &str = r#"
 module nested_codec_copy_lifetime;
-resource Token has store, consume { amount: u64 }
-public struct Inner { first: u32, second: u32 }
-public struct Outer { meta: Inner, count: u64 }
-action burn(input token: Token, witness value: u64) {
+pub resource Token has store, consume { amount: u64 }
+pub struct Inner { first: u32, second: u32 }
+pub struct Outer { meta: Inner, count: u64 }
+pub action burn(input token: Token, witness value: u64) {
     let outer: Outer = new Outer { meta: new Inner { first: 1, second: 2 }, count: 3 };
     require token.amount > 0;
     require outer.count > 0;
@@ -679,10 +679,10 @@ action burn(input token: Token, witness value: u64) {
 fn nested_public_layouts_admit_end_to_end_with_certified_frame_copies() {
     const NESTED_SOURCE: &str = r#"
 module nested_codec;
-resource Token has store, consume { amount: u64, }
-public struct Inner { first: u32, second: u32, }
-public struct Outer { meta: Inner, count: u64, }
-action burn(input token: Token, witness value: u64) {
+pub resource Token has store, consume { amount: u64, }
+pub struct Inner { first: u32, second: u32, }
+pub struct Outer { meta: Inner, count: u64, }
+pub action burn(input token: Token, witness value: u64) {
 
     let outer: Outer = new Outer { meta: new Inner { first: 1, second: 2, }, count: 3, };
     require token.amount > 0;
@@ -712,7 +712,7 @@ action burn(input token: Token, witness value: u64) {
         // declaration, so the codec identity distinguishes owners.
         let swapped = fixed_external_codec(&external_fixture(
             &NESTED_SOURCE
-                .replace("public struct Inner", "public struct Substitute")
+                .replace("pub struct Inner", "pub struct Substitute")
                 .replace("meta: Inner", "meta: Substitute")
                 .replace("Inner { first: 1", "Substitute { first: 1"),
             opt,
@@ -764,7 +764,7 @@ action burn(input token: Token, witness value: u64) {
 fn constant_value_catalog_rejects_rebound_mutations() {
     use cellscript_artifact_checker::{ConstantExpression, ConstantValueContract};
     for opt in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
-        let fixture = external_fixture(&format!("{EXTERNAL_SOURCE}\npublic const LIMIT: u64 = 3 * 7;"), opt);
+        let fixture = external_fixture(&format!("{EXTERNAL_SOURCE}\npub const LIMIT: u64 = 3 * 7;"), opt);
         fixed_external_codec(&fixture).unwrap();
         for mutation in ["value", "expression", "div-zero", "deep", "missing-catalog", "undeclared"] {
             let mut changed = fixture.clone();
@@ -818,7 +818,7 @@ fn constant_value_catalog_rejects_rebound_mutations() {
 fn nominal_catalog_rejects_reserved_open_handle_class_names() {
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         let baseline = Fixture::new_source_with(
-            &format!("{SOURCE}\npublic struct Snapshot {{ z: u64 }}"),
+            &format!("{SOURCE}\npub struct Snapshot {{ z: u64 }}"),
             CellScriptEdition::Edition2027,
             diagnostics,
             declaration(),

@@ -7,19 +7,19 @@ use finance_layouts::{
 
 use finance_protocol_fees::protocol_gross;
 
-private const STATE_BYTES: u64 = 208;
+const STATE_BYTES: u64 = 208;
 
-private const ADJUSTMENT_BYTES: u64 = 32;
+const ADJUSTMENT_BYTES: u64 = 32;
 
-private const ADJUSTMENT_MAGIC: u64 = 0x0000315458455343;
+const ADJUSTMENT_MAGIC: u64 = 0x0000315458455343;
 
-private const POOL_ENTRY_BYTES: u64 = 160;
+const POOL_ENTRY_BYTES: u64 = 160;
 
-private const POOL_ENTRY_MAGIC: u64 = 0x0031764752415343;
+const POOL_ENTRY_MAGIC: u64 = 0x0031764752415343;
 
-private const MAX_AMOUNT: u128 = 1000000000000;
+const MAX_AMOUNT: u128 = 1000000000000;
 
-public resource ExtensionState has store {
+pub resource ExtensionState has store {
     pool: Hash,
     authority: Hash,
     asset_a: Hash,
@@ -31,20 +31,20 @@ public resource ExtensionState has store {
     transcript: Hash,
 }
 
-public struct Adjustment {
+pub struct Adjustment {
     kind: u64,
     amount: u64,
     maximum_wallet_debit: u64,
 }
 
-private struct TypeIdOrigin has fixed, serializable {
+struct TypeIdOrigin has fixed, serializable {
     since: u64,
     tx_hash: Hash,
     index: u32,
     output_index: u64,
 }
 
-private struct AdjustmentReceipt has fixed, serializable {
+struct AdjustmentReceipt has fixed, serializable {
     version: u8,
     pool: Hash,
     pool_input_tx: Hash,
@@ -58,7 +58,7 @@ private struct AdjustmentReceipt has fixed, serializable {
     extension_witness: Hash,
 }
 
-public fn extension_adjustment() -> Adjustment {
+pub fn extension_adjustment() -> Adjustment {
     let witness = witness::bounded_output_type(source::input(10), ADJUSTMENT_BYTES);
     if (witness.size != ADJUSTMENT_BYTES) || (witness::u64_le(witness, 0) != ADJUSTMENT_MAGIC) {
         return new Adjustment {
@@ -74,7 +74,7 @@ public fn extension_adjustment() -> Adjustment {
     };
 }
 
-public lock hold_extension_vault() {
+pub lock hold_extension_vault() {
     require ckb::cell_count(source::group_input(0)) == 2;
     let count = ckb::cell_count(source::input(0));
     require (count == 6) || (count == 14);
@@ -90,7 +90,7 @@ public lock hold_extension_vault() {
     return true;
 }
 
-private fn input_vault(index: u64, asset: Hash, balance: u128, lock: Hash) -> bool {
+fn input_vault(index: u64, asset: Hash, balance: u128, lock: Hash) -> bool {
     let cell = source::input(index);
     if (balance > MAX_AMOUNT) || (ckb::cell_data_size(cell) != 16) {
         return false;
@@ -106,7 +106,7 @@ private fn input_vault(index: u64, asset: Hash, balance: u128, lock: Hash) -> bo
     return true;
 }
 
-private fn output_vault(index: u64, asset: Hash, balance: u128, lock: Hash) -> bool {
+fn output_vault(index: u64, asset: Hash, balance: u128, lock: Hash) -> bool {
     let cell = source::output(index);
     if (balance > MAX_AMOUNT) || (ckb::cell_data_size(cell) != 16) {
         return false;
@@ -122,7 +122,7 @@ private fn output_vault(index: u64, asset: Hash, balance: u128, lock: Hash) -> b
     return true;
 }
 
-private fn genesis() -> bool {
+fn genesis() -> bool {
     let funding = source::input(0);
     let pool = source::output(0);
     let state = source::output(12);
@@ -153,7 +153,7 @@ private fn genesis() -> bool {
     return output_vault(13, initial.asset_a, 0, lock) && output_vault(14, initial.asset_b, 0, lock);
 }
 
-private fn continuing(input_index: u64, output_index: u64) -> bool {
+fn continuing(input_index: u64, output_index: u64) -> bool {
     let input = source::input(input_index);
     let output = source::output(output_index);
     let own = ckb::current_script_hash();
@@ -186,7 +186,7 @@ private fn continuing(input_index: u64, output_index: u64) -> bool {
     lock) && output_vault(output_index + 2, next.asset_b, next.balance_b, lock);
 }
 
-private fn authority(input_index: u64, output_index: u64, signer: Hash) -> bool {
+fn authority(input_index: u64, output_index: u64, signer: Hash) -> bool {
     let input = source::input(input_index);
     let output = source::output(output_index);
     ckb::require_cell_lock_hash(input, signer);
@@ -194,7 +194,7 @@ private fn authority(input_index: u64, output_index: u64, signer: Hash) -> bool 
     return !ckb::cell_has_type(input) && !ckb::cell_has_type(output) && (ckb::cell_data_size(input) == 0) && (ckb::cell_data_size(output) == 0);
 }
 
-private fn wallet_conservation(input_index: u64, output_index: u64, asset: Hash, signer: Hash, old: u128,
+fn wallet_conservation(input_index: u64, output_index: u64, asset: Hash, signer: Hash, old: u128,
 next: u128) -> bool {
     let input = source::input(input_index);
     let output = source::output(output_index);
@@ -218,7 +218,7 @@ next: u128) -> bool {
     return (provided <= MAX_AMOUNT) && (received <= MAX_AMOUNT) && ((provided + old) == (received + next));
 }
 
-private fn manage() -> bool {
+fn manage() -> bool {
     if (ckb::cell_count(source::output(0)) != 6) || !continuing(1, 0) {
         return false;
     }
@@ -229,7 +229,7 @@ private fn manage() -> bool {
     prior.asset_b, prior.authority, prior.balance_b, next.balance_b);
 }
 
-private fn check_delta(prior: u128, next: u128, kind: u64, amount: u128, gross: u128, maximum: u128,
+fn check_delta(prior: u128, next: u128, kind: u64, amount: u128, gross: u128, maximum: u128,
 max_charge: u128, max_rebate: u128) -> bool {
     if (gross == 0) || (maximum > MAX_AMOUNT) || (gross > maximum) {
         return false;
@@ -243,7 +243,7 @@ max_charge: u128, max_rebate: u128) -> bool {
     return (kind == 2) && (amount > 0) && (amount <= max_rebate) && (amount <= prior) && (next + amount == prior);
 }
 
-private fn trade() -> bool {
+fn trade() -> bool {
     if (ckb::cell_count(source::output(0)) != 14) || !continuing(10, 10) {
         return false;
     }
@@ -301,7 +301,7 @@ private fn trade() -> bool {
     return next.transcript == transcript;
 }
 
-public action verify() -> u64 {
+pub action verify() -> u64 {
     let inputs = ckb::cell_count(source::group_input(0));
     require ckb::cell_count(source::group_output(0)) == 1;
     if inputs == 0 {

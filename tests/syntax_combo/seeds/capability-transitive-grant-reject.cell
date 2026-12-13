@@ -4,15 +4,15 @@
 // audit: contains=missing [consume, burn]
 module cellscript::audit::seed_capability_transitive_grant_reject;
 
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 
-resource Container has consume, burn {
+pub resource Container has consume, burn {
     token_id: u64,
 }
 
-action bad(input token: Token, input container: Container) {
+pub action bad(input token: Token, input container: Container) {
 
         destroy token;
         destroy container;

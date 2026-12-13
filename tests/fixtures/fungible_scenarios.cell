@@ -1,8 +1,8 @@
 module acceptance::fungible_scenarios;
 
-resource Token has store, consume { amount: u64, }
+pub resource Token has store, consume { amount: u64, }
 
-action mint(witness issuer_input: u64, witness amount: u64, witness recipient: Address) {
+pub action mint(witness issuer_input: u64, witness amount: u64, witness recipient: Address) {
 
     require amount > 0;
     let issuer = Hash::from_bytes(ckb::cell_type_args32(source::group_output(0)));
@@ -10,7 +10,7 @@ action mint(witness issuer_input: u64, witness amount: u64, witness recipient: A
     create Token { amount: amount, } with_lock(recipient)
 }
 
-action transfer(input before: Token, witness recipient: Address) {
+pub action transfer(input before: Token, witness recipient: Address) {
 
     require before.amount > 0;
     let amount = before.amount;
@@ -18,7 +18,7 @@ action transfer(input before: Token, witness recipient: Address) {
     create Token { amount: amount, } with_lock(recipient)
 }
 
-action split(input before: Token, witness left_amount: u64, witness recipient: Address) {
+pub action split(input before: Token, witness left_amount: u64, witness recipient: Address) {
 
     require left_amount > 0;
     require left_amount < before.amount;
@@ -28,7 +28,7 @@ action split(input before: Token, witness left_amount: u64, witness recipient: A
     create Token { amount: right_amount, } with_lock(recipient)
 }
 
-action merge(input left: Token, input right: Token, witness recipient: Address) {
+pub action merge(input left: Token, input right: Token, witness recipient: Address) {
 
     require left.amount > 0;
     require right.amount > 0;
@@ -39,7 +39,7 @@ action merge(input left: Token, input right: Token, witness recipient: Address) 
     create Token { amount: amount, } with_lock(recipient)
 }
 
-action burn(input before: Token) {
+pub action burn(input before: Token) {
 
     require before.amount > 0;
     consume before;

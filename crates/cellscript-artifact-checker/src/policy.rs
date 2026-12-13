@@ -210,9 +210,7 @@ pub(crate) fn builder_parameter_projection(
             .flatten()
             .filter(|width| *width > 8)
     });
-    let cell_bound = physical.is_some()
-        || reference
-        || schema.is_some_and(|schema| matches!(schema.kind.as_str(), "resource" | "shared" | "receipt"));
+    let cell_bound = physical.is_some() || reference || schema.is_some_and(|schema| matches!(schema.kind.as_str(), "resource"));
     let source_id = entry.locals.iter().find(|local| local.id == param.binding_id).map(|local| local.source_id);
     let type_hash = schema_pointer
         && source_id.is_some_and(|source_id| {
@@ -516,7 +514,7 @@ pub(crate) fn fixed_group_layout(typed: &TypedSemanticRecord) -> Result<&EntryCe
     };
     let mut schemas = typed.types.iter().filter(|schema| schema.name == layout.schema);
     let schema = schemas.next().ok_or_else(|| invalid("fixed-group layout has no exact typed schema"))?;
-    if !valid_name(&layout.schema) || schemas.next().is_some() || !matches!(schema.kind.as_str(), "resource" | "shared" | "receipt") {
+    if !valid_name(&layout.schema) || schemas.next().is_some() || !matches!(schema.kind.as_str(), "resource") {
         return Err(invalid("fixed-group layout must identify exactly one concrete Cell-backed schema"));
     }
     let expected_layout = canonical_hash(

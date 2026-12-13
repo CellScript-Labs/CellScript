@@ -35,9 +35,9 @@ fn single_entry_fixture(lock: bool, witness: bool, diagnostics: cellscript::Comp
     let param = if witness { "witness value: u64" } else { "" };
     let predicate = if witness { "value > 7" } else { "true" };
     let body = if lock {
-        format!("public lock verify({param}) {{  {predicate} }}")
+        format!("pub lock verify({param}) {{  {predicate} }}")
     } else {
-        format!("public action verify({param}) {{  require {predicate}; }}")
+        format!("pub action verify({param}) {{  require {predicate}; }}")
     };
     single_entry_source_fixture(&format!("module single_codec;\n{body}\n"), diagnostics)
 }
@@ -67,7 +67,7 @@ fn single_entry_source_fixture(source: &str, diagnostics: cellscript::CompilerDi
 fn single_entry_codec_separates_live_parameter_spills_from_compact_scalar_temporaries() {
     let fixture = single_entry_source_fixture(
         "module compact_reception;
-         public action verify(witness a: u64, witness b: u64, witness c: u64, witness d: u64) {
+         pub action verify(witness a: u64, witness b: u64, witness c: u64, witness d: u64) {
              require accepted(a, b, c, d);
          }
          private fn accepted(a: u64, b: u64, c: u64, d: u64) -> bool {
@@ -100,7 +100,7 @@ fn single_entry_codec_proves_large_frame_reception_and_binds_argument_spills() {
     let fixture = single_entry_source_fixture(
         "module wide_scalar_reception;
          private collections Work { limits { bytes: 4096, allocations: 4 }, values: Vec<u64> { items: 4 }, }
-         public action verify(witness value: u64, witness expected: u64) {
+         pub action verify(witness value: u64, witness expected: u64) {
              let mut work = Work::new();
              work.values.push(value);
              require work.values[0] == expected;
@@ -164,23 +164,23 @@ fn single_entry_codec_rejects_rebound_envelope_and_argument_instructions() {
 fn fixed_external_codec_does_not_grant_pruned_helpers_outputs_or_unsupported_layouts() {
     for opt in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         for extra in [
-            "public fn extra() { }",
-            "public struct Extra { value: bool, }",
-            "public struct Extra { values: [u64; 2], }",
-            "public enum Extra { A, B, }",
+            "pub fn extra() { }",
+            "pub struct Extra { value: bool, }",
+            "pub struct Extra { values: [u64; 2], }",
+            "pub enum Extra { A, B, }",
         ] {
             let fixture = external_fixture(&format!("{EXTERNAL_SOURCE}\n{extra}"), opt);
             fixture.check().unwrap();
             assert_eq!(fixed_external_codec(&fixture).unwrap_err().code, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
         }
         for source in [
-            "module output_external;\nresource Token has store, consume { amount: u64, }\naction burn(witness recipient: Address) {  create Token { amount: 7, } with_lock(recipient) }",
-            "module multiple_external;\nresource Token has store, consume { amount: u64, }\naction burn(input left: Token, input right: Token) {  require left.amount > 0; require right.amount > 0; consume left; consume right; }",
+            "module output_external;\npub resource Token has store, consume { amount: u64, }\npub action burn(witness recipient: Address) {  create Token { amount: 7, } with_lock(recipient) }",
+            "module multiple_external;\npub resource Token has store, consume { amount: u64, }\npub action burn(input left: Token, input right: Token) {  require left.amount > 0; require right.amount > 0; consume left; consume right; }",
         ] {
             let fixture = external_fixture(source, opt);
             assert_eq!(fixed_external_codec(&fixture).unwrap_err().code, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
         }
-        let fixture = external_fixture(&format!("{EXTERNAL_SOURCE}\npublic fn first<T: fixed_value>(value: T) -> T {{ value }}"), opt);
+        let fixture = external_fixture(&format!("{EXTERNAL_SOURCE}\npub fn first<T: fixed_value>(value: T) -> T {{ value }}"), opt);
         let checked = fixed_external_codec(&fixture).unwrap();
         let record: Value = serde_json::from_slice(&checked.canonical_bytes().unwrap()).unwrap();
         assert!(record["callables"]
@@ -193,7 +193,7 @@ fn fixed_external_codec_does_not_grant_pruned_helpers_outputs_or_unsupported_lay
 #[test]
 fn fixed_external_codec_generic_instances_are_not_declaration_only() {
     for opt in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
-        let declaration = "public struct Pair<T: fixed_value> { value: T, }";
+        let declaration = "pub struct Pair<T: fixed_value> { value: T, }";
         let absent = external_fixture(&format!("{EXTERNAL_SOURCE}\n{declaration}"), opt);
         let checked = fixed_external_codec(&absent).unwrap();
         let record: Value = serde_json::from_slice(&checked.canonical_bytes().unwrap()).unwrap();
@@ -210,7 +210,7 @@ fn fixed_external_codec_generic_instances_are_not_declaration_only() {
         let error = fixed_external_codec(&fixture).unwrap_err();
         assert!(error.message.contains("generic concrete layout"), "{error:?}");
         let instantiated = EXTERNAL_SOURCE.replace("require value > 0", "require first::<u64>(value) > 0");
-        let fixture = external_fixture(&format!("{instantiated}\npublic fn first<T: fixed_value>(value: T) -> T {{ value }}"), opt);
+        let fixture = external_fixture(&format!("{instantiated}\npub fn first<T: fixed_value>(value: T) -> T {{ value }}"), opt);
         if fixture
             .record
             .typed_semantics
@@ -377,17 +377,17 @@ fn fixed_policy_receipt_admits_proven_constants_and_rejects_unproven_ones() {
     for opt in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         // A constant inside the closed grammar is independently re-evaluated
         // and admitted through the finite external codec.
-        let fixture = external_fixture(&format!("{EXTERNAL_SOURCE}\npublic const LIMIT: u64 = 3 * 7;"), opt);
+        let fixture = external_fixture(&format!("{EXTERNAL_SOURCE}\npub const LIMIT: u64 = 3 * 7;"), opt);
         let checked = fixed_external_codec(&fixture).unwrap();
         let codec_record: Value = serde_json::from_slice(&checked.canonical_bytes().unwrap()).unwrap();
         assert_eq!(codec_record["constants"][0]["value"], "21");
         assert!(fixed_policy_receipt(&fixture, vec![1]).is_ok());
         // Constants outside the closed grammar keep no proven value and the
         // receipt fails closed exactly as before.
-        let fixture = external_fixture(&format!("{EXTERNAL_SOURCE}\npublic const LABEL: String = \"sealed\";"), opt);
+        let fixture = external_fixture(&format!("{EXTERNAL_SOURCE}\npub const LABEL: String = \"sealed\";"), opt);
         let error = fixed_policy_receipt(&fixture, vec![1]).unwrap_err();
         assert!(error.message.contains("constant"), "{error:?}");
-        let fixture = external_fixture(&format!("{EXTERNAL_SOURCE}\npublic struct Pair<T: fixed_value> {{ value: T }}\npublic fn first<T: fixed_value>(value: T) -> T {{ value }}"), opt);
+        let fixture = external_fixture(&format!("{EXTERNAL_SOURCE}\npub struct Pair<T: fixed_value> {{ value: T }}\npub fn first<T: fixed_value>(value: T) -> T {{ value }}"), opt);
         let checked = fixed_policy_receipt(&fixture, vec![1]).unwrap();
         let record: Value = serde_json::from_slice(&checked.target_origin().origin().codec().canonical_bytes().unwrap()).unwrap();
         assert!(record["callables"]
@@ -683,7 +683,7 @@ private fn matches_material(index: u64) -> bool {
     if !(ckb::cell_data_size(receipt) == 32) { return false; }
     return Hash::from_bytes(ckb::cell_data_bytes32(receipt, 0)) == digest;
 }
-public action burn() {
+pub action burn() {
     require matches_material(ckb::cell_count(source::input(0)));
 }
 "#;

@@ -28,9 +28,8 @@ fn qualified_types_preserve_generic_shadowing_and_complete_unicode_names() {
 #[test]
 fn oversized_uninstantiated_templates_keep_the_existing_declaration_only_language() {
     let fields = (0..65).map(|index| format!("field_{index}: T")).collect::<Vec<_>>().join(", ");
-    let source = format!(
-        "module declaration_only;\npublic struct Large<T: fixed_value> {{ {fields} }}\npublic action verify() {{  require true; }}"
-    );
+    let source =
+        format!("module declaration_only;\npub struct Large<T: fixed_value> {{ {fields} }}\npub action verify() {{  require true; }}");
     let compiled = compile_with_executable_surface_policy(
         &source,
         CompileOptions { source_contracts: true, target: Some("riscv64-elf".into()), ..CompileOptions::default() },
@@ -56,15 +55,15 @@ fn oversized_uninstantiated_templates_keep_the_existing_declaration_only_languag
 fn interface_generic_projection_checks_nested_structs_enums_and_functions() {
     let source = r#"
 module inspected_generic_projection;
-public struct Pair<T: fixed_value> { left: T, right: T, }
-public struct Envelope<T: fixed_value> { pairs: [Pair<T>; 2], count: u64, }
-public enum Choice<T: fixed_value> { Nested(Envelope<T>), Direct(Pair<T>), Empty, }
-public struct Tagged<phantom T> has copy, drop, store, fixed, serializable, non_linear { value: u64, }
-public struct UnitFields<T: fixed_value> { z: T, a: T, }
-public struct MixedFields<T: fixed_value> { z: T, a: T, value: u64, tail: T, }
-public struct WithUnits<T: fixed_value> { nested: (T, ()), empty: (), }
-public fn first<T: fixed_value>(pair: Pair<T>) -> T { pair.left }
-public action verify(witness choice: Choice<Hash>, witness pair: Pair<u64>, witness marker: Tagged<Address>, witness empty: UnitFields<()>, witness mixed: MixedFields<()>, witness units: WithUnits<u64>) {
+pub struct Pair<T: fixed_value> { left: T, right: T, }
+pub struct Envelope<T: fixed_value> { pairs: [Pair<T>; 2], count: u64, }
+pub enum Choice<T: fixed_value> { Nested(Envelope<T>), Direct(Pair<T>), Empty, }
+pub struct Tagged<phantom T> has copy, drop, store, fixed, serializable, non_linear { value: u64, }
+pub struct UnitFields<T: fixed_value> { z: T, a: T, }
+pub struct MixedFields<T: fixed_value> { z: T, a: T, value: u64, tail: T, }
+pub struct WithUnits<T: fixed_value> { nested: (T, ()), empty: (), }
+pub fn first<T: fixed_value>(pair: Pair<T>) -> T { pair.left }
+pub action verify(witness choice: Choice<Hash>, witness pair: Pair<u64>, witness marker: Tagged<Address>, witness empty: UnitFields<()>, witness mixed: MixedFields<()>, witness units: WithUnits<u64>) {
 
     let expected = pair.left;
     require first::<u64>(pair) == expected;
@@ -104,9 +103,9 @@ fn generic_projection_preserves_unicode_identifiers_and_parameter_boundaries() {
     let source = r#"
 module unicode_generic_contract;
 private struct αT { value: u64, }
-public struct 箱<数: fixed_value> { tag: αT, value: 数, }
-public fn 取<数: fixed_value>(value: 数) -> 数 { value }
-public action verify(witness input: 箱<u64>, witness tag: αT) {
+pub struct 箱<数: fixed_value> { tag: αT, value: 数, }
+pub fn 取<数: fixed_value>(value: 数) -> 数 { value }
+pub action verify(witness input: 箱<u64>, witness tag: αT) {
 
     require 取::<u64>(input.value) == tag.value;
 }
@@ -136,7 +135,8 @@ public action verify(witness input: 箱<u64>, witness tag: αT) {
 
 #[test]
 fn interface_inspection_binds_the_inferred_effect_to_machine_evidence() {
-    let source = "module inspected;\naction verify() {\n\nlet amount = ckb::cell_capacity(source::input(0));\nrequire amount > 0;\n}";
+    let source =
+        "module inspected;\npub action verify() {\n\nlet amount = ckb::cell_capacity(source::input(0));\nrequire amount > 0;\n}";
     let compiled = compile_with_executable_surface_policy(
         source,
         CompileOptions { source_contracts: true, target: Some("riscv64-elf".into()), ..CompileOptions::default() },
@@ -185,9 +185,9 @@ fn interface_metadata_budget_is_applied_before_parsing_untrusted_bytes() {
 fn interface_inspection_retains_public_generic_templates_without_runtime_instances() {
     let source = r#"
 module inspected_templates;
-public struct Pair<T: fixed_value> { left: T, right: T, }
-public fn first<T: fixed_value>(pair: Pair<T>) -> T { pair.left }
-public action verify() {  require true; }
+pub struct Pair<T: fixed_value> { left: T, right: T, }
+pub fn first<T: fixed_value>(pair: Pair<T>) -> T { pair.left }
+pub action verify() {  require true; }
 "#;
     let compiled = compile_with_executable_surface_policy(
         source,
@@ -217,7 +217,7 @@ public action verify() {  require true; }
 #[test]
 fn interface_inspection_keeps_concrete_enum_variants_and_payload_cardinalities() {
     let compiled = compile_with_executable_surface_policy(
-        "module inspected_enum;\npublic enum Choice { First(u64), Second(Hash), }\npublic action verify(witness choice: Choice) {  require true; }",
+        "module inspected_enum;\npub enum Choice { First(u64), Second(Hash), }\npub action verify(witness choice: Choice) {  require true; }",
         CompileOptions { source_contracts: true, target: Some("riscv64-elf".into()), ..CompileOptions::default() },
         ExecutableSurfacePolicy::DenyFailClosed,
     )
@@ -241,10 +241,10 @@ fn interface_inspection_matches_nested_fields_and_instantiated_source_type_names
     let compiled = compile_with_executable_surface_policy(
         r#"
 module inspected_nested;
-public struct Pair<T: fixed_value> { left: T, right: T, }
-public struct Envelope { pairs: [Pair<Hash>; 2], count: u64, }
-public enum Choice { Nested(Envelope), Direct(Pair<Address>), Bytes([u8; 32]), }
-public action verify(witness choice: Choice) {  require true; }
+pub struct Pair<T: fixed_value> { left: T, right: T, }
+pub struct Envelope { pairs: [Pair<Hash>; 2], count: u64, }
+pub enum Choice { Nested(Envelope), Direct(Pair<Address>), Bytes([u8; 32]), }
+pub action verify(witness choice: Choice) {  require true; }
 "#,
         CompileOptions { source_contracts: true, target: Some("riscv64-elf".into()), ..CompileOptions::default() },
         ExecutableSurfacePolicy::DenyFailClosed,
@@ -270,9 +270,9 @@ fn interface_callable_bindings_preserve_locks_borrows_outputs_and_generic_names(
     let sources = [
         r#"
 module inspected_lock;
-resource Token { amount: u64, }
-shared Config { value: u64, }
-lock permit(lock_args minimum: u64, protected token: Token, witness claimed: u64,
+pub resource Token { amount: u64, }
+pub resource Config contention(shared) { value: u64, }
+pub lock permit(lock_args minimum: u64, protected token: Token, witness claimed: u64,
             read config: Config, lock_args maximum: u64) {
 
     require token.amount >= minimum;
@@ -284,9 +284,9 @@ lock permit(lock_args minimum: u64, protected token: Token, witness claimed: u64
         include_str!("../examples/language/ownership/borrow.cell"),
         r#"
 module inspected_output;
-resource Token has store, replace, relock { amount: u64, }
-shared Config { value: u64, }
-action transfer(read config: Config, input token: Token, witness recipient: Address,  output next: Token) {
+pub resource Token has store, replace, relock { amount: u64, }
+pub resource Config contention(shared) { value: u64, }
+pub action transfer(read config: Config, input token: Token, witness recipient: Address,  output next: Token) {
 
     require token.amount == config.value;
     std::lifecycle::transfer(token, next, recipient) { amount, };
@@ -295,9 +295,9 @@ action transfer(read config: Config, input token: Token, witness recipient: Addr
 "#,
         r#"
 module inspected_callable_generic;
-public struct Pair<T: fixed_value> { left: T, right: T, }
-public fn first(pair: Pair<u64>) -> u64 { pair.left }
-public action verify(witness pair: Pair<u64>) {
+pub struct Pair<T: fixed_value> { left: T, right: T, }
+pub fn first(pair: Pair<u64>) -> u64 { pair.left }
+pub action verify(witness pair: Pair<u64>) {
 
     let expected = pair.left;
     require first(pair) == expected;

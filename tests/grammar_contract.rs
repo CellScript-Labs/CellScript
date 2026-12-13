@@ -21,9 +21,9 @@ fn formatted(source: &str) -> String {
 fn token_boundaries_preserve_whitespace_comments_and_formatting() {
     let marked = r#"module project::@nested@::example;
 use project::library::@{fact,};
-struct Pair { value: u64, }
-fn id<T: fixed_value>(value: T) -> T { value }
-action main() -> u64 {
+pub struct Pair { value: u64, }
+pub fn id<T: fixed_value>(value: T) -> T { value }
+pub action main() -> u64 {
     let pair = new@Pair { value: 7, };
     let tuple = (pair.@value,);
     return id::@<u64>(tuple.@0);
@@ -41,7 +41,7 @@ action main() -> u64 {
             assert_eq!(output.matches(comment).count(), marked.matches('@').count());
         }
     }
-    for source in ["module project: :example;", "module example; action inspect() { let values = 1 . . 2; }"] {
+    for source in ["module project: :example;", "module example; pub action inspect() { let values = 1 . . 2; }"] {
         assert!(cellscript::frontend::parse(source, CURRENT_EDITION).is_err(), "{source}");
     }
 }
@@ -49,7 +49,7 @@ action main() -> u64 {
 #[test]
 fn named_aggregates_accept_one_trailing_comma() {
     let source = r#"module checks;
-invariant supply {
+pub invariant supply {
     trigger: type_group;
     scope: group;
     reads: group_inputs<Token>.amount, group_outputs<Token>.amount;
@@ -74,7 +74,7 @@ fn replace_diagnostics_point_to_the_edit_without_cascading() {
         ("data = same; lock = same; type_script = same;", "missing capacity", "} require", ""),
         ("data = same; lock = same\n capacity = same; type_script = same;", "expected `;`", "\n capacity", ""),
     ] {
-        let source = format!("module edits; action inspect() {{ replace a -> b {{ {clauses} }} require true; }}");
+        let source = format!("module edits; pub action inspect() {{ replace a -> b {{ {clauses} }} require true; }}");
         let diagnostics = cellscript::frontend::parse_diagnostics(&source, CURRENT_EDITION).unwrap_err();
         assert_eq!(diagnostics.len(), 1, "{source}: {diagnostics:?}");
         let error = &diagnostics[0];
@@ -126,11 +126,11 @@ fn declaration_derived_identity_keeps_omission_through_formatting_and_lsp() {
 #[test]
 fn match_arm_require_messages_ignore_newlines_and_comments() {
     let source = r#"module match_messages;
-enum Limit { None, Some(u64), }
-fn get_limit(enabled: bool) -> Limit {
+pub enum Limit { None, Some(u64), }
+pub fn get_limit(enabled: bool) -> Limit {
     if enabled { Limit::Some(100) } else { Limit::None }
 }
-action spend(witness amount: u64, witness enabled: bool) {
+pub action spend(witness amount: u64, witness enabled: bool) {
     match get_limit(enabled) {
         Limit::Some(value) => { require amount <= value; true },
         Limit::None => { require false, "missing limit"; true },
@@ -182,7 +182,7 @@ action spend(witness amount: u64, witness enabled: bool) {
 fn braced_validity_preserves_comments_predicates_and_contextual_field_names() {
     use cellscript::ast::Item;
     let source = r#"module delimited_validity;
-resource Token has store, create {
+pub resource Token has store, create {
     amount: u64,
     validity {
         // This rule belongs to Token.
@@ -190,11 +190,11 @@ resource Token has store, create {
     }
     owner: u64,
 }
-struct Names {
+pub struct Names {
     validity
         : u64,
 }
-action inspect(witness value: u64) -> u64 { value }
+pub action inspect(witness value: u64) -> u64 { value }
 "#;
     let document = cellscript::frontend::parse_document(source, CURRENT_EDITION).unwrap();
     let Item::Resource(token) = &document.ast.items[0] else { panic!("resource") };
@@ -213,7 +213,7 @@ action inspect(witness value: u64) -> u64 { value }
 
 #[test]
 fn validity_delimiters_report_the_same_boundary_across_consumers() {
-    let source = "module retired_validity;\nstruct Value { amount: u64, validity require amount > 0; }";
+    let source = "module retired_validity;\npub struct Value { amount: u64, validity require amount > 0; }";
     let expected = cellscript::frontend::parse(source, CURRENT_EDITION).unwrap_err();
     assert_eq!(expected.code.unwrap().as_str(), "E1032");
     assert_eq!(&source[expected.span.start..expected.span.end], "validity");
@@ -237,8 +237,9 @@ fn validity_delimiters_report_the_same_boundary_across_consumers() {
         ("validity { require amount > 0; } validity { require amount < 9; }", "more than one validity"),
         ("validity { require amount > 0 }", "expected `;`"),
     ] {
-        let error = cellscript::frontend::parse(&format!("module invalid; struct Value {{ amount: u64, {body} }}"), CURRENT_EDITION)
-            .unwrap_err();
+        let error =
+            cellscript::frontend::parse(&format!("module invalid; pub struct Value {{ amount: u64, {body} }}"), CURRENT_EDITION)
+                .unwrap_err();
         assert!(error.message.contains(message), "{error}");
     }
 }
@@ -280,14 +281,14 @@ fn native_entry_and_successor_newlines_preserve_the_elf() {
 #[test]
 fn explicit_aggregate_views_match_the_enclosing_scope() {
     let source = r#"module scoped;
-resource Token has store { amount: u128, }
-invariant total {
+pub resource Token has store { amount: u128, }
+pub invariant total {
     trigger: type_group;
     scope: group;
     reads: group_inputs<Token>.amount, group_outputs<Token>.amount;
     assert_conserved(Token.amount);
 }
-action verify() -> u64 { return 0; }
+pub action verify() -> u64 { return 0; }
 "#;
     compile_metadata(source, CURRENT_EDITION, None).unwrap();
     let scope_later = source
@@ -344,7 +345,7 @@ fn formatting_preserves_checked_negation_and_its_success_control_in_vm() {
         ("input - input", 0),
     ] {
         let source = format!(
-            "module checked_negation;\naction main() -> u64 {{ let input: u128 = 1; let _: u128 = -({operand});\nreturn 0; }}"
+            "module checked_negation;\npub action main() -> u64 {{ let input: u128 = 1; let _: u128 = -({operand});\nreturn 0; }}"
         );
         let output = formatted(&source);
         assert_eq!(execute(&source), expected, "original {source}");
@@ -358,7 +359,7 @@ fn formatting_preserves_checked_negation_and_its_success_control_in_vm() {
 #[test]
 fn formatting_preserves_reference_receivers_and_types() {
     let source =
-        "module receivers;\naction main() -> u64 { let pair = (7, 8);\nlet first = (&pair).0;\nrequire first == 7;\nreturn 0; }";
+        "module receivers;\npub action main() -> u64 { let pair = (7, 8);\nlet first = (&pair).0;\nrequire first == 7;\nreturn 0; }";
     let output = formatted(source);
     assert!(output.contains("(&pair).0"), "{output}");
     compile_metadata(source, CURRENT_EDITION, None).unwrap();
@@ -372,8 +373,8 @@ fn formatting_preserves_reference_receivers_and_types() {
 #[test]
 fn formatting_preserves_singleton_tuples_and_cast_receivers() {
     for source in [
-        "module tuple;\naction main() -> u64 { let pair = (7,);\nreturn pair.0; }",
-        "module grouped_cast;\naction main() -> u64 { let value = -(1 as u128);\nreturn 0; }",
+        "module tuple;\npub action main() -> u64 { let pair = (7,);\nreturn pair.0; }",
+        "module grouped_cast;\npub action main() -> u64 { let value = -(1 as u128);\nreturn 0; }",
     ] {
         let output = formatted(source);
         compile_metadata(&output, CURRENT_EDITION, None).unwrap();
@@ -382,19 +383,19 @@ fn formatting_preserves_singleton_tuples_and_cast_receivers() {
 
 #[test]
 fn text_literal_printer_uses_the_cellscript_escape_contract() {
-    let source = r#"module strings; action main() -> u64 { require true, "bell:\u{7} nul:\0 quote:\""; return 0; }"#;
+    let source = r#"module strings; pub action main() -> u64 { require true, "bell:\u{7} nul:\0 quote:\""; return 0; }"#;
     let output = formatted(source);
     assert!(output.contains("\\u{7}"), "{output}");
     compile_metadata(&output, CURRENT_EDITION, None).unwrap();
     for escape in ["\\u{}", "\\u{d800}", "\\u{110000}", "\\u{0000000}", "\\u{7", "\\u7"] {
-        let invalid = format!("module bad;\naction main() {{ require true, \"{escape}\"; }}");
+        let invalid = format!("module bad;\npub action main() {{ require true, \"{escape}\"; }}");
         assert!(cellscript::frontend::parse(&invalid, CURRENT_EDITION).is_err(), "{escape}");
     }
 }
 
 #[test]
 fn source_formatting_retains_comments_and_the_complete_token_partition() {
-    let source = "// audit: phase=accept\nmodule comments;\n/* outer /* nested */ comment */\naction main() -> u64 {\n  let pair /* receiver */ = (7, 8); // end of line\n  require pair.0 == 7;\n  return 0;\n}\n// footer\n";
+    let source = "// audit: phase=accept\nmodule comments;\n/* outer /* nested */ comment */\npub action main() -> u64 {\n  let pair /* receiver */ = (7, 8); // end of line\n  require pair.0 == 7;\n  return 0;\n}\n// footer\n";
     let document = cellscript::frontend::parse_document(source, CURRENT_EDITION).unwrap();
     let restored = document.syntax.pieces().iter().map(|piece| &source[piece.span.start..piece.span.end]).collect::<String>();
     assert_eq!(restored, source);
@@ -411,7 +412,7 @@ fn scalar_cell_field_borrows_and_reborrows_reach_checked_elf_and_vm() {
         "borrow token.amount as view { require *view > 0; }",
         "borrow token.amount as view { borrow view as again { require *again > 0; } }",
     ] {
-        let source = format!("module field_borrow;\nresource Token has consume, burn {{ amount: u64 }}\naction inspect(input token: Token) -> u64 {{ {body}\ndestroy token;\nreturn 0; }}");
+        let source = format!("module field_borrow;\npub resource Token has consume, burn {{ amount: u64 }}\npub action inspect(input token: Token) -> u64 {{ {body}\ndestroy token;\nreturn 0; }}");
         for program in [source.clone(), formatted(&source)] {
             let compiled = compile(&program, CompileOptions { target: Some("riscv64-elf".into()), ..Default::default() }).unwrap();
             compiled.validate().unwrap();
@@ -433,7 +434,7 @@ fn scalar_cell_field_borrows_and_reborrows_reach_checked_elf_and_vm() {
 #[test]
 fn syntax_ranges_come_from_the_shared_parser_including_native_bodies() {
     use cellscript::syntax::SyntaxKind;
-    let source = "module ranges;\nstruct Pair { value: u64, }\nfn id<T: fixed_value>(x: T) -> T { x }\naction main() -> u64 { let p = new Pair { value: id::<u64>(7), };\nfor i in 0..1 { require i == 0; }\nreturn p.value; }";
+    let source = "module ranges;\npub struct Pair { value: u64, }\npub fn id<T: fixed_value>(x: T) -> T { x }\npub action main() -> u64 { let p = new Pair { value: id::<u64>(7), };\nfor i in 0..1 { require i == 0; }\nreturn p.value; }";
     let document = cellscript::frontend::parse_document(source, CURRENT_EDITION).unwrap();
     for (kind, expected) in [
         (SyntaxKind::Constructor, "new Pair { value: id::<u64>(7), }"),
@@ -456,7 +457,7 @@ fn syntax_ranges_come_from_the_shared_parser_including_native_bodies() {
 fn explicit_discard_is_not_an_implicit_return() {
     use cellscript::ast::{Item, Stmt};
     for (body, tail) in [("7", true), ("7;", false)] {
-        let source = format!("module tail; fn value() -> u64 {{ {body} }} action main() -> u64 {{ value() }}");
+        let source = format!("module tail; pub fn value() -> u64 {{ {body} }} pub action main() -> u64 {{ value() }}");
         let parsed = cellscript::frontend::parse(&source, CURRENT_EDITION).unwrap();
         let Item::Function(function) = &parsed.items[0] else { panic!("function") };
         assert_eq!(matches!(function.body[0], Stmt::Expr(_)), tail);
@@ -469,7 +470,7 @@ fn explicit_discard_is_not_an_implicit_return() {
             assert_eq!(execute(&output), 7);
         }
     }
-    let source = "module return_line; fn value() -> u64 { return\n7; } action main() -> u64 { value() }";
+    let source = "module return_line; pub fn value() -> u64 { return\n7; } pub action main() -> u64 { value() }";
     assert_eq!(execute(source), 7);
     assert_eq!(execute(&formatted(source)), 7);
 }
@@ -479,7 +480,7 @@ fn explicit_construction_and_binding_powers_execute() {
     let source = r#"module syntax;
 private struct pair_value<T: fixed_value> { left: T, right: T, }
 private fn id<T: fixed_value>(x: T) -> T { x }
-action main() -> u64 {
+pub action main() -> u64 {
     let Flag = true;
     let pair = new pair_value<u64> { left: id::<u64>(7), right: 8, };
     require pair.left == 7;
@@ -498,7 +499,7 @@ action main() -> u64 {
 fn named_helper_arguments_preserve_order_and_machine_code() {
     let source = r#"module labelled;
 private fn difference(left: u64, right: u64) -> u64 { left - right }
-action verify() {
+pub action verify() {
     let mut evaluation: u64 = 0;
     let difference_value = difference(
         left: { evaluation += 1; evaluation + 10 },
@@ -539,7 +540,7 @@ action verify() {
             ("difference(ri|)", None),
         ] {
             let draft = format!(
-                "module labelled;\nprivate fn difference<T: fixed_value>(left: u64, right: u64) -> u64 {{ left - right }}\naction verify() {{ {invocation}; }}"
+                "module labelled;\nprivate fn difference<T: fixed_value>(left: u64, right: u64) -> u64 {{ left - right }}\npub action verify() {{ {invocation}; }}"
             );
             let before_cursor = &draft[..draft.find('|').unwrap()];
             let position = Position {
@@ -558,7 +559,7 @@ action verify() {
         .replace("private fn difference(", "private fn difference<T: fixed_value>(")
         .replace("difference(\n", "difference::<u64>(\n");
     assert_eq!(execute(&generic), 0);
-    let public_generic = generic.replace("private fn difference", "public fn difference");
+    let public_generic = generic.replace("private fn difference", "pub fn difference");
     assert!(compile_metadata(&public_generic, CURRENT_EDITION, None).is_err());
 
     for (from, to) in [
@@ -566,7 +567,7 @@ action verify() {
         ("right: {", "unknown: {"),
         ("right: {", "{"),
         ("private fn", "#[named_args]\nprivate fn"),
-        ("private fn", "public fn"),
+        ("private fn", "pub fn"),
     ] {
         let invalid = source.replace(from, to);
         assert_ne!(source, invalid);
@@ -584,7 +585,7 @@ fn imported_functions_keep_positional_calls() {
         let library = format!(
             "module math;
             private fn subtract(left: u64, right: u64) -> u64 {{ left - right }}
-            public fn difference{type_parameters}(left: u64, right: u64) -> u64 {{
+            pub fn difference{type_parameters}(left: u64, right: u64) -> u64 {{
                 subtract(left: left, right: right)
             }}"
         );
@@ -592,7 +593,7 @@ fn imported_functions_keep_positional_calls() {
             let sources = [
                 cellscript::InMemorySource {
                     path: "main.cell".into(),
-                    source: format!("module caller; {imports} action verify() -> u64 {{ return {helper}({arguments}); }}"),
+                    source: format!("module caller; {imports} pub action verify() -> u64 {{ return {helper}({arguments}); }}"),
                     role: None,
                 },
                 cellscript::InMemorySource { path: "math.cell".into(), source: library.clone(), role: None },
@@ -614,8 +615,8 @@ fn imported_functions_keep_positional_calls() {
 #[test]
 fn record_rest_omits_fields_and_evaluates_the_value_once() {
     let source = r#"module record_rest;
-struct Pair { left: u64, right: u64, }
-action verify() {
+pub struct Pair { left: u64, right: u64, }
+pub action verify() {
     let mut evaluations: u64 = 0;
     let Pair { left: kept, /* omitted tail */ .., } = {
         evaluations += 1;
@@ -647,7 +648,7 @@ fn bool_blocks_check_each_term_and_short_circuit_in_both_backends() {
 private fn over_limit(total_out: u128, total_in: u128, maximum_fee: u128) -> bool {
     or { total_out > total_in, total_in - total_out > maximum_fee, }
 }
-action verify() {
+pub action verify() {
     let mut evaluations: u64 = 0;
     let valid = and {
         { evaluations += 1; true },
@@ -685,12 +686,12 @@ action verify() {
 #[test]
 fn record_bindings_and_updates_execute_once_and_check_each_field() {
     let source = r#"module records;
-struct Pair { left: u64, right: u64, }
-enum Decision { Accepted(u64), Rejected, }
-fn classify(enabled: bool, value: u64) -> Decision {
+pub struct Pair { left: u64, right: u64, }
+pub enum Decision { Accepted(u64), Rejected, }
+pub fn classify(enabled: bool, value: u64) -> Decision {
     if enabled { Decision::Accepted(value) } else { Decision::Rejected }
 }
-action verify(witness enabled: bool, witness carried: u64, witness changed: u64) {
+pub action verify(witness enabled: bool, witness carried: u64, witness changed: u64) {
     let mut calls: u64 = 0;
     let Pair { right, left } = {
         calls += 1;
@@ -730,8 +731,8 @@ action verify(witness enabled: bool, witness carried: u64, witness changed: u64)
 #[test]
 fn record_selected_by_if_projects_both_wide_fields_in_vm() {
     let source = r#"module records;
-struct Quote { amount: u128, minimum: u128, }
-action verify(witness choose_first: bool, witness amount: u128) -> u64 {
+pub struct Quote { amount: u128, minimum: u128, }
+pub action verify(witness choose_first: bool, witness amount: u128) -> u64 {
     let first = new Quote { amount: 18446744073709551627, minimum: 11, };
     let second = new Quote { amount, minimum: 18446744073709551625, };
     let selected = if choose_first { first } else { second };
@@ -762,9 +763,9 @@ action verify(witness choose_first: bool, witness amount: u128) -> u64 {
 #[test]
 fn record_update_reads_only_the_validated_cell_data_layout() {
     let source = r#"module records;
-struct Pair { left: u64, right: u64, }
-resource CellPair has store { left: u64, right: u64, }
-action verify() {
+pub struct Pair { left: u64, right: u64, }
+pub resource CellPair has store { left: u64, right: u64, }
+pub action verify() {
     let before = ckb::input::<CellPair>(0).data;
     let after = ckb::output::<CellPair>(0).data;
     let expected = new Pair { ..before, right: 9, };
@@ -797,7 +798,7 @@ fn record_patterns_and_updates_reject_invalid_fields_and_ownership() {
         ("let next = new Pair { ..before };", "explicit field override"),
         ("require let Result::Accepted((value,)) = Result::Accepted(1);", "named or wildcard payload slots"),
     ] {
-        let source = format!("module records; struct Pair {{ left: u64, right: u64 }} enum Result {{ Accepted(u64), Rejected }} action verify() {{ let before = new Pair {{ left: 1, right: 2 }}; {statement} }}");
+        let source = format!("module records; pub struct Pair {{ left: u64, right: u64 }} pub enum Result {{ Accepted(u64), Rejected }} pub action verify() {{ let before = new Pair {{ left: 1, right: 2 }}; {statement} }}");
         let error = compile_metadata(&source, CURRENT_EDITION, None).unwrap_err();
         assert!(error.message.contains(message), "{statement}: {error}");
     }
@@ -806,46 +807,48 @@ fn record_patterns_and_updates_reject_invalid_fields_and_ownership() {
 #[test]
 fn retired_and_ambiguous_syntax_is_rejected_at_the_source_boundary() {
     for source in [
-        "module old\naction main() { return; }",
-        "module old; action main() { verification return; }",
-        "module old; action main() { let x = 1 }",
-        "module old; struct Pair { x: u64 } action main() { let p = Pair { x: 1 }; }",
-        "module old; fn id<T>(x: T) -> T { x } action main() { id<u64>(1); }",
-        "module old; action main() { require { true\nfalse }; }",
-        "module old; resource Config has store { limit: u64, } action main(read config: &Config) { require config.limit > 0; }",
-        "module old; struct Pair { x: u64\ny: u64 }",
-        "module old; action main() { require 1 < 2 < 3; }",
-        "module old; action main() { require 1 < 2 == true; }",
-        "module old; action main() { require true == 1 < 2; }",
-        "module old; action main() { let x = 1 < < 2; }",
-        "module old; #[capability(store)] resource Token { value: u64, }",
-        "module old; #[scheduler_hint(parallel)] struct Pair { value: u64, }",
-        "module old; private #[type_id(\"pair\")] struct Pair { value: u64, }",
-        "module old; #[scheduler_hint(parallel, sequential)] action main() { return; }",
-        "module old; lock owner() -> bool { true }",
-        "module old; resource Note identity none { tag: u64, }",
-        "module old; action main() { transition a -> b, c -> d; }",
-        "module old; action main() { match true { _ => require true else No }; }",
+        "module old\npub action main() { return; }",
+        "module old; pub action main() { verification return; }",
+        "module old; pub action main() { let x = 1 }",
+        "module old; pub struct Pair { x: u64 } pub action main() { let p = Pair { x: 1 }; }",
+        "module old; pub fn id<T>(x: T) -> T { x } pub action main() { id<u64>(1); }",
+        "module old; pub action main() { require { true\nfalse }; }",
+        "module old; pub resource Config has store { limit: u64, } pub action main(read config: &Config) { require config.limit > 0; }",
+        "module old; pub struct Pair { x: u64\ny: u64 }",
+        "module old; pub action main() { require 1 < 2 < 3; }",
+        "module old; pub action main() { require 1 < 2 == true; }",
+        "module old; pub action main() { require true == 1 < 2; }",
+        "module old; pub action main() { let x = 1 < < 2; }",
+        "module old; #[capability(store)] pub resource Token { value: u64, }",
+        "module old; #[scheduler_hint(parallel)] pub struct Pair { value: u64, }",
+        "module old; private #[type_id(\"pair\")] pub struct Pair { value: u64, }",
+        "module old; #[scheduler_hint(parallel, sequential)] pub action main() { return; }",
+        "module old; pub lock owner() -> bool { true }",
+        "module old; pub resource Note identity none { tag: u64, }",
+        "module old; pub action main() { transition a -> b, c -> d; }",
+        "module old; pub action main() { match true { _ => require true else No }; }",
     ] {
         assert!(cellscript::frontend::parse(source, CURRENT_EDITION).is_err(), "accepted {source}");
     }
     for arms in ["Choice::One => 1 _ => 0", "Choice::One => { 1 } _ => { 0 }"] {
-        let source =
-            format!("module old; enum Choice {{ One, Two, }} action main(witness value: Choice) {{ match value {{ {arms} }}; }}");
+        let source = format!(
+            "module old; pub enum Choice {{ One, Two, }} pub action main(witness value: Choice) {{ match value {{ {arms} }}; }}"
+        );
         let error = cellscript::frontend::parse(&source, CURRENT_EDITION).unwrap_err();
         assert!(error.message.contains("expected `,` between list entries"), "{error:?}");
     }
     for helper in ["preserve_lock", "preserve_type"] {
-        let source = format!("module old; resource Coin has store {{ value: u64 }} action main(input before: Coin, output after: Coin) {{ std::cell::{helper}(after, before); }}");
+        let source = format!("module old; pub resource Coin has store {{ value: u64 }} pub action main(input before: Coin, output after: Coin) {{ std::cell::{helper}(after, before); }}");
         let error = compile_metadata(&source, CURRENT_EDITION, None).unwrap_err();
         assert!(error.message.contains("unknown stdlib pattern"), "{error:?}");
     }
-    compile_metadata("module grouped; action main() -> u64 { require (1 < 2) == true; return 0; }", CURRENT_EDITION, None).unwrap();
+    compile_metadata("module grouped; pub action main() -> u64 { require (1 < 2) == true; return 0; }", CURRENT_EDITION, None)
+        .unwrap();
 }
 
 #[test]
 fn consume_is_statement_only_and_uses_declared_input_slots() {
-    let prefix = "module disposal; resource Token has store, consume { amount: u64, }";
+    let prefix = "module disposal; pub resource Token has store, consume { amount: u64, }";
     for body in ["let result = consume a; return result;", "return consume a;"] {
         let source = format!("{prefix} action inspect(input a: Token) -> u64 {{ {body} }}");
         let error = cellscript::frontend::parse(&source, CURRENT_EDITION).unwrap_err();
@@ -890,7 +893,7 @@ fn consume_is_statement_only_and_uses_declared_input_slots() {
 #[test]
 fn type_grouping_and_singleton_source_rendering_keep_separate_domains() {
     use cellscript::ast::{Item, Type};
-    let source = "module tuples; private fn f(a: (u64), b: (u64,), c: ()) {} action main() { return; }";
+    let source = "module tuples; private fn f(a: (u64), b: (u64,), c: ()) {} pub action main() { return; }";
     let parsed = cellscript::frontend::parse(source, CURRENT_EDITION).unwrap();
     let Item::Function(function) = &parsed.items[0] else { panic!("function") };
     assert!(matches!(function.params[0].ty, Type::U64));
@@ -910,8 +913,8 @@ fn qualified_and_aliased_generic_constructors_reach_checked_package_elf() {
     let directory = package.path();
     std::fs::create_dir(directory.join("src")).unwrap();
     std::fs::write(directory.join("Cell.toml"), "[package]\nname = \"constructor_aliases\"\nversion = \"0.1.0\"\nedition = \"2027\"\ncellscript_version = \">=0.33.0-alpha.2\"\nentry = \"src/main.cell\"\n").unwrap();
-    let library = "module shapes; public struct lower_pair<T: fixed_value> { left: T, right: T, } public fn identity<T: fixed_value>(value: T) -> T { value }";
-    let source = "module constructors; use shapes::{lower_pair as Alias, identity as ident}; action main() -> u64 { let a = new Alias<u64> { left: 7, right: 8, }; let b = new shapes::lower_pair<u64> { left: 7, right: 9, }; require shapes::identity::<u64>(a.left) == ident::<u64>(b.left); return 0; }";
+    let library = "module shapes; pub struct lower_pair<T: fixed_value> { left: T, right: T, } pub fn identity<T: fixed_value>(value: T) -> T { value }";
+    let source = "module constructors; use shapes::{lower_pair as Alias, identity as ident}; pub action main() -> u64 { let a = new Alias<u64> { left: 7, right: 8, }; let b = new shapes::lower_pair<u64> { left: 7, right: 9, }; require shapes::identity::<u64>(a.left) == ident::<u64>(b.left); return 0; }";
     for (main, shapes) in [(source.to_owned(), library.to_owned()), (formatted(source), formatted(library))] {
         std::fs::write(directory.join("src/main.cell"), main).unwrap();
         std::fs::write(directory.join("src/shapes.cell"), shapes).unwrap();
@@ -969,14 +972,15 @@ fn representative_sources_reach_metadata_assembly_and_checked_elf_before_and_aft
 
 #[test]
 fn source_tooling_keeps_the_existing_input_and_layout_limits() {
-    let source = format!("// {}\nmodule bounded; action main() -> u64 {{ return 0; }}", "x".repeat(cellscript::MAX_SOURCE_BYTES - 64));
+    let source =
+        format!("// {}\nmodule bounded; pub action main() -> u64 {{ return 0; }}", "x".repeat(cellscript::MAX_SOURCE_BYTES - 64));
     assert!(source.len() <= cellscript::MAX_SOURCE_BYTES);
     let output = formatted(&source);
     assert!(output.starts_with(&source[..source.find('\n').unwrap()]));
     let oversized = " ".repeat(cellscript::MAX_SOURCE_BYTES + 1);
     assert!(cellscript::frontend::parse_document(&oversized, CURRENT_EDITION).is_err());
     assert!(fmt::format_source(&oversized, CURRENT_EDITION, Default::default()).is_err());
-    let source = "module bounded; action main() { return; }";
+    let source = "module bounded; pub action main() { return; }";
     for config in [
         fmt::FormatConfig { indent_width: 17, ..Default::default() },
         fmt::FormatConfig { max_line_width: 4097, ..Default::default() },

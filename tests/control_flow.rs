@@ -12,7 +12,7 @@ fn loop_control_requires_an_enclosing_loop() {
             r#"
 module invalid_loop_control;
 
-fn invalid() {{
+pub fn invalid() {{
     {keyword};
 }}
 "#
@@ -27,7 +27,7 @@ fn labeled_loop_control_requires_a_visible_label() {
     let source = r#"
 module invalid_loop_label;
 
-fn invalid() -> u64 {
+pub fn invalid() -> u64 {
     while true {
         break missing;
     }
@@ -43,7 +43,7 @@ fn labeled_loop_control_compiles_to_riscv_elf() {
     let source = r#"
 module valid_loop_control;
 
-action verify() -> u64 {
+pub action verify() -> u64 {
 
         let mut total: u64 = 0;
         label outer: for i in 0..4 {
@@ -78,8 +78,8 @@ fn field_read_after_for_loop_survives_skipped_projections() {
     for (prelude, iterable) in [("", "0..2"), ("let values: [u64; 2] = [1, 2];", "values"), ("", "items")] {
         let source = format!(
             r#"module loop_fields;
-struct Terms has fixed, serializable {{ value: u64 }}
-action verify(witness terms: Terms, witness items: [u64; 2], witness stop: bool, witness expected: u64) -> u64 {{
+pub struct Terms has fixed, serializable {{ value: u64 }}
+pub action verify(witness terms: Terms, witness items: [u64; 2], witness stop: bool, witness expected: u64) -> u64 {{
     {prelude}
     let mut seen: u64 = 0;
     for _ in {iterable} {{

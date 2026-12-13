@@ -4,7 +4,7 @@ use cellscript_artifact_checker::interface::{check_module_catalog, ModuleBundle}
 use cellscript_artifact_checker::{CheckerBudgets, CheckerRejectionCode};
 use serde_json::Value;
 
-const SOURCE: &str = "module catalog_coherence;\npublic struct Value has copy, drop, store { amount: u64, }\naction verify(witness amount: u64) {  require amount > 0; }\n";
+const SOURCE: &str = "module catalog_coherence;\npub struct Value has copy, drop, store { amount: u64, }\npub action verify(witness amount: u64) {  require amount > 0; }\n";
 fn compile(source: &str, diagnostics: cellscript::CompilerDiagnostics) -> [Vec<u8>; 4] {
     let compiled = compile_with_executable_surface_policy(
         source,
@@ -27,7 +27,7 @@ fn borrow(bundle: &[Vec<u8>; 4]) -> ModuleBundle<'_> {
 fn every_actual_candidate_is_inspected_and_byte_frozen() {
     let required = compile(SOURCE, cellscript::CompilerDiagnostics::without_optimizations());
     let added = compile(
-        &format!("{SOURCE}public struct Extra has copy, drop, store {{ flag: u8 }}\n"),
+        &format!("{SOURCE}pub struct Extra has copy, drop, store {{ flag: u8 }}\n"),
         cellscript::CompilerDiagnostics::default(),
     );
     let candidates = [borrow(&required), borrow(&added)];

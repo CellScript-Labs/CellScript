@@ -10,4 +10,4 @@ collections Scratch {
     pending: Vec<u64> { items: 64 }
 }
 
-action inspect() -> u64 { return 0; }
+pub action inspect() -> u64 { return 0; }

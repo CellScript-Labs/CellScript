@@ -1,37 +1,37 @@
 module finance_layouts;
 
-public resource AssetData has store {
+pub resource AssetData has store {
     amount: u128,
 }
 
-public resource CustodyData has store {
+pub resource CustodyData has store {
     amount: u128,
     subject: Hash,
     controller: Hash,
     asset: Hash,
 }
 
-public resource ReserveData has store {
+pub resource ReserveData has store {
     amount: u128,
     pool: Hash,
     controller: Hash,
     asset: Hash,
 }
 
-public resource ShareData has store {
+pub resource ShareData has store {
     amount: u128,
     pool: Hash,
     pool_code: Hash,
 }
 
-public resource EscrowData has store {
+pub resource EscrowData has store {
     amount: u128,
     order: Hash,
     controller: Hash,
     asset: Hash,
 }
 
-public resource PoolState has store {
+pub resource PoolState has store {
     pool: Hash,
     asset_a: Hash,
     asset_b: Hash,
@@ -46,7 +46,7 @@ public resource PoolState has store {
     revision: u64,
 }
 
-public resource OrderState has store {
+pub resource OrderState has store {
     order: Hash,
     sold_asset: Hash,
     requested_asset: Hash,

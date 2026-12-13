@@ -23,7 +23,7 @@ fn omitted_operation_identity_uses_the_resolved_cell_declaration() {
     ] {
         let type_id = if policy == "ckb_type_id" { "#[type_id(\"identity_defaults::Token\")]" } else { "" };
         let schema = format!("{type_id} resource Token has store,create,consume,replace {declaration} {{id:u64,}}");
-        let explicit = format!("module identity_defaults; {schema} action mint(witness owner:Address,output next:Token) {{fresh next {{data {{id=7,}};identity={policy};lock=exact(owner);}}}}");
+        let explicit = format!("module identity_defaults; {schema} pub action mint(witness owner:Address,output next:Token) {{fresh next {{data {{id=7,}};identity={policy};lock=exact(owner);}}}}");
         let omitted = explicit.replace(&format!("identity={policy};"), "");
         let expected = cellscript::compile_metadata(&explicit, CellScriptEdition::Edition2027, None).unwrap();
         let actual = cellscript::compile_metadata(&omitted, CellScriptEdition::Edition2027, None)
@@ -37,7 +37,7 @@ fn omitted_operation_identity_uses_the_resolved_cell_declaration() {
             format!("replace_unique::<Token>(identity={policy}) before {{id:before.id,}}"),
         ] {
             let params = if body.starts_with("replace") { "input before:Token" } else { "" };
-            let explicit = format!("module identity_defaults; {schema} action issue({params})->Token {{{body}}}");
+            let explicit = format!("module identity_defaults; {schema} pub action issue({params})->Token {{{body}}}");
             let omitted = explicit.replace(&format!("identity={policy}"), "");
             let expected = cellscript::compile_metadata(&explicit, CellScriptEdition::Edition2027, None).unwrap();
             let actual = cellscript::compile_metadata(&omitted, CellScriptEdition::Edition2027, None)
@@ -52,7 +52,7 @@ fn omitted_operation_identity_resolves_imports_aliases_and_qualified_schemas() {
     for policy in ["field(id)", "script_args", "ckb_type_id", "singleton_type"] {
         let type_id = if policy == "ckb_type_id" { "#[type_id(\"identity_defaults::Token\")]" } else { "" };
         let schema =
-            format!("module schema; {type_id} public resource Token has store,create,consume,replace identity({policy}) {{id:u64,}}");
+            format!("module schema; {type_id} pub resource Token has store,create,consume,replace identity({policy}) {{id:u64,}}");
         for (imports, name, shadow) in [
             ("use schema::Token;", "Token", ""),
             ("use schema::Token as Asset;", "Asset", "resource Token has store identity(none) {id:u64,}"),
@@ -71,7 +71,7 @@ fn omitted_operation_identity_resolves_imports_aliases_and_qualified_schemas() {
                     format!("replace_unique::<{name}>(identity={policy}) before {{id:before.id,}}"),
                 ),
             ] {
-                let explicit = format!("module caller; {imports} {shadow} action issue({params}){result} {{{body}}}");
+                let explicit = format!("module caller; {imports} {shadow} pub action issue({params}){result} {{{body}}}");
                 let omitted = explicit.replace(&format!("identity={policy};"), "").replace(&format!("identity={policy}"), "");
                 let compile = |source: String| {
                     let sources = [
@@ -107,7 +107,7 @@ fn identity_omission_never_weakens_explicit_conflicts_or_unique_admission() {
         } else {
             ""
         };
-        let source = format!("module invalid_identity; resource Token has store,create,consume,replace {declaration} {{id:u64,}} action issue({ports}) {{{operation}}}");
+        let source = format!("module invalid_identity; pub resource Token has store,create,consume,replace {declaration} {{id:u64,}} pub action issue({ports}) {{{operation}}}");
         let error = cellscript::compile_metadata(&source, CellScriptEdition::Edition2027, None).unwrap_err();
         assert!(error.message.contains("identity"), "{source}: {error}");
     }
@@ -116,8 +116,8 @@ fn identity_omission_never_weakens_explicit_conflicts_or_unique_admission() {
 #[test]
 fn type_id_aliases_require_one_unambiguous_defining_declaration() {
     let sources = [
-        cellscript::InMemorySource { path:"main.cell".into(),role:None, source:"module caller; use schema::Token as Asset; use schema::Other; action mint(witness owner:Address,output next:Asset) {fresh next {data {id=7,};lock=exact(owner);}}".into() },
-        cellscript::InMemorySource { path:"schema.cell".into(),role:None, source:"module schema; #[type_id(\"identity_defaults::Token\")] public resource Token has store,create identity(ckb_type_id) {id:u64,} #[type_id(\"identity_defaults::Other\")] public resource Other has store {id:u64,}".into() },
+        cellscript::InMemorySource { path:"main.cell".into(),role:None, source:"module caller; use schema::Token as Asset; use schema::Other; pub action mint(witness owner:Address,output next:Asset) {fresh next {data {id=7,};lock=exact(owner);}}".into() },
+        cellscript::InMemorySource { path:"schema.cell".into(),role:None, source:"module schema; #[type_id(\"identity_defaults::Token\")] pub resource Token has store,create identity(ckb_type_id) {id:u64,} #[type_id(\"identity_defaults::Other\")] pub resource Other has store {id:u64,}".into() },
     ];
     let report = cellscript::compile_sources_metadata_with_diagnostics(
         &sources,
@@ -161,13 +161,13 @@ fn type_id_aliases_require_one_unambiguous_defining_declaration() {
 
 #[test]
 fn receipt_policy_metadata_resolves_import_aliases_and_qualified_results() {
-    let schema = "module schema; resource Token has store {amount:u64,} receipt Voucher -> Token has store,consume {amount:u64,}";
+    let schema = "module schema; pub resource Token has store {amount:u64,} pub resource Voucher has store,consume claim_to(Token) {amount:u64,}";
     for (imports, receipt, result) in [
         ("use schema::Voucher; use schema::Token;", "Voucher", "Token"),
         ("use schema::Voucher as Ticket; use schema::Token as Asset;", "Ticket", "Asset"),
         ("use schema::Voucher as Ticket;", "Ticket", "schema::Token"),
     ] {
-        let source = format!("module caller; {imports} action redeem(input voucher:{receipt})->{result} {{claim voucher}}");
+        let source = format!("module caller; {imports} pub action redeem(input voucher:{receipt})->{result} {{claim voucher}}");
         let sources = [
             cellscript::InMemorySource { path: "main.cell".into(), source, role: None },
             cellscript::InMemorySource { path: "schema.cell".into(), source: schema.into(), role: None },
@@ -192,8 +192,8 @@ fn receipt_policy_metadata_resolves_import_aliases_and_qualified_results() {
 fn named_output_order_is_independent_of_creation_and_other_parameter_positions() {
     let source = r#"
 module resolved_bindings::declared_outputs;
-resource Token has store, create, consume { amount: u64, }
-action split(witness recipient: Address, input seed: Token, witness amount: u64, output first: Token, output second: Token) {
+pub resource Token has store, create, consume { amount: u64, }
+pub action split(witness recipient: Address, input seed: Token, witness amount: u64, output first: Token, output second: Token) {
     create second = Token { amount, } with_lock(recipient);
     create first = Token { amount: seed.amount, } with_lock(recipient);
     consume seed;
@@ -234,8 +234,8 @@ action split(witness recipient: Address, input seed: Token, witness amount: u64,
 fn anonymous_outputs_have_distinct_physical_roles_and_dispositions() {
     let source = r#"
 module resolved_bindings::anonymous_outputs;
-resource Token has store, consume { amount: u64, }
-action split(input seed: Token, witness recipient: Address,  output named: Token) {
+pub resource Token has store, consume { amount: u64, }
+pub action split(input seed: Token, witness recipient: Address,  output named: Token) {
 
         create named = Token { amount: seed.amount, } with_lock(recipient);
         create Token { amount: 1, } with_lock(recipient);
@@ -268,10 +268,10 @@ action split(input seed: Token, witness recipient: Address,  output named: Token
 
 const MIXED_INPUTS: &str = r#"
 module resolved_bindings::mixed_inputs;
-resource Token has store, consume { amount: u64, }
-shared Config { value: u64, }
+pub resource Token has store, consume { amount: u64, }
+pub resource Config contention(shared) { value: u64, }
 
-action inspect(
+pub action inspect(
     witness tag: u64,
     input first: Token,
     read first_config: Config,
@@ -293,8 +293,8 @@ action inspect(
 
 const MIXED_READS: &str = r#"
 module resolved_bindings::mixed_reads;
-shared Config { value: u64, }
-action inspect(witness tag: u64, read first: Config, read second: Config) -> u64 {
+pub resource Config contention(shared) { value: u64, }
+pub action inspect(witness tag: u64, read first: Config, read second: Config) -> u64 {
 
         let third = read_ref::<Config>();
         let fourth = read_ref::<Config>();
@@ -309,10 +309,10 @@ action inspect(witness tag: u64, read first: Config, read second: Config) -> u64
 
 const MIXED_LOCK: &str = r#"
 module resolved_bindings::mixed_lock;
-resource Token { amount: u64, }
-shared Config { value: u64, }
+pub resource Token { amount: u64, }
+pub resource Config contention(shared) { value: u64, }
 
-lock permit(
+pub lock permit(
     lock_args minimum: u64,
     protected token: Token,
     witness claimed: u64,
@@ -329,10 +329,10 @@ lock permit(
 
 const ORDINARY_SUCCESSOR: &str = r#"
 module resolved_bindings::ordinary_successor;
-resource Token has store, replace, relock { amount: u64, }
-shared Config { value: u64, }
+pub resource Token has store, replace, relock { amount: u64, }
+pub resource Config contention(shared) { value: u64, }
 
-action transfer(read config: Config, input token: Token, witness recipient: Address,  output next: Token) {
+pub action transfer(read config: Config, input token: Token, witness recipient: Address,  output next: Token) {
 
         require token.amount == config.value;
         std::lifecycle::transfer(token, next, recipient) { amount, };
@@ -343,8 +343,8 @@ action transfer(read config: Config, input token: Token, witness recipient: Addr
 const NATIVE_SUCCESSOR: &str = r#"// test-artifact: {"entry":"retain_value","layout":"Token"}
 
 module resolved_bindings::native_successor;
-resource Token has store, replace, relock { amount: u64, }
-action retain_value(
+pub resource Token has store, replace, relock { amount: u64, }
+pub action retain_value(
         witness recipient: Address,
         input before: Token,
         output after: Token,

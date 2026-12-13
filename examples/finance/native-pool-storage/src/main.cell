@@ -2,45 +2,45 @@ module finance_native_pool_storage;
 
 use finance_layouts::PoolState;
 
-private const OPEN: u64 = 0;
+const OPEN: u64 = 0;
 
-private const EXPAND: u64 = 1;
+const EXPAND: u64 = 1;
 
-private const CONTRACT: u64 = 2;
+const CONTRACT: u64 = 2;
 
-private const CLOSE: u64 = 3;
+const CLOSE: u64 = 3;
 
-private const PAGE_BYTES: u64 = 72;
+const PAGE_BYTES: u64 = 72;
 
-private const EXPANDED_BYTES: u64 = 112;
+const EXPANDED_BYTES: u64 = 112;
 
-private const MAX_FUNDING_INPUTS: u64 = 4;
+const MAX_FUNDING_INPUTS: u64 = 4;
 
-private const MAX_FEE: u64 = 100000000;
+const MAX_FEE: u64 = 100000000;
 
-public struct Binding has fixed, serializable {
+pub struct Binding has fixed, serializable {
     owner: Hash,
     pool_type: Hash,
     pool_lock: Hash,
 }
 
-public struct Snapshot has fixed, serializable {
+pub struct Snapshot has fixed, serializable {
     revision: u64,
     data_hash: Hash,
 }
 
-public resource Page has store {
+pub resource Page has store {
     binding: Hash,
     latest: Snapshot,
 }
 
-public resource ExpandedPage has store {
+pub resource ExpandedPage has store {
     binding: Hash,
     first: Snapshot,
     latest: Snapshot,
 }
 
-private struct Origin has fixed, serializable {
+struct Origin has fixed, serializable {
     first_since: u64,
     first_tx: Hash,
     first_index: u32,
@@ -48,7 +48,7 @@ private struct Origin has fixed, serializable {
     binding: Hash,
 }
 
-private fn snapshot_matches(pool_index: u64, binding: Binding, snapshot: Snapshot) -> bool {
+fn snapshot_matches(pool_index: u64, binding: Binding, snapshot: Snapshot) -> bool {
     let dependency = source::cell_dep(pool_index);
     let type_id = Hash::from_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00TYPE_ID");
     ckb::require_cell_type_script_hash_type(dependency, type_id, 1);
@@ -59,7 +59,7 @@ private fn snapshot_matches(pool_index: u64, binding: Binding, snapshot: Snapsho
     return (state.pool == binding.pool_type) && (state.asset_a == Hash::zero()) && (state.asset_b != Hash::zero()) && (state.revision == snapshot.revision);
 }
 
-private fn wallet_capacity(first_funding: u64, change: u64, owner: Hash, fee: u64, prior_storage: u64,
+fn wallet_capacity(first_funding: u64, change: u64, owner: Hash, fee: u64, prior_storage: u64,
 next_storage: u64) -> bool {
     let count = ckb::cell_count(source::input(0));
     let refund = source::output(change);
@@ -82,7 +82,7 @@ next_storage: u64) -> bool {
     return (funding >= fee as u128) && (change_capacity >= ckb::cell_occupied_capacity(refund)) && (funding + prior_storage as u128 == change_capacity as u128 + next_storage as u128 + fee as u128);
 }
 
-private fn bound_input(input: u64, size: u64, binding_hash: Hash) -> bool {
+fn bound_input(input: u64, size: u64, binding_hash: Hash) -> bool {
     if size == PAGE_BYTES {
         return ckb::input::<Page>(input).data.binding == binding_hash;
     }
@@ -92,7 +92,7 @@ private fn bound_input(input: u64, size: u64, binding_hash: Hash) -> bool {
     return false;
 }
 
-public action verify(witness operation: u64, witness pool_index: u64, witness fee: u64, witness binding: Binding) {
+pub action verify(witness operation: u64, witness pool_index: u64, witness fee: u64, witness binding: Binding) {
     let own_type = ckb::current_script_hash();
     let binding_hash = ckb::hash_data_packed(binding);
     let group_inputs = ckb::cell_count(source::group_input(0));

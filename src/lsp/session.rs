@@ -208,7 +208,7 @@ mod tests {
         let mut uris = Vec::new();
         for index in 0..6 {
             let path = src.join(format!("unit{index}.cell"));
-            let source = format!("module unit{index};\npublic struct Value{index} {{ amount: u64, }}");
+            let source = format!("module unit{index};\npub struct Value{index} {{ amount: u64, }}");
             std::fs::write(&path, &source).unwrap();
             let uri = utf8_path_to_file_uri(camino::Utf8Path::from_path(&path).unwrap());
             if index < 2 {
@@ -385,7 +385,7 @@ mod tests {
                 vec![TextDocumentContentChangeEvent {
                     range: None,
                     range_length: None,
-                    text: "module unit0;\npublic struct Value0 { amount: u32, }".into(),
+                    text: "module unit0;\npub struct Value0 { amount: u32, }".into(),
                 }],
             )
         });
@@ -398,7 +398,7 @@ mod tests {
     fn stale_or_inconsistent_diagnostics_cannot_replace_session_state_or_select_publications() {
         let state: SharedSession = Arc::default();
         let uri = "untitled:publication";
-        state.lock().unwrap().open(uri.into(), 1, "module publication;\naction verify() -> u64 {  return true; }".into());
+        state.lock().unwrap().open(uri.into(), 1, "module publication;\npub action verify() -> u64 {  return true; }".into());
         let (epoch, versions, mut snapshot) = {
             let mut session = state.lock().unwrap();
             session.worker_running = true;
@@ -414,7 +414,7 @@ mod tests {
             vec![TextDocumentContentChangeEvent {
                 range: None,
                 range_length: None,
-                text: "module publication;\naction verify() -> u64 {  return 7; }".into(),
+                text: "module publication;\npub action verify() -> u64 {  return 7; }".into(),
             }]
         ));
         assert!(install_analysis(&state, &epoch, versions.clone(), snapshot.clone(), true).is_none());
@@ -424,7 +424,7 @@ mod tests {
         assert!(!state.lock().unwrap().server.documents.contains_key(uri));
         let (epoch, versions, mut latest) = {
             let mut session = state.lock().unwrap();
-            session.open(uri.into(), 1, "module publication;\naction verify() -> u64 {  return 7; }".into());
+            session.open(uri.into(), 1, "module publication;\npub action verify() -> u64 {  return 7; }".into());
             (session.epoch.clone(), session.versions.clone(), session.server.clone())
         };
         latest.analyze_documents();

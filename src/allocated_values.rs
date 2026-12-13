@@ -203,7 +203,7 @@ mod tests {
     fn named_collections_validate_shared_budget_without_pretending_all_members_fit_at_once() {
         // Each maximum fits individually. Simultaneous use and growth history
         // still consume the shared runtime budget; this is not a reservation.
-        let source = "module m;\ncollections C { limits { bytes: 64, allocations: 1 },\na: Vec<u64> { items: 4 },\nb: OrderedSet<[u8; 32]> { items: 1 } }\naction run() -> u64 { return 0; }";
+        let source = "module m;\ncollections C { limits { bytes: 64, allocations: 1 },\na: Vec<u64> { items: 4 },\nb: OrderedSet<[u8; 32]> { items: 1 } }\npub action run() -> u64 { return 0; }";
         let ast = frontend::parse(source, CellScriptEdition::Edition2027).unwrap();
         crate::types::check(&ast).unwrap();
         let mut mutated = ast;
@@ -219,7 +219,7 @@ mod tests {
             let source = format!("module m;\ncollections C {{ limits {{ bytes: 64, allocations: 1 }},\n{members}}}");
             assert_eq!(frontend::parse(&source, CellScriptEdition::Edition2027).is_ok(), count == 32);
         }
-        let source = "module m;\nfn collections() -> u64 { return 7; }\naction inspect() -> u64 { \nreturn collections(); }";
+        let source = "module m;\npub fn collections() -> u64 { return 7; }\npub action inspect() -> u64 { \nreturn collections(); }";
         crate::compile(source, CompileOptions { edition: CellScriptEdition::Edition2027, ..Default::default() }).unwrap();
     }
 }

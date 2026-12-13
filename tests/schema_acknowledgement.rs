@@ -23,9 +23,9 @@ fn selector() -> SchemaRelationSelector {
 
 const OLD: &str = r#"
 module schema_ack::token;
-resource Token has store, replace, relock { owner: Address, amount: u64, }
+pub resource Token has store, replace, relock { owner: Address, amount: u64, }
 
-action transfer(input token: Token,  output next: Token) {
+pub action transfer(input token: Token,  output next: Token) {
     replace token -> next {
         data = same;
         lock = same;
@@ -37,9 +37,9 @@ action transfer(input token: Token,  output next: Token) {
 
 const ADDED_IMPLICIT: &str = r#"
 module schema_ack::token;
-resource Token has store, replace, relock { owner: Address, amount: u64, approval_nonce: u64, }
+pub resource Token has store, replace, relock { owner: Address, amount: u64, approval_nonce: u64, }
 
-action transfer(input token: Token,  output next: Token) {
+pub action transfer(input token: Token,  output next: Token) {
     replace token -> next {
         data = same;
         lock = same;
@@ -51,9 +51,9 @@ action transfer(input token: Token,  output next: Token) {
 
 const ADDED_RESET: &str = r#"
 module schema_ack::token;
-resource Token has store, replace, relock { owner: Address, amount: u64, approval_nonce: u64, }
+pub resource Token has store, replace, relock { owner: Address, amount: u64, approval_nonce: u64, }
 
-action transfer(input token: Token,  output next: Token) {
+pub action transfer(input token: Token,  output next: Token) {
     replace token -> next {
         data = same except {
             approval_nonce = 0,

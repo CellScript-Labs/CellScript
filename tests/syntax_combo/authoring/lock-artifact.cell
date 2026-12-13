@@ -1,15 +1,15 @@
 module lock_artifacts;
 
-resource Vault has store { value: u64, }
+pub resource Vault has store { value: u64, }
 
-lock unlock(protected vault: Vault, lock_args limit: u64, witness claimed: u64) {
+pub lock unlock(protected vault: Vault, lock_args limit: u64, witness claimed: u64) {
     claimed == limit && permitted(vault.value, limit)
 }
 
-fn permitted(value: u64, expected: u64) -> bool {
+pub fn permitted(value: u64, expected: u64) -> bool {
     value == expected
 }
 
-lock deny() { false }
+pub lock deny() { false }
 
-action unrelated() { return; }
+pub action unrelated() { return; }

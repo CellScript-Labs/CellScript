@@ -1,7 +1,7 @@
 const VEC_BUILTIN_PROGRAM: &str = r#"
 module test;
 
-action pack(witness bytes: [u8; 3]) -> u64 {
+pub action pack(witness bytes: [u8; 3]) -> u64 {
 
         let mut data = Vec::new();
         data.push(bytes[0]);
@@ -13,12 +13,12 @@ action pack(witness bytes: [u8; 3]) -> u64 {
 const FIXED_WIDTH_VEC_CREATE_PROGRAM: &str = r#"
 module test;
 
-resource Group {
+pub resource Group {
     members: Vec<Address>,
     anchors: Vec<Hash>,
 }
 
-action create_group(witness owner: Address, witness seed: Hash) -> Group {
+pub action create_group(witness owner: Address, witness seed: Hash) -> Group {
 
         let mut members = Vec::new();
         members.push(owner);
@@ -34,7 +34,7 @@ action create_group(witness owner: Address, witness seed: Hash) -> Group {
 const STACK_VEC_RUNTIME_PROGRAM: &str = r#"
 module test;
 
-action stack_vec_sum() -> u64 {
+pub action stack_vec_sum() -> u64 {
 
         let mut values = Vec::new();
         values.push(7);
@@ -46,7 +46,7 @@ action stack_vec_sum() -> u64 {
 const BOUNDED_VEC_LITERAL_PROGRAM: &str = r#"
 module test;
 
-action bounded_vec_literal_sum() -> u64 {
+pub action bounded_vec_literal_sum() -> u64 {
 
         let mut values: Vec<u64> = [7, 9];
         return values.len() + values[1];
@@ -56,7 +56,7 @@ action bounded_vec_literal_sum() -> u64 {
 const EMPTY_VEC_LITERAL_PROGRAM: &str = r#"
 module test;
 
-action empty_vec_literal_capacity() -> u64 {
+pub action empty_vec_literal_capacity() -> u64 {
 
         let values: Vec<Address> = [];
         return values.capacity();
@@ -66,12 +66,12 @@ action empty_vec_literal_capacity() -> u64 {
 const CREATE_VEC_LITERAL_FIELD_PROGRAM: &str = r#"
 module test;
 
-resource Group has store {
+pub resource Group has store {
     members: Vec<Address>,
     labels: Vec<u8>,
 }
 
-action create_group(witness owner: Address) -> Group {
+pub action create_group(witness owner: Address) -> Group {
 
         return create Group {
             members: [owner],
@@ -83,7 +83,7 @@ action create_group(witness owner: Address) -> Group {
 const STACK_VEC_CAPACITY_RUNTIME_PROGRAM: &str = r#"
 module test;
 
-action stack_vec_capacity_value() -> u64 {
+pub action stack_vec_capacity_value() -> u64 {
 
         let mut values = Vec::new();
         values.push(7);
@@ -94,7 +94,7 @@ action stack_vec_capacity_value() -> u64 {
 const FIXED_BYTE_STACK_VEC_CAPACITY_PROGRAM: &str = r#"
 module test;
 
-action stack_vec_address_capacity(witness owner: Address) -> u64 {
+pub action stack_vec_address_capacity(witness owner: Address) -> u64 {
 
         let mut owners = Vec::new();
         owners.push(owner);
@@ -105,7 +105,7 @@ action stack_vec_address_capacity(witness owner: Address) -> u64 {
 const STACK_VEC_REMOVE_RUNTIME_PROGRAM: &str = r#"
 module test;
 
-action stack_vec_remove_middle() -> u64 {
+pub action stack_vec_remove_middle() -> u64 {
 
         let mut values = Vec::new();
         values.push(7);
@@ -119,7 +119,7 @@ action stack_vec_remove_middle() -> u64 {
 const FIXED_BYTE_STACK_VEC_REMOVE_PROGRAM: &str = r#"
 module test;
 
-action stack_vec_address_remove(witness first: Address, witness second: Address) -> bool {
+pub action stack_vec_address_remove(witness first: Address, witness second: Address) -> bool {
 
         let mut owners = Vec::new();
         owners.push(first);
@@ -135,7 +135,7 @@ action stack_vec_address_remove(witness first: Address, witness second: Address)
 const STACK_VEC_POP_RUNTIME_PROGRAM: &str = r#"
 module test;
 
-action stack_vec_pop_last() -> u64 {
+pub action stack_vec_pop_last() -> u64 {
 
         let mut values = Vec::new();
         values.push(7);
@@ -148,7 +148,7 @@ action stack_vec_pop_last() -> u64 {
 const FIXED_BYTE_STACK_VEC_POP_PROGRAM: &str = r#"
 module test;
 
-action stack_vec_address_pop(witness owner: Address) -> bool {
+pub action stack_vec_address_pop(witness owner: Address) -> bool {
 
         let mut owners = Vec::new();
         owners.push(owner);
@@ -160,7 +160,7 @@ action stack_vec_address_pop(witness owner: Address) -> bool {
 const STACK_VEC_INSERT_RUNTIME_PROGRAM: &str = r#"
 module test;
 
-action stack_vec_insert_middle() -> u64 {
+pub action stack_vec_insert_middle() -> u64 {
 
         let mut values = Vec::new();
         values.push(7);
@@ -173,7 +173,7 @@ action stack_vec_insert_middle() -> u64 {
 const FIXED_BYTE_STACK_VEC_INSERT_PROGRAM: &str = r#"
 module test;
 
-action stack_vec_address_insert(witness owner: Address, witness candidate: Address) -> bool {
+pub action stack_vec_address_insert(witness owner: Address, witness candidate: Address) -> bool {
 
         let mut owners = Vec::new();
         owners.push(owner);
@@ -188,7 +188,7 @@ action stack_vec_address_insert(witness owner: Address, witness candidate: Addre
 const STACK_VEC_SET_RUNTIME_PROGRAM: &str = r#"
 module test;
 
-action stack_vec_set_middle() -> u64 {
+pub action stack_vec_set_middle() -> u64 {
 
         let mut values = Vec::new();
         values.push(7);
@@ -201,7 +201,7 @@ action stack_vec_set_middle() -> u64 {
 const FIXED_BYTE_STACK_VEC_SET_PROGRAM: &str = r#"
 module test;
 
-action stack_vec_address_set(witness owner: Address, witness candidate: Address) -> bool {
+pub action stack_vec_address_set(witness owner: Address, witness candidate: Address) -> bool {
 
         let mut owners = Vec::new();
         owners.push(owner);
@@ -217,7 +217,7 @@ action stack_vec_address_set(witness owner: Address, witness candidate: Address)
 const STACK_VEC_REVERSE_RUNTIME_PROGRAM: &str = r#"
 module test;
 
-action stack_vec_reverse_sum() -> u64 {
+pub action stack_vec_reverse_sum() -> u64 {
 
         let mut values = Vec::new();
         values.push(7);
@@ -231,7 +231,7 @@ action stack_vec_reverse_sum() -> u64 {
 const FIXED_BYTE_STACK_VEC_REVERSE_PROGRAM: &str = r#"
 module test;
 
-action stack_vec_address_reverse(witness first: Address, witness second: Address) -> bool {
+pub action stack_vec_address_reverse(witness first: Address, witness second: Address) -> bool {
 
         let mut owners = Vec::new();
         owners.push(first);
@@ -247,7 +247,7 @@ action stack_vec_address_reverse(witness first: Address, witness second: Address
 const STACK_VEC_SWAP_RUNTIME_PROGRAM: &str = r#"
 module test;
 
-action stack_vec_swap_sum() -> u64 {
+pub action stack_vec_swap_sum() -> u64 {
 
         let mut values = Vec::new();
         values.push(7);
@@ -261,7 +261,7 @@ action stack_vec_swap_sum() -> u64 {
 const FIXED_BYTE_STACK_VEC_SWAP_PROGRAM: &str = r#"
 module test;
 
-action stack_vec_address_swap(witness first: Address, witness second: Address) -> bool {
+pub action stack_vec_address_swap(witness first: Address, witness second: Address) -> bool {
 
         let mut owners = Vec::new();
         owners.push(first);
@@ -277,7 +277,7 @@ action stack_vec_address_swap(witness first: Address, witness second: Address) -
 const STACK_VEC_FIRST_LAST_RUNTIME_PROGRAM: &str = r#"
 module test;
 
-action stack_vec_first_last_sum() -> u64 {
+pub action stack_vec_first_last_sum() -> u64 {
 
         let mut values = Vec::new();
         values.push(7);
@@ -290,7 +290,7 @@ action stack_vec_first_last_sum() -> u64 {
 const FIXED_BYTE_STACK_VEC_FIRST_LAST_PROGRAM: &str = r#"
 module test;
 
-action stack_vec_address_first_last(witness first: Address, witness second: Address) -> bool {
+pub action stack_vec_address_first_last(witness first: Address, witness second: Address) -> bool {
 
         let mut owners = Vec::new();
         owners.push(first);
@@ -305,7 +305,7 @@ action stack_vec_address_first_last(witness first: Address, witness second: Addr
 const STACK_VEC_TRUNCATE_RUNTIME_PROGRAM: &str = r#"
 module test;
 
-action stack_vec_truncate_len() -> u64 {
+pub action stack_vec_truncate_len() -> u64 {
 
         let mut values = Vec::new();
         values.push(7);
@@ -319,7 +319,7 @@ action stack_vec_truncate_len() -> u64 {
 const FIXED_BYTE_STACK_VEC_TRUNCATE_PROGRAM: &str = r#"
 module test;
 
-action stack_vec_address_truncate(witness first: Address, witness second: Address) -> bool {
+pub action stack_vec_address_truncate(witness first: Address, witness second: Address) -> bool {
 
         let mut owners = Vec::new();
         owners.push(first);
@@ -335,7 +335,7 @@ action stack_vec_address_truncate(witness first: Address, witness second: Addres
 const FIXED_BYTE_STACK_VEC_RUNTIME_PROGRAM: &str = r#"
 module test;
 
-action stack_vec_address_roundtrip(witness owner: Address) -> bool {
+pub action stack_vec_address_roundtrip(witness owner: Address) -> bool {
 
         let mut owners = Vec::new();
         owners.push(owner);
@@ -346,7 +346,7 @@ action stack_vec_address_roundtrip(witness owner: Address) -> bool {
 const STACK_VEC_EXTEND_RUNTIME_PROGRAM: &str = r#"
 module test;
 
-action stack_vec_extend_len(witness seed: [u8; 3]) -> u64 {
+pub action stack_vec_extend_len(witness seed: [u8; 3]) -> u64 {
 
         let mut bytes = Vec::new();
         bytes.extend_from_slice(seed);
@@ -357,7 +357,7 @@ action stack_vec_extend_len(witness seed: [u8; 3]) -> u64 {
 const STACK_VEC_CLEAR_IS_EMPTY_PROGRAM: &str = r#"
 module test;
 
-action stack_vec_clear_len() -> u64 {
+pub action stack_vec_clear_len() -> u64 {
 
         let mut values = Vec::new();
         values.push(7);
@@ -372,7 +372,7 @@ action stack_vec_clear_len() -> u64 {
 const STACK_VEC_CONTAINS_RUNTIME_PROGRAM: &str = r#"
 module test;
 
-action stack_vec_contains_hit() -> u64 {
+pub action stack_vec_contains_hit() -> u64 {
 
         let mut values = Vec::new();
         values.push(7);
@@ -387,7 +387,7 @@ action stack_vec_contains_hit() -> u64 {
 const FIXED_BYTE_STACK_VEC_CONTAINS_PROGRAM: &str = r#"
 module test;
 
-action stack_vec_address_contains(witness owner: Address, witness candidate: Address) -> bool {
+pub action stack_vec_address_contains(witness owner: Address, witness candidate: Address) -> bool {
 
         let mut owners = Vec::new();
         owners.push(owner);
@@ -398,12 +398,12 @@ action stack_vec_address_contains(witness owner: Address, witness candidate: Add
 const FIXED_SCHEMA_STACK_VEC_PROGRAM: &str = r#"
 module test;
 
-struct Snapshot {
+pub struct Snapshot {
     owner: Address,
     amount: u64,
 }
 
-action stack_vec_snapshot_roundtrip(witness first: Snapshot, witness second: Snapshot, witness third: Snapshot) -> bool {
+pub action stack_vec_snapshot_roundtrip(witness first: Snapshot, witness second: Snapshot, witness third: Snapshot) -> bool {
 
         let mut snapshots = Vec::new();
         snapshots.push(first);
@@ -427,7 +427,7 @@ action stack_vec_snapshot_roundtrip(witness first: Snapshot, witness second: Sna
         return false;
 
 }
-action stack_vec_snapshot_first_last(witness first: Snapshot, witness second: Snapshot) -> bool {
+pub action stack_vec_snapshot_first_last(witness first: Snapshot, witness second: Snapshot) -> bool {
 
         let mut snapshots = Vec::new();
         snapshots.push(first);
@@ -440,7 +440,7 @@ action stack_vec_snapshot_first_last(witness first: Snapshot, witness second: Sn
         return false;
 
 }
-action stack_vec_snapshot_clear(witness snapshot: Snapshot) -> u64 {
+pub action stack_vec_snapshot_clear(witness snapshot: Snapshot) -> u64 {
 
         let mut snapshots = Vec::new();
         snapshots.push(snapshot);
@@ -453,7 +453,7 @@ action stack_vec_snapshot_clear(witness snapshot: Snapshot) -> u64 {
         return 99;
 
 }
-action stack_vec_snapshot_pop(witness snapshot: Snapshot) -> bool {
+pub action stack_vec_snapshot_pop(witness snapshot: Snapshot) -> bool {
 
         let mut snapshots = Vec::new();
         snapshots.push(snapshot);
@@ -472,12 +472,12 @@ action stack_vec_snapshot_pop(witness snapshot: Snapshot) -> bool {
 const CELL_BACKED_VEC_PROGRAM: &str = r#"
 module test;
 
-resource NFT {
+pub resource NFT {
     token_id: u64,
     owner: Address,
 }
 
-action batch_mint(witness owner: Address) -> Vec<NFT> {
+pub action batch_mint(witness owner: Address) -> Vec<NFT> {
 
         let mut nfts = Vec::new();
         let nft = create NFT {

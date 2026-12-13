@@ -1,10 +1,10 @@
 module cellscript::language::ckb::witness_source;
 
-resource Wallet has store {
+pub resource Wallet has store {
     owner: Address,
 }
 
-lock owner_witness(protected wallet: Wallet, lock_args owner: Address, witness claimed_owner: Address) {
+pub lock owner_witness(protected wallet: Wallet, lock_args owner: Address, witness claimed_owner: Address) {
     // `owner` is decoded from the executing lock script args. `claimed_owner`
     // and `sig` are witness data; neither is signer authority by name alone.
     let view = source::group_input(0);

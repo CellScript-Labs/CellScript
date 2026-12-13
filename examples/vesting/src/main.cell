@@ -2,9 +2,9 @@ module cellscript::vesting;
 
 use cellscript::fungible_token::Token;
 
-const U64_MAX: u64 = 18446744073709551615;
+pub const U64_MAX: u64 = 18446744073709551615;
 
-shared VestingConfig has store, create, read_ref {
+pub resource VestingConfig has store, create, read_ref contention(shared) {
     admin: Address,
     token_symbol: [u8; 8],
     cliff_period: u64,
@@ -12,12 +12,12 @@ shared VestingConfig has store, create, read_ref {
     revocable: bool,
 }
 
-enum VestingState {
+pub enum VestingState {
     Active,
     FullyClaimed,
 }
 
-receipt VestingGrant has store, create, consume {
+pub resource VestingGrant has store, create, consume {
     state: VestingState,
     beneficiary: Address,
     total_amount: u64,
@@ -35,7 +35,7 @@ flow VestingGrant.state {
     Active -> FullyClaimed;
 }
 
-action create_vesting_config(witness admin: Address, witness token_symbol: [u8; 8], witness cliff_period: u64, witness total_period: u64,
+pub action create_vesting_config(witness admin: Address, witness token_symbol: [u8; 8], witness cliff_period: u64, witness total_period: u64,
 witness revocable: bool,  output config: VestingConfig) {
     require (cliff_period < total_period),
     "cliff >= total";
@@ -48,7 +48,7 @@ witness revocable: bool,  output config: VestingConfig) {
     } with_lock(admin)
 }
 
-action grant_vesting(read config: VestingConfig, input tokens: Token, witness beneficiary: Address,  output grant: VestingGrant) {
+pub action grant_vesting(read config: VestingConfig, input tokens: Token, witness beneficiary: Address,  output grant: VestingGrant) {
     require (tokens.symbol == config.token_symbol),
     "wrong token";
     require (tokens.amount > 0),
@@ -74,7 +74,7 @@ action grant_vesting(read config: VestingConfig, input tokens: Token, witness be
     } with_lock(beneficiary)
 }
 
-action claim_vested(input grant: VestingGrant,  output tokens: Token, output updated_grant: VestingGrant) {
+pub action claim_vested(input grant: VestingGrant,  output tokens: Token, output updated_grant: VestingGrant) {
     let now = ckb::epoch_number_to_u64(ckb::header_dep(0).epoch_number);
     require (now >= grant.cliff_timepoint),
     "cliff not reached";
@@ -116,7 +116,7 @@ action claim_vested(input grant: VestingGrant,  output tokens: Token, output upd
     } with_lock(grant.beneficiary)
 }
 
-action claim_fully_vested(input grant: VestingGrant,  output tokens: Token, output completed_grant: VestingGrant) {
+pub action claim_fully_vested(input grant: VestingGrant,  output tokens: Token, output completed_grant: VestingGrant) {
     transition grant.state: Active -> completed_grant.state: FullyClaimed;
     let now = ckb::epoch_number_to_u64(ckb::header_dep(0).epoch_number);
     require (now >= grant.end_timepoint),
@@ -143,7 +143,7 @@ action claim_fully_vested(input grant: VestingGrant,  output tokens: Token, outp
     } with_lock(grant.beneficiary)
 }
 
-action revoke_grant(read config: VestingConfig, input grant: VestingGrant, witness claimed_admin: Address,  output employee_tokens: Token,
+pub action revoke_grant(read config: VestingConfig, input grant: VestingGrant, witness claimed_admin: Address,  output employee_tokens: Token,
 output admin_tokens: Token) {
     require config.revocable,
     "not revocable";
@@ -187,11 +187,11 @@ output admin_tokens: Token) {
     } with_lock(claimed_admin)
 }
 
-fn is_vesting_admin(config: & VestingConfig, claimed_admin: Address) -> bool {
+pub fn is_vesting_admin(config: & VestingConfig, claimed_admin: Address) -> bool {
     (claimed_admin == config.admin)
 }
 
-lock vesting_admin(protected config: VestingConfig, witness claimed_admin: Address) {
+pub lock vesting_admin(protected config: VestingConfig, witness claimed_admin: Address) {
     require is_vesting_admin(config, claimed_admin);
     true
 }

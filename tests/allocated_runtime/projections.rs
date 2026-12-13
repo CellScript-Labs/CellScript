@@ -3,12 +3,12 @@ use super::*;
 #[test]
 fn allocated_projection_mutations_preserve_nested_record_values() {
     let source = r#"module nested_record_updates;
-struct Inner { amount: u64, code: [u8; 8], }
-struct Record { head: u64, inner: Inner, tail: u64, }
+pub struct Inner { amount: u64, code: [u8; 8], }
+pub struct Record { head: u64, inner: Inner, tail: u64, }
 collections Work { limits { bytes: 512, allocations: 4 },
     values: Vec<Record> { items: 4 }
 }
-action inspect(witness input: Record, witness next: [u8; 8]) -> u64 {
+pub action inspect(witness input: Record, witness next: [u8; 8]) -> u64 {
     let mut record = input;
     let original = record;
     let original_inner = record.inner;
@@ -52,8 +52,8 @@ fn allocated_projection_mutations_preserve_tuple_copies() {
 collections Work { limits { bytes: 512, allocations: 4 },
     values: Vec<u64> { items: 4 }
 }
-fn total(value: (u64, u64)) -> u64 { return value.0 + value.1; }
-action inspect() -> u64 {
+pub fn total(value: (u64, u64)) -> u64 { return value.0 + value.1; }
+pub action inspect() -> u64 {
     let mut value = (1, 7);
     let original = value;
     value.0 = 2;
@@ -83,7 +83,7 @@ fn allocated_projection_mutations_preserve_array_copies_and_sorted_inputs() {
 collections Work {{ limits {{ bytes: 512, allocations: 4 }},
     keys: OrderedSet<{element}> {{ items: 4 }}
 }}
-action inspect() -> u64 {{
+pub action inspect() -> u64 {{
     let mut values: [{element}; 4] = [1, 3, 5, 7];
     let original = values;
     values[1] = 4;
@@ -111,11 +111,11 @@ action inspect() -> u64 {{
 #[test]
 fn allocated_projection_mutations_follow_mixed_paths_and_loop_backedges() {
     let source = r#"module mixed_projection_updates;
-struct Record { head: u64, pair: ([u8; 8], u64), tail: u64, }
+pub struct Record { head: u64, pair: ([u8; 8], u64), tail: u64, }
 collections Work { limits { bytes: 512, allocations: 4 },
     keys: OrderedSet<u8> { items: 8 }
 }
-action inspect(witness change: bool) -> u64 {
+pub action inspect(witness change: bool) -> u64 {
     let mut record = new Record { head: 13, pair: ([1, 3, 5, 7, 9, 11, 13, 15], 17), tail: 19, };
     if record.pair.0[1] != 3 { return 51; }
     let original = record;
@@ -173,7 +173,7 @@ action inspect(witness change: bool) -> u64 {
 #[test]
 fn allocated_projection_mutations_reject_invalid_lvalues() {
     let template = r#"module projection_rejections;
-action inspect(witness index: u64) -> u64 {
+pub action inspect(witness index: u64) -> u64 {
     let mut values: [u8; 4] = [1, 3, 5, 7];
     UPDATE;
     return 0;
@@ -216,8 +216,8 @@ collections Work {{ limits {{ bytes: 512, allocations: 4 }},
     keys: OrderedSet<u8> {{ items: 8 }},
     values: Vec<[u8; {width}]> {{ items: 4 }}
 }}
-fn make(value: [u8; {width}]) -> ([u8; {width}], u64) {{ return (value, 7); }}
-action inspect(witness input: [u8; {width}], witness first: bool) -> u64 {{
+pub fn make(value: [u8; {width}]) -> ([u8; {width}], u64) {{ return (value, 7); }}
+pub action inspect(witness input: [u8; {width}], witness first: bool) -> u64 {{
     let returned = make(input);
     let mut work = Work::new();
     if first {{ work.values.push(returned.0) }}
@@ -251,7 +251,7 @@ fn allocated_projection_mutations_preserve_packed_and_maximum_arrays() {
 collections Work {{ limits {{ bytes: 2048, allocations: 2 }},
     keys: OrderedSet<u8> {{ items: {count} }}
 }}
-action inspect(witness input: [u8; {count}]) -> u64 {{
+pub action inspect(witness input: [u8; {count}]) -> u64 {{
     let mut values = input;
     let original = values;
     values[{last}] = 18;

@@ -64,9 +64,7 @@ impl ModuleResolver {
         let mut types = Vec::new();
         if let Some(ty) = table.types.get(name) {
             match ty {
-                TypeDef::Resource(def) => types.extend(def.fields.iter().map(|field| &field.ty)),
-                TypeDef::Shared(def) => types.extend(def.fields.iter().map(|field| &field.ty)),
-                TypeDef::Receipt(def) => {
+                TypeDef::Resource(def) => {
                     types.extend(def.fields.iter().map(|field| &field.ty));
                     types.extend(def.claim_output.iter());
                 }

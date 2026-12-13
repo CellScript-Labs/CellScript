@@ -90,7 +90,7 @@ fn parent(
     };
     let source = format!(
         r#"module acceptance::bounded_byte_context;
-action verify(witness deposit_height: u64, witness proposal_height: u64, witness oracle: [u8; 52]) -> u64 {{
+pub action verify(witness deposit_height: u64, witness proposal_height: u64, witness oracle: [u8; 52]) -> u64 {{
 
     let ballot = source::group_output(0);
     require ckb::cell_data_size(ballot) == 53;

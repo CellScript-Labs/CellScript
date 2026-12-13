@@ -57,15 +57,15 @@
         let source = r#"
 module lock_args_dynamic_witness;
 
-resource Token {
+pub resource Token {
     owner: Address,
 }
 
-struct Claim {
+pub struct Claim {
     owner: Address,
 }
 
-lock guarded(protected token: Token, lock_args owner: Address, witness proof: Claim, witness nonce: u64) {
+pub lock guarded(protected token: Token, lock_args owner: Address, witness proof: Claim, witness nonce: u64) {
 
     require owner == token.owner;
     require proof.owner == token.owner;
@@ -241,12 +241,12 @@ lock guarded(protected token: Token, lock_args owner: Address, witness proof: Cl
         let source = r#"
 module test::shared_create;
 
-shared Config has store {
+pub resource Config has store contention(shared) {
     admin: Address,
     enabled: bool,
 }
 
-action create_config(witness admin: Address, witness enabled: bool) -> Config {
+pub action create_config(witness admin: Address, witness enabled: bool) -> Config {
 
         create Config {
             admin: admin,
@@ -311,7 +311,7 @@ hash_type = "type"
             r#"
 module deploy_manifest;
 
-action add(witness a: u64, witness b: u64) -> u64 {
+pub action add(witness a: u64, witness b: u64) -> u64 {
 
         a + b
 }
@@ -378,7 +378,7 @@ dep_type = "dep_group"
             r#"
 module conflicting_cell_dep_location;
 
-action add(witness a: u64, witness b: u64) -> u64 {
+pub action add(witness a: u64, witness b: u64) -> u64 {
 
         a + b
 }
@@ -424,7 +424,7 @@ dep_type = "dep_group"
             r#"
 module incomplete_cell_dep_location;
 
-action add(witness a: u64, witness b: u64) -> u64 {
+pub action add(witness a: u64, witness b: u64) -> u64 {
 
         a + b
 }
@@ -468,7 +468,7 @@ dep_type = "unknown"
             r#"
 module bad_deploy_manifest;
 
-action add(witness a: u64, witness b: u64) -> u64 {
+pub action add(witness a: u64, witness b: u64) -> u64 {
 
         a + b
 }
@@ -508,7 +508,7 @@ hash_type = "unsupported"
             r#"
 module bad_hash_type_manifest;
 
-action add(witness a: u64, witness b: u64) -> u64 {
+pub action add(witness a: u64, witness b: u64) -> u64 {
 
         a + b
 }
@@ -548,7 +548,7 @@ hash_type = "data1"
             r#"
 module vm1_deploy_manifest;
 
-action add(witness a: u64, witness b: u64) -> u64 {
+pub action add(witness a: u64, witness b: u64) -> u64 {
 
         a + b
 }
@@ -611,11 +611,11 @@ action add(witness a: u64, witness b: u64) -> u64 {
         let source = r#"
 module test;
 
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 
-action mint(witness amount: u64,  output token: Token) {
+pub action mint(witness amount: u64,  output token: Token) {
 
         create token = Token {
             amount,
@@ -635,16 +635,16 @@ action mint(witness amount: u64,  output token: Token) {
         let source = r#"
 module scoped_ckb;
 
-resource Token has destroy {
+pub resource Token has destroy {
     amount: u64,
 }
 
-action burn(input token: Token) {
+pub action burn(input token: Token) {
 
         destroy token;
 
 }
-action unsupported_timepoint() -> u64 {
+pub action unsupported_timepoint() -> u64 {
 
         return env::current_timepoint();
 }
@@ -683,16 +683,16 @@ action unsupported_timepoint() -> u64 {
         let source = r#"
 module scoped_lock;
 
-resource DynamicCell {
+pub resource DynamicCell {
     name: String,
 }
 
-lock owner_lock(witness owner: Address) {
+pub lock owner_lock(witness owner: Address) {
 
         true
 }
 
-action unsupported(witness name: String) -> DynamicCell {
+pub action unsupported(witness name: String) -> DynamicCell {
 
         let cell = create DynamicCell {
             name: name,
@@ -726,7 +726,7 @@ action unsupported(witness name: String) -> DynamicCell {
         let source = r#"
 module scoped_lock;
 
-lock owner_lock(witness owner: Address, witness claimed: Address) {
+pub lock owner_lock(witness owner: Address, witness claimed: Address) {
 
         owner == claimed
 }
@@ -760,11 +760,11 @@ lock owner_lock(witness owner: Address, witness claimed: Address) {
 module audit::type_id_create;
 
 #[type_id("cellscript::asset::Token:v1")]
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 
-action mint(witness amount: u64) -> Token {
+pub action mint(witness amount: u64) -> Token {
 
         return create Token { amount: amount, };
 }
@@ -786,11 +786,11 @@ action mint(witness amount: u64) -> Token {
         let program = r#"
 module audit::output_data;
 
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 
-action mint(witness amount: u64) -> Token {
+pub action mint(witness amount: u64) -> Token {
 
         return create Token { amount: amount, };
 }
@@ -812,13 +812,13 @@ action mint(witness amount: u64) -> Token {
         let create_script_args_program = r#"
 module audit::create_unique_script_args_runtime;
 
-resource Token has store
+pub resource Token has store
     identity(script_args)
 {
     amount: u64,
 }
 
-action mint(witness amount: u64) -> Token {
+pub action mint(witness amount: u64) -> Token {
 
         create_unique::<Token>(identity = script_args) { amount: amount }
 }
@@ -847,13 +847,13 @@ action mint(witness amount: u64) -> Token {
         let script_args_program = r#"
 module audit::unique_script_args_runtime;
 
-resource Token has store, replace
+pub resource Token has store, replace
     identity(script_args)
 {
     amount: u64,
 }
 
-action replace(input old: Token, witness amount: u64) -> Token {
+pub action replace(input old: Token, witness amount: u64) -> Token {
 
         replace_unique::<Token>(identity = script_args) old { amount: amount }
 }
@@ -880,13 +880,13 @@ action replace(input old: Token, witness amount: u64) -> Token {
         let singleton_program = r#"
 module audit::unique_singleton_runtime;
 
-resource Config has store, replace
+pub resource Config has store, replace
     identity(singleton_type)
 {
     value: u64,
 }
 
-action replace(input old: Config, witness value: u64) -> Config {
+pub action replace(input old: Config, witness value: u64) -> Config {
 
         replace_unique::<Config>(identity = singleton_type) old { value: value }
 }
@@ -916,7 +916,7 @@ action replace(input old: Config, witness value: u64) -> Config {
         let program = r#"
 module vm::entry_abi;
 
-action spend(witness amount: u64) -> u64 {
+pub action spend(witness amount: u64) -> u64 {
 
         return amount;
 }
@@ -973,7 +973,7 @@ action spend(witness amount: u64) -> u64 {
         let program = r#"
 module vm::entry_abi;
 
-action spend(witness amount: u64) -> u64 {
+pub action spend(witness amount: u64) -> u64 {
 
         return amount;
 }
@@ -994,7 +994,7 @@ action spend(witness amount: u64) -> u64 {
         let program = r#"
 module vm::entry_abi;
 
-action owned(witness owner: Address) -> u64 {
+pub action owned(witness owner: Address) -> u64 {
 
         return 0;
 }
@@ -1018,19 +1018,19 @@ action owned(witness owner: Address) -> u64 {
         let program = r#"
 module vm::entry_abi;
 
-resource A has store, destroy {
+pub resource A has store, destroy {
     value: u64,
 }
 
-resource B has store, destroy {
+pub resource B has store, destroy {
     value: u64,
 }
 
-resource C has store, destroy {
+pub resource C has store, destroy {
     value: u64,
 }
 
-action stack_arg(input a: A, input b: B, input c: C, witness owner: Address, witness required: u64) -> u64 {
+pub action stack_arg(input a: A, input b: B, input c: C, witness owner: Address, witness required: u64) -> u64 {
 
         destroy a;
         destroy b;
@@ -1069,22 +1069,22 @@ action stack_arg(input a: A, input b: B, input c: C, witness owner: Address, wit
         let program = r#"
 module vm::entry_abi;
 
-action bad(witness items: Vec<Address>) -> u64 {
+pub action bad(witness items: Vec<Address>) -> u64 {
 
         return 0;
 
 }
-action hashes(witness items: Vec<Hash>) -> u64 {
+pub action hashes(witness items: Vec<Hash>) -> u64 {
 
         return 0;
 
 }
-action nested(witness items: Vec<Vec<u8>>) -> u64 {
+pub action nested(witness items: Vec<Vec<u8>>) -> u64 {
 
         return 0;
 
 }
-action raw(witness data: Vec<u8>) -> u64 {
+pub action raw(witness data: Vec<u8>) -> u64 {
 
         return 0;
 }
@@ -1134,11 +1134,11 @@ action raw(witness data: Vec<u8>) -> u64 {
         let program = r#"
 module ckb::typed_views;
 
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
 
         let input = ckb::input::<Token>(0);
         let output = ckb::group_output::<Token>(0);
@@ -1216,12 +1216,12 @@ action inspect() -> u64 {
         let source = r#"
 module bounded::tx_validation;
 
-struct Plan { owner: Address, amount: u64, }
-resource Token has store, create
+pub struct Plan { owner: Address, amount: u64, }
+pub resource Token has store, create
 with_capacity_floor(10000000000)
 { amount: u64, }
 
-action mint(witness plans: BoundedList<Plan, 2>) -> u64 {
+pub action mint(witness plans: BoundedList<Plan, 2>) -> u64 {
 
         create_each plan in plans {
             require plan.amount > 0;

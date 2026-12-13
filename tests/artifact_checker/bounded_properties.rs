@@ -22,11 +22,11 @@ fn typed_cell_properties_accept_immediate_coordinate_producers() {
 #[test]
 fn typed_cell_property_coordinates_remain_live_until_the_call() {
     let source = r#"module property_coordinate_lifetime;
-resource Token has store { amount: u64, }
-fn replacement(seed: u8) -> u64 { let value = 0;
+pub resource Token has store { amount: u64, }
+pub fn replacement(seed: u8) -> u64 { let value = 0;
     return value;
 }
-action inspect() -> u64 {
+pub action inspect() -> u64 {
     let view = ckb::input::<Token>(0);
     let ignored = replacement(0);
     require ignored == 0;
@@ -82,11 +82,11 @@ fn typed_cell_properties_bind_runtime_values_and_call_sites() {
             let after_index = usize::from(property == "output_index");
             let source = format!(
                 r#"module property_values;
-resource Token has store {{ amount: u64, }}
-fn same(before: {before}, after: OutputView<Token>) -> bool {{
+pub resource Token has store {{ amount: u64, }}
+pub fn same(before: {before}, after: OutputView<Token>) -> bool {{
     return before.{property} == after.{property};
 }}
-action inspect() -> u64 {{
+pub action inspect() -> u64 {{
     require same(ckb::{prefix}{first_source}::<Token>(0), ckb::{prefix}output::<Token>({after_index}));
     return 0;
 }}"#

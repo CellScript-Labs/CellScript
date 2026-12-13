@@ -116,7 +116,7 @@ fn creation_identity_does_not_conflate_local_script_checks_and_type_id_builder_e
         ("ckb_type_id", PolicyCategory::Explicit, "builder-evidence-required"),
     ] {
         let type_id = if policy == "ckb_type_id" { "#[type_id(\"policies::Token\")]" } else { "" };
-        let source = format!("module policies; {type_id} resource Token has store,create identity({policy}) {{id:u64,}} action mint(witness owner:Address,output next:Token) {{fresh next {{data {{id=7,}};lock=exact(owner);}}}}");
+        let source = format!("module policies; {type_id} pub resource Token has store,create identity({policy}) {{id:u64,}} pub action mint(witness owner:Address,output next:Token) {{fresh next {{data {{id=7,}};lock=exact(owner);}}}}");
         let metadata = ordinary(&source);
         let summary = explain(&metadata, "action:mint").unwrap();
         let script = component(&summary.relations[0], "type-script");
@@ -173,7 +173,7 @@ fn retirement_explanation_follows_the_actual_absence_scan_domain() {
 
 #[test]
 fn bounded_group_handles_retain_scan_coordinates_without_scalar_role_bindings() {
-    let source = "module bounded_policy; resource Token has store,consume {amount:u64,} action verify(input inputs:BoundedCellSet<Token,2>)->u64 {consume_each token in inputs {require token.amount>0;} return 0;}";
+    let source = "module bounded_policy; pub resource Token has store,consume {amount:u64,} pub action verify(input inputs:BoundedCellSet<Token,2>)->u64 {consume_each token in inputs {require token.amount>0;} return 0;}";
     let metadata = ordinary(source);
     let summary = explain(&metadata, "action:verify").unwrap();
     assert_eq!(summary.coordinates, "group-relative");

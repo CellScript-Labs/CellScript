@@ -46,7 +46,7 @@ pub struct Module {
 
 impl Module {
     pub fn visibility_of(&self, name: &str) -> Visibility {
-        self.visibilities.get(name).copied().unwrap_or(Visibility::ImplicitPublic)
+        self.visibilities.get(name).copied().unwrap_or(Visibility::Private)
     }
 
     pub(crate) fn allows_argument_labels(&self, name: &str) -> bool {
@@ -59,7 +59,6 @@ impl Module {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Visibility {
-    ImplicitPublic,
     Public,
     Package,
     Private,
@@ -68,7 +67,6 @@ pub enum Visibility {
 impl Visibility {
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::ImplicitPublic => "implicit-public",
             Self::Public => "public",
             Self::Package => "public(package)",
             Self::Private => "private",
@@ -76,7 +74,7 @@ impl Visibility {
     }
 
     pub const fn is_exported(self) -> bool {
-        matches!(self, Self::ImplicitPublic | Self::Public)
+        matches!(self, Self::Public)
     }
 }
 
@@ -88,8 +86,6 @@ pub enum Item {
     Collections(CollectionsDef),
     CellRoles(CellRolesDef),
     Resource(ResourceDef),
-    Shared(SharedDef),
-    Receipt(ReceiptDef),
     Struct(StructDef),
     Flow(FlowDef),
     Invariant(InvariantDef),
@@ -127,8 +123,6 @@ impl Item {
             Self::Collections(def) => Some(&def.name),
             Self::CellRoles(def) => Some(&def.name),
             Self::Resource(def) => Some(&def.name),
-            Self::Shared(def) => Some(&def.name),
-            Self::Receipt(def) => Some(&def.name),
             Self::Struct(def) => Some(&def.name),
             Self::Invariant(def) => Some(&def.name),
             Self::Const(def) => Some(&def.name),
@@ -233,32 +227,7 @@ pub enum CellRoleCorrespondence {
 
 #[derive(Debug, Clone)]
 pub struct ResourceDef {
-    pub name: String,
-    pub type_id: Option<TypeIdentity>,
-    pub identity: IdentityPolicy,
-    pub default_hash_type: Option<HashTypeDecl>,
-    pub capacity_floor: Option<CapacityFloorDecl>,
-    pub capabilities: Vec<Capability>,
-    pub fields: Vec<Field>,
-    pub validity: Option<ValidityBlock>,
-    pub span: Span,
-}
-
-#[derive(Debug, Clone)]
-pub struct SharedDef {
-    pub name: String,
-    pub type_id: Option<TypeIdentity>,
-    pub identity: IdentityPolicy,
-    pub default_hash_type: Option<HashTypeDecl>,
-    pub capacity_floor: Option<CapacityFloorDecl>,
-    pub capabilities: Vec<Capability>,
-    pub fields: Vec<Field>,
-    pub validity: Option<ValidityBlock>,
-    pub span: Span,
-}
-
-#[derive(Debug, Clone)]
-pub struct ReceiptDef {
+    pub shared_contention: bool,
     pub name: String,
     pub type_id: Option<TypeIdentity>,
     pub identity: IdentityPolicy,
@@ -1591,7 +1560,7 @@ pub struct ConsumeExpr {
     pub span: Span,
 }
 
-/// Cell identity policy for resource/shared/receipt declarations.
+/// Cell identity policy for resource declarations.
 /// In v0.15, identity is a first-class primitive policy across
 /// create, replace, and destroy flows.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -1712,7 +1681,7 @@ impl RequireExpr {
     pub(crate) fn child_verifier(&self) -> Option<&CallExpr> {
         self.failure.as_ref()?;
         let Expr::Call(call) = self.condition.as_ref() else { return None };
-        matches!(call.func.as_ref(), Expr::Identifier(name) if name == "ckb::trusted_spawn_wait_cell_dep_hex4").then_some(call)
+        matches!(call.func.as_ref(), Expr::Identifier(name) if matches!(name.as_str(), "ckb::trusted_spawn_wait_cell_dep_hex4" | "ckb::trusted_spawn_wait_cell_dep_no_args")).then_some(call)
     }
 }
 

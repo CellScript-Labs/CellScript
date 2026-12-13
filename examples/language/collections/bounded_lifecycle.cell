@@ -2,19 +2,19 @@ module cellscript::language::collections::bounded_lifecycle;
 // Frontend and ProofPlan fixture. This creation template omits the destination
 // Lock and capacity policy required by the executable bounded-output profile.
 // Other admitted bounded lifecycle shapes are documented in the support matrix.
-struct Payout {
+pub struct Payout {
     owner: Address,
     amount: u64,
 }
 
-resource BatchToken has store, create, consume {
+pub resource BatchToken has store, create, consume {
     owner: Address,
     amount: u64,
     validity { require amount > 0;
     require owner != Address::zero(); }
 }
 
-invariant positive_outputs {
+pub invariant positive_outputs {
     trigger: type_group;
     scope: group;
     reads: group_outputs < BatchToken >.amount;
@@ -23,14 +23,14 @@ invariant positive_outputs {
     }
 }
 
-invariant one_unit_output {
+pub invariant one_unit_output {
     trigger: explicit_entry;
     scope: transaction;
     reads: outputs < BatchToken >.amount;
     count(outputs < BatchToken > where amount == 1) == 1;
 }
 
-action batch(input inputs: BoundedCellSet<BatchToken, 16>, witness payouts: BoundedList<Payout, 16>,
+pub action batch(input inputs: BoundedCellSet<BatchToken, 16>, witness payouts: BoundedList<Payout, 16>,
 ) -> u64 {
     consume_each token in inputs {
         require token.amount > 0;

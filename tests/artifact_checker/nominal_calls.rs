@@ -15,10 +15,10 @@ fn non_importable_dependency_callables_do_not_displace_required_nominal_bindings
     std::fs::create_dir(&src).unwrap();
     std::fs::write(root.path().join("Cell.toml"), "[package]\nname = \"alias_entry_catalog\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\n").unwrap();
     let mut dependency = String::from(
-        "module dependency;\npublic struct Value { amount: u64, }\npublic fn amount(value: Value) -> u64 { return value.amount; }\n",
+        "module dependency;\npub struct Value { amount: u64, }\npub fn amount(value: Value) -> u64 { return value.amount; }\n",
     );
     for index in 0..128 {
-        writeln!(dependency, "public action unused_entry_{index}(witness valid: bool) {{ require valid; }}").unwrap();
+        writeln!(dependency, "pub action unused_entry_{index}(witness valid: bool) {{ require valid; }}").unwrap();
         writeln!(dependency, "private fn unused_helper_{index}(value: u64) -> u64 {{ return value; }}").unwrap();
     }
     std::fs::write(src.join("dependency.cell"), dependency).unwrap();
@@ -29,7 +29,7 @@ module alias_entry_catalog;
 use dependency::Value as First;
 use dependency::Value as Alias;
 use dependency::amount;
-public action verify(witness left: First, witness right: Alias) {
+pub action verify(witness left: First, witness right: Alias) {
     require amount(left) == amount(right);
 }
 "#,
@@ -61,12 +61,12 @@ fn selected_entry_keeps_required_root_nominal_signatures_with_many_private_sibli
     let src = root.path().join("src");
     std::fs::create_dir(&src).unwrap();
     std::fs::write(root.path().join("Cell.toml"), "[package]\nname = \"root_entry_catalog\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\n").unwrap();
-    std::fs::write(src.join("dependency.cell"), "module dependency;\npublic struct Value { amount: u64, }\n").unwrap();
+    std::fs::write(src.join("dependency.cell"), "module dependency;\npub struct Value { amount: u64, }\n").unwrap();
     let mut source = String::from(
         "module root_entry_catalog;\nuse dependency::Value as Item;\nuse dependency::Value as Alias;\n\
          private fn amount(value: Alias) -> u64 { return value.amount; }\n\
-         public fn exported(value: Alias) -> u64 { return value.amount; }\n\
-         public action verify(witness value: Item) { require amount(value) == 42; }\n",
+         pub fn exported(value: Alias) -> u64 { return value.amount; }\n\
+         pub action verify(witness value: Item) { require amount(value) == 42; }\n",
     );
     for index in 0..128 {
         writeln!(source, "private fn unused_helper_{index}(value: u64) -> u64 {{ return value; }}").unwrap();
@@ -103,7 +103,7 @@ fn prelude_option_never_erases_nominal_argument_owners_after_rebinding() {
     for owner in ["left", "right"] {
         std::fs::write(
             root.path().join(format!("src/{owner}.cell")),
-            format!("module {owner};\npublic struct Value has copy, drop, store, fixed, serializable, non_linear {{ amount: u64, }}"),
+            format!("module {owner};\npub struct Value has copy, drop, store, fixed, serializable, non_linear {{ amount: u64, }}"),
         )
         .unwrap();
     }
@@ -114,10 +114,10 @@ module option_argument_owners;
 use left::Value as First;
 use left::Value as Alias;
 use right::Value as Other;
-fn inspect(value: Option<Alias>) -> u64 {
+pub fn inspect(value: Option<Alias>) -> u64 {
     return match value { Option::Some(inner) => inner.amount, Option::None => 0 };
 }
-action verify(witness value: Option<First>, witness other: Option<Other>) -> u64 {
+pub action verify(witness value: Option<First>, witness other: Option<Other>) -> u64 {
 
     require inspect(value) == 42;
     return 0;
@@ -167,10 +167,10 @@ fn prelude_option_requires_its_closed_declaration_after_coherent_variant_rebindi
     }
     let source = r#"
 module option_contract;
-fn inspect(value: Option<u64>) -> u64 {
+pub fn inspect(value: Option<u64>) -> u64 {
     return match value { Option::Some(amount) => amount, Option::None => 0 };
 }
-action verify() -> u64 {
+pub action verify() -> u64 {
 
     let value: Option<u64> = Option::Some::<u64>(42);
     require inspect(value) == 42;
@@ -217,9 +217,9 @@ use left::Value as First;
 use left::Value as Alias;
 use right::Value as Other;
 use right::Box as Foreign;
-struct Box<T: fixed_value> { value: T, }
-fn inspect(value: Box<Alias>) -> u64 { return value.value.amount; }
-action verify(witness value: Box<First>, witness other: Box<Other>, witness foreign: Foreign<First>) -> u64 {
+pub struct Box<T: fixed_value> { value: T, }
+pub fn inspect(value: Box<Alias>) -> u64 { return value.value.amount; }
+pub action verify(witness value: Box<First>, witness other: Box<Other>, witness foreign: Foreign<First>) -> u64 {
 
     require inspect(value) == 42;
     require other.value.tag == 7;
@@ -230,7 +230,7 @@ action verify(witness value: Box<First>, witness other: Box<Other>, witness fore
     )
     .unwrap();
     for owner in ["left", "right"] {
-        std::fs::write(root.path().join(format!("src/{owner}.cell")), format!("module {owner};\npublic struct Value has copy, drop, store, fixed, serializable, non_linear {{ amount: u64, tag: u32, }}\npublic struct Box<T: fixed_value> {{ value: T, }}\n")).unwrap();
+        std::fs::write(root.path().join(format!("src/{owner}.cell")), format!("module {owner};\npub struct Value has copy, drop, store, fixed, serializable, non_linear {{ amount: u64, tag: u32, }}\npub struct Box<T: fixed_value> {{ value: T, }}\n")).unwrap();
     }
     let locked = common::cellc_command().current_dir(root.path()).args(["lock", "--json"]).output().unwrap();
     assert!(locked.status.success());
@@ -284,8 +284,8 @@ fn nested_specializations_reject_owner_template_and_bound_substitution_after_reb
         root.path().join("src/right.cell"),
         r#"
 module right;
-public struct Value has copy, drop, store, fixed, serializable, non_linear { amount: u64, }
-public struct Envelope<phantom T: fixed_value> { id: u64, payload: Vec<u8>, }
+pub struct Value has copy, drop, store, fixed, serializable, non_linear { amount: u64, }
+pub struct Envelope<phantom T: fixed_value> { id: u64, payload: Vec<u8>, }
 "#,
     )
     .unwrap();
@@ -295,10 +295,10 @@ public struct Envelope<phantom T: fixed_value> { id: u64, payload: Vec<u8>, }
 module nested_calls;
 use right::Value as Other;
 use right::Envelope as Foreign;
-struct Value has copy, drop, store, fixed, serializable, non_linear { amount: u64, }
-struct Envelope<phantom T: fixed_value> { id: u64, payload: Vec<u8>, }
-fn inspect(value: NestedRecordView<Envelope<Value>, 8>) -> u64 { return value.id; }
-action verify(
+pub struct Value has copy, drop, store, fixed, serializable, non_linear { amount: u64, }
+pub struct Envelope<phantom T: fixed_value> { id: u64, payload: Vec<u8>, }
+pub fn inspect(value: NestedRecordView<Envelope<Value>, 8>) -> u64 { return value.id; }
+pub action verify(
     witness values: NestedValues<Envelope<nested_calls::Value>, 1, 8, 64>,
     witness other: NestedValues<Envelope<Other>, 1, 8, 64>,
     witness foreign: NestedValues<Foreign<Value>, 1, 8, 64>,
@@ -392,8 +392,8 @@ module nominal_operations;
 use left::Value as First;
 use left::Value as Alias;
 use right::Value as Other;
-enum Wrapped { Item(First), }
-action verify(witness value: First, witness alias: Alias, witness other: Other) -> u64 {
+pub enum Wrapped { Item(First), }
+pub action verify(witness value: First, witness alias: Alias, witness other: Other) -> u64 {
 
     let mut values: Vec<First> = [];
     values.push(alias);
@@ -419,7 +419,7 @@ action verify(witness value: First, witness alias: Alias, witness other: Other) 
     for owner in ["left", "right"] {
         std::fs::write(
             root.path().join("src").join(format!("{owner}.cell")),
-            format!("module {owner};\npublic struct Value {{ amount: u64, tag: u32, }}"),
+            format!("module {owner};\npub struct Value {{ amount: u64, tag: u32, }}"),
         )
         .unwrap();
     }
@@ -463,9 +463,9 @@ module nominal_calls;
 use left::Value as First;
 use left::Value as Alias;
 use right::Value as Other;
-resource Token has store, consume { amount: u64, }
-fn relay(value: Alias) -> First { let retained = value; return retained; }
-action burn(input token: Token, witness value: First) {
+pub resource Token has store, consume { amount: u64, }
+pub fn relay(value: Alias) -> First { let retained = value; return retained; }
+pub action burn(input token: Token, witness value: First) {
 
     let copied: Alias = relay(value);
     require copied.amount > 0;
@@ -477,12 +477,12 @@ action burn(input token: Token, witness value: First) {
         },
         InMemorySource {
             path: "left.cell".into(),
-            source: "module left;\npublic struct Value { amount: u64, tag: u32, }".into(),
+            source: "module left;\npub struct Value { amount: u64, tag: u32, }".into(),
             role: None,
         },
         InMemorySource {
             path: "right.cell".into(),
-            source: "module right;\npublic struct Value { amount: u64, tag: u32, }".into(),
+            source: "module right;\npub struct Value { amount: u64, tag: u32, }".into(),
             role: None,
         },
     ];

@@ -167,11 +167,11 @@ fn cellc_explain_proof_reports_covenant_proof_plan() {
         r#"
 module test;
 
-resource Token has store, replace, relock, consume {
+pub resource Token has store, replace, relock, consume {
     amount: u64,
 }
 
-action transfer_token(input token: Token, witness to: Address,  output next_token: Token) {
+pub action transfer_token(input token: Token, witness to: Address,  output next_token: Token) {
 
         std::lifecycle::transfer(token, next_token, to) {
             amount,
@@ -222,11 +222,11 @@ fn cellc_explain_proof_human_reports_macro_provenance() {
         r#"
 module test;
 
-resource Token has store, replace, relock, consume {
+pub resource Token has store, replace, relock, consume {
     amount: u64,
 }
 
-action transfer_token(input token: Token, witness to: Address,  output next_token: Token) {
+pub action transfer_token(input token: Token, witness to: Address,  output next_token: Token) {
 
         std::lifecycle::transfer(token, next_token, to) {
             amount,
@@ -260,7 +260,7 @@ fn cellc_explain_proof_reports_declared_invariant() {
         r#"
 module test;
 
-invariant token_conservation {
+pub invariant token_conservation {
     trigger: type_group;
     scope: group;
     reads: group_inputs<Token>.amount, group_outputs<Token>.amount;
@@ -268,11 +268,11 @@ invariant token_conservation {
     assert_invariant(true, "token amount is conserved");
 }
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action run() -> u64 {
+pub action run() -> u64 {
 
         return 0;
 }
@@ -313,18 +313,18 @@ fn cellc_explain_proof_warns_for_lock_group_transaction_scope() {
         r#"
 module test;
 
-invariant lock_scans_transaction {
+pub invariant lock_scans_transaction {
     trigger: lock_group;
     scope: transaction;
     reads: inputs<Token>.amount, outputs<Token>.amount;
     assert_sum(outputs<Token>.amount) <= assert_sum(inputs<Token>.amount);
 }
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action run() -> u64 {
+pub action run() -> u64 {
 
         return 0;
 }
@@ -445,15 +445,15 @@ fn cellc_explain_collections_resolves_unused_imported_records_and_shared_shortfa
         "[package]\ncellscript_version = \">=0.33.0-alpha.1\"\nname = \"budgets\"\nversion = \"0.1.0\"\nedition = \"2027\"\n",
     )
     .unwrap();
-    std::fs::write(root.join("src/values.cell"), "module values;\npublic struct Pair<T: fixed_value> { left: T, right: T, }").unwrap();
+    std::fs::write(root.join("src/values.cell"), "module values;\npub struct Pair<T: fixed_value> { left: T, right: T, }").unwrap();
     let source = r#"module budgets;
 use values::Pair;
-struct Row { pair: Pair<u64>, tag: u8, }
+pub struct Row { pair: Pair<u64>, tag: u8, }
 collections Work { limits { bytes: 256, allocations: 2 },
     rows: Vec<Row> { items: 3 },
     by_key: OrderedMap<Hash, Row> { items: 2 }
 }
-action inspect() -> u64 { return 0; }
+pub action inspect() -> u64 { return 0; }
 "#;
     std::fs::write(root.join("src/main.cell"), source).unwrap();
     let run = || cellc_command().current_dir(root).args(["explain", "collections", "--json"]).output().unwrap();
@@ -478,7 +478,7 @@ action inspect() -> u64 { return 0; }
     assert!(!run().status.success());
     // A separate empty project must not retain the imported generic template.
     std::fs::remove_file(root.join("src/values.cell")).unwrap();
-    std::fs::write(root.join("src/main.cell"), "module empty;\naction inspect() -> u64 { return 0; }").unwrap();
+    std::fs::write(root.join("src/main.cell"), "module empty;\npub action inspect() -> u64 { return 0; }").unwrap();
     let output = run();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -507,7 +507,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-action address_helpers(witness owner: Address, witness candidate: Address) -> bool {
+pub action address_helpers(witness owner: Address, witness candidate: Address) -> bool {
 
         let mut owners = Vec::new();
         owners.push(owner);
@@ -525,7 +525,7 @@ action address_helpers(witness owner: Address, witness candidate: Address) -> bo
         false
 
 }
-action hash_helpers(witness first: Hash, witness second: Hash) -> bool {
+pub action hash_helpers(witness first: Hash, witness second: Hash) -> bool {
 
         let mut keys = Vec::new();
         keys.push(first);

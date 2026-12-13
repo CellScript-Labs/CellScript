@@ -217,7 +217,7 @@ hash_type = "type"
         r#"
 module demo::main;
 
-action main(witness value: u64) -> u64 {
+pub action main(witness value: u64) -> u64 {
 
         return value;
 }
@@ -267,7 +267,7 @@ fn cellc_verify_artifact_accepts_matching_sidecar() {
     let source = r#"
 module test;
 
-action add(witness x: u64, witness y: u64) -> u64 {
+pub action add(witness x: u64, witness y: u64) -> u64 {
 
         x + y
 }
@@ -302,7 +302,7 @@ fn cellc_verify_artifact_checks_relocated_source_bytes() {
     let artifact = root.join("sample.elf");
     std::fs::create_dir_all(recorded.join("src")).unwrap();
     let input = recorded.join("src/sample.cell");
-    let source = "module sample; action verify() -> u64 { return 0; }\n";
+    let source = "module sample; pub action verify() -> u64 { return 0; }\n";
     std::fs::write(&input, source).unwrap();
     let build = Command::new(env!("CARGO_BIN_EXE_cellc"))
         .arg(&input)
@@ -360,7 +360,7 @@ fn cellc_verify_artifact_rejects_tampered_artifact() {
     let source = r#"
 module test;
 
-action add(witness x: u64, witness y: u64) -> u64 {
+pub action add(witness x: u64, witness y: u64) -> u64 {
 
         x + y
 }
@@ -386,7 +386,7 @@ fn cellc_verify_artifact_rejects_tampered_source_when_requested() {
     let source = r#"
 module test;
 
-action add(witness x: u64, witness y: u64) -> u64 {
+pub action add(witness x: u64, witness y: u64) -> u64 {
 
         x + y
 }
@@ -400,7 +400,7 @@ action add(witness x: u64, witness y: u64) -> u64 {
         r#"
 module test;
 
-action add(witness x: u64, witness y: u64) -> u64 {
+pub action add(witness x: u64, witness y: u64) -> u64 {
 
         x + y + 1
 }
@@ -425,7 +425,7 @@ fn cellc_verify_artifact_rejects_metadata_schema_downgrade() {
     let source = r#"
 module test;
 
-action add(witness x: u64, witness y: u64) -> u64 {
+pub action add(witness x: u64, witness y: u64) -> u64 {
 
         x + y
 }
@@ -463,7 +463,7 @@ fn cellc_verify_artifact_rejects_noncanonical_source_unit_hash() {
     let source = r#"
 module test;
 
-action add(witness x: u64, witness y: u64) -> u64 {
+pub action add(witness x: u64, witness y: u64) -> u64 {
 
         x + y
 }
@@ -501,15 +501,15 @@ fn cellc_verify_artifact_enforces_policy_flags() {
     let source = r#"
 module test;
 
-resource Fingerprint {
+pub resource Fingerprint {
     digest: Vec<u64>,
 }
 
-fn pass_digest(digest: Vec<u64>) -> Vec<u64> {
+pub fn pass_digest(digest: Vec<u64>) -> Vec<u64> {
     return digest;
 }
 
-action issue(witness digest: Vec<u64>) -> Fingerprint {
+pub action issue(witness digest: Vec<u64>) -> Fingerprint {
 
         let dynamic_digest = pass_digest(digest);
         let token = create Fingerprint {
@@ -540,7 +540,7 @@ fn cellc_verify_artifact_enforces_expected_hashes() {
     let source = r#"
 module test;
 
-action add(witness x: u64, witness y: u64) -> u64 {
+pub action add(witness x: u64, witness y: u64) -> u64 {
 
         x + y
 }
@@ -640,7 +640,7 @@ namespace = "cellscript"
         r#"
 module dep::token;
 
-resource Token has store, replace, relock, consume, burn {
+pub resource Token has store, replace, relock, consume, burn {
     amount: u64,
 }
 "#,
@@ -782,7 +782,7 @@ module app::main;
 
 use dep::token::Token;
 
-action pass_through(input token: Token) -> Token {
+pub action pass_through(input token: Token) -> Token {
 
         token
 }
@@ -859,7 +859,7 @@ target = "riscv64-elf"
         r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -918,7 +918,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -994,15 +994,15 @@ deny_ckb_runtime = true
         r#"
 module demo::main;
 
-resource Fingerprint {
+pub resource Fingerprint {
     digest: Hash,
 }
 
-fn pass_digest(digest: Hash) -> Hash {
+pub fn pass_digest(digest: Hash) -> Hash {
     return digest;
 }
 
-action issue(witness digest: Hash) -> Fingerprint {
+pub action issue(witness digest: Hash) -> Fingerprint {
 
         let dynamic_digest = pass_digest(digest);
         let token = create Fingerprint {
@@ -1052,8 +1052,8 @@ target_profile = "ckb"
         old.join("src/main.cell"),
         r#"
 module schema_ack::token;
-resource Token has store, replace, relock { owner: Address, amount: u64, }
-action transfer(input token: Token,  output next: Token) {
+pub resource Token has store, replace, relock { owner: Address, amount: u64, }
+pub action transfer(input token: Token,  output next: Token) {
     replace token -> next {
         data = same;
         lock = same;
@@ -1066,8 +1066,8 @@ action transfer(input token: Token,  output next: Token) {
     .unwrap();
     let candidate = r#"
 module schema_ack::token;
-resource Token has store, replace, relock { owner: Address, amount: u64, approval_nonce: u64, }
-action transfer(input token: Token,  output next: Token) {
+pub resource Token has store, replace, relock { owner: Address, amount: u64, approval_nonce: u64, }
+pub action transfer(input token: Token,  output next: Token) {
     replace token -> next {
         data = same except { approval_nonce = 0, };
         lock = same;
@@ -1163,18 +1163,18 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-invariant token_conservation {
+pub invariant token_conservation {
     trigger: type_group;
     scope: group;
     reads: group_inputs<Token>.amount, group_outputs<Token>.amount;
     assert_invariant(true, "token amount is conserved");
 }
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action run() -> u64 {
+pub action run() -> u64 {
 
         return 0;
 }
@@ -1213,18 +1213,18 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-invariant enforce_token_conservation {
+pub invariant enforce_token_conservation {
     trigger: type_group;
     scope: group;
     reads: group_inputs<Token>.amount, group_outputs<Token>.amount;
     assert_conserved(Token.amount);
 }
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action run() -> u64 {
+pub action run() -> u64 {
 
         return 0;
 }
@@ -1264,15 +1264,15 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-shared Config {
+pub resource Config contention(shared) {
     threshold: u64,
 }
 
-resource Token has store, replace, relock, consume, burn {
+pub resource Token has store, replace, relock, consume, burn {
     amount: u64,
 }
 
-action update(witness amount: u64) -> u64 {
+pub action update(witness amount: u64) -> u64 {
 
         let cfg = read_ref::<Config>();
         let token = create Token { amount: amount, };
@@ -1323,7 +1323,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-action bad() -> bool {
+pub action bad() -> bool {
 
         let first: u64 = true;
         let second: bool = 1;
@@ -1366,8 +1366,8 @@ entry = "merge"
         root.join("src/main.cell"),
         r#"
 module native_pool_preview;
-resource Token has store, create, consume { owner: Address, amount: u64, }
-action merge(
+pub resource Token has store, create, consume { owner: Address, amount: u64, }
+pub action merge(
         input left: Token,
         input right: Token,
         witness recipient: Address,
@@ -1570,12 +1570,12 @@ target_profile = "ckb"
         r#"
 module demo::dao;
 
-shared DaoConfig has store, create, read_ref {
+pub resource DaoConfig has store, create, read_ref contention(shared) {
     admin: Address,
     quorum_bps: u64,
 }
 
-receipt Proposal has store, create, consume {
+pub resource Proposal has store, create, consume {
     proposal_id: Hash,
     state: u8,
     proposer: Address,
@@ -1584,7 +1584,7 @@ receipt Proposal has store, create, consume {
     end_timepoint: u64,
 }
 
-receipt ExecutionRecord has create {
+pub resource ExecutionRecord has create {
     proposal_id: Hash,
     executed_at: u64,
     for_votes: u64,
@@ -1597,13 +1597,13 @@ flow Proposal.state {
     Active -> Defeated;
 }
 
-action propose(witness proposer: Address, witness proposal_id: Hash, witness end_timepoint: u64,  output proposal: Proposal) {
+pub action propose(witness proposer: Address, witness proposal_id: Hash, witness end_timepoint: u64,  output proposal: Proposal) {
 
         create proposal = Proposal { proposal_id, state: Draft, proposer, for_votes: 0, against_votes: 0, end_timepoint, } with_lock(proposer)
 
 }
 
-action activate_proposal(input proposal_before: Proposal,  output proposal_after: Proposal) {
+pub action activate_proposal(input proposal_before: Proposal,  output proposal_after: Proposal) {
     transition proposal_before.state: Draft -> proposal_after.state: Active;
 
         let now = env::current_timepoint();
@@ -1621,7 +1621,7 @@ action activate_proposal(input proposal_before: Proposal,  output proposal_after
 
 }
 
-action execute_proposal(input proposal_before: Proposal, read config: DaoConfig,  output proposal_after: Proposal, output record: ExecutionRecord) {
+pub action execute_proposal(input proposal_before: Proposal, read config: DaoConfig,  output proposal_after: Proposal, output record: ExecutionRecord) {
     transition proposal_before.state: Active -> proposal_after.state: Executed;
 
         let now = env::current_timepoint();
@@ -1714,7 +1714,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-action main(witness amount: u64, witness offset: usize) -> u64 {
+pub action main(witness amount: u64, witness offset: usize) -> u64 {
 
         return amount;
 }
@@ -1893,11 +1893,11 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-struct Snapshot {
+pub struct Snapshot {
     amount: u64,
 }
 
-action main(witness snapshot: Snapshot, witness amount: u64) -> u64 {
+pub action main(witness snapshot: Snapshot, witness amount: u64) -> u64 {
 
         return amount;
 }
@@ -1949,11 +1949,11 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-struct Snapshot {
+pub struct Snapshot {
     amount: u64,
 }
 
-action main(witness snapshot: Snapshot, witness amount: u64) -> u64 {
+pub action main(witness snapshot: Snapshot, witness amount: u64) -> u64 {
 
         return amount;
 }
@@ -2003,7 +2003,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-action owned(witness owner: Address) -> u64 {
+pub action owned(witness owner: Address) -> u64 {
 
         return 0;
 }
@@ -2092,11 +2092,11 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-resource Token has store, replace, relock, consume {
+pub resource Token has store, replace, relock, consume {
     amount: u64,
 }
 
-action mint(witness amount: u64) -> Token {
+pub action mint(witness amount: u64) -> Token {
 
         create Token { amount: amount, }
 }
@@ -2225,11 +2225,11 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-resource Token has store, replace, relock, consume {
+pub resource Token has store, replace, relock, consume {
     amount: u64,
 }
 
-action mint(witness amount: u64) -> Token {
+pub action mint(witness amount: u64) -> Token {
 
         create Token { amount: amount, }
 }

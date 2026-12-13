@@ -2,6 +2,6 @@
 // cellscript-test: target: riscv64-elf
 module scenario_positive;
 
-action main() {
+pub action main() {
 
 }

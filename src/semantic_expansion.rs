@@ -334,13 +334,13 @@ mod tests {
     #[test]
     fn expansion_is_deterministic_and_not_the_source_identity() {
         let first = compile_metadata(
-            "module demo;\naction main(witness value: u64) -> u64 {  return value; }",
+            "module demo;\npub action main(witness value: u64) -> u64 {  return value; }",
             CellScriptEdition::Edition2027,
             None,
         )
         .unwrap();
         let second = compile_metadata(
-            "module demo;\n// formatting-only source change\naction main(witness value: u64) -> u64 {\n\nreturn value;\n}",
+            "module demo;\n// formatting-only source change\npub action main(witness value: u64) -> u64 {\n\nreturn value;\n}",
             CellScriptEdition::Edition2027,
             None,
         )
@@ -353,7 +353,7 @@ mod tests {
 
     #[test]
     fn source_trivia_preserves_layered_semantic_ids() {
-        let source = "module demo;\naction main(witness value: u64) -> u64 {  return value; }";
+        let source = "module demo;\npub action main(witness value: u64) -> u64 {  return value; }";
         let stable = compile_metadata(source, CellScriptEdition::Edition2027, None).unwrap();
         let preview =
             compile_metadata(&source.replace("return value;", "/* same value */ return value;"), CellScriptEdition::Edition2027, None)
@@ -368,8 +368,8 @@ mod tests {
     fn core_identity_binds_computed_fields_lock_targets_and_helper_bodies() {
         let successor = r#"
 module fingerprint;
-resource Token has store, replace, relock { amount: u64, }
-action update(input before: Token, witness owner: Address,  output after: Token) {
+pub resource Token has store, replace, relock { amount: u64, }
+pub action update(input before: Token, witness owner: Address,  output after: Token) {
     replace before -> after {
         data = same except { amount = before.amount + 1, };
         lock = exact(owner);
@@ -381,8 +381,8 @@ action update(input before: Token, witness owner: Address,  output after: Token)
         let fresh = r#"// test-artifact: {"entry":"mint","layout":"Token"}
 
 module fingerprint;
-resource Token has store, create { amount: u64, }
-action mint(
+pub resource Token has store, create { amount: u64, }
+pub action mint(
         witness left: Address,
         witness right: Address,
         output after: Token,
@@ -394,7 +394,7 @@ action mint(
         }
     }
 "#;
-        let helper = "module fingerprint;\nfn increment(value: u64) -> u64 { return value + 1; }\naction main(witness value: u64) -> u64 { return increment(value); }";
+        let helper = "module fingerprint;\npub fn increment(value: u64) -> u64 { return value + 1; }\npub action main(witness value: u64) -> u64 { return increment(value); }";
         for (source, changed_source) in [
             (successor, successor.replace("before.amount + 1", "before.amount + 2")),
             (fresh, fresh.replace("exact(left)", "exact(right)")),
@@ -413,13 +413,13 @@ action mint(
     #[test]
     fn enforced_condition_is_bound_into_the_core_semantic_identity() {
         let first = compile_metadata(
-            "module demo;\naction main(witness value: u64) -> u64 {  require value > 0; return value; }",
+            "module demo;\npub action main(witness value: u64) -> u64 {  require value > 0; return value; }",
             CellScriptEdition::Edition2027,
             None,
         )
         .unwrap();
         let second = compile_metadata(
-            "module demo;\naction main(witness value: u64) -> u64 {  require value > 1; return value; }",
+            "module demo;\npub action main(witness value: u64) -> u64 {  require value > 1; return value; }",
             CellScriptEdition::Edition2027,
             None,
         )
@@ -448,8 +448,8 @@ action mint(
     fn group_and_absolute_ports_have_distinct_core_semantics() {
         let legacy = r#"
 module demo;
-resource Token has store, replace, relock { owner: Address, amount: u64, }
-action transfer(input token: Token, witness recipient: Address,  output next: Token) {
+pub resource Token has store, replace, relock { owner: Address, amount: u64, }
+pub action transfer(input token: Token, witness recipient: Address,  output next: Token) {
 
         require token.amount > 0;
         replace token -> next {
@@ -463,8 +463,8 @@ action transfer(input token: Token, witness recipient: Address,  output next: To
         let native = r#"// test-artifact: {"entry":"transfer","layout":"Token"}
 
 module demo;
-resource Token has store, replace, relock { owner: Address, amount: u64, }
-action transfer(
+pub resource Token has store, replace, relock { owner: Address, amount: u64, }
+pub action transfer(
         input token: Token,
         witness recipient: Address,
         output next: Token,
@@ -538,8 +538,8 @@ action transfer(
     fn lock_return_annotation_and_trivia_preserve_semantic_ids() {
         let legacy = r#"
 module demo;
-resource Vault has store { owner: Address, }
-lock unlock(protected vault: Vault, lock_args owner: Address, witness claimed_owner: Address) {
+pub resource Vault has store { owner: Address, }
+pub lock unlock(protected vault: Vault, lock_args owner: Address, witness claimed_owner: Address) {
 
         require vault.owner == owner;
         require claimed_owner == owner;
@@ -548,8 +548,8 @@ lock unlock(protected vault: Vault, lock_args owner: Address, witness claimed_ow
 "#;
         let native = r#"
 module demo;
-resource Vault has store { owner: Address, }
-lock unlock(
+pub resource Vault has store { owner: Address, }
+pub lock unlock(
         protected vault: Vault,
         lock_args owner: Address,
         witness claimed_owner: Address,
@@ -572,8 +572,8 @@ lock unlock(
     fn checked_one_to_one_resource_conservation_is_a_successor_disposition() {
         let source = r#"
 module demo;
-resource Token has store, replace, relock { owner: Address, amount: u64, }
-action transfer(input token: Token, witness recipient: Address,  output next: Token) {
+pub resource Token has store, replace, relock { owner: Address, amount: u64, }
+pub action transfer(input token: Token, witness recipient: Address,  output next: Token) {
 
         std::lifecycle::transfer(token, next, recipient) { owner, amount, }
 }
@@ -591,8 +591,8 @@ action transfer(input token: Token, witness recipient: Address,  output next: To
 
 module demo;
 #[type_id("demo::Token:v1")]
-resource Token has store, create, burn identity(ckb_type_id) { amount: u64, }
-action mint(
+pub resource Token has store, create, burn identity(ckb_type_id) { amount: u64, }
+pub action mint(
         witness amount: u64,
         witness recipient: Address,
         output next: Token,
@@ -650,8 +650,8 @@ action mint(
         let source = r#"// test-artifact: {"entry":"retire_note","layout":"Note"}
 
 module demo;
-resource Note has store, consume, burn identity(field(note_id)) { note_id: u64, amount: u64, }
-action retire_note(
+pub resource Note has store, consume, burn identity(field(note_id)) { note_id: u64, amount: u64, }
+pub action retire_note(
         input note: Note,
     ) {
         require note.amount == 0;
@@ -677,8 +677,8 @@ action retire_note(
         let source = r#"// test-artifact: {"entry":"merge","layout":"Token"}
 
 module demo;
-resource Token has store, create, consume { owner: Address, amount: u64, }
-action merge(
+pub resource Token has store, create, consume { owner: Address, amount: u64, }
+pub action merge(
         input left: Token,
         input right: Token,
         witness recipient: Address,

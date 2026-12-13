@@ -29,7 +29,7 @@ const RETIRED_MODEL_ASSUMPTIONS: [(&str, &str, &str); 3] = [
 const VM_HARNESS_WITNESS_ARGS_PROGRAM: &str = r#"
 module vm_harness_witness_args;
 
-action test_witness_args() -> u64 {
+pub action test_witness_args() -> u64 {
 
         let view = source::input(0);
         let size = witness::size(view);
@@ -53,7 +53,7 @@ const VM_HARNESS_WITNESS_ARGS_ACTION: &str = "test_witness_args";
 const VM_HARNESS_WITNESS_SIZE_TOO_SMALL_PROGRAM: &str = r#"
 module vm_harness_witness_size_too_small;
 
-action test_witness_size_too_small() -> u64 {
+pub action test_witness_size_too_small() -> u64 {
 
         let view = source::input(0);
         ckb::require_witness_size_at_least(view, 17);
@@ -66,7 +66,7 @@ const VM_HARNESS_WITNESS_SIZE_TOO_SMALL_ACTION: &str = "test_witness_size_too_sm
 const VM_HARNESS_WITNESS_SHORT_LOCK_PROGRAM: &str = r#"
 module vm_harness_witness_short_lock;
 
-action test_witness_short_lock_rejected() -> u64 {
+pub action test_witness_short_lock_rejected() -> u64 {
 
         let view = source::input(0);
         let lock_field = witness::lock_exact32(view);
@@ -82,7 +82,7 @@ const VM_HARNESS_WITNESS_SHORT_LOCK_ACTION: &str = "test_witness_short_lock_reje
 const VM_HARNESS_WITNESS_TYPED_FIELDS_PROGRAM: &str = r#"
 module vm_harness_witness_typed_fields;
 
-action test_witness_typed_fields() -> u64 {
+pub action test_witness_typed_fields() -> u64 {
 
         let witness_args = witness::args(0);
         let lock_field = witness::lock_exact32(witness_args);
@@ -115,7 +115,7 @@ const VM_HARNESS_WITNESS_TYPED_FIELDS_ACTION: &str = "test_witness_typed_fields"
 const VM_HARNESS_WITNESS_TYPED_LOCK_LARGE_SIBLING_PROGRAM: &str = r#"
 module vm_harness_witness_typed_lock_large_sibling;
 
-action test_witness_typed_lock_large_sibling() -> u64 {
+pub action test_witness_typed_lock_large_sibling() -> u64 {
 
         let witness_args = witness::args(0);
         if witness::lock_exact32(witness_args) == Hash::zero().0 {
@@ -130,7 +130,7 @@ const VM_HARNESS_WITNESS_TYPED_LOCK_LARGE_SIBLING_ACTION: &str = "test_witness_t
 const VM_HARNESS_WITNESS_TYPED_SHORT_LOCK_PROGRAM: &str = r#"
 module vm_harness_witness_typed_short_lock;
 
-action test_witness_typed_short_lock() -> u64 {
+pub action test_witness_typed_short_lock() -> u64 {
 
         let witness_args = witness::args(0);
         let lock_field = witness::lock_exact32(witness_args);
@@ -146,7 +146,7 @@ const VM_HARNESS_WITNESS_TYPED_SHORT_LOCK_ACTION: &str = "test_witness_typed_sho
 const VM_HARNESS_WITNESS_MALFORMED_PROGRAM: &str = r#"
 module vm_harness_witness_malformed;
 
-action test_witness_malformed() -> u64 {
+pub action test_witness_malformed() -> u64 {
 
         let view = source::input(0);
         let lock_field = witness::lock_exact32(view);
@@ -563,7 +563,7 @@ const DEPOSIT_PHASE1_CELLSCRIPT_ACTION: &str = "test_deposit_phase1";
 const DEPOSIT_PHASE1_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_deposit_phase1;
 
-action test_deposit_phase1() -> u64 {
+pub action test_deposit_phase1() -> u64 {
 
         let deposit = source::output(0);
         let receipt = source::group_output(0);
@@ -599,7 +599,7 @@ const DEPOSIT_PHASE1_UPPER_BOUND_CELLSCRIPT_ACTION: &str = "test_deposit_phase1_
 const DEPOSIT_PHASE1_UPPER_BOUND_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_deposit_phase1_upper_bound;
 
-action test_deposit_phase1_upper_bound() -> u64 {
+pub action test_deposit_phase1_upper_bound() -> u64 {
 
         let deposit = source::output(0);
         let receipt = source::group_output(0);
@@ -638,7 +638,7 @@ const NON_EMPTY_ARGS_CELLSCRIPT_ACTION: &str = "test_non_empty_args";
 const NON_EMPTY_ARGS_CELLSCRIPT_PROGRAM: &str = r#"
 module diff_non_empty_args;
 
-action test_non_empty_args() -> u64 {
+pub action test_non_empty_args() -> u64 {
 
         ckb::require_cell_type_args_empty(source::output(0));
         return 0;
@@ -648,7 +648,7 @@ const MINT_FROM_RECEIPT_CELLSCRIPT_ACTION: &str = "test_mint_from_receipt";
 const MINT_FROM_RECEIPT_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_mint_from_receipt;
 
-action test_mint_from_receipt() -> u64 {
+pub action test_mint_from_receipt() -> u64 {
 
         ckb::require_current_script_args_empty();
         let receipt_input = source::group_input(0);
@@ -676,7 +676,7 @@ const MINT_FROM_RECEIPT_RECEIPT_DATA_SIZE_CELLSCRIPT_ACTION: &str = "test_mint_f
 const MINT_FROM_RECEIPT_RECEIPT_DATA_SIZE_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_mint_from_receipt_receipt_data_size;
 
-action test_mint_from_receipt_receipt_data_size() -> u64 {
+pub action test_mint_from_receipt_receipt_data_size() -> u64 {
 
         ckb::require_current_script_args_empty();
         let receipt_input = source::group_input(0);
@@ -708,7 +708,7 @@ const RECEIPT_GROUP_UNDER_MINT_CELLSCRIPT_ACTION: &str = "test_receipt_group_und
 const RECEIPT_GROUP_UNDER_MINT_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_receipt_group_under_mint;
 
-action test_receipt_group_under_mint() -> u64 {
+pub action test_receipt_group_under_mint() -> u64 {
 
         ckb::require_current_script_args_empty();
         let first_receipt_input = source::group_input(0);
@@ -745,7 +745,7 @@ const RECEIPT_GROUP_RECEIPT_DATA_SIZE_CELLSCRIPT_ACTION: &str = "test_receipt_gr
 const RECEIPT_GROUP_RECEIPT_DATA_SIZE_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_receipt_group_receipt_data_size;
 
-action test_receipt_group_receipt_data_size() -> u64 {
+pub action test_receipt_group_receipt_data_size() -> u64 {
 
         ckb::require_current_script_args_empty();
         let first_receipt_input = source::group_input(0);
@@ -794,7 +794,7 @@ const RECEIPT_WITHOUT_DEPOSIT_CELLSCRIPT_ACTION: &str = "test_receipt_needs_depo
 const RECEIPT_WITHOUT_DEPOSIT_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_receipt_without_deposit;
 
-action test_receipt_needs_deposit() -> u64 {
+pub action test_receipt_needs_deposit() -> u64 {
 
         let receipt = source::group_output(0);
         let receipt_size = ckb::cell_data_size(receipt);
@@ -808,7 +808,7 @@ const DUPLICATE_RECEIPT_OUTPUT_CELLSCRIPT_ACTION: &str = "test_duplicate_receipt
 const DUPLICATE_RECEIPT_OUTPUT_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_duplicate_receipt_output;
 
-action test_duplicate_receipt_output() -> u64 {
+pub action test_duplicate_receipt_output() -> u64 {
 
         ckb::require_current_script_args_empty();
         let deposit = source::output(0);
@@ -901,7 +901,7 @@ const DAO_WITHDRAWAL_CELLSCRIPT_ACTION: &str = "test_dao_withdrawal_since";
 const DAO_WITHDRAWAL_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_dao_withdrawal;
 
-action test_dao_withdrawal_since() -> u64 {
+pub action test_dao_withdrawal_since() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input = source::group_input(0);

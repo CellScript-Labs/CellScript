@@ -5,7 +5,7 @@ sets `edition = "2027"`; unknown or missing values are errors. Standalone native
 and language-service defaults use the same contract, and browser callers pass
 it explicitly.
 
-Source semantics are `cellscript-source-semantics-2027-0.33-authoring-v14`.
+Source semantics are `cellscript-source-semantics-2027-0.33-authoring-v15`.
 Consumers of [mapped requirements](CELLSCRIPT_AUTHORING_GRAMMAR.md#failure-abi)
 also check the language contract's `failure_abi` field for
 `cellscript-failure-abi-v1`. This field identifies the optional syntax
@@ -41,18 +41,16 @@ Named unsigned bounds retain a source reference until lexical constant
 resolution, then normalize to the existing literal types and policy limits.
 Supported arrays, named `data_shape`/`collections`/`cell_roles` bounds and closed
 builtin numeric type arguments share that rule. Bounded witness constructors
-also accept resolved `u64` module constants for their byte maximum. Only unsigned scalar literals
-and constant-reference chains are admitted; calls and computed expressions do
-not acquire compile-time execution. Declaration widths, visibility, reference
+also accept resolved `u64` module constants for their byte maximum. Closed unsigned arithmetic is evaluated with checked intermediates. Calls, casts and shifts are excluded. Declaration widths, visibility, reference
 depth and the original domain-specific limits remain checked. See the
 [named-bound grammar](CELLSCRIPT_AUTHORING_GRAMMAR.md#named-unsigned-bounds).
 
 ## Artifact and interface contract
 
-The native convergence candidate uses metadata 80, typed semantics and lowering
-records v16, semantic foundation v8 and package interface v7. The native,
-editor and canonical distributed WASM consumers use the same authoring-v14
-identity. The [source grammar pairing gate](CELLSCRIPT_GATE_POLICY.md#source-grammar-pairing-for-authoring-v14)
+The native convergence candidate uses metadata 80, typed semantics v17 and lowering
+records v16, semantic foundation v8 and package interface v8. The native,
+editor and canonical distributed WASM consumers use the same authoring-v15
+identity. The [source grammar pairing gate](CELLSCRIPT_GATE_POLICY.md#source-grammar-pairing-for-authoring-v15)
 checks the current consumers.
 Verified Type group entry
 contracts record the selected binding and coverage policies. For fixed
@@ -61,11 +59,11 @@ against the resolved roles. Structured successor dispositions retain their
 entry and CFG bindings for path-sensitive lifecycle coverage. Lower-level
 consume, destroy and creation occurrences retain their typed block, instruction
 index, opcode and local binding; their envelope cannot acquire a complete
-replacement policy through a shared role name. Package interface v7 also retains
-declared Cell identity policies and receipt claim result types. Changing either
-policy changes the interface identity and is an incompatible change. Receipt
-result declarations designate resource/shared Cells; an omitted result keeps
-the separate scalar runtime-required boundary.
+replacement policy through a shared role name. Package interface v8 records resource identity, contention and
+claim result separately. A change to any of these policies changes the
+interface identity and fails upgrade compatibility. A resource without a
+`claim_to(T)` policy has no claim result. A claimable resource may only
+target a resource with no claim policy.
 
 Typed CFG branch successors are positional. The first is the true target and
 the second is the false target, even when the true block has a larger numeric
@@ -86,8 +84,7 @@ type capacity-floor declarations without requiring artifact constraints that
 have not been produced; artifact metadata still requires the matching CKB floor
 summary.
 
-Public items
-with omitted visibility use `implicit-public`. Public value layouts require
+Named declarations are module-private by default. Use `pub` for an export or `pub(package)` to share a name within one resolved package. Public value layouts require
 explicit fixed, serializable, non-linear parameters.
 
 Aggregate shorthand and matching explicit group sums use one resolved field

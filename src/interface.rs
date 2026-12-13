@@ -96,34 +96,6 @@ pub(crate) fn build_with_resolver(
                 def.type_id.as_ref().map(|item| item.value.clone()),
                 metadata_types.get(name).copied(),
             )),
-            Item::Shared(def) => types.push(interface_structural_type(
-                &renderer,
-                &identity,
-                name,
-                "shared",
-                visibility.as_str(),
-                &[],
-                &[],
-                &def.capabilities.iter().map(|item| item.as_str().to_string()).collect::<Vec<_>>(),
-                &def.fields,
-                &[],
-                def.type_id.as_ref().map(|item| item.value.clone()),
-                metadata_types.get(name).copied(),
-            )),
-            Item::Receipt(def) => types.push(interface_structural_type(
-                &renderer,
-                &identity,
-                name,
-                "receipt",
-                visibility.as_str(),
-                &[],
-                &[],
-                &def.capabilities.iter().map(|item| item.as_str().to_string()).collect::<Vec<_>>(),
-                &def.fields,
-                &[],
-                def.type_id.as_ref().map(|item| item.value.clone()),
-                metadata_types.get(name).copied(),
-            )),
             Item::Struct(def) => types.push(interface_structural_type(
                 &renderer,
                 &identity,
@@ -268,16 +240,11 @@ pub(crate) fn build_with_resolver(
             | Item::Invariant(_)
             | Item::Use(_) => {}
         }
-        let policy = match item {
-            Item::Resource(def) => Some((&def.identity, None)),
-            Item::Shared(def) => Some((&def.identity, None)),
-            Item::Receipt(def) => Some((&def.identity, def.claim_output.as_ref().map(|ty| renderer.render(ty)))),
-            _ => None,
-        };
-        if let Some((identity, claim_output)) = policy {
+        if let Item::Resource(def) = item {
             let ty = types.last_mut().expect("exported Cell declaration has an interface type");
-            ty.identity_policy = Some(identity.semantic_label());
-            ty.claim_output = claim_output;
+            ty.identity_policy = Some(def.identity.semantic_label());
+            ty.shared_contention = def.shared_contention;
+            ty.claim_output = def.claim_output.as_ref().map(|ty| renderer.render(ty));
         }
     }
 
@@ -510,6 +477,7 @@ fn interface_structural_type(
         type_identity,
         identity_policy: None,
         claim_output: None,
+        shared_contention: false,
     }
 }
 
@@ -610,6 +578,9 @@ fn compare_types(old: &PackageInterface, new: &PackageInterface, changes: &mut V
         }
         if old_type.identity_policy != new_type.identity_policy {
             push_breaking(changes, "ICOMP4001", "effects_capabilities", identity, "Cell identity policy changed");
+        }
+        if old_type.shared_contention != new_type.shared_contention {
+            push_breaking(changes, "ICOMP4001", "effects_capabilities", identity, "resource contention policy changed");
         }
         if old_type.claim_output != new_type.claim_output {
             push_breaking(changes, "ICOMP1002", "source_api", identity, "receipt claim result type changed");
@@ -767,7 +738,7 @@ mod tests {
 
     #[test]
     fn cell_policy_identity_changes_are_visible_in_public_interface_comparison() {
-        let source = "module policy_api; resource Token has store identity(field(id)) {id:u64,}";
+        let source = "module policy_api; pub resource Token has store identity(field(id)) {id:u64,}";
         let before = interface(source);
         let after = interface(&source.replace("identity(field(id))", "identity(singleton_type)"));
         assert_ne!(hash(&before), hash(&after));
@@ -778,9 +749,9 @@ mod tests {
 
     #[test]
     fn cell_policy_receipt_result_changes_are_visible_in_public_interface_comparison() {
-        let source = "module receipt_api; resource A has store {amount:u64,} resource B has store {amount:u64,} receipt Voucher -> A has consume {amount:u64,}";
+        let source = "module receipt_api; pub resource A has store {amount:u64,} pub resource B has store {amount:u64,} pub resource Voucher has consume claim_to(A) {amount:u64,}";
         let before = interface(source);
-        let after = interface(&source.replace("Voucher -> A", "Voucher -> B"));
+        let after = interface(&source.replace("claim_to(A)", "claim_to(B)"));
         assert_ne!(hash(&before), hash(&after));
         let report = compare(&before, &after);
         assert!(!report.compatible);
@@ -788,12 +759,13 @@ mod tests {
     }
 
     #[test]
-    fn cell_policy_omitted_receipt_result_retains_the_scalar_runtime_boundary() {
-        let source = "module receipt_default; receipt Voucher has consume {amount:u64,}";
+    fn resource_without_claim_policy_has_no_implicit_result() {
+        let source = "module receipt_default; pub resource Voucher has consume {amount:u64,}";
         assert!(interface(source).types[0].claim_output.is_none());
         let error =
-            compile_metadata(&source.replace("Voucher has", "Voucher -> u64 has"), CellScriptEdition::Edition2027, None).unwrap_err();
-        assert!(error.message.contains("cell-backed resource or shared type"), "{error}");
+            compile_metadata(&source.replace("has consume", "has consume claim_to(u64)"), CellScriptEdition::Edition2027, None)
+                .unwrap_err();
+        assert!(error.message.contains("claim_to requires a named resource result"), "{error}");
     }
 
     #[test]
@@ -825,9 +797,9 @@ mod tests {
         let source = r#"
 module api;
 private struct Hidden { value: u64, }
-public struct Box<T: copy + drop + store + fixed + serializable + non_linear> has copy, drop, store, fixed, serializable, non_linear { value: T, }
-public fn id<T: copy + drop>(value: T) -> T { return value; }
-fn use_it() -> u64 { return id::<u64>(7); }
+pub struct Box<T: copy + drop + store + fixed + serializable + non_linear> has copy, drop, store, fixed, serializable, non_linear { value: T, }
+pub fn id<T: copy + drop>(value: T) -> T { return value; }
+pub fn use_it() -> u64 { return id::<u64>(7); }
 "#;
         let first = interface(source);
         let second = interface(source);
@@ -841,16 +813,16 @@ fn use_it() -> u64 { return id::<u64>(7); }
         let compact = interface(
             r#"
 module api;
-public struct Pair<T: fixed_value> { left: T, right: T, }
-public fn first<T: fixed_value>(pair: Pair<T>) -> T { pair.left }
+pub struct Pair<T: fixed_value> { left: T, right: T, }
+pub fn first<T: fixed_value>(pair: Pair<T>) -> T { pair.left }
 "#,
         );
         let expanded = interface(
             r#"
 module api;
-public struct Pair<T: non_linear + fixed + serializable + copy + store + drop>
+pub struct Pair<T: non_linear + fixed + serializable + copy + store + drop>
     has copy, drop, store, fixed, serializable, non_linear { left: T, right: T, }
-public fn first<T: copy + drop + store + fixed + serializable + non_linear>(pair: Pair<T>) -> T { pair.left }
+pub fn first<T: copy + drop + store + fixed + serializable + non_linear>(pair: Pair<T>) -> T { pair.left }
 "#,
         );
         assert_eq!(compact, expanded);
@@ -863,7 +835,7 @@ public fn first<T: copy + drop + store + fixed + serializable + non_linear>(pair
 
     #[test]
     fn public_interface_validation_rejects_noncanonical_or_unsafe_generic_shapes() {
-        let interface = interface("module api;\npublic struct Pair<T: fixed_value> { left: T, right: T, }\n");
+        let interface = interface("module api;\npub struct Pair<T: fixed_value> { left: T, right: T, }\n");
 
         let mut reordered = interface.clone();
         reordered.types[0].type_parameters[0].constraints.swap(0, 1);
@@ -879,7 +851,7 @@ public fn first<T: copy + drop + store + fixed + serializable + non_linear>(pair
 
     #[test]
     fn generic_constraint_diffs_distinguish_relaxing_from_tightening() {
-        let baseline = interface("module api;\npublic fn id<T: fixed_value>(value: T) -> T { value }\n");
+        let baseline = interface("module api;\npub fn id<T: fixed_value>(value: T) -> T { value }\n");
         let mut relaxed = baseline.clone();
         relaxed.callables[0].type_parameters[0].constraints.pop();
         let relaxed_report = compare(&baseline, &relaxed);
@@ -895,11 +867,11 @@ public fn first<T: copy + drop + store + fixed + serializable + non_linear>(pair
 
     #[test]
     fn compatibility_report_separates_additive_and_layout_changes() {
-        let old = interface("module api;\npublic struct Value { amount: u64, }\n");
-        let additive = interface("module api;\npublic struct Value { amount: u64, }\npublic fn read() -> u64 { return 1; }\n");
+        let old = interface("module api;\npub struct Value { amount: u64, }\n");
+        let additive = interface("module api;\npub struct Value { amount: u64, }\npub fn read() -> u64 { return 1; }\n");
         assert!(compare(&old, &additive).compatible);
 
-        let changed = interface("module api;\npublic struct Value { amount: u128, }\n");
+        let changed = interface("module api;\npub struct Value { amount: u128, }\n");
         let report = compare(&old, &changed);
         assert!(!report.compatible);
         assert!(report
@@ -913,7 +885,7 @@ public fn first<T: copy + drop + store + fixed + serializable + non_linear>(pair
         let with_private_use = interface(
             r#"
 module api;
-public struct Pair<T: copy + drop + store + fixed + serializable + non_linear>
+pub struct Pair<T: copy + drop + store + fixed + serializable + non_linear>
     has copy, drop, store, fixed, serializable, non_linear { left: T, right: T, }
 private fn implementation() -> u64 {
     let pair: Pair<u64> = new Pair<u64> { left: 20, right: 22, };
@@ -924,7 +896,7 @@ private fn implementation() -> u64 {
         let without_private_use = interface(
             r#"
 module api;
-public struct Pair<T: copy + drop + store + fixed + serializable + non_linear>
+pub struct Pair<T: copy + drop + store + fixed + serializable + non_linear>
     has copy, drop, store, fixed, serializable, non_linear { left: T, right: T, }
 private fn implementation() -> u64 { return 42; }
 "#,
@@ -935,9 +907,9 @@ private fn implementation() -> u64 { return 42; }
 
     #[test]
     fn temporal_contract_and_typed_signature_changes_are_explicitly_breaking() {
-        let raw = interface("module api;\npublic fn deadline() -> u64 { return ckb::since_epoch_absolute(1, 0, 1); }\n");
+        let raw = interface("module api;\npub fn deadline() -> u64 { return ckb::since_epoch_absolute(1, 0, 1); }\n");
         let typed = interface_for_edition(
-            "module api;\npublic fn deadline() -> AbsoluteEpochSince { return ckb::since_absolute_epoch(1, 0, 1); }\n",
+            "module api;\npub fn deadline() -> AbsoluteEpochSince { return ckb::since_absolute_epoch(1, 0, 1); }\n",
             CellScriptEdition::Edition2027,
         );
         assert_eq!(typed.schema, INTERFACE_SCHEMA);

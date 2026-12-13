@@ -22,60 +22,60 @@ use finance_math::{
     protocol_fee_cut
 };
 // Mode numbers are the public witness ABI.
-private const INITIALIZE: u64 = 0;
+const INITIALIZE: u64 = 0;
 
-private const SWAP_A_FOR_B: u64 = 1;
+const SWAP_A_FOR_B: u64 = 1;
 
-private const SWAP_B_FOR_A: u64 = 2;
+const SWAP_B_FOR_A: u64 = 2;
 
-private const DEPOSIT_LIQUIDITY: u64 = 3;
+const DEPOSIT_LIQUIDITY: u64 = 3;
 
-private const REDEEM_LIQUIDITY: u64 = 4;
+const REDEEM_LIQUIDITY: u64 = 4;
 
-private const COMPOSE_EXACT_INPUT_A_FOR_B: u64 = 5;
+const COMPOSE_EXACT_INPUT_A_FOR_B: u64 = 5;
 
-private const COMPOSE_EXACT_INPUT_B_FOR_A: u64 = 6;
+const COMPOSE_EXACT_INPUT_B_FOR_A: u64 = 6;
 
-private const COMPOSE_EXACT_OUTPUT_A_FOR_B: u64 = 7;
+const COMPOSE_EXACT_OUTPUT_A_FOR_B: u64 = 7;
 
-private const COMPOSE_EXACT_OUTPUT_B_FOR_A: u64 = 8;
+const COMPOSE_EXACT_OUTPUT_B_FOR_A: u64 = 8;
 
-private const COMPOSE_DEPOSIT_LIQUIDITY: u64 = 9;
+const COMPOSE_DEPOSIT_LIQUIDITY: u64 = 9;
 
-private const SWAP_EXACT_OUTPUT_A_FOR_B: u64 = 10;
+const SWAP_EXACT_OUTPUT_A_FOR_B: u64 = 10;
 
-private const SWAP_EXACT_OUTPUT_B_FOR_A: u64 = 11;
+const SWAP_EXACT_OUTPUT_B_FOR_A: u64 = 11;
 
-private const DONATE_LIQUIDITY: u64 = 12;
+const DONATE_LIQUIDITY: u64 = 12;
 
-private const MIGRATE_LIQUIDITY: u64 = 13;
+const MIGRATE_LIQUIDITY: u64 = 13;
 
-private const MIGRATE_TO_POOL: u64 = 14;
+const MIGRATE_TO_POOL: u64 = 14;
 
-private const MIGRATE_ACROSS_POLICIES: u64 = 15;
-private const AUTHORIZED_MIGRATION_BYTES: u64 = 88;
-private const AUTHORIZED_MIGRATION_MAGIC: u64 = 3555078761644315459; // CSXPL-V1, little-endian.
-private const MIGRATION_POLICY_BYTES: u64 = 168;
-private const MIGRATION_POLICY_MAGIC: u64 = 3555078761627013955; // CSPOL-V1, little-endian.
+const MIGRATE_ACROSS_POLICIES: u64 = 15;
+const AUTHORIZED_MIGRATION_BYTES: u64 = 88;
+const AUTHORIZED_MIGRATION_MAGIC: u64 = 3555078761644315459; // CSXPL-V1, little-endian.
+const MIGRATION_POLICY_BYTES: u64 = 168;
+const MIGRATION_POLICY_MAGIC: u64 = 3555078761627013955; // CSPOL-V1, little-endian.
 
 
-private const CROSS_MIGRATION_MAGIC: u64 = 3555078740119147331; // CSXMG-V1, little-endian.
-private const POOL_ENTRY_LIMIT: u64 = 256;
+const CROSS_MIGRATION_MAGIC: u64 = 3555078740119147331; // CSXMG-V1, little-endian.
+const POOL_ENTRY_LIMIT: u64 = 256;
 
-private const MIGRATION_BYTES: u64 = 80;
+const MIGRATION_BYTES: u64 = 80;
 
-private const MIGRATION_MAGIC: u64 = 3555078740051317571; // CSMIG-V1, little-endian.
-private const MAX_AMOUNT: u128 = 1000000000000;
+const MIGRATION_MAGIC: u64 = 3555078740051317571; // CSMIG-V1, little-endian.
+const MAX_AMOUNT: u128 = 1000000000000;
 
-private const MINIMUM_LP: u128 = 1000;
+const MINIMUM_LP: u128 = 1000;
 
-private const FEE_DENOMINATOR: u64 = 10000;
+const FEE_DENOMINATOR: u64 = 10000;
 
-private const POOL_STATE_BYTES: u64 = 264;
+const POOL_STATE_BYTES: u64 = 264;
 
-private const POOL_CONFIG_BYTES: u64 = 208;
+const POOL_CONFIG_BYTES: u64 = 208;
 
-public struct WitnessAmounts {
+pub struct WitnessAmounts {
     a_max: u128,
     b_max: u128,
     shares: u128,
@@ -83,7 +83,7 @@ public struct WitnessAmounts {
     min_b: u128,
 }
 // Bases locate the complete input and output role blocks.
-public lock verify(witness mode: u64, witness input_base: u64, witness output_base: u64, witness a_max: u128,
+pub lock verify(witness mode: u64, witness input_base: u64, witness output_base: u64, witness a_max: u128,
 witness b_max: u128, witness shares: u128, witness min_a: u128, witness min_b: u128, witness owner: Hash,
 ) {
     let amounts = new WitnessAmounts {
@@ -102,7 +102,7 @@ witness b_max: u128, witness shares: u128, witness min_a: u128, witness min_b: u
     check_pool(mode, input_base, output_base, amounts, owner)
 }
 
-public lock verify_lifecycle(witness mode: u64, witness input_base: u64, witness output_base: u64, witness a_max: u128,
+pub lock verify_lifecycle(witness mode: u64, witness input_base: u64, witness output_base: u64, witness a_max: u128,
 witness b_max: u128, witness shares: u128, witness min_a: u128, witness min_b: u128, witness owner: Hash,
 ) {
     let amounts = new WitnessAmounts {
@@ -115,7 +115,7 @@ witness b_max: u128, witness shares: u128, witness min_a: u128, witness min_b: u
     check_pool_lifecycle(mode, input_base, output_base, amounts, owner, true)
 }
 
-private fn read_wallet_asset(index: u64, asset: Hash, owner: Hash) -> (bool, u128) {
+fn read_wallet_asset(index: u64, asset: Hash, owner: Hash) -> (bool, u128) {
     let cell = source::input(index);
     if (asset == Hash::zero()) {
         if !wallet_funding(index, owner) {
@@ -145,7 +145,7 @@ private fn read_wallet_asset(index: u64, asset: Hash, owner: Hash) -> (bool, u12
     return (true, amount);
 }
 
-private fn output_asset(index: u64, asset: Hash, owner: Hash, amount: u128) -> bool {
+fn output_asset(index: u64, asset: Hash, owner: Hash, amount: u128) -> bool {
     let cell = source::output(index);
     if (amount > MAX_AMOUNT) {
         return false;
@@ -163,7 +163,7 @@ private fn output_asset(index: u64, asset: Hash, owner: Hash, amount: u128) -> b
     return (ckb::output::<AssetData>(index).data.amount == amount);
 }
 
-private fn refund_asset(input_index: u64, output_index: u64, asset: Hash, owner: Hash, amount: u128) -> bool {
+fn refund_asset(input_index: u64, output_index: u64, asset: Hash, owner: Hash, amount: u128) -> bool {
     if !output_asset(output_index, asset, owner, amount) {
         return false;
     }
@@ -173,7 +173,7 @@ private fn refund_asset(input_index: u64, output_index: u64, asset: Hash, owner:
     return (ckb::cell_capacity(source::input(input_index)) == ckb::cell_capacity(source::output(output_index)));
 }
 
-private fn output_change(index: u64, owner: Hash) -> bool {
+fn output_change(index: u64, owner: Hash) -> bool {
     let cell = source::output(index);
     if ckb::cell_has_type(cell) || (ckb::cell_data_size(cell) != 0) {
         return false;
@@ -182,17 +182,17 @@ private fn output_change(index: u64, owner: Hash) -> bool {
     return true;
 }
 
-private fn wallet_funding(index: u64, owner: Hash) -> bool {
+fn wallet_funding(index: u64, owner: Hash) -> bool {
     let cell = source::input(index);
     ckb::require_cell_lock_hash(cell, owner);
     return !ckb::cell_has_type(cell) && (ckb::cell_data_size(cell) == 0);
 }
 
-private fn type_id_code_hash() -> Hash {
+fn type_id_code_hash() -> Hash {
     return Hash::from_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00TYPE_ID");
 }
 
-private fn continues_reserve(input_index: u64, output_index: u64, previous_tx: Hash, previous_index: u64,
+fn continues_reserve(input_index: u64, output_index: u64, previous_tx: Hash, previous_index: u64,
 amount: u128, pool: Hash, controller: Hash, asset: Hash) -> bool {
     let cell = source::input(input_index);
     if ckb::cell_data_size(cell) != 112 {
@@ -227,7 +227,7 @@ amount: u128, pool: Hash, controller: Hash, asset: Hash) -> bool {
     return ckb::cell_capacity(cell) == ckb::cell_capacity(source::output(output_index));
 }
 
-private fn output_reserve(index: u64, amount: u128, pool: Hash, controller: Hash, asset: Hash) -> bool {
+fn output_reserve(index: u64, amount: u128, pool: Hash, controller: Hash, asset: Hash) -> bool {
     let cell = source::output(index);
     if ckb::cell_data_size(cell) != 112 {
         return false;
@@ -257,7 +257,7 @@ private fn output_reserve(index: u64, amount: u128, pool: Hash, controller: Hash
     return true;
 }
 
-private fn read_shares(index: u64, shares_to_burn: u128, assets: PoolAssets, owner: Hash) -> (bool, u128) {
+fn read_shares(index: u64, shares_to_burn: u128, assets: PoolAssets, owner: Hash) -> (bool, u128) {
     let cell = source::input(index);
     if ckb::cell_data_size(cell) != 80 {
         return (false, 0);
@@ -277,7 +277,7 @@ private fn read_shares(index: u64, shares_to_burn: u128, assets: PoolAssets, own
     return (true, amount);
 }
 
-private fn output_shares(index: u64, amount: u128, pool: Hash, pool_code: Hash, lp: Hash, owner: Hash) -> bool {
+fn output_shares(index: u64, amount: u128, pool: Hash, pool_code: Hash, lp: Hash, owner: Hash) -> bool {
     let cell = source::output(index);
     if ckb::cell_data_size(cell) != 80 {
         return false;
@@ -299,7 +299,7 @@ private fn output_shares(index: u64, amount: u128, pool: Hash, pool_code: Hash, 
     return true;
 }
 
-private fn unique_state(pool: Hash, expected_inputs: u64) -> bool {
+fn unique_state(pool: Hash, expected_inputs: u64) -> bool {
     let inputs = ckb::cell_count(source::input(0));
     let outputs = ckb::cell_count(source::output(0));
     let mut found_input = 0;
@@ -327,7 +327,7 @@ private fn unique_state(pool: Hash, expected_inputs: u64) -> bool {
     return (found_input == expected_inputs) && (found_output == 1);
 }
 
-private struct PoolAssets {
+struct PoolAssets {
     pool: Hash,
     pool_code: Hash,
     asset_a: Hash,
@@ -335,40 +335,40 @@ private struct PoolAssets {
     lp: Hash,
 }
 
-private struct PoolBalances {
+struct PoolBalances {
     reserve_a: u128,
     reserve_b: u128,
     total_lp: u128,
 }
 
-private struct DepositQuote {
+struct DepositQuote {
     minted: u128,
     used_a: u128,
     used_b: u128,
 }
 
-private struct SwapSide {
+struct SwapSide {
     reserve_before: u128,
     witness_amount: u128,
     witness_minimum: u128,
 }
 
-private struct SwapAmounts {
+struct SwapAmounts {
     amount_in: u128,
     amount_out: u128,
 }
 
-private enum SwapResult {
+enum SwapResult {
     Accepted(SwapAmounts),
     Rejected,
 }
 
 // Carry the 33-byte result across the private fixed-record return ABI.
-private struct SwapQuote {
+struct SwapQuote {
     result: SwapResult,
 }
 
-private struct WalletAssets {
+struct WalletAssets {
     valid: bool,
     input_a: u64,
     input_b: u64,
@@ -378,7 +378,7 @@ private struct WalletAssets {
     provided_b: u128,
 }
 
-private fn read_wallet_assets(input_base: u64, output_base: u64, assets: PoolAssets, owner: Hash) -> WalletAssets {
+fn read_wallet_assets(input_base: u64, output_base: u64, assets: PoolAssets, owner: Hash) -> WalletAssets {
     let input_a = input_base + 4;
     let input_b = input_base + 5;
     let (valid_a, provided_a) = read_wallet_asset(input_a, assets.asset_a, owner);
@@ -398,7 +398,7 @@ private fn read_wallet_assets(input_base: u64, output_base: u64, assets: PoolAss
     };
 }
 
-private fn initialize_pool(assets: PoolAssets, initial: PoolBalances, minimum_shares: u128, minimum_lock: Hash,
+fn initialize_pool(assets: PoolAssets, initial: PoolBalances, minimum_shares: u128, minimum_lock: Hash,
 owner: Hash) -> bool {
     let before = source::input(1);
     let after = source::output(0);
@@ -445,7 +445,7 @@ owner: Hash) -> bool {
     return output_change(7, owner);
 }
 
-private fn redeem_liquidity(input_base: u64, output_base: u64, outputs: u64, assets: PoolAssets, prior: PoolBalances,
+fn redeem_liquidity(input_base: u64, output_base: u64, outputs: u64, assets: PoolAssets, prior: PoolBalances,
 next: PoolBalances, shares_to_burn: u128, minimum_a: u128, minimum_b: u128, owner: Hash,) -> bool {
     if (shares_to_burn == 0) || (shares_to_burn > prior.total_lp - MINIMUM_LP) {
         return false;
@@ -484,7 +484,7 @@ next: PoolBalances, shares_to_burn: u128, minimum_a: u128, minimum_b: u128, owne
     owner);
 }
 
-private fn quote_deposit(prior: PoolBalances, maximum_a: u128, maximum_b: u128, minimum_shares: u128) -> DepositQuote {
+fn quote_deposit(prior: PoolBalances, maximum_a: u128, maximum_b: u128, minimum_shares: u128) -> DepositQuote {
     let from_a = mul_div_floor(maximum_a, prior.total_lp, prior.reserve_a);
     let from_b = mul_div_floor(maximum_b, prior.total_lp, prior.reserve_b);
     let mut minted = from_a;
@@ -502,14 +502,14 @@ private fn quote_deposit(prior: PoolBalances, maximum_a: u128, maximum_b: u128, 
     return new DepositQuote { minted, used_a, used_b };
 }
 
-private fn matches_deposit(prior: PoolBalances, next: PoolBalances, quote: DepositQuote) -> bool {
+fn matches_deposit(prior: PoolBalances, next: PoolBalances, quote: DepositQuote) -> bool {
     return (quote.minted > 0)
         && (next.reserve_a == prior.reserve_a + quote.used_a)
         && (next.reserve_b == prior.reserve_b + quote.used_b)
         && (next.total_lp == prior.total_lp + quote.minted);
 }
 
-private fn migration_budget(owner: Hash, commitment: Hash, funding_index: u64, change_index: u64, maximum_fee: u64,
+fn migration_budget(owner: Hash, commitment: Hash, funding_index: u64, change_index: u64, maximum_fee: u64,
 maximum_capacity_debit: u64) -> bool {
     let change = source::output(change_index);
     ckb::require_cell_lock_hash(change, owner);
@@ -531,7 +531,7 @@ maximum_capacity_debit: u64) -> bool {
     return (incoming >= outgoing) && (incoming - outgoing <= maximum_fee as u128) && (funding <= ckb::cell_capacity(change) as u128 + maximum_capacity_debit as u128);
 }
 
-private fn migrate_liquidity(assets: PoolAssets, prior: PoolBalances, next: PoolBalances, fee: u64, owner: Hash) -> bool {
+fn migrate_liquidity(assets: PoolAssets, prior: PoolBalances, next: PoolBalances, fee: u64, owner: Hash) -> bool {
     let plan = witness::bounded_output_type(source::input(0), MIGRATION_BYTES);
     if (plan.size != MIGRATION_BYTES) || (witness::u64_le(plan, 0) != MIGRATION_MAGIC) {
         return false;
@@ -610,21 +610,21 @@ private fn migrate_liquidity(assets: PoolAssets, prior: PoolBalances, next: Pool
     assets.asset_b, owner, available_b - deposited.used_b) && output_shares(5, shares - burned + deposited.minted,
     assets.pool, assets.pool_code, assets.lp, owner) && (ckb::cell_capacity(source::input(4)) == ckb::cell_capacity(source::output(5)));
 }
-private fn cross_migration_shape(input_base: u64, output_base: u64, amounts: WitnessAmounts) -> bool {
+fn cross_migration_shape(input_base: u64, output_base: u64, amounts: WitnessAmounts) -> bool {
     return (input_base == 0) && (output_base == 0) &&
         (ckb::cell_count(source::input(0)) == 8) && (ckb::cell_count(source::output(0)) == 11) &&
         (amounts.a_max == 0) && (amounts.b_max == 0) && (amounts.shares == 0) &&
         (amounts.min_a == 0) && (amounts.min_b == 0);
 }
 
-private fn matching_pool_entries() -> bool {
+fn matching_pool_entries() -> bool {
     let source_entry = witness::blake2b(witness::bounded_entry(source::input(0), POOL_ENTRY_LIMIT));
     return source_entry == witness::blake2b(witness::bounded_entry(source::input(3), POOL_ENTRY_LIMIT));
 }
 
 // Both groups authenticate the same entry and read the plan from input 0.
 // Each group checks its own predecessor, reserves and final successor.
-private fn check_cross_migration(input_base: u64, output_base: u64, amounts: WitnessAmounts, owner: Hash) -> bool {
+fn check_cross_migration(input_base: u64, output_base: u64, amounts: WitnessAmounts, owner: Hash) -> bool {
     if !cross_migration_shape(input_base, output_base, amounts) {
         return false;
     }
@@ -643,7 +643,7 @@ private fn check_cross_migration(input_base: u64, output_base: u64, amounts: Wit
     return check_pool_execution(MIGRATE_TO_POOL, base, base, amounts, owner, false, SwapFee::FixedMigration);
 }
 
-private fn migration_policy_allows(policy_index: u64, expected_type: Hash) -> bool {
+fn migration_policy_allows(policy_index: u64, expected_type: Hash) -> bool {
     if (expected_type == Hash::zero()) || (policy_index >= 32) ||
         (policy_index >= ckb::cell_count(source::cell_dep(0))) {
         return false;
@@ -677,7 +677,7 @@ private fn migration_policy_allows(policy_index: u64, expected_type: Hash) -> bo
 
 // Only the separate migration-policy entries select mode 15. A regular
 // pool Lock has no admission path for an authorized migration.
-public fn check_policy_pool(mode: u64, input_base: u64, output_base: u64, amounts: WitnessAmounts,
+pub fn check_policy_pool(mode: u64, input_base: u64, output_base: u64, amounts: WitnessAmounts,
 owner: Hash, policy_type: Hash, exporting: bool) -> bool {
     if mode != MIGRATE_ACROSS_POLICIES {
         return check_pool(mode, input_base, output_base, amounts, owner);
@@ -697,14 +697,14 @@ owner: Hash, policy_type: Hash, exporting: bool) -> bool {
     return check_pool_execution(mode, base, base, amounts, owner, false, SwapFee::FixedMigration);
 }
 
-private struct MigrationSwap {
+struct MigrationSwap {
     valid: bool,
     balances: PoolBalances,
     available_a: u128,
     available_b: u128,
 }
 
-private fn migrate_swap(prior: PoolBalances, a: u128, b: u128, branch: u64, sold: u128, minimum: u128,
+fn migrate_swap(prior: PoolBalances, a: u128, b: u128, branch: u64, sold: u128, minimum: u128,
 fee: u64) -> MigrationSwap {
     let mut result = new MigrationSwap {
         valid: false,
@@ -743,7 +743,7 @@ fee: u64) -> MigrationSwap {
     return result;
 }
 
-private fn migrate_to_pool(mode: u64, base: u64, assets: PoolAssets, prior: PoolBalances, next: PoolBalances, fee: u64,
+fn migrate_to_pool(mode: u64, base: u64, assets: PoolAssets, prior: PoolBalances, next: PoolBalances, fee: u64,
 owner: Hash) -> bool {
     let plan = witness::bounded_output_type(source::input(0), AUTHORIZED_MIGRATION_BYTES);
     let (width, magic) = if mode == MIGRATE_ACROSS_POLICIES {
@@ -801,7 +801,7 @@ owner: Hash) -> bool {
     assets.asset_b, owner, swapped.available_b - deposited.used_b);
 }
 
-private fn deposit_liquidity(output_base: u64, outputs: u64, assets: PoolAssets, wallet: WalletAssets,
+fn deposit_liquidity(output_base: u64, outputs: u64, assets: PoolAssets, wallet: WalletAssets,
 prior: PoolBalances, next: PoolBalances, maximum_a: u128, maximum_b: u128, minimum_shares: u128, owner: Hash) -> bool {
     if !wallet.valid || (maximum_a > wallet.provided_a) || (maximum_b > wallet.provided_b) {
         return false;
@@ -825,19 +825,19 @@ prior: PoolBalances, next: PoolBalances, maximum_a: u128, maximum_b: u128, minim
     return output_change(change, owner);
 }
 
-private fn quote_exact_input(reserve_in: u128, reserve_out: u128, amount_in: u128, fee: u64) -> u128 {
+fn quote_exact_input(reserve_in: u128, reserve_out: u128, amount_in: u128, fee: u64) -> u128 {
     let scaled = amount_in * (FEE_DENOMINATOR - fee) as u128;
     let denominator = reserve_in * FEE_DENOMINATOR as u128 + scaled;
     return mul_div_floor(reserve_out, scaled, denominator);
 }
 
-private fn quote_exact_output(reserve_in: u128, reserve_out: u128, amount_out: u128, fee: u64) -> u128 {
+fn quote_exact_output(reserve_in: u128, reserve_out: u128, amount_out: u128, fee: u64) -> u128 {
     let denominator = (reserve_out - amount_out) * (FEE_DENOMINATOR - fee) as u128;
     // Rounding surplus remains in the pool.
     return mul_div_ceil(reserve_in, amount_out * FEE_DENOMINATOR as u128, denominator);
 }
 
-private fn settle_wallet_swap(wallet: WalletAssets, assets: PoolAssets, a_to_b: bool, debit: u128,
+fn settle_wallet_swap(wallet: WalletAssets, assets: PoolAssets, a_to_b: bool, debit: u128,
 amount_out: u128, rebate: u128, owner: Hash, change_index: u64) -> bool {
     let sold = if a_to_b {
         wallet.provided_a
@@ -866,7 +866,7 @@ amount_out: u128, rebate: u128, owner: Hash, change_index: u64) -> bool {
     return output_change(change_index, owner);
 }
 
-private fn verify_swap_leg(sold: SwapSide, bought: SwapSide, exact_input: bool, fee: u64) -> SwapQuote {
+fn verify_swap_leg(sold: SwapSide, bought: SwapSide, exact_input: bool, fee: u64) -> SwapQuote {
     let mut amount_in = sold.witness_amount;
     let mut amount_out = bought.witness_amount;
     if (amount_in == 0) || (sold.witness_minimum != 0) {
@@ -907,7 +907,7 @@ private fn verify_swap_leg(sold: SwapSide, bought: SwapSide, exact_input: bool, 
 
 // The native composed swap has a single signed holder and adjacent claim
 // roles. A native payout's storage is carried by a separate holder input.
-private fn native_claim_payout(input_base: u64, output_base: u64, a_to_b: bool, assets: PoolAssets, amounts: SwapAmounts) -> bool {
+fn native_claim_payout(input_base: u64, output_base: u64, a_to_b: bool, assets: PoolAssets, amounts: SwapAmounts) -> bool {
     let start = if a_to_b { 2 } else { 3 };
     if ((input_base != start) || (output_base != start + 1)) {
         return false;
@@ -936,7 +936,7 @@ private fn native_claim_payout(input_base: u64, output_base: u64, a_to_b: bool, 
         && (ckb::cell_capacity(source::input(input_base + 3)) == ckb::cell_occupied_capacity(source::output(payment_index)));
 }
 
-private fn check_swap(mode: u64, input_base: u64, output_base: u64, assets: PoolAssets, prior: PoolBalances,
+fn check_swap(mode: u64, input_base: u64, output_base: u64, assets: PoolAssets, prior: PoolBalances,
 next: PoolBalances, amounts: WitnessAmounts, charges: SwapCharges, owner: Hash) -> bool {
     if (amounts.shares != 0) || (next.total_lp != prior.total_lp) {
         return false;
@@ -997,16 +997,16 @@ next: PoolBalances, amounts: WitnessAmounts, charges: SwapCharges, owner: Hash) 
     };
 }
 
-private fn valid_balances(balances: PoolBalances) -> bool {
+fn valid_balances(balances: PoolBalances) -> bool {
     let PoolBalances { reserve_a, reserve_b, total_lp } = balances;
     return (reserve_a > 0) && (reserve_a <= MAX_AMOUNT) && (reserve_b > 0) && (reserve_b <= MAX_AMOUNT) && (total_lp >= MINIMUM_LP) && (total_lp <= MAX_AMOUNT);
 }
 
-public fn check_pool(mode: u64, input_base: u64, output_base: u64, amounts: WitnessAmounts, owner: Hash) -> bool {
+pub fn check_pool(mode: u64, input_base: u64, output_base: u64, amounts: WitnessAmounts, owner: Hash) -> bool {
     return check_pool_lifecycle(mode, input_base, output_base, amounts, owner, false);
 }
 
-private fn donate_liquidity(output_base: u64, assets: PoolAssets, wallet: WalletAssets, prior: PoolBalances,
+fn donate_liquidity(output_base: u64, assets: PoolAssets, wallet: WalletAssets, prior: PoolBalances,
 next: PoolBalances, amounts: WitnessAmounts, owner: Hash,) -> bool {
     if (!wallet.valid) || (amounts.shares != 0) || (amounts.min_a != 0) || (amounts.min_b != 0) || ((amounts.a_max == 0) && (amounts.b_max == 0)) || (amounts.a_max > wallet.provided_a) || (amounts.b_max > wallet.provided_b) || (next.total_lp != prior.total_lp) || (next.reserve_a != prior.reserve_a + amounts.a_max) || (next.reserve_b != prior.reserve_b + amounts.b_max) {
         return false;
@@ -1016,19 +1016,19 @@ next: PoolBalances, amounts: WitnessAmounts, owner: Hash,) -> bool {
     owner);
 }
 
-public fn check_pool_lifecycle(mode: u64, input_base: u64, output_base: u64, amounts: WitnessAmounts,
+pub fn check_pool_lifecycle(mode: u64, input_base: u64, output_base: u64, amounts: WitnessAmounts,
 owner: Hash, allow_donation: bool,) -> bool {
     return check_pool_execution(mode, input_base, output_base, amounts, owner, allow_donation, SwapFee::Fixed);
 }
 
-private enum SwapFee {
+enum SwapFee {
     Fixed,
     FixedMigration,
     Authenticated(u64),
     Protocol(SwapCharges),
 }
 
-private struct SwapCharges {
+struct SwapCharges {
     bps: u64,
     gross: u64,
     share_bps: u64,
@@ -1037,7 +1037,7 @@ private struct SwapCharges {
     wallet_cap: u64,
 }
 
-private fn check_pool_execution(mode: u64, input_base: u64, output_base: u64, amounts: WitnessAmounts,
+fn check_pool_execution(mode: u64, input_base: u64, output_base: u64, amounts: WitnessAmounts,
 owner: Hash, allow_donation: bool, swap_fee: SwapFee,) -> bool {
     let inputs = ckb::cell_count(source::input(0));
     let outputs = ckb::cell_count(source::output(0));

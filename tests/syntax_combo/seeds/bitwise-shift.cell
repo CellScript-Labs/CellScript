@@ -1,11 +1,11 @@
 // audit: phase=accept
 module cellscript::audit::seed_bitwise_shift;
 
-fn mix(value: u128, mask: u128, count: u64) -> u128 {
+pub fn mix(value: u128, mask: u128, count: u64) -> u128 {
     return ((value & mask) | (value ^ mask)) >> count;
 }
 
-action verify(witness value: u128, witness mask: u128, witness count: u64, witness expected: u128) -> bool {
+pub action verify(witness value: u128, witness mask: u128, witness count: u64, witness expected: u128) -> bool {
 
         return (mix(value, mask, count) == expected);
 }

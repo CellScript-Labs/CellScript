@@ -737,7 +737,6 @@ pub struct CodeGenerator {
     nominal_identities: BTreeMap<String, Option<crate::resolve::ResolvedTypeIdentity>>,
     specialized_type_names: BTreeSet<String>,
     /// Named types declared as receipts.
-    receipt_type_names: BTreeSet<String>,
     /// Named types that are transaction cell-backed values.
     cell_type_names: BTreeSet<String>,
     /// State names for schemas that declared flow policy.
@@ -1005,7 +1004,6 @@ impl CodeGenerator {
             type_fixed_sizes: HashMap::new(),
             nominal_identities: BTreeMap::new(),
             specialized_type_names: BTreeSet::new(),
-            receipt_type_names: BTreeSet::new(),
             cell_type_names: BTreeSet::new(),
             flow_states: HashMap::new(),
             flow_state_fields: HashMap::new(),
@@ -1392,11 +1390,8 @@ impl CodeGenerator {
         if !type_def.flow_rules.is_empty() {
             self.flow_rules.insert(type_def.name.clone(), type_def.flow_rules.clone());
         }
-        if matches!(type_def.kind, IrTypeKind::Resource | IrTypeKind::Shared | IrTypeKind::Receipt) {
+        if matches!(type_def.kind, IrTypeKind::Resource) {
             self.cell_type_names.insert(type_def.name.clone());
-            if type_def.kind == IrTypeKind::Receipt {
-                self.receipt_type_names.insert(type_def.name.clone());
-            }
         }
         let fields = type_def
             .fields
@@ -2902,7 +2897,7 @@ impl CodeGenerator {
                 self.emit_label(&marker);
                 Some(marker)
             } else if matches!(instruction, IrInstruction::Call { dest: Some(dest), .. } | IrInstruction::Move { dest, .. }
-                if (crate::cell_data_view::ir_transaction_schema(&dest.ty).is_some() || crate::cell_data_view::ir_schema(&dest.ty).is_some()))
+                if (matches!(&dest.ty,IrType::Context(crate::ast::ContextView::Source)) || crate::cell_data_view::ir_transaction_schema(&dest.ty).is_some() || crate::cell_data_view::ir_schema(&dest.ty).is_some()))
             {
                 let marker = self.fresh_label(&format!("cell_view_value_{}_{}", block.id.0, index));
                 self.emit_label(&marker);

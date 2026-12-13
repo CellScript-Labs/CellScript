@@ -9,14 +9,14 @@ mod ckb_script_runner;
 #[test]
 fn u128_arguments_cross_register_stack_and_hidden_result_boundaries() {
     const SOURCE: &str = r#"module wide_arguments;
-struct Totals { total: u128, first: u128, }
-fn sum_wide(a: u128, b: u128, c: u128, d: u128, e: u128) -> Totals {
+pub struct Totals { total: u128, first: u128, }
+pub fn sum_wide(a: u128, b: u128, c: u128, d: u128, e: u128) -> Totals {
     let left = a + b;
     let right = c + d;
     let subtotal = left + right;
     return new Totals { total: subtotal + e, first: a, };
 }
-action verify(witness a: u128, witness b: u128, witness c: u128, witness d: u128, witness e: u128, witness expected: u128) {
+pub action verify(witness a: u128, witness b: u128, witness c: u128, witness d: u128, witness e: u128, witness expected: u128) {
 
     let result = sum_wide(a, b, c, d, e);
     require result.total == expected;
@@ -91,10 +91,10 @@ action verify(witness a: u128, witness b: u128, witness c: u128, witness d: u128
 fn fixed_result_source_field_uses_its_declared_offset() {
     let source = r#"
 module field_result;
-struct Pair { left: u64, right: u64, }
-struct Envelope { prefix: u64, value: Pair, }
-fn select(value: Envelope) -> Pair { value.value }
-action verify(witness value: Envelope, witness expected: Pair) {
+pub struct Pair { left: u64, right: u64, }
+pub struct Envelope { prefix: u64, value: Pair, }
+pub fn select(value: Envelope) -> Pair { value.value }
+pub action verify(witness value: Envelope, witness expected: Pair) {
 
     let result = select(value);
     require result.left == expected.left;
@@ -113,14 +113,14 @@ action verify(witness value: Envelope, witness expected: Pair) {
 fn copied_nested_fields_keep_their_span_through_helper_arguments() {
     let source = r#"
 module nested_argument;
-struct Pair { left: u128, right: u128, }
-struct Envelope { prefix: bool, inner: Pair, trailing: u64, }
-fn sum_pair(value: Pair) -> u128 { value.left + value.right }
-fn relay(value: Envelope) -> u128 {
+pub struct Pair { left: u128, right: u128, }
+pub struct Envelope { prefix: bool, inner: Pair, trailing: u64, }
+pub fn sum_pair(value: Pair) -> u128 { value.left + value.right }
+pub fn relay(value: Envelope) -> u128 {
     let copied = value.inner;
     return sum_pair(copied) + sum_pair(value.inner);
 }
-action verify(witness high: u128, witness low: u128, witness expected: u128) {
+pub action verify(witness high: u128, witness low: u128, witness expected: u128) {
     let envelope = new Envelope { prefix: true, inner: new Pair { left: high, right: low, }, trailing: 7, };
     require relay(envelope) == expected;
 }
@@ -154,10 +154,10 @@ fn fixed_byte_results_survive_forwarding_and_later_calls() {
         let source = format!(
             r#"
 module byte_results;
-fn copy(value: {ty}) -> {ty} {{ let snapshot = value;
+pub fn copy(value: {ty}) -> {ty} {{ let snapshot = value;
 return snapshot; }}
-fn relay(value: {ty}) -> {ty} {{ return copy(value); }}
-action verify(witness first: {ty}, witness second: {ty}) {{
+pub fn relay(value: {ty}) -> {ty} {{ return copy(value); }}
+pub action verify(witness first: {ty}, witness second: {ty}) {{
 
     let retained = relay(first);
     let later = relay(second);
@@ -170,7 +170,7 @@ action verify(witness first: {ty}, witness second: {ty}) {{
             execute(&source, opt, &[EntryWitnessArg::Bytes(vec![17; width]), EntryWitnessArg::Bytes(vec![29; width])], 0);
         }
     }
-    let source = "module byte_literal;\nfn value() -> [u8; 9] { return b\"constant!\"; }\naction verify() { \nrequire value() == b\"constant!\"; }";
+    let source = "module byte_literal;\npub fn value() -> [u8; 9] { return b\"constant!\"; }\npub action verify() { \nrequire value() == b\"constant!\"; }";
     for opt in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         execute(source, opt, &[], 0);
     }
@@ -180,13 +180,13 @@ action verify(witness first: {ty}, witness second: {ty}) {{
 fn short_byte_results_and_fields_preserve_register_and_stack_arguments() {
     let source = r#"
 module short_arguments;
-struct Packet { prefix: u64, bytes: [u8; 3], }
-fn word(value: [u8; 3]) -> [u8; 3] { value }
-fn stacked(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, value: [u8; 3]) -> [u8; 3] {
+pub struct Packet { prefix: u64, bytes: [u8; 3], }
+pub fn word(value: [u8; 3]) -> [u8; 3] { value }
+pub fn stacked(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, value: [u8; 3]) -> [u8; 3] {
     if a + b + c + d + e + f + g + h != 36 { return b"bad"; }
     return word(value);
 }
-action verify(witness packet: Packet) {
+pub action verify(witness packet: Packet) {
 
     require stacked(1, 2, 3, 4, 5, 6, 7, 8, packet.bytes) == b"yes";
     require stacked(1, 2, 3, 4, 5, 6, 7, 8, word(b"yes")) == b"yes";
@@ -227,15 +227,15 @@ fn fixed_struct_return_storage_survives_nested_calls_and_both_branches() {
         let source = format!(
             r#"
 module value_result;
-public struct Pair<T: fixed_value> {{ left: T, right: T, }}
-public fn swap<T: fixed_value>(value: Pair<T>) -> Pair<T> {{
+pub struct Pair<T: fixed_value> {{ left: T, right: T, }}
+pub fn swap<T: fixed_value>(value: Pair<T>) -> Pair<T> {{
     new Pair<T> {{ left: value.right, right: value.left, }}
 }}
-public fn relay<T: fixed_value>(value: Pair<T>, exchange: bool) -> Pair<T> {{
+pub fn relay<T: fixed_value>(value: Pair<T>, exchange: bool) -> Pair<T> {{
     if exchange {{ return swap::<T>(value); }}
     return value;
 }}
-action verify(witness input: Pair<{ty}>, witness expected: Pair<{ty}>, witness exchange: bool) {{
+pub action verify(witness input: Pair<{ty}>, witness expected: Pair<{ty}>, witness exchange: bool) {{
 
     let first: Pair<{ty}> = relay::<{ty}>(input, exchange);
     let second: Pair<{ty}> = swap::<{ty}>(input);
@@ -268,11 +268,11 @@ action verify(witness input: Pair<{ty}>, witness expected: Pair<{ty}>, witness e
 fn fixed_struct_return_hidden_pointer_uses_outgoing_stack_without_overwriting_arguments() {
     let source = r#"
 module stacked_value_result;
-struct Pair { left: u64, right: u64, }
-fn calculate(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, value: Pair) -> Pair {
+pub struct Pair { left: u64, right: u64, }
+pub fn calculate(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, value: Pair) -> Pair {
     new Pair { left: value.right + a + b + c + d, right: value.left + e + f + g + h, }
 }
-action verify(witness value: Pair, witness expected: Pair) {
+pub action verify(witness value: Pair, witness expected: Pair) {
 
     let result: Pair = calculate(1, 2, 3, 4, 5, 6, 7, 8, value);
     require result.left == expected.left;
@@ -292,10 +292,10 @@ action verify(witness value: Pair, witness expected: Pair) {
 fn zero_width_struct_return_does_not_dereference_an_empty_buffer() {
     let source = r#"
 module empty_value_result;
-struct Empty {}
-fn make() -> Empty { new Empty {} }
-fn relay() -> Empty { make() }
-action verify() {  let value = relay(); require true; }
+pub struct Empty {}
+pub fn make() -> Empty { new Empty {} }
+pub fn relay() -> Empty { make() }
+pub action verify() {  let value = relay(); require true; }
 "#;
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         execute(source, diagnostics, &[], 0);
@@ -306,15 +306,15 @@ action verify() {  let value = relay(); require true; }
 fn fixed_result_helper_restores_its_frame_after_nested_outgoing_stack_calls() {
     let source = r#"
 module nested_stack_result;
-struct Pair { left: u64, right: u64, }
-fn calculate(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, value: Pair) -> Pair {
+pub struct Pair { left: u64, right: u64, }
+pub fn calculate(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, value: Pair) -> Pair {
     new Pair { left: value.right + a + b + c + d, right: value.left + e + f + g + h, }
 }
-fn relay(value: Pair) -> Pair {
+pub fn relay(value: Pair) -> Pair {
     let first = calculate(1, 2, 3, 4, 5, 6, 7, 8, value);
     calculate(8, 7, 6, 5, 4, 3, 2, 1, first)
 }
-action verify(witness value: Pair, witness expected: Pair) {
+pub action verify(witness value: Pair, witness expected: Pair) {
 
     let result = relay(value);
     require result.left == expected.left;
@@ -334,11 +334,11 @@ action verify(witness value: Pair, witness expected: Pair) {
 fn constructed_result_uses_declaration_order_with_reordered_initializers() {
     let source = r#"
 module result_field_order;
-fn build(left: u64, right: u64) -> Pair {
+pub fn build(left: u64, right: u64) -> Pair {
     new Pair { right: right, left: left, }
 }
-struct Pair { left: u64, right: u64, }
-action verify(witness left: u64, witness right: u64) {
+pub struct Pair { left: u64, right: u64, }
+pub action verify(witness left: u64, witness right: u64) {
 
     let result: Pair = build(left, right);
     require result.left == left;
@@ -354,11 +354,11 @@ action verify(witness left: u64, witness right: u64) {
 fn fixed_struct_result_preserves_nested_values_and_zero_width_field_order() {
     let source = r#"
 module nested_result_fields;
-struct EmptyZ {}
-struct EmptyA {}
-struct Inner { left: u64, right: u64, }
-struct Payload { z_empty: EmptyZ, a_empty: EmptyA, inner: Inner, tail: u64, }
-fn build(left: u64, right: u64) -> Payload {
+pub struct EmptyZ {}
+pub struct EmptyA {}
+pub struct Inner { left: u64, right: u64, }
+pub struct Payload { z_empty: EmptyZ, a_empty: EmptyA, inner: Inner, tail: u64, }
+pub fn build(left: u64, right: u64) -> Payload {
     new Payload {
         tail: 37,
         a_empty: new EmptyA {},
@@ -366,8 +366,8 @@ fn build(left: u64, right: u64) -> Payload {
         z_empty: new EmptyZ {},
     }
 }
-fn relay(left: u64, right: u64) -> Payload { build(left, right) }
-action verify(witness left: u64, witness right: u64, witness expected: u64) {
+pub fn relay(left: u64, right: u64) -> Payload { build(left, right) }
+pub action verify(witness left: u64, witness right: u64, witness expected: u64) {
 
     let result: Payload = relay(left, right);
     require result.inner.left == left;
@@ -384,10 +384,10 @@ action verify(witness left: u64, witness right: u64, witness expected: u64) {
 #[test]
 fn mutable_wide_parameters_keep_the_callers_values() {
     let source = r#"module mutable_wide_arguments;
-struct Pair { left: u128, right: u128, }
-fn bump_number(mut value: u128) -> u128 { value += 1; return value; }
-fn left_of(value: Pair) -> u128 { value.left }
-fn bump_pair(mut value: Pair) -> Pair {
+pub struct Pair { left: u128, right: u128, }
+pub fn bump_number(mut value: u128) -> u128 { value += 1; return value; }
+pub fn left_of(value: Pair) -> u128 { value.left }
+pub fn bump_pair(mut value: Pair) -> Pair {
     let before = value;
     let before_left = left_of(value);
     value.left += 1;
@@ -395,7 +395,7 @@ fn bump_pair(mut value: Pair) -> Pair {
     if left_of(value) == before_left { return before; }
     return value;
 }
-action verify(witness input: Pair) {
+pub action verify(witness input: Pair) {
 
     let before = new Pair { left: input.left, right: input.right, };
     let changed = bump_pair(before);
@@ -415,8 +415,8 @@ action verify(witness input: Pair) {
 #[test]
 fn script_hash_bytes_keep_the_full_value_through_helper_results() {
     let source = r#"module script_hash_bytes;
-fn serialized(value: ScriptHash) -> [u8; 32] { return value.0; }
-action verify(witness first: ScriptHash, witness second: ScriptHash) {
+pub fn serialized(value: ScriptHash) -> [u8; 32] { return value.0; }
+pub action verify(witness first: ScriptHash, witness second: ScriptHash) {
 
     let copied = serialized(first);
     let later = serialized(second);

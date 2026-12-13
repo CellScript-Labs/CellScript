@@ -1,6 +1,6 @@
 module conservation_peer;
-resource Balance has store { id: u64, owner: Hash, amount: u64, }
-action verify() -> u64 {
+pub resource Balance has store { id: u64, owner: Hash, amount: u64, }
+pub action verify() -> u64 {
 
     let inputs = ckb::cell_count(ckb::group_input::<Balance>(0));
     let outputs = ckb::cell_count(ckb::group_output::<Balance>(0));

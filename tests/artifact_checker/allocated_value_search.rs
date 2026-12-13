@@ -9,10 +9,10 @@ collections Work {{
     totals: OrderedMap<u64, u128> {{ items: 4 }},
     seen: OrderedSet<Hash> {{ items: 4 }}
 }}
-fn lookup(view: &Work, key: u64) -> u128 {{
+pub fn lookup(view: &Work, key: u64) -> u128 {{
     borrow view as alias {{ return alias.totals.get_or(key, 0); }}
 }}
-action inspect(witness flag: bool, witness hash: Hash) -> u64 {{
+pub action inspect(witness flag: bool, witness hash: Hash) -> u64 {{
     if flag {{ return 0; }}
     let first = Work::new();
     let mut second = Work::new();
@@ -208,7 +208,7 @@ collections Work {{
     limits {{ bytes: 512, allocations: 4 }},
     values: {member} {{ items: 4 }}
 }}
-action inspect(witness key: {key}) -> u64 {{
+pub action inspect(witness key: {key}) -> u64 {{
     let mut work = Work::new();
     let added = work.values.insert({args});
     require added;
@@ -257,17 +257,17 @@ collections Work {{
     limits {{ bytes: 512, allocations: 4 }},
     values: Vec<u64> {{ items: 4 }}
 }}
-fn read({params}first: &Work, second: &Work, delta: u64) -> u64 {{
+pub fn read({params}first: &Work, second: &Work, delta: u64) -> u64 {{
     let adjusted = delta + 1;
     if (adjusted <= delta) {{ return 0; }}
     return first.values.get(0) + second.values.get(0) + adjusted;
 }}
-fn forward({params}first: &Work, second: &Work, delta: u64) -> u64 {{
+pub fn forward({params}first: &Work, second: &Work, delta: u64) -> u64 {{
     borrow first as alias {{ borrow alias as nested {{
         return read({forwarded}nested, second, delta);
     }} }}
 }}
-action inspect(witness delta: u64) -> u64 {{
+pub action inspect(witness delta: u64) -> u64 {{
     let mut first = Work::new();
     let mut second = Work::new();
     first.values.push(3);

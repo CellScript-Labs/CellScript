@@ -65,7 +65,7 @@ fn bind_entries(node: &Backend, identity: &packed::Script, cellc: &Path) -> Resu
     let literal = identity.calc_script_hash().as_slice().iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
     fs::write(
         finance.join("migration-deployment/src/lib.cell"),
-        format!("module finance_migration_deployment;\npublic fn migration_policy_type() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"),
+        format!("module finance_migration_deployment;\npub fn migration_policy_type() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"),
     )?;
     let package = finance.join("migration-policy");
     let artifacts = node.run_dir.join("artifacts");

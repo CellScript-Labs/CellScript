@@ -3,7 +3,7 @@
 // admission retains cell-data-view-artifact-proof.
 module cellscript::examples::typed_cell_data;
 
-resource Token has store {
+pub resource Token has store {
     id: u8,
     amount: u64,
     owner: Hash,
@@ -11,7 +11,7 @@ resource Token has store {
     bytes: [u8; 3],
 }
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
     let input = ckb::input::<Token>(0);
     let output = ckb::output::<Token>(0);
     let data = input.data;

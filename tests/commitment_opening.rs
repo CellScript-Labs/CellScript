@@ -20,12 +20,12 @@ const BUSINESS_SCENARIO_EVIDENCE: &str = include_str!("fixtures/business_scenari
 const FIXED_WIDTH_OPENING: &str = r#"
 module committed;
 
-struct State {
+pub struct State {
     counter: u64,
     owner: Address,
 }
 
-lock reveal(witness expected: Commitment<State>, witness opening: Opening<State>) {
+pub lock reveal(witness expected: Commitment<State>, witness opening: Opening<State>) {
 
         let state = commitment::open(expected, opening);
         return state.counter > 0;
@@ -95,9 +95,9 @@ fn packed_commitment_constructor_preserves_nominal_domain() {
     let source = r#"
 module committed;
 
-struct State { counter: u64, }
+pub struct State { counter: u64, }
 
-lock same(witness value: State) {
+pub lock same(witness value: State) {
 
         let left = commitment::commit(value);
         let right = commitment::commit(value);
@@ -170,13 +170,13 @@ fn successor_cell_uses_one_evaluated_typed_commitment_value() {
     let source = r#"
 module committed_successor;
 
-struct State { counter: u64, }
+pub struct State { counter: u64, }
 
-resource Vault has store, create, consume {
+pub resource Vault has store, create, consume {
     state_commitment: Commitment<State>,
 }
 
-action rotate(
+pub action rotate(
     input before: Vault,
     witness opening: Opening<State>,
     witness next_state: State,
@@ -320,9 +320,9 @@ fn maximum_fixed_width_opening_resource_profile_is_exact_and_bounded() {
     let source = r#"
 module committed_resource;
 
-struct S { bytes: [u8; 451], }
+pub struct S { bytes: [u8; 451], }
 
-action reveal(witness expected: Commitment<S>, witness opening: Opening<S>) -> u64 {
+pub action reveal(witness expected: Commitment<S>, witness opening: Opening<S>) -> u64 {
 
         let value = commitment::open(expected, opening);
         require value.bytes[0] == 17;

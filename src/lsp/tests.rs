@@ -7,7 +7,7 @@ fn named_unsigned_bounds_editor_keeps_policy_hover_symbols_and_budget_revision()
     let source = "module bounded_editor; private const BYTES: u32 = 256; private const EVENTS: u32 = 3; private const ITEMS: u32 = 3;
         data_shape Messages { element: Vec<u8>, limits { items: ITEMS, payload_bytes: 8, encoded_bytes: 128 } }
         collections Work { limits { bytes: BYTES, allocations: EVENTS }, rows: Vec<u64> { items: ITEMS } }
-        public action inspect(witness bytes: [u8; ITEMS], witness messages: Messages) -> u64 {
+        pub action inspect(witness bytes: [u8; ITEMS], witness messages: Messages) -> u64 {
             require bytes[0] == 0; return messages.len();
         }";
     let uri = "untitled:named-unsigned-bounds";
@@ -39,8 +39,8 @@ fn named_unsigned_bounds_editor_keeps_policy_hover_symbols_and_budget_revision()
 #[cfg(feature = "collection-explanation")]
 fn collection_storage_hover_follows_aliases_disjoint_scopes_and_rejected_shadowing() {
     let source = r#"module storage_hover;
-resource Bag has store { values: Vec<u64>, }
-action verify(read bag: Bag, witness choose: bool) -> u64 {
+pub resource Bag has store { values: Vec<u64>, }
+pub action verify(read bag: Bag, witness choose: bool) -> u64 {
     let mut root_values: Vec<u64> = Vec::new();
     let alias = root_values;
     if choose {
@@ -129,8 +129,8 @@ fn collection_storage_hover_refreshes_imported_generic_widths_from_unsaved_depen
         "[package]\nname=\"storage\"\nversion=\"0.1.0\"\nedition=\"2027\"\ncellscript_version=\">=0.33.0-alpha.1\"\n",
     )
     .unwrap();
-    let schema = "module schema; public struct Pair<T: fixed_value> {left:T,right:T,}";
-    let source="module storage; use schema::Pair as Row; collections Work {limits {bytes:1024,allocations:8}, entries:Vec<Row<u64>> {items:16}} action verify()->u64 {let work=Work::new(); return work.entries.len();}";
+    let schema = "module schema; pub struct Pair<T: fixed_value> {left:T,right:T,}";
+    let source="module storage; use schema::Pair as Row; collections Work {limits {bytes:1024,allocations:8}, entries:Vec<Row<u64>> {items:16}} pub action verify()->u64 {let work=Work::new(); return work.entries.len();}";
     std::fs::write(root.join("src/schema.cell"), schema).unwrap();
     std::fs::write(root.join("src/main.cell"), source).unwrap();
     let uri = utf8_path_to_file_uri(&root.join("src/main.cell"));
@@ -191,7 +191,7 @@ fn mixed_settlement_has_named_role_navigation_and_helper_diagnostics() {
     let offset = source.find("selected.quote.input_count").unwrap() + "selected.".len();
     let definition = server.goto_definition(uri, offset_to_position(source, offset + 1)).unwrap();
     assert_eq!(definition.range.start, offset_to_position(source, source.find("quote: Balance").unwrap()));
-    let declaration = &source[source.find("cell_roles Settlement").unwrap()..source.find("fn full_fill").unwrap()];
+    let declaration = &source[source.find("cell_roles Settlement").unwrap()..source.find("pub fn full_fill").unwrap()];
     let augmented =
         format!("{source}\n{}\nfn unrelated(quote: u64) -> u64 {{ return quote; }}", declaration.replace("Settlement", "Other"));
     server.open_document_with_edition(uri.into(), augmented, crate::CURRENT_EDITION);
@@ -208,7 +208,7 @@ fn mixed_settlement_has_named_role_navigation_and_helper_diagnostics() {
 #[test]
 fn named_role_rename_preserves_catalog_identity_across_receiver_forms() {
     let original = include_str!("../../examples/language/batches/mixed_settlement.cell");
-    let declaration = &original[original.find("cell_roles Settlement").unwrap()..original.find("fn full_fill").unwrap()];
+    let declaration = &original[original.find("cell_roles Settlement").unwrap()..original.find("pub fn full_fill").unwrap()];
     for (receiver, separator) in [
         ("selected", " /* quote is a role */ "),
         ("selected", " /* quote remains\n in this catalog */ "),
@@ -364,7 +364,7 @@ fn named_runtime_snippets_use_declarations_and_respect_source_modes() {
     let mut server = LspServer::new();
     server.open_document_with_edition(uri.into(), "module snippets;\n".into(), crate::CURRENT_EDITION);
     let declarations = server.declaration_keyword_completions(uri);
-    let mut source = "module snippets;\nresource Order has store { id: u64, }\n".to_string();
+    let mut source = "module snippets;\npub resource Order has store { id: u64, }\n".to_string();
     for name in ["cell_roles", "data_shape", "collections"] {
         let item = declarations.iter().find(|item| item.label == name).unwrap();
         source.push_str(&expand_defaults(item.insert_text.as_ref().unwrap()));
@@ -384,7 +384,7 @@ fn named_runtime_snippets_use_declarations_and_respect_source_modes() {
 
     {
         let edition = crate::CURRENT_EDITION;
-        let source = "module unified;\nresource Order { id: u64, }\nlock inspect(protected order: Order) { true }";
+        let source = "module unified;\npub resource Order { id: u64, }\npub lock inspect(protected order: Order) { true }";
         server.open_document_with_edition(uri.into(), source.into(), edition);
         for items in [server.declaration_keyword_completions(uri), server.keyword_completions(uri)] {
             for name in ["cell_roles", "data_shape", "collections"] {
@@ -420,7 +420,7 @@ fn collection_budget_hover_explains_shared_fit_and_growth_without_reserving() {
     ] {
         assert!(hover.contains(expected), "missing {expected}: {hover}");
     }
-    let generic = "module budgets;\nstruct Pair<T: fixed_value> { left: T, right: T, }\ncollections Work { limits { bytes: 256, allocations: 3 },\nrows: Vec<Pair<u64>> { items: 3 }\n}\naction inspect() -> u64 { return 0; }";
+    let generic = "module budgets;\npub struct Pair<T: fixed_value> { left: T, right: T, }\ncollections Work { limits { bytes: 256, allocations: 3 },\nrows: Vec<Pair<u64>> { items: 3 }\n}\npub action inspect() -> u64 { return 0; }";
     server.open_document_with_edition(uri.into(), generic.into(), crate::CURRENT_EDITION);
     let position = offset_to_position(generic, generic.find("collections Work").unwrap() + 13);
     let hover = server.hover(uri, position).unwrap().contents;
@@ -708,7 +708,7 @@ fn test_lsp_server() {
     let mut server = LspServer::new();
 
     let uri = "file:///test.cell".to_string();
-    let content = "module test;\n\naction answer() -> u64 {\n    \n        42\n}\n".to_string();
+    let content = "module test;\n\npub action answer() -> u64 {\n    \n        42\n}\n".to_string();
 
     server.open_document(uri.clone(), content);
     assert!(server.get_diagnostics(&uri).is_empty());
@@ -944,7 +944,7 @@ fn test_cell_view_helper_parameter_completions_keep_nominal_fields() {
         ("InputView<Token>", "view.", "out_point"),
         ("OutputView<Token>", "view.", "capacity"),
     ] {
-        let marked = format!("module helper_completion;\nresource Token has store {{ id: u64, owner: Hash }}\nfn inspect(view: {parameter}) -> u64 {{ return {expression}| }}");
+        let marked = format!("module helper_completion;\npub resource Token has store {{ id: u64, owner: Hash }}\npub fn inspect(view: {parameter}) -> u64 {{ return {expression}| }}");
         let offset = marked.find('|').unwrap();
         let source = marked.replace('|', "");
         let position = offset_to_position(&source, offset);
@@ -968,7 +968,7 @@ fn test_cell_view_completions_recover_trailing_dot_and_preserve_scope() {
         ("let view = ckb::input::<Token>(0);\nreturn later.|;\nlet later = view.data;", None),
     ] {
         let marked = format!(
-            "module data_completion;\nresource Token has store {{ id: u64, owner: Hash, }}\naction inspect() -> u64 {{ \n{body}\n}}"
+            "module data_completion;\npub resource Token has store {{ id: u64, owner: Hash, }}\npub action inspect() -> u64 {{ \n{body}\n}}"
         );
         let offset = marked.find('|').unwrap();
         let source = marked.replace('|', "");
@@ -987,7 +987,7 @@ fn test_cell_view_completions_recover_trailing_dot_and_preserve_scope() {
 
 #[test]
 fn test_payload_enum_namespace_completions_expose_constructor_shape() {
-    let source = "module payload_completion;\nenum Limit { None, Some(u64), }\n";
+    let source = "module payload_completion;\npub enum Limit { None, Some(u64), }\n";
     let tokens = crate::lexer::lex(source).unwrap();
     let module = crate::parser::parse(&tokens).unwrap();
     let server = LspServer::new();
@@ -1037,12 +1037,12 @@ fn test_flow_u8_namespace_completions() {
     let source = r#"
 module flow_completion;
 
-receipt Ticket has store {
+pub resource Ticket has store {
     state: u8,
     id: u64,
 }
 
-receipt OtherTicket has store {
+pub resource OtherTicket has store {
     state: u8,
     id: u64,
 }
@@ -1056,7 +1056,7 @@ flow OtherTicket.state {
     Draft -> Live;
 }
 
-action activate(input ticket: Ticket,  output active_ticket: Ticket) {
+pub action activate(input ticket: Ticket,  output active_ticket: Ticket) {
     transition ticket.state: Created -> active_ticket.state: Active;
 
         require ticket.state < Ticket::Closed, "closed";
@@ -1091,13 +1091,13 @@ fn test_flow_namespace_completions() {
     let source = r#"
 module flow_completion;
 
-enum OfferState {
+pub enum OfferState {
     Created,
     Live,
     Filled,
 }
 
-resource Offer has store {
+pub resource Offer has store {
     state: OfferState,
     amount: u64,
 }
@@ -1107,7 +1107,7 @@ flow OfferFlow for Offer.state {
     Live -> Filled by accept;
 }
 
-action accept(input input: Offer,  output output: Offer) {
+pub action accept(input input: Offer,  output output: Offer) {
     transition input.state: Live -> output.state: Filled;
 
         require output.state == Offer::Filled;
@@ -1137,7 +1137,7 @@ action accept(input input: Offer,  output output: Offer) {
 fn test_parse_errors_become_diagnostics() {
     let mut server = LspServer::new();
     let uri = "file:///bad.cell".to_string();
-    server.open_document(uri.clone(), "module bad;\naction broken( {\n".to_string());
+    server.open_document(uri.clone(), "module bad;\npub action broken( {\n".to_string());
     let diagnostics = server.get_diagnostics(&uri);
     assert!(!diagnostics.is_empty());
     assert_eq!(diagnostics[0].severity, DiagnosticSeverity::Error);
@@ -1147,10 +1147,10 @@ fn test_parse_errors_become_diagnostics() {
 fn parse_failure_drops_the_previous_successful_ast() {
     let mut server = LspServer::new();
     let uri = "file:///changing.cell".to_string();
-    server.open_document(uri.clone(), "module changing;\naction ok() -> bool {  true }\n".to_string());
+    server.open_document(uri.clone(), "module changing;\npub action ok() -> bool {  true }\n".to_string());
     assert!(server.ast_cache.contains_key(&uri));
 
-    server.update_document(uri.clone(), "module changing;\naction broken( {\n".to_string());
+    server.update_document(uri.clone(), "module changing;\npub action broken( {\n".to_string());
 
     assert!(!server.ast_cache.contains_key(&uri));
     assert!(!server.get_diagnostics(&uri).is_empty());
@@ -1172,7 +1172,7 @@ fn test_parse_recovery_collects_multiple_diagnostics() {
     let source = r#"
 module multi_parse_errors;
 
-action bad() -> bool {
+pub action bad() -> bool {
 
         let first: u64 true
         let second: bool 1
@@ -1193,12 +1193,12 @@ fn test_type_errors_collect_multiple_diagnostics() {
     let source = r#"
 module multi_errors;
 
-action bad_one() -> u64 {
+pub action bad_one() -> u64 {
 
         return true;
 }
 
-action bad_two() -> bool {
+pub action bad_two() -> bool {
 
         return 1;
 }
@@ -1222,14 +1222,14 @@ fn test_goto_definition_and_references() {
     let mut server = LspServer::new();
     let uri = "file:///defs.cell".to_string();
     let source =
-            "module defs;\n\nresource Token {\n    amount: u64,\n}\n\naction make() -> u64 {\n    \n        let token = new Token { amount: 1, };\n        token.amount\n}\n";
+            "module defs;\n\npub resource Token {\n    amount: u64,\n}\n\npub action make() -> u64 {\n    \n        let token = new Token { amount: 1, };\n        token.amount\n}\n";
     server.open_document(uri.clone(), source.to_string());
 
     let definition =
         server.goto_definition(&uri, offset_to_position(source, source.find("new Token").unwrap() + 5)).expect("definition");
     assert_eq!(definition.range.start.line, 2);
-    assert_eq!(definition.range.start.character, 9);
-    assert_eq!(definition.range.end.character, 14);
+    assert_eq!(definition.range.start.character, 13);
+    assert_eq!(definition.range.end.character, 18);
 
     let refs = server.find_references(&uri, offset_to_position(source, source.find("new Token").unwrap() + 5));
     assert!(refs.len() >= 2);
@@ -1239,10 +1239,10 @@ fn test_goto_definition_and_references() {
 fn test_hover() {
     let mut server = LspServer::new();
     let uri = "file:///hover.cell".to_string();
-    let source = "module hover;\n\naction demo(witness x: u64)->u64 {\n    \n        x\n}\n";
+    let source = "module hover;\n\npub action demo(witness x: u64)->u64 {\n    \n        x\n}\n";
     server.open_document(uri.clone(), source.to_string());
 
-    let hover = server.hover(&uri, Position { line: 2, character: 7 }).expect("hover");
+    let hover = server.hover(&uri, Position { line: 2, character: 11 }).expect("hover");
     assert!(hover.contents.contains("action demo"));
 }
 
@@ -1251,7 +1251,7 @@ fn action_hover_distinguishes_dynamic_and_static_cell_deps() {
     let mut server = LspServer::new();
     let uri = "untitled:access-index";
     let source = r#"module access_index;
-action inspect(witness source_index: u64, witness expected: Hash) -> u64 {
+pub action inspect(witness source_index: u64, witness expected: Hash) -> u64 {
     let selected = ckb::cell_dep(source_index);
     let first = ckb::cell_dep(0);
     require selected.data_hash == expected;
@@ -1259,7 +1259,7 @@ action inspect(witness source_index: u64, witness expected: Hash) -> u64 {
     return 0;
 }"#;
     server.open_document_with_edition(uri.into(), source.into(), crate::CURRENT_EDITION);
-    let hover = server.hover(uri, Position { line: 1, character: 8 }).expect("hover");
+    let hover = server.hover(uri, Position { line: 1, character: 12 }).expect("hover");
     for index in ["$source_index", "0"] {
         let label = format!("source-cell-dep:CellDep#{index}");
         assert!(hover.contents.contains(&format!("{label} (")), "{}", hover.contents);
@@ -1274,15 +1274,15 @@ fn test_action_hover_includes_lowering_metadata() {
     let source = r#"
 module metadata_hover;
 
-shared Config {
+pub resource Config contention(shared) {
     threshold: u64,
 }
 
-resource Token has store, create, consume, replace, burn, relock {
+pub resource Token has store, create, consume, replace, burn, relock {
     amount: u64,
 }
 
-action update(witness amount: u64) -> u64 {
+pub action update(witness amount: u64) -> u64 {
 
         let cfg = read_ref::<Config>();
         let token = create Token { amount: amount, };
@@ -1292,7 +1292,7 @@ action update(witness amount: u64) -> u64 {
 "#;
     server.open_document(uri.clone(), source.to_string());
 
-    let hover = server.hover(&uri, Position { line: 11, character: 8 }).expect("hover");
+    let hover = server.hover(&uri, Position { line: 11, character: 12 }).expect("hover");
     assert!(hover.contents.contains("Lowering metadata"));
     assert!(hover.contents.contains("ELF compatible: `true`"));
     // This action uses read_ref + consume, which require CKB runtime,
@@ -1330,7 +1330,7 @@ entry = "verify"
 "#,
     )
     .unwrap();
-    let source = "module shared; public action verify() -> u64 { return 0; }";
+    let source = "module shared; pub action verify() -> u64 { return 0; }";
     let path = root.join("src/main.cell");
     std::fs::write(&path, source).unwrap();
     let uri = utf8_path_to_file_uri(&path);
@@ -1402,13 +1402,13 @@ entry = "verify"
 }
 
 #[test]
-fn test_receipt_hover_includes_flow_metadata() {
+fn test_resource_hover_includes_flow_metadata() {
     let mut server = LspServer::new();
     let uri = "file:///flow_hover.cell".to_string();
     let source = r#"
 module flow_hover;
 
-receipt Ticket has store {
+pub resource Ticket has store {
     state: u8,
     id: u64,
 }
@@ -1417,7 +1417,7 @@ flow Ticket.state {
     Created -> Active;
 }
 
-action activate(input ticket: Ticket,  output active_ticket: Ticket) {
+pub action activate(input ticket: Ticket,  output active_ticket: Ticket) {
     transition ticket.state: Created -> active_ticket.state: Active;
 
         let active = Ticket::Active;
@@ -1427,9 +1427,9 @@ action activate(input ticket: Ticket,  output active_ticket: Ticket) {
 "#;
     server.open_document(uri.clone(), source.to_string());
 
-    let offset = source.find("Ticket has").expect("receipt name");
+    let offset = source.find("Ticket has").expect("resource name");
     let hover = server.hover(&uri, offset_to_position(source, offset)).expect("hover");
-    assert!(hover.contents.contains("receipt Ticket"));
+    assert!(hover.contents.contains("resource Ticket"));
     assert!(hover.contents.contains("Flow metadata"));
     assert!(hover.contents.contains("States: `Created -> Active`"));
     assert!(hover.contents.contains("Created[0] -> Active[1]"));
@@ -1442,7 +1442,7 @@ fn test_type_hover_includes_validity_evidence() {
     let source = r#"
 module validity_hover;
 
-resource Token has store, create {
+pub resource Token has store, create {
     amount: u64,
     height: u64,
 
@@ -1451,7 +1451,7 @@ resource Token has store, create {
         require height > env::block_number(); }
 }
 
-action mint(witness amount: u64, witness height: u64) -> Token {
+pub action mint(witness amount: u64, witness height: u64) -> Token {
 
         return create Token { amount: amount, height: height, };
 }
@@ -1474,15 +1474,15 @@ fn test_lowering_diagnostics_warn_for_fail_closed_runtime_actions() {
     let source = r#"
 module metadata_diagnostic;
 
-shared Config {
+pub resource Config contention(shared) {
     threshold: u64,
 }
 
-resource Token has store, create, consume, replace, burn, relock {
+pub resource Token has store, create, consume, replace, burn, relock {
     amount: u64,
 }
 
-action update(witness amount: u64) -> u64 {
+pub action update(witness amount: u64) -> u64 {
 
         let cfg = read_ref::<Config>();
         let token = create Token { amount: amount, };
@@ -1506,19 +1506,19 @@ fn test_lowering_diagnostics_explain_deferred_runtime_in_locks_and_helpers() {
                 "lock 'unlock'",
                 "lock:unlock",
                 "lock unlock",
-                "module deferred_digest;\nlock unlock() {  let value = env::sighash_all(source::group_input(0)); return value == value; }\n",
+                "module deferred_digest;\npub lock unlock() {  let value = env::sighash_all(source::group_input(0)); return value == value; }\n",
             ),
             (
                 "fn 'digest'",
                 "fn:digest",
                 "fn digest",
-                "module deferred_digest;\nfn digest() -> Hash { return env::sighash_all(source::group_input(0)); }\n",
+                "module deferred_digest;\npub fn digest() -> Hash { return env::sighash_all(source::group_input(0)); }\n",
             ),
             (
                 "fn 'digest'",
                 "fn:digest",
                 "fn digest",
-                "module deferred_digest;\nfn digest() -> Hash { return env::sighash_all(source::group_input(0)); }\nlock unlock() {  let value = digest(); return value == value; }\n",
+                "module deferred_digest;\npub fn digest() -> Hash { return env::sighash_all(source::group_input(0)); }\npub lock unlock() {  let value = digest(); return value == value; }\n",
             ),
         ];
     {
@@ -1583,7 +1583,7 @@ fn test_code_actions_for_lowering_diagnostics() {
 fn temporal_warning_offers_a_complete_mechanical_workspace_edit() {
     let mut server = LspServer::new();
     let uri = "file:///temporal_migration.cell".to_string();
-    let source = "module temporal_migration;\nfn epoch() -> u64 { return env::current_timepoint(); }\n";
+    let source = "module temporal_migration;\npub fn epoch() -> u64 { return env::current_timepoint(); }\n";
     server.open_document(uri.clone(), source.to_string());
     let warning = server
         .get_diagnostics(&uri)
@@ -1606,7 +1606,7 @@ fn temporal_warning_offers_a_complete_mechanical_workspace_edit() {
 fn test_format_document() {
     let mut server = LspServer::new();
     let uri = "file:///fmt.cell".to_string();
-    let source = "module fmt;\naction demo(witness x:u64)->u64 {\n\nx\n}\n";
+    let source = "module fmt;\npub action demo(witness x:u64)->u64 {\n\nx\n}\n";
     server.open_document(uri.clone(), source.to_string());
 
     let edits = server.format_document(&uri);
@@ -1619,7 +1619,7 @@ fn test_format_document() {
 fn formatting_preserves_explicit_ability_bounds() {
     let mut server = LspServer::new();
     let uri = "file:///legacy-format.cell".to_string();
-    let source = "module legacy;\nstruct Box<T: copy + drop + store + fixed + serializable + non_linear> has copy, drop, store, fixed, serializable, non_linear { value: T, }\n";
+    let source = "module legacy;\npub struct Box<T: copy + drop + store + fixed + serializable + non_linear> has copy, drop, store, fixed, serializable, non_linear { value: T, }\n";
     server.open_document(uri.clone(), source.to_string());
     let edits = server.format_document(&uri);
     assert_eq!(edits.len(), 1);
@@ -1639,7 +1639,7 @@ fn fixed_group_action_resolves_the_artifact_in_its_own_module() {
     std::fs::create_dir(root.join("src")).unwrap();
     std::fs::write(root.join("Cell.toml"), include_str!("../../examples/semantic-foundation-2027/Cell.toml")).unwrap();
     let entry_source = include_str!("../../examples/semantic-foundation-2027/src/main.cell");
-    let helper_source = "module helper;\nfn identity(value: u64) -> u64 { return value; }\n";
+    let helper_source = "module helper;\npub fn identity(value: u64) -> u64 { return value; }\n";
     let mut server = LspServer::new();
     for (name, source, bound) in [("main.cell", entry_source, true), ("helper.cell", helper_source, false)] {
         let path = root.join("src").join(name);
@@ -1691,11 +1691,11 @@ fn unknown_manifest_edition_blocks_workspace_metadata_and_semantic_hover() {
             crate::VERSION
         );
     std::fs::write(&manifest_path, &manifest).unwrap();
-    let source = "module unknown_edition_package;\naction verify(witness value: u64) -> u64 { return value; }\n";
+    let source = "module unknown_edition_package;\npub action verify(witness value: u64) -> u64 { return value; }\n";
     let source_path = root.join("src/main.cell");
     std::fs::write(&source_path, source).unwrap();
     let uri = utf8_path_to_file_uri(&source_path);
-    let position = Position { line: 1, character: 8 };
+    let position = Position { line: 1, character: 12 };
     let mut server = LspServer::new();
     server.open_document(uri.clone(), source.into());
     assert!(workspace::WorkspaceInputs::capture(&server, &uri).diagnostics().metadata.is_some());
@@ -1737,14 +1737,13 @@ fn unsaved_package_overlay_preserves_imports_and_manifest_admission() {
         crate::VERSION
     );
     std::fs::write(&manifest_path, &manifest).unwrap();
-    std::fs::write(root.join("src/helper.cell"), "module unsaved_package::helper;\npublic fn expected() -> u64 { return 7; }\n")
-        .unwrap();
+    std::fs::write(root.join("src/helper.cell"), "module unsaved_package::helper;\npub fn expected() -> u64 { return 7; }\n").unwrap();
     let source =
-        "module unsaved_package::new;\nuse unsaved_package::helper::expected;\naction verify() -> u64 { return expected(); }\n";
+        "module unsaved_package::new;\nuse unsaved_package::helper::expected;\npub action verify() -> u64 { return expected(); }\n";
     let path = root.join("src/new.cell");
     assert!(!path.exists());
     let uri = utf8_path_to_file_uri(&path);
-    let position = Position { line: 2, character: 8 };
+    let position = Position { line: 2, character: 12 };
     let mut server = LspServer::new();
     server.open_document(uri.clone(), source.into());
     let rejected = workspace::WorkspaceInputs::capture(&server, &uri);
@@ -1784,7 +1783,7 @@ fn test_manifest_edition_selects_the_preview_frontend() {
             "[package]\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\nname = \"preview\"\nversion = \"0.1.0\"\nentry = \"src/main.cell\"\n",
         )
         .unwrap();
-    let source = "module preview;\naction main(witness value: u64) -> u64 { return value; }\n";
+    let source = "module preview;\npub action main(witness value: u64) -> u64 { return value; }\n";
     let source_path = root.join("src/main.cell");
     std::fs::write(&source_path, source).unwrap();
 
@@ -1805,8 +1804,8 @@ fn test_manifest_edition_selects_the_preview_frontend() {
     }
 
     let native = r#"module preview;
-resource Token has store, replace, relock { owner: Address, amount: u64, }
-action transfer(
+pub resource Token has store, replace, relock { owner: Address, amount: u64, }
+pub action transfer(
         input token: Token,
         witness recipient: Address,
         output next: Token,
@@ -1849,7 +1848,7 @@ entry = "transfer"
         bound.typed_semantics.foundation.entry_contract.cells.as_ref().unwrap().coverage,
         cellscript_artifact_checker::EntryCoverage::FixedGroup
     );
-    let hover = server.hover(&uri, Position { line: 2, character: 9 }).unwrap();
+    let hover = server.hover(&uri, Position { line: 2, character: 13 }).unwrap();
     assert!(hover.contents.contains("**Coverage** `fixed-group`"));
     assert!(hover.contents.contains("`token` at `group-input[0]`"));
 
@@ -1872,7 +1871,7 @@ entry = "transfer"
     server.artifact_name = Some(Arc::from("manual"));
     server.update_document(uri.clone(), native.to_string());
     assert!(server.get_diagnostics(&uri).is_empty());
-    let hover = server.hover(&uri, Position { line: 2, character: 9 }).unwrap();
+    let hover = server.hover(&uri, Position { line: 2, character: 13 }).unwrap();
     assert!(hover.contents.contains("**Coverage** `action-defined`"));
     assert!(hover.contents.contains("`token` at `input[0]`"));
     server.artifact_name = Some(Arc::from("missing"));
@@ -1897,8 +1896,8 @@ entry = "transfer"
     assert!(edits[0].new_text.contains("action transfer("));
 
     let native_lock = r#"module preview;
-resource Vault has store { owner: Address, }
-lock unlock(
+pub resource Vault has store { owner: Address, }
+pub lock unlock(
         protected vault: Vault,
         lock_args owner: Address,
         witness claimed_owner: Address,
@@ -1927,9 +1926,9 @@ fn test_workspace_goto_definition_across_modules() {
             "[package]\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/main.cell\"\n",
         )
         .unwrap();
-    std::fs::write(root.join("src/types.cell"), "module demo::types;\n\nresource Token {\n    amount: u64,\n}\n").unwrap();
+    std::fs::write(root.join("src/types.cell"), "module demo::types;\n\npub resource Token {\n    amount: u64,\n}\n").unwrap();
     let main_source =
-        "module demo::main;\n\nuse demo::types::Token;\n\naction inspect(input token: Token) -> u64 {\n    \n        token.amount\n}\n";
+        "module demo::main;\n\nuse demo::types::Token;\n\npub action inspect(input token: Token) -> u64 {\n    \n        token.amount\n}\n";
     let main_path = root.join("src/main.cell");
     std::fs::write(&main_path, main_source).unwrap();
 
@@ -1953,18 +1952,18 @@ fn test_workspace_references_across_modules() {
             "[package]\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/main.cell\"\n",
         )
         .unwrap();
-    let types_source = "module demo::types;\n\nresource Token {\n    amount: u64,\n}\n";
+    let types_source = "module demo::types;\n\npub resource Token {\n    amount: u64,\n}\n";
     let types_path = root.join("src/types.cell");
     std::fs::write(&types_path, types_source).unwrap();
     let main_source =
-        "module demo::main;\n\nuse demo::types::Token;\n\naction inspect(input token: Token) -> u64 {\n    \n        token.amount\n}\n";
+        "module demo::main;\n\nuse demo::types::Token;\n\npub action inspect(input token: Token) -> u64 {\n    \n        token.amount\n}\n";
     std::fs::write(root.join("src/main.cell"), main_source).unwrap();
 
     let mut server = LspServer::new();
     let types_uri = utf8_path_to_file_uri(&types_path);
     server.open_document(types_uri.clone(), types_source.to_string());
 
-    let refs = server.find_references(&types_uri, Position { line: 2, character: 10 });
+    let refs = server.find_references(&types_uri, Position { line: 2, character: 14 });
     assert!(refs.iter().any(|location| location.uri.ends_with("/src/types.cell")));
     assert!(refs.iter().any(|location| location.uri.ends_with("/src/main.cell")));
     assert!(refs.len() >= 3);
@@ -1980,11 +1979,11 @@ fn test_workspace_rename_groups_edits_by_file() {
             "[package]\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/main.cell\"\n",
         )
         .unwrap();
-    let types_source = "module demo::types;\n\nresource Token {\n    amount: u64,\n}\n";
+    let types_source = "module demo::types;\n\npub resource Token {\n    amount: u64,\n}\n";
     let types_path = root.join("src/types.cell");
     std::fs::write(&types_path, types_source).unwrap();
     let main_source =
-        "module demo::main;\n\nuse demo::types::Token;\n\naction inspect(input token: Token) -> u64 {\n    \n        token.amount\n}\n";
+        "module demo::main;\n\nuse demo::types::Token;\n\npub action inspect(input token: Token) -> u64 {\n    \n        token.amount\n}\n";
     let main_path = root.join("src/main.cell");
     std::fs::write(&main_path, main_source).unwrap();
 
@@ -1992,7 +1991,7 @@ fn test_workspace_rename_groups_edits_by_file() {
     let types_uri = utf8_path_to_file_uri(&types_path);
     server.open_document(types_uri.clone(), types_source.to_string());
 
-    let changes = server.rename(&types_uri, Position { line: 2, character: 10 }, "Asset".to_string());
+    let changes = server.rename(&types_uri, Position { line: 2, character: 14 }, "Asset".to_string());
 
     let type_uri = changes.keys().find(|uri| uri.ends_with("/src/types.cell")).expect("rename should edit the defining file").clone();
     let main_uri =
@@ -2009,7 +2008,7 @@ fn test_workspace_rename_groups_edits_by_file() {
 fn test_workspace_rename_rejects_invalid_new_names() {
     let mut server = LspServer::new();
     let uri = "file:///rename.cell".to_string();
-    let source = "module demo;\n\nresource Token {\n    amount: u64,\n}\n";
+    let source = "module demo;\n\npub resource Token {\n    amount: u64,\n}\n";
     server.open_document(uri.clone(), source.to_string());
 
     for new_name in ["", "123Token", "Token-V2", "resource", "Address"] {
@@ -2028,18 +2027,18 @@ resource βToken {
     amount: u64,
 }
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action inspect(input token: Token) -> u64 {
+pub action inspect(input token: Token) -> u64 {
 
         token.amount
 }
 "#;
     server.open_document(uri.clone(), source.to_string());
 
-    let changes = server.rename(&uri, Position { line: 6, character: 10 }, "Asset".to_string());
+    let changes = server.rename(&uri, Position { line: 6, character: 14 }, "Asset".to_string());
     let edits = changes.get(&uri).expect("rename should edit the current document");
 
     assert!(edits.iter().all(|edit| edit.range.start.line != 2), "rename must not edit the suffix of βToken: {edits:?}");
@@ -2054,11 +2053,11 @@ fn test_workspace_rename_skips_comments_and_strings() {
     let source = r#"module rename_text;
 
 // Token in a comment must not be edited.
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action inspect(token: Token) -> u64 {
+pub action inspect(token: Token) -> u64 {
 
         let label = "Token"
         token.amount
@@ -2066,7 +2065,7 @@ action inspect(token: Token) -> u64 {
 "#;
     server.open_document(uri.clone(), source.to_string());
 
-    let changes = server.rename(&uri, Position { line: 3, character: 10 }, "Asset".to_string());
+    let changes = server.rename(&uri, Position { line: 3, character: 14 }, "Asset".to_string());
     let edits = changes.get(&uri).expect("rename should edit identifiers in the current document");
 
     assert!(edits.iter().all(|edit| edit.range.start.line != 2), "rename must not edit comments: {edits:?}");

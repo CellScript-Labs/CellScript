@@ -2,7 +2,7 @@
 // audit:phase=accept
 module nested_data_views;
 
-struct Entry { tag: u8, payload: Vec<u8>, }
+pub struct Entry { tag: u8, payload: Vec<u8>, }
 data_shape Messages {
     element: Vec<u8>,
     limits { items: 32, payload_bytes: 256, encoded_bytes: 4096 }
@@ -11,19 +11,19 @@ data_shape Entries {
     element: Entry,
     limits { items: 32, payload_bytes: 256, encoded_bytes: 4096 }
 }
-resource Batch has store { messages: Messages, id: u64, owner: Hash, entries: Entries, }
+pub resource Batch has store { messages: Messages, id: u64, owner: Hash, entries: Entries, }
 
-fn total(values: Messages) -> u64 {
+pub fn total(values: Messages) -> u64 {
     let mut sum = 0;
     for value in values {
         for byte in value { sum = sum + (byte as u64); }
     }
     return sum;
 }
-fn inspect(view: InputView<Batch>) -> u64 {
+pub fn inspect(view: InputView<Batch>) -> u64 {
     return total(view.data.messages);
 }
-action verify() -> u64 {
+pub action verify() -> u64 {
     let before = ckb::input::<Batch>(1);
     let after = ckb::output::<Batch>(0);
     let input = before.data;

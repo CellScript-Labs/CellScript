@@ -41,12 +41,12 @@ fn relation_variant(programs: &Programs) -> (Program, Value) {
             "use finance_math::{ mul_div_floor, mul_div_ceil, isqrt, protocol_fee_cut, verify_mul_div_floor };",
         ),
         (
-            "public struct WitnessAmounts { a_max: u128, b_max: u128, shares: u128, min_a: u128, min_b: u128, }",
-            "public struct WitnessAmounts { a_max: u128, b_max: u128, shares: u128, min_a: u128, min_b: u128, quotient: u128, remainder: u128, }",
+            "pub struct WitnessAmounts { a_max: u128, b_max: u128, shares: u128, min_a: u128, min_b: u128, }",
+            "pub struct WitnessAmounts { a_max: u128, b_max: u128, shares: u128, min_a: u128, min_b: u128, quotient: u128, remainder: u128, }",
         ),
         (
-            "public lock verify(witness mode: u64, witness input_base: u64, witness output_base: u64, witness a_max: u128, witness b_max: u128, witness shares: u128, witness min_a: u128, witness min_b: u128, witness owner: Hash, )",
-            "public lock verify(witness mode: u64, witness input_base: u64, witness output_base: u64, witness a_max: u128, witness b_max: u128, witness shares: u128, witness min_a: u128, witness min_b: u128, witness owner: Hash, witness quotient: u128, witness remainder: u128, )",
+            "pub lock verify(witness mode: u64, witness input_base: u64, witness output_base: u64, witness a_max: u128, witness b_max: u128, witness shares: u128, witness min_a: u128, witness min_b: u128, witness owner: Hash, )",
+            "pub lock verify(witness mode: u64, witness input_base: u64, witness output_base: u64, witness a_max: u128, witness b_max: u128, witness shares: u128, witness min_a: u128, witness min_b: u128, witness owner: Hash, witness quotient: u128, witness remainder: u128, )",
         ),
         (
             "let amounts = new WitnessAmounts { a_max, b_max, shares, min_a, min_b }; if mode == MIGRATE_TO_POOL",

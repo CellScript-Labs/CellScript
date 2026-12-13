@@ -5,8 +5,8 @@
 // audit:phase=accept
 
 module branches;
-resource Note has store, replace, relock, consume, burn identity(field(id)) { id: u64, }
-action continue_one(input left: Note, input right: Note, witness choose: bool, output next: Note) {
+pub resource Note has store, replace, relock, consume, burn identity(field(id)) { id: u64, }
+pub action continue_one(input left: Note, input right: Note, witness choose: bool, output next: Note) {
     if choose {
         replace left -> next {
             data = same;

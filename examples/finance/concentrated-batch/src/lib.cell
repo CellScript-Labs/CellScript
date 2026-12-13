@@ -3,20 +3,20 @@ module finance_concentrated_batch;
 use finance_concentrated_fee_policy::standard_signing_code;
 use finance_layouts::AssetData;
 
-private const MAX_AMOUNT: u128 = 1000000000000;
-private const Q64: u128 = 18446744073709551616;
-public const MULTI_BATCH_OPERATION_BYTES: u64 = 104;
-public const MULTI_BATCH_MODE: u64 = 73;
-public const CLAIM_BATCH_MODE: u64 = 74;
-public const POSITION_BATCH_MODE: u64 = 75;
-private const MULTI_BATCH_MAGIC: u64 = 0x3248435441425343;
-private const CLAIM_BATCH_MAGIC: u64 = 0x3348435441425343;
-private const POSITION_BATCH_MAGIC: u64 = 0x3448435441425343;
-private const MULTI_BATCH_TAPE_BYTES: u64 = 24040;
-private const STEP_BYTES: u64 = 1066;
-private const FUNDING_BYTES: u64 = 1364;
+const MAX_AMOUNT: u128 = 1000000000000;
+const Q64: u128 = 18446744073709551616;
+pub const MULTI_BATCH_OPERATION_BYTES: u64 = 104;
+pub const MULTI_BATCH_MODE: u64 = 73;
+pub const CLAIM_BATCH_MODE: u64 = 74;
+pub const POSITION_BATCH_MODE: u64 = 75;
+const MULTI_BATCH_MAGIC: u64 = 0x3248435441425343;
+const CLAIM_BATCH_MAGIC: u64 = 0x3348435441425343;
+const POSITION_BATCH_MAGIC: u64 = 0x3448435441425343;
+const MULTI_BATCH_TAPE_BYTES: u64 = 24040;
+const STEP_BYTES: u64 = 1066;
+const FUNDING_BYTES: u64 = 1364;
 
-public struct BatchOperation has fixed {
+pub struct BatchOperation has fixed {
     kind: u64,
     owner: u64,
     selector: u64,
@@ -30,7 +30,7 @@ public struct BatchOperation has fixed {
     payout: u64,
 }
 
-public fn read_batch_operation(proof_index: u64, offset: u64) -> BatchOperation {
+pub fn read_batch_operation(proof_index: u64, offset: u64) -> BatchOperation {
     let witness = source::input(proof_index);
     return new BatchOperation {
         kind: witness::u64_le(witness, offset),
@@ -47,7 +47,7 @@ public fn read_batch_operation(proof_index: u64, offset: u64) -> BatchOperation 
     };
 }
 
-public fn opening_batch_balance(index: u64, owner: Hash, asset: Hash) -> u128 {
+pub fn opening_batch_balance(index: u64, owner: Hash, asset: Hash) -> u128 {
     let input = source::input(index);
     ckb::require_cell_lock_hash(input, owner);
     if !ckb::cell_has_type(input) {
@@ -61,12 +61,12 @@ public fn opening_batch_balance(index: u64, owner: Hash, asset: Hash) -> u128 {
     return if amount == 0 { MAX_AMOUNT + 1 } else { amount };
 }
 
-private fn read_batch_amount(index: u64, offset: u64) -> u128 {
+fn read_batch_amount(index: u64, offset: u64) -> u128 {
     let view = source::input(index);
     return (witness::u64_le(view, offset) as u128) + (witness::u64_le(view, offset + 8) as u128) * Q64;
 }
 
-public struct MultiBatch has fixed {
+pub struct MultiBatch has fixed {
     accepted: bool,
     mode: u64,
     claims: u64,
@@ -86,7 +86,7 @@ public struct MultiBatch has fixed {
     proof_end: u64,
 }
 
-public fn read_multi_batch(owners: u64, operations: u64, mode: u64) -> MultiBatch {
+pub fn read_multi_batch(owners: u64, operations: u64, mode: u64) -> MultiBatch {
     let inputs = ckb::cell_count(source::input(0));
     let outputs = ckb::cell_count(source::output(0));
     let rejected = new MultiBatch {
@@ -136,33 +136,33 @@ public fn read_multi_batch(owners: u64, operations: u64, mode: u64) -> MultiBatc
     };
 }
 
-public struct BatchClaim has fixed {
+pub struct BatchClaim has fixed {
     owner: u64,
     asset: u64,
 }
 
-public fn multi_claim(batch: MultiBatch, index: u64) -> BatchClaim {
+pub fn multi_claim(batch: MultiBatch, index: u64) -> BatchClaim {
     let view = source::input(batch.proof_index);
     let offset = batch.claim_table + 16 * index;
     return new BatchClaim { owner: witness::u64_le(view, offset), asset: witness::u64_le(view, offset + 8) };
 }
 
-public struct BatchPosition has fixed {
+pub struct BatchPosition has fixed {
     owner: u64,
     pool: u64,
 }
 
-public fn multi_position(batch: MultiBatch, index: u64) -> BatchPosition {
+pub fn multi_position(batch: MultiBatch, index: u64) -> BatchPosition {
     let view = source::input(batch.proof_index);
     let offset = batch.position_table + 16 * index;
     return new BatchPosition { owner: witness::u64_le(view, offset), pool: witness::u64_le(view, offset + 8) };
 }
 
-public fn position_slot(batch: MultiBatch, index: u64) -> u64 {
+pub fn position_slot(batch: MultiBatch, index: u64) -> u64 {
     return 3 * batch.pools + batch.owners * batch.assets + 3 * batch.claims + index;
 }
 
-public fn operation_proof_bytes(operation: BatchOperation) -> u64 {
+pub fn operation_proof_bytes(operation: BatchOperation) -> u64 {
     return if operation.kind == 0 {
         operation.steps * STEP_BYTES
     } else if operation.kind >= 5 {
@@ -172,17 +172,17 @@ public fn operation_proof_bytes(operation: BatchOperation) -> u64 {
     };
 }
 
-private struct CodePair has fixed, serializable {
+struct CodePair has fixed, serializable {
     base: Hash,
     code: Hash,
 }
 
-public struct BatchAuthority has fixed {
+pub struct BatchAuthority has fixed {
     position: Hash,
     deployment: Hash,
 }
 
-public fn batch_authority(batch: MultiBatch, receipt_code: Hash) -> BatchAuthority {
+pub fn batch_authority(batch: MultiBatch, receipt_code: Hash) -> BatchAuthority {
     let proof = source::input(batch.proof_index);
     let offset = batch.deployment;
     let position = Hash::from_bytes(witness::bytes32(proof, offset + 96));
@@ -194,13 +194,13 @@ public fn batch_authority(batch: MultiBatch, receipt_code: Hash) -> BatchAuthori
     };
 }
 
-private struct BatchReceiptOrigin has fixed, serializable {
+struct BatchReceiptOrigin has fixed, serializable {
     pool: Hash,
     previous_tx: Hash,
     previous_index: u32,
 }
 
-public fn bind_ordered_receipt(batch: MultiBatch, pool: u64, sponsor: Hash, receipt_code: Hash) -> bool {
+pub fn bind_ordered_receipt(batch: MultiBatch, pool: u64, sponsor: Hash, receipt_code: Hash) -> bool {
     let input = source::input(3 * pool);
     let output = source::output(4 * pool);
     let receipt = source::output(4 * pool + 3);
@@ -229,7 +229,7 @@ public fn bind_ordered_receipt(batch: MultiBatch, pool: u64, sponsor: Hash, rece
     return true;
 }
 
-public fn bind_ordered_position(batch: MultiBatch, index: u64, position_code: Hash) -> bool {
+pub fn bind_ordered_position(batch: MultiBatch, index: u64, position_code: Hash) -> bool {
     let role = multi_position(batch, index);
     if (role.owner >= batch.owners) || (role.pool >= batch.pools) || (position_code == Hash::zero()) {
         return false;
@@ -253,7 +253,7 @@ public fn bind_ordered_position(batch: MultiBatch, index: u64, position_code: Ha
     return true;
 }
 
-public fn batch_claim_amount(batch: MultiBatch, index: u64) -> u128 {
+pub fn batch_claim_amount(batch: MultiBatch, index: u64) -> u128 {
     let mut amount = 0 as u128;
     for slot in 0..8 {
         if slot >= batch.operations {
@@ -267,15 +267,15 @@ public fn batch_claim_amount(batch: MultiBatch, index: u64) -> u128 {
     return amount;
 }
 
-public fn multi_asset(batch: MultiBatch, index: u64) -> Hash {
+pub fn multi_asset(batch: MultiBatch, index: u64) -> Hash {
     return Hash::from_bytes(witness::bytes32(source::input(batch.proof_index), batch.assets_start + 32 * index));
 }
 
-public fn multi_side(batch: MultiBatch, pool: u64, side: u64) -> u64 {
+pub fn multi_side(batch: MultiBatch, pool: u64, side: u64) -> u64 {
     return witness::u64_le(source::input(batch.proof_index), batch.assets_start + 32 * batch.assets + 16 * pool + 8 * side);
 }
 
-public fn check_multi_wallets(batch: MultiBatch, sponsor: Hash) -> bool {
+pub fn check_multi_wallets(batch: MultiBatch, sponsor: Hash) -> bool {
     let last_input = source::input(position_slot(batch, batch.positions));
     let last_output = source::output(batch.proof_index - 1);
     ckb::require_cell_lock_hash(last_input, sponsor);
@@ -457,7 +457,7 @@ public fn check_multi_wallets(batch: MultiBatch, sponsor: Hash) -> bool {
     return true;
 }
 
-private fn closing_wallet_balance(index: u64, owner: Hash, asset: Hash, amount: u128) -> bool {
+fn closing_wallet_balance(index: u64, owner: Hash, asset: Hash, amount: u128) -> bool {
     let output = source::output(index);
     ckb::require_cell_lock_hash(output, owner);
     if amount == 0 {

@@ -75,7 +75,7 @@ pub(crate) fn build(module: &ir::IrModule, metadata: &CompileMetadata) -> TypedS
             _ => None,
         }))
         .map(|definition| {
-            let nested_cell = matches!(definition.kind, ir::IrTypeKind::Resource | ir::IrTypeKind::Shared | ir::IrTypeKind::Receipt)
+            let nested_cell = matches!(definition.kind, ir::IrTypeKind::Resource)
                 && definition.fields.iter().any(|field| {
                     matches!(crate::nested_values::ir_type(&field.ty), Some(crate::nested_values::NestedType::Values(_)))
                 });
@@ -110,8 +110,6 @@ pub(crate) fn build(module: &ir::IrModule, metadata: &CompileMetadata) -> TypedS
             });
             let kind = match definition.kind {
                 ir::IrTypeKind::Resource => "resource",
-                ir::IrTypeKind::Shared => "shared",
-                ir::IrTypeKind::Receipt => "receipt",
                 ir::IrTypeKind::Struct => "struct",
             };
             let mut capabilities =
@@ -137,6 +135,7 @@ pub(crate) fn build(module: &ir::IrModule, metadata: &CompileMetadata) -> TypedS
                 capabilities,
                 value_abilities,
                 identity_policy,
+                shared_contention: definition.shared_contention,
                 claim_output: definition.claim_output.as_ref().map(render_type),
                 layout_hash,
             }
@@ -181,6 +180,7 @@ pub(crate) fn build(module: &ir::IrModule, metadata: &CompileMetadata) -> TypedS
             name: layout.name.clone(),
             kind: "enum".to_string(),
             claim_output: None,
+            shared_contention: false,
             encoded_size,
             fields,
             tag_width_bytes,
@@ -566,7 +566,7 @@ fn build_provenance_graph(
             ir::IrItem::TypeDef(definition) => Some(definition),
             _ => None,
         }))
-        .filter(|definition| matches!(definition.kind, ir::IrTypeKind::Resource | ir::IrTypeKind::Shared | ir::IrTypeKind::Receipt))
+        .filter(|definition| matches!(definition.kind, ir::IrTypeKind::Resource))
         .map(|definition| definition.name.clone())
         .collect::<BTreeSet<_>>();
     let abi_sources = module

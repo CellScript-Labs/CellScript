@@ -2,11 +2,11 @@
 fn allocated_writes_preserve_retained_cell_views_after_guard_mutations() {
     let source = r#"
 module guarded_collections;
-resource Note has store { amount: u64, }
+pub resource Note has store { amount: u64, }
 collections Work { limits { bytes: 128, allocations: 2 },
     values: Vec<u64> { items: 4 }
 }
-action inspect() -> u64 {
+pub action inspect() -> u64 {
 
     let note = ckb::group_input::<Note>(0).data;
     let mut work = Work::new();
@@ -148,7 +148,7 @@ fn mixed_settlement_shared_return_tails_reject_skipped_restores_and_field_checks
 #[test]
 fn nominal_wide_result_contract_rejects_retyping_wrong_width_and_hidden_pointer() {
     for (ty, other) in [("ScriptHash", "SighashAllDigest"), ("SighashAllDigest", "ScriptHash")] {
-        let source = format!("module nominal_result;\nfn copy(value: {ty}) -> {ty} {{ let snapshot = value;\nreturn snapshot; }}\naction inspect(witness value: {ty}) -> u64 {{  require copy(value) == value; return 0; }}");
+        let source = format!("module nominal_result;\npub fn copy(value: {ty}) -> {ty} {{ let snapshot = value;\nreturn snapshot; }}\npub action inspect(witness value: {ty}) -> u64 {{  require copy(value) == value; return 0; }}");
         for diagnostics in [
             cellscript::CompilerDiagnostics::default().without(cellscript::OptimizationPass::Inlining),
             cellscript::CompilerDiagnostics::without_optimizations(),

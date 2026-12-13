@@ -578,7 +578,7 @@ mod tests {
 
     #[test]
     fn stack_capacity_and_aliases_follow_actual_width_and_backing() {
-        let report=source_report("module storage; struct Pair {left:u64,right:u64,} action verify()->u64 {let mut small:Vec<u16> = Vec::new(); let copied=small; let mut wide:Vec<Hash> = Vec::new(); let mut records:Vec<Pair> = Vec::new(); return small.capacity()+wide.capacity()+records.capacity();}");
+        let report=source_report("module storage; pub struct Pair {left:u64,right:u64,} pub action verify()->u64 {let mut small:Vec<u16> = Vec::new(); let copied=small; let mut wide:Vec<Hash> = Vec::new(); let mut records:Vec<Pair> = Vec::new(); return small.capacity()+wide.capacity()+records.capacity();}");
         for (name, width, capacity) in [("small", 2, 128), ("copied", 2, 128), ("wide", 32, 8), ("records", 16, 16)] {
             let Storage::StackVector { backing_bytes, element_width_bytes, capacity_elements, .. } = &binding(&report, name).storage
             else {
@@ -591,7 +591,7 @@ mod tests {
 
     #[test]
     fn a_shared_vec_type_keeps_encoded_views_parameters_and_stack_values_distinct() {
-        let report=source_report("module storage; resource Bag has store {values:Vec<u64>,} fn length(values:Vec<u64>)->u64 {return values.len();} action verify(read bag:Bag)->u64 {let values=bag.values; let alias=values; let mut local:Vec<u64> = Vec::new(); return length(alias)+local.capacity();}");
+        let report=source_report("module storage; pub resource Bag has store {values:Vec<u64>,} pub fn length(values:Vec<u64>)->u64 {return values.len();} pub action verify(read bag:Bag)->u64 {let values=bag.values; let alias=values; let mut local:Vec<u64> = Vec::new(); return length(alias)+local.capacity();}");
         assert!(matches!(binding(&report, "local").storage, Storage::StackVector { capacity_elements: Some(32), .. }));
         assert!(
             matches!(binding(&report, "alias").storage, Storage::EncodedVectorView { element_width_bytes: Some(8) }),
@@ -607,7 +607,7 @@ mod tests {
 
     #[test]
     fn arena_members_retain_resolved_record_widths_and_shared_budgets() {
-        let report=source_report("module storage; struct Pair<T:fixed_value> {left:T,right:T,} collections Work {limits {bytes:1024,allocations:8}, entries:Vec<Pair<u64>> {items:16}} fn count(view:&Work)->u64 {return view.entries.len();} action verify()->u64 {let work=Work::new(); return count(&work);}");
+        let report=source_report("module storage; pub struct Pair<T:fixed_value> {left:T,right:T,} collections Work {limits {bytes:1024,allocations:8}, entries:Vec<Pair<u64>> {items:16}} pub fn count(view:&Work)->u64 {return view.entries.len();} pub action verify()->u64 {let work=Work::new(); return count(&work);}");
         for name in ["work", "view"] {
             let Storage::ArenaOwner { bytes, allocations, members, read_only, .. } = &binding(&report, name).storage else {
                 panic!("{report:?}")
@@ -636,7 +636,7 @@ mod tests {
         assert_eq!((*maximum_items, *element_width_bytes, *maximum_plan_bytes), (3, Some(40), Some(132)));
         assert_eq!(capacity_floors_shannons, &[10_000_000_000]);
         assert_eq!(runtime_contracts, &[ir::BOUNDED_OUTPUT_PLAN_V1]);
-        let cells=source_report("module storage; resource Token has store,consume {amount:u64,} action verify(input cells:BoundedCellSet<Token,2>)->u64 {consume_each cell in cells {require cell.amount>0;} return 0;}");
+        let cells=source_report("module storage; pub resource Token has store,consume {amount:u64,} pub action verify(input cells:BoundedCellSet<Token,2>)->u64 {consume_each cell in cells {require cell.amount>0;} return 0;}");
         assert!(
             matches!(&binding(&cells,"cells").storage,Storage::BoundedCellSet {maximum_cells:2,element_width_bytes:Some(8),runtime_contracts,..} if runtime_contracts==&[ir::BOUNDED_TYPE_GROUP_INPUTS_V1])
         );

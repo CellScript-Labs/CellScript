@@ -9,7 +9,7 @@ collections Work {
     amounts: Vec<u64> { items: 4 }
 }
 
-fn summed(work: &Work) -> u64 {
+pub fn summed(work: &Work) -> u64 {
     let mut sum = 0;
     for (asset, amount) in work.totals {
         // Fixture amounts are checked against the aggregate before insertion.
@@ -18,7 +18,7 @@ fn summed(work: &Work) -> u64 {
     return sum;
 }
 
-action aggregate(witness assets: [Hash; 4], witness amounts: [u64; 4], witness expected_total: u64) -> u64 {
+pub action aggregate(witness assets: [Hash; 4], witness amounts: [u64; 4], witness expected_total: u64) -> u64 {
     let mut work = Work::new();
     work.totals.reserve(4);
     work.amounts.reserve(4);

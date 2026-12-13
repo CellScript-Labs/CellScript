@@ -1,6 +1,6 @@
 module finance_concentrated_state_lock;
 // The exact Type Script named by the Lock args owns the state transition.
-public lock verify() {
+pub lock verify() {
     if (ckb::cell_count(source::group_input(0)) != 1) {
         return false;
     }

@@ -61,8 +61,6 @@ impl LspServer {
         for item in &ast.items {
             let (name, fields, span) = match item {
                 Item::Resource(r) if r.name == type_name => (&r.name, &r.fields, r.span),
-                Item::Shared(s) if s.name == type_name => (&s.name, &s.fields, s.span),
-                Item::Receipt(r) if r.name == type_name => (&r.name, &r.fields, r.span),
                 Item::Struct(s) if s.name == type_name => (&s.name, &s.fields, s.span),
                 _ => continue,
             };

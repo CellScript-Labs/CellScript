@@ -6,7 +6,7 @@ use finance_hook_policy::{
     approved_swap_receipt_hash
 };
 
-public action verify() -> u64 {
+pub action verify() -> u64 {
     let inputs = ckb::cell_count(source::group_input(0));
     let outputs = ckb::cell_count(source::group_output(0));
     if ((inputs == 1) && (outputs == 0)) {

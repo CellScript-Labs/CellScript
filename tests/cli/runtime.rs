@@ -21,7 +21,7 @@ fn cellc_run_simulate_json_reports_steps_and_null_cycles() {
         "[package]\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\nname = \"demo\"\nversion = \"0.1.0\"\n",
     )
     .unwrap();
-    std::fs::write(root.join("src/main.cell"), "module demo::main;\naction main() -> u64 {\n    \n        0\n}\n").unwrap();
+    std::fs::write(root.join("src/main.cell"), "module demo::main;\npub action main() -> u64 {\n    \n        0\n}\n").unwrap();
 
     let output = Command::new(env!("CARGO_BIN_EXE_cellc")).current_dir(root).args(["run", "--simulate", "--json"]).output().unwrap();
     assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
@@ -61,7 +61,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-action main() -> u64 {
+pub action main() -> u64 {
 
         0
 }
@@ -107,11 +107,11 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-struct Snapshot {
+pub struct Snapshot {
     amount: u64,
 }
 
-action main(witness snapshot: Snapshot) -> u64 {
+pub action main(witness snapshot: Snapshot) -> u64 {
 
         snapshot.amount
 }
@@ -150,11 +150,11 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-shared Config {
+pub resource Config contention(shared) {
     threshold: u64,
 }
 
-action main() -> u64 {
+pub action main() -> u64 {
 
         let cfg = read_ref::<Config>();
         cfg.threshold

@@ -1,6 +1,6 @@
 module role_latency;
 use schema::Entry;
-resource Order has store { id: u64, amount: u64, }
+pub resource Order has store { id: u64, amount: u64, }
 data_shape Messages { element: Entry, limits { items: 1, payload_bytes: 8, encoded_bytes: 64 } }
 cell_roles Settlement {
     limits {
@@ -19,7 +19,7 @@ cell_roles Settlement {
         outputs: 1..=16,
     }
 }
-action inspect(witness messages: Messages) -> u64 {
+pub action inspect(witness messages: Messages) -> u64 {
     let entry = messages[0];
     let selected = ckb::select_cell_roles::<Settlement>();
     let revision000 = entry.revision;

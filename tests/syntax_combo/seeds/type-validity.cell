@@ -4,7 +4,7 @@
 // audit: validity_tier=builder-evidence-required
 module cellscript::audit::seed_type_validity;
 
-resource TimeLock has store, create {
+pub resource TimeLock has store, create {
     amount: u64,
     locktime: u64,
 
@@ -13,7 +13,7 @@ resource TimeLock has store, create {
         require locktime > env::block_number(); }
 }
 
-action mint(witness amount: u64, witness locktime: u64) -> TimeLock {
+pub action mint(witness amount: u64, witness locktime: u64) -> TimeLock {
 
         return create TimeLock { amount: amount, locktime: locktime, };
 }

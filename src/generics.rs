@@ -461,12 +461,6 @@ impl<'bounds> Monomorphizer<'bounds> {
                 Item::Resource(def) => {
                     this.cell_types.insert(def.name.clone());
                 }
-                Item::Shared(def) => {
-                    this.cell_types.insert(def.name.clone());
-                }
-                Item::Receipt(def) => {
-                    this.cell_types.insert(def.name.clone());
-                }
                 Item::Struct(def) if def.type_params.is_empty() => {
                     this.concrete_type_owners
                         .insert(def.name.clone(), DeclarationIdentity { module: module.name.clone(), name: def.name.clone() });
@@ -559,7 +553,7 @@ impl<'bounds> Monomorphizer<'bounds> {
             let mut normalized_item = external.item.clone();
             crate::source_bounds::normalize_declaration_types(&mut normalized_item, &external.owner_module, self.bound_resolver)?;
             match &normalized_item {
-                Item::Resource(_) | Item::Shared(_) | Item::Receipt(_) => {
+                Item::Resource(_) => {
                     self.cell_types.insert(external.local_name.clone());
                 }
                 Item::Struct(def) if def.type_params.is_empty() => {
@@ -775,7 +769,7 @@ impl<'bounds> Monomorphizer<'bounds> {
         if abilities.contains(&ValueAbility::Cell) {
             return Err(generic_declaration_error(
                 format!(
-                    "{} '{}' cannot declare the cell value ability; Cell lifecycle authority remains on resource/shared/receipt capabilities",
+                    "{} '{}' cannot declare the cell value ability; Cell lifecycle authority remains on resource capabilities",
                     kind, name
                 ),
                 span,
@@ -1354,17 +1348,9 @@ impl<'bounds> Monomorphizer<'bounds> {
             }
             Item::Resource(mut def) => {
                 self.rewrite_fields_and_validity(&mut def.fields, &mut def.validity, substitution, &mut context, def.span)?;
-                Ok(Item::Resource(def))
-            }
-            Item::Shared(mut def) => {
-                self.rewrite_fields_and_validity(&mut def.fields, &mut def.validity, substitution, &mut context, def.span)?;
-                Ok(Item::Shared(def))
-            }
-            Item::Receipt(mut def) => {
-                self.rewrite_fields_and_validity(&mut def.fields, &mut def.validity, substitution, &mut context, def.span)?;
                 def.claim_output =
                     def.claim_output.as_ref().map(|ty| self.rewrite_type(ty, substitution, def.span, &mut context)).transpose()?;
-                Ok(Item::Receipt(def))
+                Ok(Item::Resource(def))
             }
             Item::Struct(mut def) => {
                 self.rewrite_fields_and_validity(&mut def.fields, &mut def.validity, substitution, &mut context, def.span)?;
@@ -2240,8 +2226,6 @@ fn item_decl_name(item: &Item) -> Option<&str> {
         Item::Collections(def) => Some(&def.name),
         Item::CellRoles(def) => Some(&def.name),
         Item::Resource(def) => Some(&def.name),
-        Item::Shared(def) => Some(&def.name),
-        Item::Receipt(def) => Some(&def.name),
         Item::Struct(def) => Some(&def.name),
         Item::Invariant(def) => Some(&def.name),
         Item::Const(def) => Some(&def.name),
@@ -2260,8 +2244,6 @@ fn item_span(item: &Item) -> Span {
         Item::Collections(def) => def.span,
         Item::CellRoles(def) => def.span,
         Item::Resource(def) => def.span,
-        Item::Shared(def) => def.span,
-        Item::Receipt(def) => def.span,
         Item::Struct(def) => def.span,
         Item::Flow(def) => def.span,
         Item::Invariant(def) => def.span,
@@ -2669,15 +2651,16 @@ mod application_tests {
         let terms = (0..128).map(|value| format!("same::<u64>({value})")).collect::<Vec<_>>();
         let expression = format!("{} - ({})", terms[..96].join(" + "), terms[96..].join(" + "));
         let source = format!(
-            "module chains; fn same<T: fixed_value>(value: T) -> T {{ value }} action probe() -> u64 {{ return {expression}; }}"
+            "module chains; pub fn same<T: fixed_value>(value: T) -> T {{ value }} pub action probe() -> u64 {{ return {expression}; }}"
         );
         let specialized = monomorphize(&parse(&source)).unwrap();
         validate_specialization_origins(&specialized).unwrap();
 
         let checks = terms.iter().enumerate().map(|(value, term)| format!("{term} == {value}")).collect::<Vec<_>>();
         let predicate = checks.join(" && ");
-        let action =
-            format!("module chains; fn same<T: fixed_value>(value: T) -> T {{ value }} action probe() {{ require {predicate}; }}");
+        let action = format!(
+            "module chains; pub fn same<T: fixed_value>(value: T) -> T {{ value }} pub action probe() {{ require {predicate}; }}"
+        );
         crate::compile_metadata(&action, crate::CellScriptEdition::Edition2027, None).unwrap();
         let invalid = action.replace("; }", " && 1; }");
         let error = crate::compile_metadata(&invalid, crate::CellScriptEdition::Edition2027, None).unwrap_err();
@@ -2686,7 +2669,8 @@ mod application_tests {
 
     #[test]
     fn parser_preserves_constant_kind_and_nested_source_types() {
-        let module = parse("module types; struct View { data: Family<Vec<(Hash, ())>, 340282366920938463463374607431768211455>, }");
+        let module =
+            parse("module types; pub struct View { data: Family<Vec<(Hash, ())>, 340282366920938463463374607431768211455>, }");
         let Item::Struct(record) = &module.items[0] else { panic!("expected struct") };
         let Type::Applied(family) = &record.fields[0].ty else { panic!("application became a name") };
         assert_eq!(family.constructor, "Family");
@@ -2700,7 +2684,7 @@ mod application_tests {
 
     #[test]
     fn constructor_arguments_survive_parsing_until_specialization() {
-        let source = "module constructors; struct Box<T: fixed_value> { value: T, } fn build<T: fixed_value>(value: T) -> Box<T> { new Box<T> { value: value, } } action probe() -> u64 {  let box = build::<u64>(42); return box.value; }";
+        let source = "module constructors; pub struct Box<T: fixed_value> { value: T, } pub fn build<T: fixed_value>(value: T) -> Box<T> { new Box<T> { value: value, } } pub action probe() -> u64 {  let box = build::<u64>(42); return box.value; }";
         let module = parse(source);
         let Item::Function(function) = &module.items[1] else { panic!("expected function") };
         let Stmt::Expr(Expr::StructInit(init)) = &function.body[0] else { panic!("expected constructor") };
@@ -2720,7 +2704,7 @@ mod application_tests {
     #[test]
     fn nested_application_inference_and_substitution_preserve_type_nodes() {
         let module = parse(
-            "module apply; fn count<T>(value: Vec<T>) -> u64 { 0 } action probe(witness value: Vec<u64>) -> u64 {  return count(value); }",
+            "module apply; pub fn count<T>(value: Vec<T>) -> u64 { 0 } pub action probe(witness value: Vec<u64>) -> u64 {  return count(value); }",
         );
         let concrete = monomorphize(&module).unwrap();
         validate_specialization_origins(&concrete).unwrap();
@@ -2740,8 +2724,8 @@ mod application_tests {
     #[test]
     fn constants_cannot_instantiate_type_parameters_or_become_constructors() {
         for source in [
-            "module kinds; private struct Box<T> { value: T, } action probe(value: Box<16>) -> u64 {  return 0; }",
-            "module kinds; fn bad<F>(value: F<u64>) -> u64 { 0 } action probe() -> u64 {  return bad::<u64>(0); }",
+            "module kinds; private struct Box<T> { value: T, } pub action probe(value: Box<16>) -> u64 {  return 0; }",
+            "module kinds; pub fn bad<F>(value: F<u64>) -> u64 { 0 } pub action probe() -> u64 {  return bad::<u64>(0); }",
         ] {
             let error = monomorphize(&parse(source)).unwrap_err();
             assert_eq!(error.code.as_deref(), Some("E2111"), "{error}");

@@ -10,11 +10,11 @@ use cellscript::amm_pool::{
     LPReceipt
 };
 
-const U64_MAX: u64 = 18446744073709551615;
+pub const U64_MAX: u64 = 18446744073709551615;
 
-const MAX_FEE_RATE_BPS: u16 = 1000;
+pub const MAX_FEE_RATE_BPS: u16 = 1000;
 
-action launch_token(witness symbol: [u8; 8], witness max_supply: u64, witness initial_mint: u64, witness pool_seed_amount: u64, input pool_paired_token: Token,
+pub action launch_token(witness symbol: [u8; 8], witness max_supply: u64, witness initial_mint: u64, witness pool_seed_amount: u64, input pool_paired_token: Token,
 witness fee_rate_bps: u16, witness creator: Address, witness distribution: [(Address, u64); 4],  output auth: MintAuthority, output dist0: Token,
 output dist1: Token, output dist2: Token, output dist3: Token, output pool: Pool, output lp_receipt: LPReceipt, output change: Token) {
     require initial_mint <= max_supply,
@@ -93,7 +93,7 @@ output dist1: Token, output dist2: Token, output dist3: Token, output pool: Pool
     } with_lock(creator)
 }
 
-fn isqrt(n: u64) -> u64 {
+pub fn isqrt(n: u64) -> u64 {
     if n == 0 {
         return 0;
     }
@@ -106,7 +106,7 @@ fn isqrt(n: u64) -> u64 {
     x
 }
 
-action bootstrap_token(witness symbol: [u8; 8], witness max_supply: u64, witness initial_mint: u64, witness creator: Address, witness recipients: [(Address,
+pub action bootstrap_token(witness symbol: [u8; 8], witness max_supply: u64, witness initial_mint: u64, witness creator: Address, witness recipients: [(Address,
 u64); 2],  output auth: MintAuthority, output rec0: Token, output rec1: Token, output change: Token) {
     require initial_mint <= max_supply,
     "initial exceeds max";

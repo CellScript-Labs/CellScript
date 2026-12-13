@@ -10,11 +10,11 @@ collections Work {{ limits {{ bytes: {bytes}, allocations: 8 }},
     totals: OrderedMap<{key}, {value}> {{ items: 4 }},
     seen: OrderedSet<{key}> {{ items: 4 }}
 }}
-fn read(view: &Work, key: {key}, fallback: {value}) -> {value} {{
+pub fn read(view: &Work, key: {key}, fallback: {value}) -> {value} {{
     if !view.totals.contains_key(key) {{ return fallback; }}
     return view.totals.get_or(key, fallback);
 }}
-action inspect(witness key: {key}, witness other: {key}, witness value: {value}, witness fallback: {value}, witness skip: bool) -> u64 {{
+pub action inspect(witness key: {key}, witness other: {key}, witness value: {value}, witness fallback: {value}, witness skip: bool) -> u64 {{
     let mut work = Work::new();
     if skip {{ return 0; }}
     work.values.push(value);
@@ -130,7 +130,7 @@ fn short_collection_arguments_bind_packed_values_and_pointer_producers() {
             // Ordinary arguments and helper ABI use packed words. Reassign the
             // arguments from field and collection producers to exercise the
             // pointed copy path without changing the consuming operations.
-            text = text.replace("module scalar_arguments;", &format!("module short_arguments;\nstruct Value {{ bytes: {ty}, }}"));
+            text = text.replace("module scalar_arguments;", &format!("module short_arguments;\npub struct Value {{ bytes: {ty}, }}"));
             text = text.replace(
                 "    work.totals.insert(key, value)",
                 "    let record = new Value { bytes: value };\n    work.totals.insert(key, record.bytes)",

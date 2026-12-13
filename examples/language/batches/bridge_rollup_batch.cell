@@ -2,24 +2,24 @@ module cellscript::language::batches::bridge_rollup_batch;
 // Execute a bounded bridge/rollup message batch in canonical nonce order. The
 // input and output passes independently enforce 1..N nonces, then bind their
 // cardinality and total amount before the transaction can succeed.
-struct BridgeReceiptPlan {
+pub struct BridgeReceiptPlan {
     destination: Address,
     amount: u64,
     nonce: u64,
 }
 
-resource BridgeMessage has store, consume {
+pub resource BridgeMessage has store, consume {
     destination: Address,
     amount: u64,
     nonce: u64,
 }
 
-resource BridgeReceipt has store, create with_capacity_floor(10000000000) {
+pub resource BridgeReceipt has store, create with_capacity_floor(10000000000) {
     amount: u64,
     nonce: u64,
 }
 
-action execute_bridge_batch(input messages: BoundedCellSet<BridgeMessage, 64>, witness receipts: BoundedList<BridgeReceiptPlan,
+pub action execute_bridge_batch(input messages: BoundedCellSet<BridgeMessage, 64>, witness receipts: BoundedList<BridgeReceiptPlan,
 64>,) -> u64 {
     let mut message_amount: u64 = 0;
     let mut message_count: u64 = 0;

@@ -2,7 +2,7 @@ use super::{
     bindings, IrAggregateInvariant, IrEnumFieldLayout, IrEnumLayout, IrEnumVariantLayout, IrField, IrFunction, IrGenerator,
     IrIdentityPolicy, IrInvariant, IrType, IrTypeDef, IrTypeKind,
 };
-use crate::ast::{Field, FnDef, InvariantDef, ReceiptDef, ResourceDef, SharedDef, StructDef};
+use crate::ast::{Field, FnDef, InvariantDef, ResourceDef, StructDef};
 use crate::error::Span;
 use cellscript_artifact_checker::effect_facts::EffectFacts;
 use std::collections::{HashMap, HashSet};
@@ -18,7 +18,8 @@ impl IrGenerator<'_> {
             fields: self.layout_fields(&resource.fields),
             capabilities: resource.capabilities.clone(),
             value_abilities: Vec::new(),
-            claim_output: None,
+            claim_output: resource.claim_output.as_ref().map(|ty| self.convert_type(ty)),
+            shared_contention: resource.shared_contention,
             flow_states: self.flow_states.get(&resource.name).cloned(),
             flow_state_field: self.flow_state_fields.get(&resource.name).cloned(),
             flow_rules: self.flow_rules.get(&resource.name).cloned().unwrap_or_default(),
@@ -35,60 +36,6 @@ impl IrGenerator<'_> {
         }
     }
 
-    pub(super) fn gen_shared(&mut self, shared: &SharedDef) -> IrTypeDef {
-        IrTypeDef {
-            name: shared.name.clone(),
-            type_id: shared.type_id.as_ref().map(|type_id| type_id.value.clone()),
-            default_hash_type: shared.default_hash_type.as_ref().map(|hash_type| hash_type.value.clone()),
-            capacity_floor_shannons: shared.capacity_floor.as_ref().map(|floor| floor.shannons),
-            kind: IrTypeKind::Shared,
-            fields: self.layout_fields(&shared.fields),
-            capabilities: shared.capabilities.clone(),
-            value_abilities: Vec::new(),
-            claim_output: None,
-            flow_states: self.flow_states.get(&shared.name).cloned(),
-            flow_state_field: self.flow_state_fields.get(&shared.name).cloned(),
-            flow_rules: self.flow_rules.get(&shared.name).cloned().unwrap_or_default(),
-            flow_initial_state: self.flow_initial_states.get(&shared.name).cloned(),
-            flow_terminal_states: self.flow_terminal_states.get(&shared.name).cloned().unwrap_or_default(),
-            flow_terminal_discharge: self
-                .flow_terminal_states
-                .contains_key(&shared.name)
-                .then(|| "terminal-by-output-state".to_string()),
-            flow_state_model: self.flow_state_models.get(&shared.name).cloned(),
-            flow_audit_warnings: self.flow_audit_warnings.get(&shared.name).cloned().unwrap_or_default(),
-            validity_predicates: self.type_validity.get(&shared.name).cloned().unwrap_or_default(),
-            identity: Self::lower_identity_policy(&shared.identity),
-        }
-    }
-
-    pub(super) fn gen_receipt(&mut self, receipt: &ReceiptDef) -> IrTypeDef {
-        IrTypeDef {
-            name: receipt.name.clone(),
-            type_id: receipt.type_id.as_ref().map(|type_id| type_id.value.clone()),
-            default_hash_type: receipt.default_hash_type.as_ref().map(|hash_type| hash_type.value.clone()),
-            capacity_floor_shannons: receipt.capacity_floor.as_ref().map(|floor| floor.shannons),
-            kind: IrTypeKind::Receipt,
-            fields: self.layout_fields(&receipt.fields),
-            capabilities: receipt.capabilities.clone(),
-            value_abilities: Vec::new(),
-            claim_output: receipt.claim_output.as_ref().map(|ty| self.convert_type(ty)),
-            flow_states: self.flow_states.get(&receipt.name).cloned(),
-            flow_state_field: self.flow_state_fields.get(&receipt.name).cloned(),
-            flow_rules: self.flow_rules.get(&receipt.name).cloned().unwrap_or_default(),
-            flow_initial_state: self.flow_initial_states.get(&receipt.name).cloned(),
-            flow_terminal_states: self.flow_terminal_states.get(&receipt.name).cloned().unwrap_or_default(),
-            flow_terminal_discharge: self
-                .flow_terminal_states
-                .contains_key(&receipt.name)
-                .then(|| "terminal-by-output-state".to_string()),
-            flow_state_model: self.flow_state_models.get(&receipt.name).cloned(),
-            flow_audit_warnings: self.flow_audit_warnings.get(&receipt.name).cloned().unwrap_or_default(),
-            validity_predicates: self.type_validity.get(&receipt.name).cloned().unwrap_or_default(),
-            identity: Self::lower_identity_policy(&receipt.identity),
-        }
-    }
-
     pub(super) fn gen_struct(&mut self, struct_def: &StructDef) -> IrTypeDef {
         IrTypeDef {
             name: struct_def.name.clone(),
@@ -100,6 +47,7 @@ impl IrGenerator<'_> {
             capabilities: Vec::new(),
             value_abilities: struct_def.abilities.clone(),
             claim_output: None,
+            shared_contention: false,
             flow_states: self.flow_states.get(&struct_def.name).cloned(),
             flow_state_field: self.flow_state_fields.get(&struct_def.name).cloned(),
             flow_rules: self.flow_rules.get(&struct_def.name).cloned().unwrap_or_default(),
@@ -274,7 +222,7 @@ impl IrGenerator<'_> {
                 if name.contains(['<', '>']) {
                     return None;
                 }
-                if matches!(self.type_kinds.get(base_name), Some(IrTypeKind::Resource | IrTypeKind::Shared | IrTypeKind::Receipt)) {
+                if matches!(self.type_kinds.get(base_name), Some(IrTypeKind::Resource)) {
                     return Some((8, true));
                 }
                 if self.enum_definitions.contains_key(base_name) || layouts.contains_key(base_name) {

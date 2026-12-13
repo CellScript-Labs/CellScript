@@ -5,8 +5,8 @@ use cellscript::lsp::{DiagnosticSeverity, LspServer, Position};
 
 #[test]
 fn editor_cross_package_budget_hover_matches_cli_and_unsaved_record_layouts() {
-    let library = "module shared::rules;\npublic struct Pair<T: fixed_value> { left: T, right: T, }";
-    let application = "module application;\nuse shared::rules::Pair;\ncollections Work { limits { bytes: 256, allocations: 3 },\nrows: Vec<Pair<u64>> { items: 3 }\n}\naction inspect() -> u64 { return 0; }";
+    let library = "module shared::rules;\npub struct Pair<T: fixed_value> { left: T, right: T, }";
+    let application = "module application;\nuse shared::rules::Pair;\ncollections Work { limits { bytes: 256, allocations: 3 },\nrows: Vec<Pair<u64>> { items: 3 }\n}\npub action inspect() -> u64 { return 0; }";
     let temp = tempfile::tempdir().unwrap();
     super::support::compile_package(temp.path(), application, library, cellscript::CompilerDiagnostics::default()).unwrap();
     let main_uri = format!("file://{}", temp.path().join("application/src/main.cell").display());
@@ -37,7 +37,7 @@ fn editor_cross_package_budget_hover_matches_cli_and_unsaved_record_layouts() {
     assert!(hover.contains("rows: 3 items x 32 bytes"), "{hover}");
     assert!(hover.contains("Grow all members incrementally: 288 bytes / 3 allocations — does not fit"), "{hover}");
     assert!(hover.contains("shortfall: 32 bytes / 0 allocation events"), "{hover}");
-    server.open_document_with_edition(library_uri, library.replace("public struct", "private struct"), cellscript::CURRENT_EDITION);
+    server.open_document_with_edition(library_uri, library.replace("pub struct", "private struct"), cellscript::CURRENT_EDITION);
     let hover = server.hover(&main_uri, position).unwrap().contents;
     assert!(hover.contains("Budget estimate unavailable"), "{hover}");
     assert!(!hover.contains("Reserve all members once"), "{hover}");
@@ -71,7 +71,7 @@ fn editor_cross_package_migration_fields_follow_imports_and_open_buffers() {
         // Neither matching spelling nor directory order makes this an import.
         std::fs::write(
             temp.path().join("application/src/decoy.cell"),
-            "module decoy;\npublic resource Registry has store { decoy: u64, }\npublic struct Message { decoy: u64, }\n",
+            "module decoy;\npub resource Registry has store { decoy: u64, }\npub struct Message { decoy: u64, }\n",
         )
         .unwrap();
         let main_uri = format!("file://{}", temp.path().join("application/src/main.cell").display());
@@ -124,7 +124,7 @@ fn editor_cross_package_migration_fields_follow_imports_and_open_buffers() {
         server.open_document_with_edition(main_uri.clone(), application.clone(), cellscript::CURRENT_EDITION);
         server.open_document_with_edition(
             library_uri,
-            library.replace("public resource Registry", "private resource Registry"),
+            library.replace("pub resource Registry", "private resource Registry"),
             cellscript::CURRENT_EDITION,
         );
         assert!(server.completion(&main_uri, position).is_empty(), "private dependency fields must not leak through completion");

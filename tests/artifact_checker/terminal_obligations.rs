@@ -1,7 +1,7 @@
 #[test]
 fn failure_abi_rejects_rebound_assignments_edges_proofs_and_exit_bytes() {
     let valid = Fixture::from_source(
-        "module check_failure; error Guard { TooSmall = 7, TooLarge = -128, } action main(witness n: u64) { require n > 2 else Guard::TooSmall; require n < 10 else Guard::TooLarge; }",
+        "module check_failure; error Guard { TooSmall = 7, TooLarge = -128, } pub action main(witness n: u64) { require n > 2 else Guard::TooSmall; require n < 10 else Guard::TooLarge; }",
     );
     let terminal = valid.record.verifier_failure_exits.iter().find(|e|e.code == 128).unwrap();
     let mut changed=valid.clone();
@@ -30,7 +30,7 @@ fn failure_abi_rejects_rebound_assignments_edges_proofs_and_exit_bytes() {
 
 #[test]
 fn terminal_verifier_failures_reject_hash_rebound_machine_and_record_mutations() {
-    let source = "module fatal_checker;\naction main(witness value: u64) {  require value > 0; }";
+    let source = "module fatal_checker;\npub action main(witness value: u64) {  require value > 0; }";
     {
         let edition = CURRENT_EDITION;
         let valid = Fixture::from_result(
@@ -141,7 +141,7 @@ fn terminal_verifier_failures_reject_hash_rebound_machine_and_record_mutations()
 
 #[test]
 fn terminal_verifier_operations_cannot_be_inserted_before_continuation_after_rebinding() {
-    let source = "module fatal_operation_checker;\naction main(witness value: u64) {  require value > 0; }";
+    let source = "module fatal_operation_checker;\npub action main(witness value: u64) {  require value > 0; }";
     {
         let edition = CURRENT_EDITION;
         let valid = Fixture::from_result(
@@ -208,7 +208,7 @@ fn terminal_verifier_operations_cannot_be_inserted_before_continuation_after_reb
 
 #[test]
 fn implicit_verifier_exit_inventory_cannot_be_hidden_by_renaming_the_sink() {
-    let valid = Fixture::from_source("module implicit_failure;\nfn divide(value: u64) -> u64 { return 7 / value; }\naction main(witness value: u64) -> u64 {  return divide(value); }");
+    let valid = Fixture::from_source("module implicit_failure;\npub fn divide(value: u64) -> u64 { return 7 / value; }\npub action main(witness value: u64) -> u64 {  return divide(value); }");
     assert!(valid.record.typed_semantics.entries.iter().flat_map(|entry| &entry.blocks).all(|block| block.runtime_error.is_none()));
     let mut changed = valid.clone();
     changed.record.entries.iter_mut().find(|entry| entry.name == "__cellscript_abort").unwrap().name = "renamed_abort".into();
@@ -222,10 +222,10 @@ fn common_policy_calls_keep_a_bounded_retained_body_contract_after_rebinding() {
     use cellscript::artifact::{compile_artifact, ArtifactAction, ArtifactContext, ArtifactDeclaration, ArtifactDispatch};
     let source = r#"
 module common_calls;
-resource Token has consume { amount: u64, }
-fn checked(value: u64) -> u64 { return 7 / value; }
-action common() {  require checked(7) == 1; }
-action burn(input token: Token) {  consume token; }
+pub resource Token has consume { amount: u64, }
+pub fn checked(value: u64) -> u64 { return 7 / value; }
+pub action common() {  require checked(7) == 1; }
+pub action burn(input token: Token) {  consume token; }
 "#;
     {
         let edition = cellscript::CURRENT_EDITION;
@@ -320,15 +320,15 @@ action burn(input token: Token) {  consume token; }
 const REFERENCE_ENTRY_SOURCE: &str = r#"
 module artifact_checker_reference_fixture;
 
-resource Token has consume {
+pub resource Token has consume {
     amount: u64,
 }
 
-fn inspect(token: &Token) -> u64 {
+pub fn inspect(token: &Token) -> u64 {
     return token.amount;
 }
 
-action main() -> u64 {
+pub action main() -> u64 {
 
         return 0;
 }
@@ -338,12 +338,12 @@ const NATIVE_EDITION_2027_SOURCE: &str = r#"// test-artifact: {"entry":"transfer
 
 module artifact_checker_native_2027;
 
-resource Token has store, replace, relock {
+pub resource Token has store, replace, relock {
     owner: Address,
     amount: u64,
 }
 
-action transfer(
+pub action transfer(
         input token: Token,
         witness recipient: Address,
         output next: Token,
@@ -366,8 +366,8 @@ const NATIVE_FRESH_AUDIT_EDITION_2027_SOURCE: &str = r#"// test-artifact: {"entr
 
 module artifact_checker_native_fresh_2027;
 #[type_id("artifact-checker::Token:v1")]
-resource Token has store, create, burn identity(ckb_type_id) { amount: u64, }
-action mint(
+pub resource Token has store, create, burn identity(ckb_type_id) { amount: u64, }
+pub action mint(
         witness amount: u64,
         witness recipient: Address,
         output next: Token,
@@ -387,8 +387,8 @@ action mint(
 const NATIVE_RETIRE_EDITION_2027_SOURCE: &str = r#"// test-artifact: {"entry":"retire_note","layout":"Note"}
 
 module artifact_checker_native_retire_2027;
-resource Note has store, consume, burn identity(field(note_id)) { note_id: u64, amount: u64, }
-action retire_note(input note: Note) {
+pub resource Note has store, consume, burn identity(field(note_id)) { note_id: u64, amount: u64, }
+pub action retire_note(input note: Note) {
         require note.amount == 0;
         retire note {
             absence = field(note_id);
@@ -399,8 +399,8 @@ action retire_note(input note: Note) {
 const NATIVE_POOL_EDITION_2027_SOURCE: &str = r#"// test-artifact: {"entry":"merge","layout":"Token"}
 
 module artifact_checker_native_pool_2027;
-resource Token has store, create, consume { owner: Address, amount: u64, }
-action merge(
+pub resource Token has store, create, consume { owner: Address, amount: u64, }
+pub action merge(
         input left: Token,
         input right: Token,
         witness recipient: Address,
@@ -421,8 +421,8 @@ action merge(
 
 const ORDINARY_LOCK_SOURCE: &str = r#"
 module artifact_checker_lock_2027;
-resource Vault has store { owner: Address, }
-lock unlock(protected vault: Vault, lock_args owner: Address, witness claimed_owner: Address) {
+pub resource Vault has store { owner: Address, }
+pub lock unlock(protected vault: Vault, lock_args owner: Address, witness claimed_owner: Address) {
 
         require vault.owner == owner;
         require claimed_owner == owner;
@@ -432,8 +432,8 @@ lock unlock(protected vault: Vault, lock_args owner: Address, witness claimed_ow
 
 const NATIVE_LOCK_EDITION_2027_SOURCE: &str = r#"
 module artifact_checker_lock_2027;
-resource Vault has store { owner: Address, }
-lock unlock(
+pub resource Vault has store { owner: Address, }
+pub lock unlock(
         protected vault: Vault,
         lock_args owner: Address,
         witness claimed_owner: Address,
@@ -454,7 +454,7 @@ fn assert_code(fixture: &Fixture, expected: CheckerRejectionCode) {
 
 #[test]
 fn signed_literal_rejects_unsigned_overflow_after_rebinding() {
-    let source = "module signed_literal;\naction inspect() -> u64 { let value: i32 = 7;\nlet negative = -value;\nrequire negative < value;\nreturn 0; }";
+    let source = "module signed_literal;\npub action inspect() -> u64 { let value: i32 = 7;\nlet negative = -value;\nrequire negative < value;\nreturn 0; }";
     let valid = Fixture::from_result(
         compile(
             source,
@@ -492,15 +492,15 @@ fn signed_literal_rejects_unsigned_overflow_after_rebinding() {
 fn allocated_record_contracts_retain_unused_layouts_and_reject_forged_types() {
     let source = r#"
 module record_proof;
-struct Inner { amount: u64, }
-struct Value { inner: Inner, }
-struct Unused { bytes: [u8; 32], }
+pub struct Inner { amount: u64, }
+pub struct Value { inner: Inner, }
+pub struct Unused { bytes: [u8; 32], }
 collections Work { limits { bytes: 512, allocations: 4 },
 values: Vec<Value> { items: 4 },
 unused: OrderedMap<u64, Unused> { items: 4 }
 }
-fn read(view: &Work) -> Value { return view.values.get(0); }
-action inspect(witness value: Value) -> u64 {
+pub fn read(view: &Work) -> Value { return view.values.get(0); }
+pub action inspect(witness value: Value) -> u64 {
     let mut work = Work::new();
     work.values.push(value);
     let copied = read(&work);

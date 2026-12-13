@@ -1,9 +1,9 @@
 module finance_concentrated_fee_deployment;
 
-public fn fee_policy_code_hash() -> Hash {
+pub fn fee_policy_code_hash() -> Hash {
     return Hash::zero();
 }
 
-public fn fee_claim_code_hash() -> Hash {
+pub fn fee_claim_code_hash() -> Hash {
     return Hash::zero();
 }

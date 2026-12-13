@@ -68,9 +68,9 @@ fn bounded_helpers_bind_scalar_parameters_after_coordinates_and_nested_views() {
             let args = "0, ".repeat(padding);
             let source = format!(
                 r#"module bounded_parameter_binding;
-resource Token has store {{ amount: u64, }}
+pub resource Token has store {{ amount: u64, }}
 data_shape Messages {{ element: Vec<u8>, limits {{ items: 2, payload_bytes: 8, encoded_bytes: 32 }} }}
-fn read({params}view: {ty}, bytes: Hash, a: u8, b: u16, c: u32, d: i32, e: u64, flag: bool) -> u64 {{
+pub fn read({params}view: {ty}, bytes: Hash, a: u8, b: u16, c: u32, d: i32, e: u64, flag: bool) -> u64 {{
     if a != 1 {{ return 0; }}
     if b != 2 {{ return 0; }}
     if c != 3 {{ return 0; }}
@@ -78,7 +78,7 @@ fn read({params}view: {ty}, bytes: Hash, a: u8, b: u16, c: u32, d: i32, e: u64, 
     if !flag {{ return 0; }}
     return {read} + e;
 }}
-action inspect(witness bytes: Hash, witness messages: Messages) -> u64 {{
+pub action inspect(witness bytes: Hash, witness messages: Messages) -> u64 {{
 
     require read({args}{argument}, bytes, 1, 2, 3, -(1 as i32), 4, true) == 7;
     return 0;

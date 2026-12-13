@@ -65,7 +65,7 @@ fn source(type_hash: &str, lock_hash: &str) -> String {
         r#"
 module selection_bundle;
 data_shape Messages {{ element: Vec<u8>, limits {{ items: 8, payload_bytes: 256, encoded_bytes: 2120 }} }}
-resource Document has store {{ messages: Messages, id: u64 }}
+pub resource Document has store {{ messages: Messages, id: u64 }}
 cell_roles Settlement {{
     limits {{ input_scan: 32, output_scan: 32, selected_per_side: 8, aggregate_bytes: 32768 }},
     documents: Document {{
@@ -73,7 +73,7 @@ cell_roles Settlement {{
         authority: observe, correspondence: preserve, inputs: 1..=8, outputs: 1..=8
     }}
 }}
-action inspect() -> u64 {{
+pub action inspect() -> u64 {{
     let selected = ckb::select_cell_roles::<Settlement>();
     require selected.documents.input_count() == selected.documents.output_count();
     return 0;
@@ -91,8 +91,8 @@ fn rebind(report: &mut Value) {
 fn nested_role_catalog_binds_native_builder_and_materialized_transaction() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    let peer = compile_source("module peer;\naction verify() -> u64 { return 0; }");
-    let auth = compile_source("module auth;\nlock authorize() { return true; }");
+    let peer = compile_source("module peer;\npub action verify() -> u64 { return 0; }");
+    let auth = compile_source("module auth;\npub lock authorize() { return true; }");
     let selected = compile_source(&source(&script_hash(&script(&peer)), &script_hash(&script(&auth))));
     let network = json!({"chain_id": "ckb-testnet", "genesis_hash": format!("0x{}", "00".repeat(32))});
     let mut artifacts = vec![];
@@ -354,7 +354,7 @@ fn nested_reconstruction_checks_maximum_aggregate_and_unused_late_payloads() {
 
 #[test]
 fn selection_projection_limits_do_not_restrict_existing_non_selection_modules() {
-    let mut source = String::from("module large_schema;\naction inspect() -> u64 { return 0; }\n");
+    let mut source = String::from("module large_schema;\npub action inspect() -> u64 { return 0; }\n");
     for index in 0..513 {
         source.push_str(&format!("resource Record{index} has store {{ id: u64 }}\n"));
     }

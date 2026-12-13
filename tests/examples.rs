@@ -137,7 +137,8 @@ const FULL_METADATA_SIZE_BUDGETS: [(&str, FullMetadataSizeBudget); 4] = [
     (
         "vesting.cell",
         FullMetadataSizeBudget {
-            // Measured 451957 total = 440909 base + 11048 nominal bytes.
+            // Measured 451762 total = 440744 base + 11018 nominal bytes.
+            // Partial and final grants retain explicit conservation obligations.
             max_compact_metadata_bytes: 442 * 1024,
             max_base_metadata_bytes: 431 * 1024,
             max_nominal_evidence_bytes: 11 * 1024,

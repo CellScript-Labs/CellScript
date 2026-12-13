@@ -2,7 +2,7 @@ const LIMIT_ORDER_CELLSCRIPT_ACTION: &str = "test_limit_order_value";
 const LIMIT_ORDER_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_limit_order;
 
-action test_limit_order_value() -> u64 {
+pub action test_limit_order_value() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input = source::group_input(0);
@@ -38,7 +38,7 @@ const LIMIT_ORDER_UDT_TO_CKB_CELLSCRIPT_ACTION: &str = "test_limit_order_udt_to_
 const LIMIT_ORDER_UDT_TO_CKB_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_limit_order_udt_to_ckb;
 
-action test_limit_order_udt_to_ckb_value() -> u64 {
+pub action test_limit_order_udt_to_ckb_value() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input = source::group_input(0);
@@ -74,7 +74,7 @@ const OWNED_OWNER_CELLSCRIPT_ACTION: &str = "test_owned_owner_pairing";
 const OWNED_OWNER_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_owned_owner;
 
-action test_owned_owner_pairing() -> u64 {
+pub action test_owned_owner_pairing() -> u64 {
 
         ckb::require_current_script_args_empty();
         ckb::require_type_lock_metapoint_pairs_from_i32_data(source::input(0), 0);
@@ -85,7 +85,7 @@ const OWNED_OWNER_OUTPUT_CELLSCRIPT_ACTION: &str = "test_owned_owner_output_pair
 const OWNED_OWNER_OUTPUT_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_owned_owner_output;
 
-action test_owned_owner_output_pairing() -> u64 {
+pub action test_owned_owner_output_pairing() -> u64 {
 
         ckb::require_current_script_args_empty();
         ckb::require_type_lock_metapoint_pairs_from_i32_data(source::output(0), 0);
@@ -96,7 +96,7 @@ const OWNED_OWNER_SCRIPT_MISUSE_CELLSCRIPT_ACTION: &str = "test_owned_owner_scri
 const OWNED_OWNER_SCRIPT_MISUSE_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_owned_owner_script_misuse;
 
-action test_owned_owner_script_misuse() -> u64 {
+pub action test_owned_owner_script_misuse() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input = source::input(0);
@@ -110,7 +110,7 @@ const OWNED_OWNER_OUTPUT_SCRIPT_MISUSE_CELLSCRIPT_ACTION: &str = "test_owned_own
 const OWNED_OWNER_OUTPUT_SCRIPT_MISUSE_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_owned_owner_output_script_misuse;
 
-action test_owned_owner_output_script_misuse() -> u64 {
+pub action test_owned_owner_output_script_misuse() -> u64 {
 
         ckb::require_current_script_args_empty();
         let output = source::output(0);
@@ -124,7 +124,7 @@ const OWNED_OWNER_OUTPUT_NOT_WITHDRAWAL_CELLSCRIPT_ACTION: &str = "test_owned_ow
 const OWNED_OWNER_OUTPUT_NOT_WITHDRAWAL_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_owned_owner_output_not_withdrawal;
 
-action test_owned_owner_output_not_withdrawal() -> u64 {
+pub action test_owned_owner_output_not_withdrawal() -> u64 {
 
         ckb::require_current_script_args_empty();
         let output = source::output(0);
@@ -145,7 +145,7 @@ const OWNED_OWNER_NOT_WITHDRAWAL_CELLSCRIPT_ACTION: &str = "test_owned_owner_not
 const OWNED_OWNER_NOT_WITHDRAWAL_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_owned_owner_not_withdrawal;
 
-action test_owned_owner_not_withdrawal() -> u64 {
+pub action test_owned_owner_not_withdrawal() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input = source::input(0);
@@ -169,7 +169,7 @@ fn owned_owner_related_type_hash_mismatch_cellscript_program(expected_related_ty
         r#"
 module differential_owned_owner_related_type_hash_mismatch;
 
-action test_owned_owner_related_type_hash_mismatch() -> u64 {{
+pub action test_owned_owner_related_type_hash_mismatch() -> u64 {{
 
         ckb::require_current_script_args_empty();
         let owned = source::input(0);
@@ -194,7 +194,7 @@ fn owned_owner_output_related_type_hash_mismatch_cellscript_program(expected_rel
         r#"
 module differential_owned_owner_output_related_type_hash_mismatch;
 
-action test_owned_owner_output_related_type_hash_mismatch() -> u64 {{
+pub action test_owned_owner_output_related_type_hash_mismatch() -> u64 {{
 
         ckb::require_current_script_args_empty();
         let owned = source::output(0);
@@ -219,7 +219,7 @@ fn owned_owner_output_related_data_rule_mismatch_cellscript_program(expected_rel
         r#"
 module differential_owned_owner_output_related_data_rule_mismatch;
 
-action test_owned_owner_output_related_data_rule_mismatch() -> u64 {{
+pub action test_owned_owner_output_related_data_rule_mismatch() -> u64 {{
 
         ckb::require_current_script_args_empty();
         let owned = source::output(0);
@@ -248,7 +248,7 @@ fn owned_owner_related_data_rule_mismatch_cellscript_program(expected_related_ty
         r#"
 module differential_owned_owner_related_data_rule_mismatch;
 
-action test_owned_owner_related_data_rule_mismatch() -> u64 {{
+pub action test_owned_owner_related_data_rule_mismatch() -> u64 {{
 
         ckb::require_current_script_args_empty();
         let owned = source::input(0);

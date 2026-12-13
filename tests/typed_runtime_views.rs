@@ -25,13 +25,13 @@ use ckb_script_runner::{
 const SOURCE: &str = r#"
 module runtime_views::header;
 
-resource Token has store { amount: u64, }
+pub resource Token has store { amount: u64, }
 
-fn preserve_epoch_since(value: AbsoluteEpochSince) -> AbsoluteEpochSince {
+pub fn preserve_epoch_since(value: AbsoluteEpochSince) -> AbsoluteEpochSince {
     return value;
 }
 
-action inspect(witness expected_data_hash: Hash) -> u64 {
+pub action inspect(witness expected_data_hash: Hash) -> u64 {
     let input = ckb::input::<Token>(0);
     let dep = ckb::cell_dep(0);
     let header = ckb::header_dep(0);
@@ -104,9 +104,9 @@ action inspect(witness expected_data_hash: Hash) -> u64 {
 const DYNAMIC_INDEX_SOURCE: &str = r#"
 module runtime_views::dynamic_index;
 
-resource Token has store { amount: u64, }
+pub resource Token has store { amount: u64, }
 
-action inspect(witness source_index: u64, witness expected_data_hash: Hash) -> u64 {
+pub action inspect(witness source_index: u64, witness expected_data_hash: Hash) -> u64 {
     let input = ckb::input::<Token>(source_index);
     let dep = ckb::cell_dep(source_index);
     let witness_args = witness::args(source_index);
@@ -120,9 +120,9 @@ action inspect(witness source_index: u64, witness expected_data_hash: Hash) -> u
 const OUTPUT_SCRIPT_SOURCE: &str = r#"
 module runtime_views::output_script;
 
-resource Token has store { amount: u64, }
+pub resource Token has store { amount: u64, }
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
     let input = ckb::input::<Token>(0);
     let output = ckb::output::<Token>(0);
     let group_output = ckb::group_output::<Token>(0);
@@ -167,9 +167,9 @@ action inspect() -> u64 {
 const INPUT_GROUP_DEP_WITNESS_SOURCE: &str = r#"
 module runtime_views::input_group_dep_witness;
 
-resource Token has store { amount: u64, }
+pub resource Token has store { amount: u64, }
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
     let input = ckb::input::<Token>(0);
     let group_input = ckb::group_input::<Token>(0);
     let dep = ckb::cell_dep(0);
@@ -228,9 +228,9 @@ action inspect() -> u64 {
 const PERSISTENT_RUNTIME_VIEW_SOURCE: &str = r#"
 module runtime_views::persistent_complete;
 
-resource Token has store { amount: u64, }
+pub resource Token has store { amount: u64, }
 
-action inspect(
+pub action inspect(
     input before: Token,
     witness expected_dep_size: u64,
     witness owner: Address,
@@ -304,12 +304,12 @@ action inspect(
 const OUT_POINT_INDEX_SOURCE: &str = r#"
 module runtime_views::out_point_index;
 
-struct OutPoint {
+pub struct OutPoint {
     tx_hash: Hash,
     index: u32,
 }
 
-action inspect(witness expected: OutPoint) -> u64 {
+pub action inspect(witness expected: OutPoint) -> u64 {
     let actual_index = ckb::input_out_point_index(source::group_input(0));
     require expected.index == actual_index;
     return 0;
@@ -376,7 +376,7 @@ fn packed_record_hash_admits_widened_dynamic_unsigned_values() {
     let source = r#"module runtime_views::widened_record;
         private struct Filled has fixed, serializable { amount: u128, tick: u64, }
 
-        public action inspect(witness value: u64, witness tick: u64, witness expected: Hash) {
+        pub action inspect(witness value: u64, witness tick: u64, witness expected: Hash) {
             let record = new Filled { amount: value as u128, tick: tick };
             require ckb::hash_data_packed(record) == expected;
         }"#;
@@ -407,7 +407,7 @@ fn fixed_pair_and_packed_hashes_compose_in_one_verified_entry() {
     let source = r#"module runtime_views::pair_and_packed;
         private struct Pair has fixed, serializable { left: Hash, right: Hash, }
 
-        public action inspect(witness left: Hash, witness right: Hash, witness expected: Hash) {
+        pub action inspect(witness left: Hash, witness right: Hash, witness expected: Hash) {
             let actual = hash_pair(left, right);
             let packed = ckb::hash_data_packed(new Pair { left: left, right: right });
             require actual == expected;
@@ -443,7 +443,7 @@ fn rv64_usize_witness_and_helper_parameters_use_one_unsigned_word() {
         private fn checked_index(index: usize, mask: u64) -> u64 {
             return (index as u64) ^ mask;
         }
-        public action inspect(witness index: usize, witness mask: u64, witness expected: u64) {
+        pub action inspect(witness index: usize, witness mask: u64, witness expected: u64) {
             require checked_index(index, mask) == expected;
         }"#;
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
@@ -517,8 +517,8 @@ fn complete_cell_count_preserves_global_group_and_legacy_unbounded_semantics() {
         let source = format!(
             r#"
 module runtime_views::complete_count;
-resource Token has store {{ amount: u64, }}
-action inspect() -> u64 {{
+pub resource Token has store {{ amount: u64, }}
+pub action inspect() -> u64 {{
     require ckb::cell_count(ckb::input::<Token>(55)) == {count};
     require ckb::cell_count(ckb::group_input::<Token>(55)) == 1;
     require ckb::cell_count(ckb::output::<Token>(55)) == 2;
@@ -574,7 +574,7 @@ fn typed_header_hash_uses_the_complete_selected_packed_header() {
     let result = compile(
         r#"
 module runtime_views::header_digest;
-action inspect(witness index: u64, witness expected: Hash) -> u64 {
+pub action inspect(witness index: u64, witness expected: Hash) -> u64 {
     let header = ckb::header_dep(index);
     require header.hash == expected;
     return 0;
@@ -614,8 +614,8 @@ fn cell_creation_header_hash_binds_input_group_and_dependency_to_exact_packed_he
     let result = compile(
         r#"
 module runtime_views::creation_header;
-resource Token has store { amount: u64, }
-action inspect() -> u64 {
+pub resource Token has store { amount: u64, }
+pub action inspect() -> u64 {
     let input = ckb::input::<Token>(1);
     let group = ckb::group_input::<Token>(0);
     let dep = ckb::cell_dep(0);
@@ -685,9 +685,9 @@ fn fixed_cell_dep_data_reads_the_selected_dependency_and_exact_layout() {
     let result = compile(
         r#"
 module runtime_views::dependency_data;
-struct Sample has fixed, serializable { height: u64, price: u128, }
-resource Checkpoint has store { revision: u64, samples: [Sample; 2], }
-action inspect(witness dep_index: u64) -> u64 {
+pub struct Sample has fixed, serializable { height: u64, price: u128, }
+pub resource Checkpoint has store { revision: u64, samples: [Sample; 2], }
+pub action inspect(witness dep_index: u64) -> u64 {
     let data = ckb::cell_dep_data::<Checkpoint>(dep_index);
     let alias = data;
     require alias.revision == 9;
@@ -737,16 +737,16 @@ action inspect(witness dep_index: u64) -> u64 {
 fn fixed_named_cell_fields_match_single_element_arrays_in_all_transaction_views() {
     let source = r#"
 module runtime_views::fixed_record_fields;
-struct Tag has fixed, serializable { revision: u8, }
-struct Sample has fixed, serializable { height: u64, price: u128, }
-resource Checkpoint has store { prefix: u8, tag: Tag, sample: Sample, suffix: u8, }
-fn read_price(sample: Sample) -> u128 {
+pub struct Tag has fixed, serializable { revision: u8, }
+pub struct Sample has fixed, serializable { height: u64, price: u128, }
+pub resource Checkpoint has store { prefix: u8, tag: Tag, sample: Sample, suffix: u8, }
+pub fn read_price(sample: Sample) -> u128 {
     if sample.height != 101 {
         return 0;
     }
     return sample.price;
 }
-action inspect(witness dep_index: u64) -> u64 {
+pub action inspect(witness dep_index: u64) -> u64 {
     let tag = ckb::input::<Checkpoint>(0).data.tag;
     let head = ckb::cell_dep_data::<Checkpoint>(dep_index).sample;
     let tail = ckb::output::<Checkpoint>(0).data.sample;
@@ -798,7 +798,7 @@ action inspect(witness dep_index: u64) -> u64 {
 #[test]
 fn fixed_cell_dep_data_rejects_non_cell_and_oversize_schemas_even_without_reads() {
     let program = |declaration: &str| {
-        format!("module dep_data_schema;\n{declaration}\naction inspect() {{ let data = ckb::cell_dep_data::<Token>(0); }}")
+        format!("module dep_data_schema;\n{declaration}\npub action inspect() {{ let data = ckb::cell_dep_data::<Token>(0); }}")
     };
     let wrong_kind = compile_failure(&program("struct Token has fixed, serializable { amount: u64, }"));
     assert!(wrong_kind.to_string().contains("is not a cell-backed"));
@@ -1168,7 +1168,7 @@ fn bounded_read_source(raw: &[u8], lock: &[u8], entry: &[u8], output_type: &[u8]
     format!(
         r#"module runtime_views::bounded_witness;
 
-action inspect() -> u64 {{
+pub action inspect() -> u64 {{
 
         let witness_args = witness::args(0);
         let raw = witness::bounded_raw(witness_args, 4096);
@@ -1212,7 +1212,7 @@ fn bounded_probe_source(constructor: &str, maximum: u64, expression: &str) -> St
     format!(
         r#"module runtime_views::bounded_witness_probe;
 
-action inspect() -> u64 {{
+pub action inspect() -> u64 {{
 
         let witness_args = witness::args(0);
         let bytes = witness::{constructor}(witness_args, {maximum});
@@ -1310,7 +1310,7 @@ fn bounded_witness_owners_stream_large_fields_and_preserve_provenance() {
     let group_output_source = format!(
         r#"module runtime_views::bounded_group_output;
 
-action inspect() -> u64 {{
+pub action inspect() -> u64 {{
 
         let output_type = witness::bounded_output_type(source::group_output(0), 1024);
         require output_type.size == 1024;
@@ -1368,7 +1368,7 @@ fn bounded_witness_empty_absent_bound_and_range_semantics_fail_closed() {
     let empty_source = format!(
         r#"module runtime_views::bounded_witness_empty;
 
-action inspect() -> u64 {{
+pub action inspect() -> u64 {{
 
         let witness_args = witness::args(0);
         let lock = witness::bounded_lock(witness_args, 0);
@@ -1443,7 +1443,7 @@ fn bounded_witness_rejects_malformed_tables_and_invalid_static_bounds() {
         bounded_probe_source("bounded_raw", 65537, "bytes.size"),
         r#"module runtime_views::bounded_dynamic_limit;
 
-action inspect(witness maximum: u64) -> u64 {
+pub action inspect(witness maximum: u64) -> u64 {
 
         let witness_args = witness::args(0);
         let bytes = witness::bounded_raw(witness_args, maximum);
@@ -1480,7 +1480,7 @@ action inspect(witness maximum: u64) -> u64 {
     let error = compile_failure(
         r#"module runtime_views::unbounded_witness_hash;
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
 
         let witness_args = witness::args(0);
         let digest = witness::blake2b(witness_args);

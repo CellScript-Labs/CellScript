@@ -1206,7 +1206,7 @@ impl Proof<'_> {
                                     .verify_body(self.record, self.elf, callee_entry)
                                     .map_err(|error| invalid(format!("process adapter {callee}: {error}")))?;
                                 self.done.insert(callee.clone());
-                                if adapter != crate::entry_codec::ProcessAdapter::SpawnHex {
+                                if adapter.replaces_process() {
                                     self.may_replace.insert(callee.clone());
                                 }
                             }

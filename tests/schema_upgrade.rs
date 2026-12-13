@@ -19,8 +19,8 @@ use std::process::Command;
 
 const OLD: &str = r#"
 module review::token;
-resource Token has store, replace, relock { owner: Address, amount: u64, }
-action update(input token: Token,  output next: Token) {
+pub resource Token has store, replace, relock { owner: Address, amount: u64, }
+pub action update(input token: Token,  output next: Token) {
     replace token -> next {
         data = same;
         lock = same;
@@ -257,7 +257,7 @@ fn relation_removal_and_renaming_do_not_erase_the_old_schema_expansion() {
 
 #[test]
 fn a_genuinely_new_resource_schema_is_the_only_first_schema_baseline() {
-    let old = compile("module review::token;\naction harmless() -> u64 { 1 }\n");
+    let old = compile("module review::token;\npub action harmless() -> u64 { 1 }\n");
     let new = compile(&added_source(""));
     let plans = build_schema_change_plans(&old, &new).unwrap();
     assert_eq!(plans.len(), 1);
@@ -355,7 +355,7 @@ fn unused_dependency_owned_actions_use_the_complete_old_snapshot_and_deduplicate
     let mut options = UpgradeOptions { offline: true, ..UpgradeOptions::default() };
     for name in ["first", "second"] {
         let app = root.join(name);
-        package(&app, name, &format!("module {name};\naction run() -> u64 {{ 1 }}\n"), true);
+        package(&app, name, &format!("module {name};\npub action run() -> u64 {{ 1 }}\n"), true);
         lock(&app);
         let baseline = directory.path().join("snapshot").join(name);
         snapshot_package(&app, &baseline);
@@ -401,9 +401,9 @@ fn dependency_review_covers_library_only_and_non_entry_modules() {
         let relation_file = if secondary_module { "src/relations.cell" } else { "src/lib.cell" };
         std::fs::rename(library.join("src/main.cell"), library.join(relation_file)).unwrap();
         if secondary_module {
-            std::fs::write(library.join("src/lib.cell"), "module library;\npublic fn value() -> u64 { 1 }\n").unwrap();
+            std::fs::write(library.join("src/lib.cell"), "module library;\npub fn value() -> u64 { 1 }\n").unwrap();
         }
-        package(&app, "app", "module app;\naction run() -> u64 { 1 }\n", true);
+        package(&app, "app", "module app;\npub action run() -> u64 { 1 }\n", true);
         lock(&app);
         let baseline = directory.path().join("snapshot/app");
         snapshot_package(&app, &baseline);
@@ -447,7 +447,7 @@ fn losing_one_old_dependency_source_hard_blocks_graph_review() {
     let library = directory.path().join("library");
     let app = directory.path().join("app");
     package(&library, "library", OLD, false);
-    package(&app, "app", "module app;\naction run() -> u64 { 1 }\n", true);
+    package(&app, "app", "module app;\npub action run() -> u64 { 1 }\n", true);
     lock(&app);
     let snapshot = directory.path().join("snapshot/app");
     snapshot_package(&app, &snapshot);
@@ -472,8 +472,8 @@ fn imported_generic_layout_changes_are_visible_through_a_same_except_field() {
         let directory = tempfile::tempdir().unwrap();
         let library = directory.path().join("library");
         let app = directory.path().join("app");
-        package(&library, "library", "module library;\npublic struct Box<T: fixed_value> { value: T, }\n", false);
-        let source = format!("module app;\nuse library::Box;\nresource Token has store, replace, relock {{ payload: {payload}, }}\naction update(input token: Token,  output next: Token) {{ replace token -> next {{ data = same; lock = same; capacity = same; type_script = same; }} }}\n");
+        package(&library, "library", "module library;\npub struct Box<T: fixed_value> { value: T, }\n", false);
+        let source = format!("module app;\nuse library::Box;\npub resource Token has store, replace, relock {{ payload: {payload}, }}\npub action update(input token: Token,  output next: Token) {{ replace token -> next {{ data = same; lock = same; capacity = same; type_script = same; }} }}\n");
         package(&app, "app", &source, true);
         lock(&app);
         let old = cellscript::compile_path_with_entry_action(
@@ -482,11 +482,8 @@ fn imported_generic_layout_changes_are_visible_through_a_same_except_field() {
             "update",
         )
         .unwrap();
-        std::fs::write(
-            library.join("src/main.cell"),
-            "module library;\npublic struct Box<T: fixed_value> { value: T, nonce: u64, }\n",
-        )
-        .unwrap();
+        std::fs::write(library.join("src/main.cell"), "module library;\npub struct Box<T: fixed_value> { value: T, nonce: u64, }\n")
+            .unwrap();
         lock(&app);
         let new = cellscript::compile_path_with_entry_action(
             camino::Utf8Path::from_path(&app).unwrap(),
@@ -512,8 +509,8 @@ fn imported_resource_aliases_and_other_cell_schema_kinds_cannot_disappear_from_r
     let directory = tempfile::tempdir().unwrap();
     let library = directory.path().join("library");
     let app = directory.path().join("app");
-    package(&library, "library", "module library;\npublic resource Token has store, replace, relock { amount: u64, }\n", false);
-    let source = "module app;\nuse library::Token as Asset;\naction update(input token: Asset,  output next: Asset) { replace token -> next { data = same; lock = same; capacity = same; type_script = same; } }\n";
+    package(&library, "library", "module library;\npub resource Token has store, replace, relock { amount: u64, }\n", false);
+    let source = "module app;\nuse library::Token as Asset;\npub action update(input token: Asset,  output next: Asset) { replace token -> next { data = same; lock = same; capacity = same; type_script = same; } }\n";
     package(&app, "app", source, true);
     lock(&app);
     let old =
@@ -521,7 +518,7 @@ fn imported_resource_aliases_and_other_cell_schema_kinds_cannot_disappear_from_r
             .unwrap();
     std::fs::write(
         library.join("src/main.cell"),
-        "module library;\npublic resource Token has store, replace, relock { amount: u64, nonce: u64, }\n",
+        "module library;\npub resource Token has store, replace, relock { amount: u64, nonce: u64, }\n",
     )
     .unwrap();
     std::fs::write(app.join("src/main.cell"), source.replace("data = same;", "data = same except { nonce = 0 };")).unwrap();
@@ -560,8 +557,8 @@ fn nested_relation_values_keep_the_inner_schema_review_and_its_blockers() {
     let source = r#"// test-artifact: {"entry":"update","layout":"Token"}
 
 module nested_schema_review;
-resource Token has store, replace, relock { amount: u64, enabled: bool, }
-action update(
+pub resource Token has store, replace, relock { amount: u64, enabled: bool, }
+pub action update(
         input left: Token,
         input right: Token,
         output next_left: Token,
@@ -734,7 +731,7 @@ fn environment_rename_reviews_dependency_owned_retirement_and_new_profile_separa
     let library = directory.path().join("library");
     let app = directory.path().join("app");
     package(&library, "library", OLD, false);
-    package(&app, "app", "module app;\naction run() -> u64 { 1 }\n", true);
+    package(&app, "app", "module app;\npub action run() -> u64 { 1 }\n", true);
     let environment =
         |name: &str| format!("\n[environments.{name}]\nchain_id = \"test-chain\"\ngenesis_hash = \"0x{}\"\n", "11".repeat(32));
     let library_manifest = std::fs::read_to_string(library.join("Cell.toml")).unwrap() + &environment("production");

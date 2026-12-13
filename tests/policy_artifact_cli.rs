@@ -9,13 +9,13 @@ use std::path::Path;
 
 const SOURCE: &str = r#"
 module policy_cli;
-resource Token has store, consume { amount: u64, }
-action common() { require true; }
-action mint(witness amount: u64, witness recipient: Address) {
+pub resource Token has store, consume { amount: u64, }
+pub action common() { require true; }
+pub action mint(witness amount: u64, witness recipient: Address) {
     require amount > 0;
     create Token { amount: amount, } with_lock(recipient)
 }
-action burn(input token: Token) { consume token; }
+pub action burn(input token: Token) { consume token; }
 "#;
 
 fn fixture() -> tempfile::TempDir {
@@ -303,9 +303,9 @@ fn protocol_bundle_binds_tagged_actions_to_their_actual_type_group() {
         root.join("src/main.cell"),
         r#"
 module policy_cli;
-action common() { require true; }
-action mint(witness amount: u64) { require amount > 0; }
-action burn() { require true; }
+pub action common() { require true; }
+pub action mint(witness amount: u64) { require amount > 0; }
+pub action burn() { require true; }
 "#,
     )
     .unwrap();

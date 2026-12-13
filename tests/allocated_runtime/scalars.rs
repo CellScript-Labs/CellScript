@@ -78,13 +78,13 @@ fn allocated_scalar_definitions_execute_against_integer_models_and_guards() {
 #[test]
 fn allocated_signed_literals_and_array_indices_keep_their_type() {
     let source = r#"module signed_literal_transport;
-const SEVEN: i32 = 7;
+pub const SEVEN: i32 = 7;
 collections Work { limits { bytes: 512, allocations: 4 },
     values: Vec<i32> { items: 4 }
 }
 
-fn divide(value: i32) -> i32 { return value / SEVEN; }
-action inspect(witness input: [i32; 2], witness index: u64) -> u64 {
+pub fn divide(value: i32) -> i32 { return value / SEVEN; }
+pub action inspect(witness input: [i32; 2], witness index: u64) -> u64 {
     let mut work = Work::new();
     let mut operation: Vec<i32> = Vec::new();
     let mut literal: i32 = 7;
@@ -128,7 +128,7 @@ private const MINIMUM: i32 = -2147483648;
 private fn relay(value: i32) -> i32 { return value; }
 private fn minimum() -> i32 { return -2147483648; }
 
-public action inspect(witness tick: i32) -> u64 {
+pub action inspect(witness tick: i32) -> u64 {
     let lower: i32 = -4096;
     let zero: i32 = -0;
     let shifted: i32 = -4096 + 1;
@@ -189,7 +189,7 @@ fn checked_wide_narrowing_matches_rust_and_the_simulator() {
     ] {
         let source = format!(
             "module wide_cast;\nprivate fn convert(value: u128) -> {target} {{ return value as {target}; }}\n\
-             public action inspect(witness value: u128, witness expected: u128) -> u64 {{\n\
+             pub action inspect(witness value: u128, witness expected: u128) -> u64 {{\n\
                  let narrow = convert(value);\n\
                  if (narrow as u128) != expected {{ return 61; }}\n\
                  return 0;\n\
@@ -220,7 +220,7 @@ fn checked_wide_narrowing_accepts_a_copied_collection_value_and_evaluates_it_onc
 collections Work { limits { bytes: 64, allocations: 2 },
     values: Vec<u128> { items: 2 }
 }
-public action inspect(witness value: u128, witness expected: u64) -> u64 {
+pub action inspect(witness value: u128, witness expected: u64) -> u64 {
     let mut work = Work::new();
     work.values.push(value);
     let mut evaluations: u64 = 0;
@@ -244,7 +244,7 @@ public action inspect(witness value: u128, witness expected: u64) -> u64 {
 #[test]
 fn checked_wide_narrowing_keeps_the_runtime_error_for_a_constant_overflow() {
     let source = r#"module constant_wide_cast;
-public action inspect() -> u64 {
+pub action inspect() -> u64 {
     let amount: u128 = 18446744073709551616;
     return amount as u64;
 }"#;

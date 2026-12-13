@@ -1,11 +1,11 @@
 const LINEAR_BRANCH_RETURN_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action choose(input token: Token, witness flag: bool) -> Token {
+pub action choose(input token: Token, witness flag: bool) -> Token {
 
         if flag {
             return token;
@@ -18,11 +18,11 @@ action choose(input token: Token, witness flag: bool) -> Token {
 const LINEAR_BRANCH_INCONSISTENT_RETURN_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action bad(input token: Token, witness flag: bool) -> u64 {
+pub action bad(input token: Token, witness flag: bool) -> u64 {
 
         if flag {
             return 1;
@@ -36,11 +36,11 @@ action bad(input token: Token, witness flag: bool) -> u64 {
 const LINEAR_TAIL_IF_RETURN_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action choose(input token: Token, witness flag: bool) -> Token {
+pub action choose(input token: Token, witness flag: bool) -> Token {
 
         if flag { token } else { token }
 }
@@ -49,11 +49,11 @@ action choose(input token: Token, witness flag: bool) -> Token {
 const LINEAR_TAIL_IF_INCONSISTENT_RETURN_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action bad(input left: Token, input right: Token, witness flag: bool) -> Token {
+pub action bad(input left: Token, input right: Token, witness flag: bool) -> Token {
 
         if flag { left } else { right }
 }
@@ -62,11 +62,11 @@ action bad(input left: Token, input right: Token, witness flag: bool) -> Token {
 const LINEAR_IF_EXPR_LET_MOVE_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action choose(input token: Token, witness flag: bool) -> Token {
+pub action choose(input token: Token, witness flag: bool) -> Token {
 
         let moved = if flag { token } else { token };
         return moved;
@@ -76,11 +76,11 @@ action choose(input token: Token, witness flag: bool) -> Token {
 const LINEAR_IF_EXPR_INCONSISTENT_LET_MOVE_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action bad(input left: Token, input right: Token, witness flag: bool) -> Token {
+pub action bad(input left: Token, input right: Token, witness flag: bool) -> Token {
 
         let moved = if flag { left } else { right };
         return moved;
@@ -90,11 +90,11 @@ action bad(input left: Token, input right: Token, witness flag: bool) -> Token {
 const LINEAR_IF_EXPR_STATEFUL_BRANCHES_PROGRAM: &str = r#"
 module test;
 
-resource Token has destroy {
+pub resource Token has destroy {
     amount: u64,
 }
 
-action burn(input token: Token, witness flag: bool) -> u64 {
+pub action burn(input token: Token, witness flag: bool) -> u64 {
 
         if flag { destroy token; } else { destroy token; }
         return 0;
@@ -104,11 +104,11 @@ action burn(input token: Token, witness flag: bool) -> u64 {
 const LINEAR_TUPLE_BINDING_DROPPED_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action bad(input left: Token, input right: Token) {
+pub action bad(input left: Token, input right: Token) {
 
         let pair = (left, right);
 }
@@ -117,11 +117,11 @@ action bad(input left: Token, input right: Token) {
 const LINEAR_ARRAY_BINDING_DROPPED_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action bad(input left: Token, input right: Token) {
+pub action bad(input left: Token, input right: Token) {
 
         let items = [left, right];
 }
@@ -130,11 +130,11 @@ action bad(input left: Token, input right: Token) {
 const LINEAR_TUPLE_DESTRUCTURE_HANDLES_ITEMS_PROGRAM: &str = r#"
 module test;
 
-resource Token has destroy {
+pub resource Token has destroy {
     amount: u64,
 }
 
-action choose(input left: Token, input right: Token) -> Token {
+pub action choose(input left: Token, input right: Token) -> Token {
 
         let (kept, burned) = (left, right);
         destroy burned;
@@ -145,11 +145,11 @@ action choose(input left: Token, input right: Token) -> Token {
 const LINEAR_WILDCARD_DISCARD_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action bad(input token: Token) {
+pub action bad(input token: Token) {
 
         let _ = token;
 }
@@ -158,11 +158,11 @@ action bad(input token: Token) {
 const LINEAR_TUPLE_WILDCARD_DISCARD_PROGRAM: &str = r#"
 module test;
 
-resource Token has destroy {
+pub resource Token has destroy {
     amount: u64,
 }
 
-action bad(input left: Token, input right: Token) {
+pub action bad(input left: Token, input right: Token) {
 
         let (_, kept) = (left, right);
         destroy kept;
@@ -172,11 +172,11 @@ action bad(input left: Token, input right: Token) {
 const LINEAR_TUPLE_FIELD_PROJECTION_PROGRAM: &str = r#"
 module test;
 
-resource Token has destroy {
+pub resource Token has destroy {
     amount: u64,
 }
 
-action bad(input left: Token, input right: Token) -> (Token, Token) {
+pub action bad(input left: Token, input right: Token) -> (Token, Token) {
 
         let pair = (left, right);
         let first = pair.0;
@@ -188,11 +188,11 @@ action bad(input left: Token, input right: Token) -> (Token, Token) {
 const LINEAR_ARRAY_INDEX_PROJECTION_PROGRAM: &str = r#"
 module test;
 
-resource Token has destroy {
+pub resource Token has destroy {
     amount: u64,
 }
 
-action bad(input left: Token, input right: Token) {
+pub action bad(input left: Token, input right: Token) {
 
         let items = [left, right];
         let first = items[0];
@@ -203,11 +203,11 @@ action bad(input left: Token, input right: Token) {
 const LINEAR_BLOCK_EXPR_LET_MOVE_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action choose(input token: Token) -> Token {
+pub action choose(input token: Token) -> Token {
 
         let moved = { token };
         return moved;
@@ -217,11 +217,11 @@ action choose(input token: Token) -> Token {
 const LINEAR_BLOCK_EXPR_PREFIX_MOVE_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action choose(input token: Token) -> Token {
+pub action choose(input token: Token) -> Token {
 
         let moved = {
             let inner = token;
@@ -234,11 +234,11 @@ action choose(input token: Token) -> Token {
 const LINEAR_BLOCK_EXPR_STATEFUL_PROGRAM: &str = r#"
 module test;
 
-resource Token has destroy {
+pub resource Token has destroy {
     amount: u64,
 }
 
-action burn(input token: Token) -> u64 {
+pub action burn(input token: Token) -> u64 {
 
         { destroy token; }
         return 0;
@@ -248,11 +248,11 @@ action burn(input token: Token) -> u64 {
 const LINEAR_BLOCK_EXPR_DROPPED_LOCAL_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         {
             let out = create Token {
@@ -266,7 +266,7 @@ action bad() -> u64 {
 const BLOCK_TAIL_IF_VALUE_PROGRAM: &str = r#"
 module test;
 
-action choose(witness flag: bool) -> u64 {
+pub action choose(witness flag: bool) -> u64 {
 
         let value = {
             if flag {
@@ -282,11 +282,11 @@ action choose(witness flag: bool) -> u64 {
 const LINEAR_BLOCK_TAIL_IF_MOVE_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action choose(input token: Token, witness flag: bool) -> Token {
+pub action choose(input token: Token, witness flag: bool) -> Token {
 
         let moved = {
             let inner = token;
@@ -299,11 +299,11 @@ action choose(input token: Token, witness flag: bool) -> Token {
 const LINEAR_BLOCK_TAIL_IF_INCONSISTENT_MOVE_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action bad(input left: Token, input right: Token, witness flag: bool) -> Token {
+pub action bad(input left: Token, input right: Token, witness flag: bool) -> Token {
 
         let moved = {
             if flag { left } else { right }
@@ -315,7 +315,7 @@ action bad(input left: Token, input right: Token, witness flag: bool) -> Token {
 const TAIL_IF_ACTION_RETURN_PROGRAM: &str = r#"
 module test;
 
-action choose(witness flag: bool) -> u64 {
+pub action choose(witness flag: bool) -> u64 {
 
         if flag { 1 } else { 2 }
 }
@@ -324,7 +324,7 @@ action choose(witness flag: bool) -> u64 {
 const BRANCH_INCOMPLETE_RETURN_PROGRAM: &str = r#"
 module test;
 
-action bad(witness flag: bool) -> u64 {
+pub action bad(witness flag: bool) -> u64 {
 
         if flag {
             return 1;
@@ -336,7 +336,7 @@ action bad(witness flag: bool) -> u64 {
 const UNREACHABLE_AFTER_RETURN_PROGRAM: &str = r#"
 module test;
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         return 1;
         let x = 2;
@@ -346,7 +346,7 @@ action bad() -> u64 {
 const UNREACHABLE_AFTER_BRANCH_RETURN_PROGRAM: &str = r#"
 module test;
 
-action bad(witness flag: bool) -> u64 {
+pub action bad(witness flag: bool) -> u64 {
 
         if flag {
             return 1;
@@ -360,7 +360,7 @@ action bad(witness flag: bool) -> u64 {
 const CKB_HEADER_EPOCH_PROGRAM: &str = r#"
 module test;
 
-action epoch() -> u64 {
+pub action epoch() -> u64 {
 
         let number = ckb::header_epoch_number();
         let start = ckb::header_epoch_start_block_number();
@@ -373,7 +373,7 @@ action epoch() -> u64 {
 const BUILTIN_WRONG_ARITY_PROGRAM: &str = r#"
 module test;
 
-action now(witness x: u64) -> u64 {
+pub action now(witness x: u64) -> u64 {
 
         return env::current_timepoint(x);
 }
@@ -382,7 +382,7 @@ action now(witness x: u64) -> u64 {
 const NUMERIC_BUILTIN_TYPE_MISMATCH_PROGRAM: &str = r#"
 module test;
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         return min(1, false);
 }
@@ -391,7 +391,7 @@ action bad() -> u64 {
 const UNKNOWN_NAMESPACED_CONSTRUCTOR_PROGRAM: &str = r#"
 module test;
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         let value = Missing::new();
         return 0;
@@ -401,7 +401,7 @@ action bad() -> u64 {
 const METHOD_WRONG_ARITY_PROGRAM: &str = r#"
 module test;
 
-action count(witness items: [u64; 3]) -> u64 {
+pub action count(witness items: [u64; 3]) -> u64 {
 
         return items.len(1);
 }
@@ -410,11 +410,11 @@ action count(witness items: [u64; 3]) -> u64 {
 const LOCK_CALLS_FN_PROGRAM: &str = r#"
 module test;
 
-fn yes() -> bool {
+pub fn yes() -> bool {
     return true;
 }
 
-lock guard() {
+pub lock guard() {
 
         return yes();
 }
@@ -423,12 +423,12 @@ lock guard() {
 const FN_CALLS_LOCK_PROGRAM: &str = r#"
 module test;
 
-lock guard() {
+pub lock guard() {
 
         return true;
 }
 
-fn bad() -> bool {
+pub fn bad() -> bool {
     return guard();
 }
 "#;
@@ -436,11 +436,11 @@ fn bad() -> bool {
 const INDIRECT_CREATION_EFFECT_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action issue(witness amount: u64) -> Token {
+pub action issue(witness amount: u64) -> Token {
 
         let out = create Token {
             amount: amount,
@@ -448,7 +448,7 @@ action issue(witness amount: u64) -> Token {
         return out;
 
 }
-action wrapper(witness amount: u64) -> Token {
+pub action wrapper(witness amount: u64) -> Token {
 
         return issue(amount);
 }
@@ -457,11 +457,11 @@ action wrapper(witness amount: u64) -> Token {
 const QUALIFIED_CREATION_EFFECT_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action issue(witness amount: u64) -> Token {
+pub action issue(witness amount: u64) -> Token {
 
         let out = create Token {
             amount: amount,
@@ -469,7 +469,7 @@ action issue(witness amount: u64) -> Token {
         return out;
 
 }
-action wrapper(witness amount: u64) -> Token {
+pub action wrapper(witness amount: u64) -> Token {
 
         return test::issue(amount);
 }
@@ -478,11 +478,11 @@ action wrapper(witness amount: u64) -> Token {
 const CONSUME_FIELD_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action inspect(input token: Token) -> u64 {
+pub action inspect(input token: Token) -> u64 {
 
         let amount = token.amount;
         consume token;
@@ -493,11 +493,11 @@ action inspect(input token: Token) -> u64 {
 const CONSUME_CREATE_CONSERVATION_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action pass(input token: Token) -> Token {
+pub action pass(input token: Token) -> Token {
 
         let amount = token.amount;
         consume token;
@@ -511,11 +511,11 @@ action pass(input token: Token) -> Token {
 const CONSUME_CREATE_MERGE_CONSERVATION_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action merge(input left: Token, input right: Token) -> Token {
+pub action merge(input left: Token, input right: Token) -> Token {
 
         let left_amount = left.amount;
         let right_amount = right.amount;
@@ -532,11 +532,11 @@ action merge(input left: Token, input right: Token) -> Token {
 const CONSUME_CREATE_SPLIT_CONSERVATION_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action split(input token: Token, witness fee: u64) -> (Token, Token) {
+pub action split(input token: Token, witness fee: u64) -> (Token, Token) {
 
         let amount = token.amount;
         let remaining = amount - fee;
@@ -554,12 +554,12 @@ action split(input token: Token, witness fee: u64) -> (Token, Token) {
 const CONSUME_CREATE_IDENTITY_FIELD_MERGE_CONSERVATION_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
     symbol: [u8; 8],
 }
 
-action merge(input left: Token, input right: Token) -> Token {
+pub action merge(input left: Token, input right: Token) -> Token {
 
         require left.symbol == right.symbol, "symbol mismatch";
         let left_amount = left.amount;
@@ -579,11 +579,11 @@ action merge(input left: Token, input right: Token) -> Token {
 const DUPLICATE_READ_REF_PROGRAM: &str = r#"
 module test;
 
-shared Config {
+pub resource Config contention(shared) {
     threshold: u64,
 }
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
 
         let left = read_ref::<Config>();
         let right = read_ref::<Config>();

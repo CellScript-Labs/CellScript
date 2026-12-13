@@ -16,20 +16,20 @@ use std::sync::OnceLock;
 
 const SOURCE: &str = r#"
 module policy_vm_mechanics;
-resource Token has store, consume { amount: u64, }
-action common() { require true; }
-action mint(witness amount: u64, witness recipient: Address) {
+pub resource Token has store, consume { amount: u64, }
+pub action common() { require true; }
+pub action mint(witness amount: u64, witness recipient: Address) {
     require amount == 7;
     create Token { amount: amount, } with_lock(recipient)
 }
-action transfer(input before: Token, witness amount: u64, witness recipient: Address) {
+pub action transfer(input before: Token, witness amount: u64, witness recipient: Address) {
     require before.amount == 7;
     require amount == before.amount;
     let preserved = before.amount;
     consume before;
     create Token { amount: preserved, } with_lock(recipient)
 }
-action merge(input left: Token, input right: Token, witness recipient: Address) {
+pub action merge(input left: Token, input right: Token, witness recipient: Address) {
     require left.amount == 7;
     require right.amount == 5;
     let amount = left.amount + right.amount;
@@ -37,7 +37,7 @@ action merge(input left: Token, input right: Token, witness recipient: Address) 
     consume right;
     create Token { amount: amount, } with_lock(recipient)
 }
-action burn(input before: Token) {
+pub action burn(input before: Token) {
     require before.amount == 7;
     consume before;
 }
@@ -89,7 +89,7 @@ fn shared_status() -> ArtifactDeclaration {
 #[test]
 fn lock_and_type_checks_status_in_each_group_without_extra_instructions() {
     let source = r#"module shared_status;
-public action verify() -> u64 {
+pub action verify() -> u64 {
     if ckb::cell_count(source::input(0)) != 1 { return 23; }
     return 0;
 }"#;
@@ -168,7 +168,7 @@ fn policy(failing_common: bool) -> &'static CompileResult {
 fn foreign() -> &'static CompileResult {
     static FOREIGN: OnceLock<CompileResult> = OnceLock::new();
     FOREIGN.get_or_init(|| {
-        crate::compile("module policy_vm_foreign;\nlock allow() { true }", options()).expect("test-only always-success Lock")
+        crate::compile("module policy_vm_foreign;\npub lock allow() { true }", options()).expect("test-only always-success Lock")
     })
 }
 
@@ -353,7 +353,7 @@ fn certified_fixed_cell_scalar_fields_have_real_unsigned_byte_oracles() {
             &[42, 1, 2, 1, 2, 3, 4, 121, 223, 13, 134, 72, 112, 0, 0][..],
         ),
     ] {
-        let source = format!("module unsigned_cell_fields;\nresource Token has store, consume {{ {members} }}\naction burn(input before: Token) {{ {predicate} consume before; }}\n");
+        let source = format!("module unsigned_cell_fields;\npub resource Token has store, consume {{ {members} }}\npub action burn(input before: Token) {{ {predicate} consume before; }}\n");
         for diagnostics in [crate::CompilerDiagnostics::default(), crate::CompilerDiagnostics::without_optimizations()] {
             let mut selected = declaration();
             selected.actions.retain(|action| action.tag == BURN);
@@ -436,7 +436,7 @@ fn certified_external_scalar_reception_has_real_vm_witness_oracles() {
                 vec![255, 255, 255, 255, 0, 0, 0, 0],
             ),
         };
-        let source = format!("module external_scalar_vm;\nresource Token has store, consume {{ amount: u64 }}\naction burn(input before: Token, {parameters}) {{ require before.amount == 7; {predicate} consume before; }}\n");
+        let source = format!("module external_scalar_vm;\npub resource Token has store, consume {{ amount: u64 }}\npub action burn(input before: Token, {parameters}) {{ require before.amount == 7; {predicate} consume before; }}\n");
         for diagnostics in [crate::CompilerDiagnostics::default(), crate::CompilerDiagnostics::without_optimizations()] {
             let mut selected = declaration();
             selected.actions.retain(|action| action.tag == BURN);
@@ -549,7 +549,7 @@ fn fixed_policy_parameter_decoder_certificate_has_real_vm_byte_oracles() {
 
 #[test]
 fn certified_shared_fixed_decoders_preserve_signed_bytes_in_vm() {
-    let mut source = "module signed_fixed_decoder;\nresource Token has store, consume { amount: u64, }\n".to_string();
+    let mut source = "module signed_fixed_decoder;\npub resource Token has store, consume { amount: u64, }\n".to_string();
     for name in ["first", "second"] {
         source.push_str(&format!("action {name}(witness signed: i32, witness zero: i32, witness recipient: Address) {{\nrequire signed < zero;\ncreate Token {{ amount: 7 }} with_lock(recipient)\n}}\n"));
     }
@@ -610,7 +610,7 @@ fn shared_policy_decoder_preserves_wide_and_outgoing_stack_arguments() {
     let parameters = (0..9).map(|index| format!("witness p{index}: u64")).collect::<Vec<_>>().join(", ");
     let checks = (0..9).map(|index| format!("require p{index} == {};\n", index + 1)).collect::<String>();
     let wide = (1u128 << 90) + 7;
-    let mut source = "module shared_stack_policy;\nresource Token has store, consume { amount: u64, }\n".to_string();
+    let mut source = "module shared_stack_policy;\npub resource Token has store, consume { amount: u64, }\n".to_string();
     for name in ["first", "second"] {
         source.push_str(&format!(
             "action {name}(input before: Token, {parameters}, witness wide: u128, witness recipient: Address) {{\n\
@@ -694,10 +694,10 @@ fn same_policy_bytes_select_all_four_group_cardinalities_at_nonzero_indices() {
 fn transaction_absolute_policy_dispatch_preserves_action_defined_checks() {
     let source = r#"
 module absolute_policy_vm;
-resource Token has store { amount: u64, }
-enum CheckMode { Exact, Other, }
-struct Order { amount: u64, limit: u64, }
-action keep(witness order: Order, witness commitment: Hash) {
+pub resource Token has store { amount: u64, }
+pub enum CheckMode { Exact, Other, }
+pub struct Order { amount: u64, limit: u64, }
+pub action keep(witness order: Order, witness commitment: Hash) {
     require check_cells(CheckMode::Exact, order, commitment);
 }
 private fn check_cells(mode: CheckMode, order: Order, commitment: Hash) -> bool {
@@ -713,7 +713,7 @@ private fn check_cells(mode: CheckMode, order: Order, commitment: Hash) -> bool 
     return (witness.size == 0) && (prior.amount == order.amount) && (next.amount == order.amount)
         && (order.amount <= order.limit) && (ckb::hash_data_packed(order) == commitment);
 }
-action divide(witness first: u64, witness second: u64) {
+pub action divide(witness first: u64, witness second: u64) {
     require ckb::cell_count(source::group_input(0)) == 1;
     require ckb::cell_count(source::group_output(0)) == 2;
     ckb::require_cell_type_hash(source::input(1), ckb::current_script_hash());
@@ -824,12 +824,12 @@ action divide(witness first: u64, witness second: u64) {
 fn tagged_type_entries_compare_exact_peer_witness_payloads() {
     let source = r#"
 module peer_policy_vm;
-const PAIR: u64 = 101;
-action compare(witness value: u64) {
+pub const PAIR: u64 = 101;
+pub action compare(witness value: u64) {
     require value > 0;
     require same_payload();
 }
-action no_payload() {}
+pub action no_payload() {}
 private fn same_payload() -> bool {
     let left = witness::bounded_entry(source::input(0), 512);
     let right = witness::bounded_entry(source::input(1), 512);
@@ -936,17 +936,17 @@ fn policy_group_ordinals_do_not_follow_foreign_transaction_positions() {
 fn artifact_dispatch_checks_unified_group_actions_and_their_branch_obligations() {
     let source = r#"
 module unified_policy;
-resource Token has store, create, consume, burn, replace, relock { amount: u64, }
+pub resource Token has store, create, consume, burn, replace, relock { amount: u64, }
 
-action common() { require true; }
-action mint(witness amount: u64, witness recipient: Address, output after: Token) {
+pub action common() { require true; }
+pub action mint(witness amount: u64, witness recipient: Address, output after: Token) {
     fresh after {
         data { amount = amount, };
         identity = none;
         lock = exact(recipient);
     }
 }
-action transfer(input before: Token, witness amount: u64, witness recipient: Address, output after: Token) {
+pub action transfer(input before: Token, witness amount: u64, witness recipient: Address, output after: Token) {
     require amount == before.amount;
     if amount == 7 {
         replace before -> after {
@@ -964,8 +964,8 @@ action transfer(input before: Token, witness amount: u64, witness recipient: Add
         }
     }
 }
-fn helper() -> u64 { 0 }
-action merge(input left: Token, input right: Token, witness recipient: Address, output after: Token) {
+pub fn helper() -> u64 { 0 }
+pub action merge(input left: Token, input right: Token, witness recipient: Address, output after: Token) {
     pool combine {
         inputs { left, right };
         outputs { after };
@@ -973,7 +973,7 @@ action merge(input left: Token, input right: Token, witness recipient: Address, 
         lock { after = exact(recipient) };
     }
 }
-action burn(input before: Token) {
+pub action burn(input before: Token) {
     retire before { absence = singleton_type; }
 }
 "#;

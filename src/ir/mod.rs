@@ -422,6 +422,7 @@ pub struct IrTypeDef {
     pub capabilities: Vec<Capability>,
     pub value_abilities: Vec<ValueAbility>,
     pub claim_output: Option<IrType>,
+    pub shared_contention: bool,
     pub flow_states: Option<Vec<String>>,
     pub flow_state_field: Option<String>,
     pub flow_rules: Vec<IrFlowRule>,
@@ -565,8 +566,6 @@ impl IrIdentityPolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IrTypeKind {
     Resource,
-    Shared,
-    Receipt,
     Struct,
 }
 
@@ -1467,7 +1466,8 @@ pub struct IrGenerator<'a> {
     type_kinds: HashMap<String, IrTypeKind>,
     type_capacity_floors: HashMap<String, u64>,
     type_identities: HashMap<String, IrIdentityPolicy>,
-    receipt_claim_outputs: HashMap<String, Option<IrType>>,
+    claim_outputs: HashMap<String, IrType>,
+    contended_resources: HashSet<String>,
     flow_states: HashMap<String, Vec<String>>,
     flow_state_fields: HashMap<String, String>,
     flow_rules: HashMap<String, Vec<IrFlowRule>>,
@@ -1694,7 +1694,8 @@ struct IrImportContext {
     type_field_order: HashMap<String, Vec<String>>,
     type_kinds: HashMap<String, IrTypeKind>,
     type_identities: HashMap<String, IrIdentityPolicy>,
-    receipt_claim_outputs: HashMap<String, Option<IrType>>,
+    claim_outputs: HashMap<String, IrType>,
+    contended_resources: HashSet<String>,
     flow_states: HashMap<String, Vec<String>>,
     type_validity: HashMap<String, Vec<IrValidityPredicate>>,
     enum_definitions: HashMap<String, EnumDef>,
@@ -1744,7 +1745,8 @@ impl<'scope> IrGenerator<'scope> {
             type_kinds: HashMap::new(),
             type_capacity_floors: HashMap::new(),
             type_identities: HashMap::new(),
-            receipt_claim_outputs: HashMap::new(),
+            claim_outputs: HashMap::new(),
+            contended_resources: HashSet::new(),
             flow_states: HashMap::new(),
             flow_state_fields: HashMap::new(),
             flow_rules: HashMap::new(),
@@ -1792,7 +1794,8 @@ impl<'scope> IrGenerator<'scope> {
             type_field_order,
             type_kinds,
             type_identities,
-            receipt_claim_outputs,
+            claim_outputs,
+            contended_resources,
             flow_states,
             type_validity,
             enum_definitions,
@@ -1805,7 +1808,8 @@ impl<'scope> IrGenerator<'scope> {
         generator.type_field_order = type_field_order;
         generator.type_kinds.extend(type_kinds);
         generator.type_identities.extend(type_identities);
-        generator.receipt_claim_outputs.extend(receipt_claim_outputs);
+        generator.claim_outputs.extend(claim_outputs);
+        generator.contended_resources.extend(contended_resources);
         generator.flow_states.extend(flow_states);
         generator.type_validity.extend(type_validity);
         for (name, mut definition) in enum_definitions {
@@ -1876,8 +1880,6 @@ impl<'scope> IrGenerator<'scope> {
         for item in &ast.items {
             let declaration = match item {
                 Item::Resource(value) => Some((&value.name, &value.fields)),
-                Item::Shared(value) => Some((&value.name, &value.fields)),
-                Item::Receipt(value) => Some((&value.name, &value.fields)),
                 Item::Struct(value) => Some((&value.name, &value.fields)),
                 _ => None,
             };
@@ -1890,41 +1892,16 @@ impl<'scope> IrGenerator<'scope> {
             match item {
                 Item::Resource(r) => {
                     self.type_kinds.insert(r.name.clone(), IrTypeKind::Resource);
+                    if r.shared_contention {
+                        self.contended_resources.insert(r.name.clone());
+                    }
+                    if let Some(output) = &r.claim_output {
+                        self.claim_outputs.insert(r.name.clone(), self.convert_type(output));
+                    }
                     if let Some(floor) = &r.capacity_floor {
                         self.type_capacity_floors.insert(r.name.clone(), floor.shannons);
                     }
                     self.type_identities.insert(r.name.clone(), Self::lower_identity_policy(&r.identity));
-                    self.type_fields.insert(
-                        r.name.clone(),
-                        r.fields.iter().map(|field| (field.name.clone(), self.convert_type(&field.ty))).collect(),
-                    );
-                    self.type_validity.insert(
-                        r.name.clone(),
-                        ir_validity_predicates_with_constants(r.validity.as_ref(), &r.fields, &validity_constant_names),
-                    );
-                }
-                Item::Shared(s) => {
-                    self.type_kinds.insert(s.name.clone(), IrTypeKind::Shared);
-                    if let Some(floor) = &s.capacity_floor {
-                        self.type_capacity_floors.insert(s.name.clone(), floor.shannons);
-                    }
-                    self.type_identities.insert(s.name.clone(), Self::lower_identity_policy(&s.identity));
-                    self.type_fields.insert(
-                        s.name.clone(),
-                        s.fields.iter().map(|field| (field.name.clone(), self.convert_type(&field.ty))).collect(),
-                    );
-                    self.type_validity.insert(
-                        s.name.clone(),
-                        ir_validity_predicates_with_constants(s.validity.as_ref(), &s.fields, &validity_constant_names),
-                    );
-                }
-                Item::Receipt(r) => {
-                    self.type_kinds.insert(r.name.clone(), IrTypeKind::Receipt);
-                    if let Some(floor) = &r.capacity_floor {
-                        self.type_capacity_floors.insert(r.name.clone(), floor.shannons);
-                    }
-                    self.type_identities.insert(r.name.clone(), Self::lower_identity_policy(&r.identity));
-                    self.receipt_claim_outputs.insert(r.name.clone(), r.claim_output.as_ref().map(|ty| self.convert_type(ty)));
                     self.type_fields.insert(
                         r.name.clone(),
                         r.fields.iter().map(|field| (field.name.clone(), self.convert_type(&field.ty))).collect(),
@@ -1993,7 +1970,7 @@ impl<'scope> IrGenerator<'scope> {
         // Every declaration identity is available before any body lowers,
         // including forward declarations and imported alias arguments.
         for item in &ast.items {
-            if matches!(item, Item::Resource(_) | Item::Shared(_) | Item::Receipt(_) | Item::Struct(_) | Item::Enum(_))
+            if matches!(item, Item::Resource(_) | Item::Struct(_) | Item::Enum(_))
                 && let Some(name) = item.name()
             {
                 self.module
@@ -2007,14 +1984,6 @@ impl<'scope> IrGenerator<'scope> {
                 Item::BoundPolicy(def) => self.record_error("named policy bounds must resolve before IR lowering", def.span()),
                 Item::Resource(r) => {
                     let ir_item = IrItem::TypeDef(self.gen_resource(r));
-                    self.module.items.push(ir_item);
-                }
-                Item::Shared(s) => {
-                    let ir_item = IrItem::TypeDef(self.gen_shared(s));
-                    self.module.items.push(ir_item);
-                }
-                Item::Receipt(r) => {
-                    let ir_item = IrItem::TypeDef(self.gen_receipt(r));
                     self.module.items.push(ir_item);
                 }
                 Item::Struct(s) => {
@@ -2875,7 +2844,7 @@ fn generate_with_resolver_diagnostics_inner(
 ) -> std::result::Result<IrModule, Vec<CompileError>> {
     let mut type_fields = HashMap::new();
     let mut type_kinds = HashMap::new();
-    let mut receipt_claim_outputs = HashMap::new();
+    let mut claim_outputs = HashMap::new();
     let mut flow_states = HashMap::new();
     let mut external_type_defs = Vec::new();
     let mut external_type_names = HashSet::new();
@@ -2892,8 +2861,8 @@ fn generate_with_resolver_diagnostics_inner(
         if let Some(kind) = resolver_type_kind(&type_def) {
             type_kinds.insert(local_name.clone(), kind);
         }
-        if let Some(output) = resolver_receipt_claim_output_to_ir(&type_def) {
-            receipt_claim_outputs.insert(local_name.clone(), output);
+        if let Some(output) = resolver_claim_output_to_ir(&type_def) {
+            claim_outputs.insert(local_name.clone(), output);
         }
         if let Some(states) = resolver_flow_states_to_ir(&type_def) {
             flow_states.insert(local_name.clone(), states);
@@ -2930,7 +2899,7 @@ fn generate_with_resolver_diagnostics_inner(
                 // A Cell view can expose a row even when the reader has no
                 // explicit import for that record. Follow the resolver's
                 // field spelling so a local same-name record cannot stand in.
-                if matches!(type_def, TypeDef::Resource(_) | TypeDef::Shared(_) | TypeDef::Receipt(_))
+                if matches!(type_def, TypeDef::Resource(_))
                     && let Some(fields) = resolver_type_fields_to_ir(&type_def)
                 {
                     for field in fields.values() {
@@ -3015,7 +2984,7 @@ fn generate_with_resolver_diagnostics_inner(
                 nominal::collect_names(&ast_type_to_ir(ty), &mut pending_types);
             }
         }
-        if let Some(Some(output)) = resolver_receipt_claim_output_to_ir(&definition) {
+        if let Some(output) = resolver_claim_output_to_ir(&definition) {
             nominal::collect_names(&output, &mut pending_types);
         }
         if identity.module != module_name || name != definition.name() {
@@ -3073,7 +3042,8 @@ fn generate_with_resolver_diagnostics_inner(
                 .iter()
                 .map(|definition| (definition.name.clone(), definition.identity.clone()))
                 .collect(),
-            receipt_claim_outputs,
+            claim_outputs,
+            contended_resources: external_type_defs.iter().filter(|t| t.shared_contention).map(|t| t.name.clone()).collect(),
             flow_states,
             type_validity: imported_type_validity,
             enum_definitions: external_enum_definitions,
@@ -3407,8 +3377,6 @@ fn collect_call_names(ast: &Module) -> HashSet<String> {
             Item::Function(function) => collect_call_names_from_stmts(&function.body, &mut names),
             Item::Lock(lock) => collect_call_names_from_stmts(&lock.body, &mut names),
             Item::Resource(resource) => collect_call_names_from_validity(resource.validity.as_ref(), &mut names),
-            Item::Shared(shared) => collect_call_names_from_validity(shared.validity.as_ref(), &mut names),
-            Item::Receipt(receipt) => collect_call_names_from_validity(receipt.validity.as_ref(), &mut names),
             Item::Struct(struct_def) => collect_call_names_from_validity(struct_def.validity.as_ref(), &mut names),
             Item::BoundPolicy(_)
             | Item::Collections(_)
@@ -3616,8 +3584,6 @@ pub(crate) fn ast_type_to_ir(ty: &Type) -> IrType {
 fn resolver_type_fields_to_ir(type_def: &TypeDef) -> Option<HashMap<String, IrType>> {
     let fields = match type_def {
         TypeDef::Resource(resource) => &resource.fields,
-        TypeDef::Shared(shared) => &shared.fields,
-        TypeDef::Receipt(receipt) => &receipt.fields,
         TypeDef::Struct(struct_def) => &struct_def.fields,
         TypeDef::Enum(_) => return None,
     };
@@ -3640,7 +3606,8 @@ fn resolver_type_def_to_ir(
             fields: layout_resolver_fields(&resource.fields, type_fields),
             capabilities: resource.capabilities.clone(),
             value_abilities: Vec::new(),
-            claim_output: None,
+            claim_output: resource.claim_output.as_ref().map(ast_type_to_ir),
+            shared_contention: resource.shared_contention,
             flow_states: None,
             flow_state_field: None,
             flow_rules: Vec::new(),
@@ -3652,48 +3619,6 @@ fn resolver_type_def_to_ir(
             validity_predicates: ir_validity_predicates(resource.validity.as_ref(), &resource.fields),
             identity: lower_identity_policy_ast(&resource.identity),
         }),
-        TypeDef::Shared(shared) => Some(IrTypeDef {
-            name: local_name.to_string(),
-            type_id: shared.type_id.as_ref().map(|type_id| type_id.value.clone()),
-            default_hash_type: shared.default_hash_type.as_ref().map(|hash_type| hash_type.value.clone()),
-            capacity_floor_shannons: shared.capacity_floor.as_ref().map(|floor| floor.shannons),
-            kind: IrTypeKind::Shared,
-            fields: layout_resolver_fields(&shared.fields, type_fields),
-            capabilities: shared.capabilities.clone(),
-            value_abilities: Vec::new(),
-            claim_output: None,
-            flow_states: None,
-            flow_state_field: None,
-            flow_rules: Vec::new(),
-            flow_initial_state: None,
-            flow_terminal_states: Vec::new(),
-            flow_terminal_discharge: None,
-            flow_state_model: None,
-            flow_audit_warnings: Vec::new(),
-            validity_predicates: ir_validity_predicates(shared.validity.as_ref(), &shared.fields),
-            identity: lower_identity_policy_ast(&shared.identity),
-        }),
-        TypeDef::Receipt(receipt) => Some(IrTypeDef {
-            name: local_name.to_string(),
-            type_id: receipt.type_id.as_ref().map(|type_id| type_id.value.clone()),
-            default_hash_type: receipt.default_hash_type.as_ref().map(|hash_type| hash_type.value.clone()),
-            capacity_floor_shannons: receipt.capacity_floor.as_ref().map(|floor| floor.shannons),
-            kind: IrTypeKind::Receipt,
-            fields: layout_resolver_fields(&receipt.fields, type_fields),
-            capabilities: receipt.capabilities.clone(),
-            value_abilities: Vec::new(),
-            claim_output: receipt.claim_output.as_ref().map(ast_type_to_ir),
-            flow_states: None,
-            flow_state_field: None,
-            flow_rules: Vec::new(),
-            flow_initial_state: None,
-            flow_terminal_states: Vec::new(),
-            flow_terminal_discharge: None,
-            flow_state_model: None,
-            flow_audit_warnings: Vec::new(),
-            validity_predicates: ir_validity_predicates(receipt.validity.as_ref(), &receipt.fields),
-            identity: lower_identity_policy_ast(&receipt.identity),
-        }),
         TypeDef::Struct(struct_def) => Some(IrTypeDef {
             name: local_name.to_string(),
             type_id: struct_def.type_id.as_ref().map(|type_id| type_id.value.clone()),
@@ -3704,6 +3629,7 @@ fn resolver_type_def_to_ir(
             capabilities: Vec::new(),
             value_abilities: struct_def.abilities.clone(),
             claim_output: None,
+            shared_contention: false,
             flow_states: None,
             flow_state_field: None,
             flow_rules: Vec::new(),
@@ -3787,24 +3713,21 @@ fn fixed_encoded_size_for_resolver_ir_type(
 fn resolver_type_kind(type_def: &TypeDef) -> Option<IrTypeKind> {
     match type_def {
         TypeDef::Resource(_) => Some(IrTypeKind::Resource),
-        TypeDef::Shared(_) => Some(IrTypeKind::Shared),
-        TypeDef::Receipt(_) => Some(IrTypeKind::Receipt),
         TypeDef::Struct(_) => Some(IrTypeKind::Struct),
         TypeDef::Enum(_) => None,
     }
 }
 
-fn resolver_receipt_claim_output_to_ir(type_def: &TypeDef) -> Option<Option<IrType>> {
+fn resolver_claim_output_to_ir(type_def: &TypeDef) -> Option<IrType> {
     match type_def {
-        TypeDef::Receipt(receipt) => Some(receipt.claim_output.as_ref().map(ast_type_to_ir)),
-        TypeDef::Resource(_) | TypeDef::Shared(_) | TypeDef::Struct(_) | TypeDef::Enum(_) => None,
+        TypeDef::Resource(resource) => resource.claim_output.as_ref().map(ast_type_to_ir),
+        TypeDef::Struct(_) | TypeDef::Enum(_) => None,
     }
 }
 
 fn resolver_flow_states_to_ir(type_def: &TypeDef) -> Option<Vec<String>> {
     match type_def {
-        TypeDef::Resource(_) | TypeDef::Shared(_) | TypeDef::Struct(_) | TypeDef::Enum(_) => None,
-        TypeDef::Receipt(_) => None,
+        TypeDef::Resource(_) | TypeDef::Struct(_) | TypeDef::Enum(_) => None,
     }
 }
 

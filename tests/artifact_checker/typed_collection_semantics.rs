@@ -53,7 +53,7 @@ fn typed_semantics_rejects_operator_and_constant_mutations_after_rebinding() {
 #[test]
 fn typed_semantics_binds_wide_narrowing_to_the_destination_range() {
     let valid = Fixture::from_source(
-        "module checker::wide_cast;\naction main(witness value: u128) -> u64 { return value as u64; }",
+        "module checker::wide_cast;\npub action main(witness value: u128) -> u64 { return value as u64; }",
     );
     valid.check().unwrap();
     let mut changed = valid;
@@ -103,7 +103,7 @@ fn typed_semantics_rejects_cross_domain_epoch_since_comparison() {
         r#"
 module checker::temporal;
 
-action main() -> bool {
+pub action main() -> bool {
 
         let left = ckb::since_absolute_epoch(42, 3, 10);
         let right = ckb::since_absolute_epoch(43, 0, 10);
@@ -140,7 +140,7 @@ action main() -> bool {
         r#"
 module checker::temporal_scalar;
 
-action main() -> bool {
+pub action main() -> bool {
 
         let left = ckb::since_absolute_block(42);
         let right = ckb::since_absolute_block(43);
@@ -167,7 +167,7 @@ action main() -> bool {
         r#"
 module checker::header_timestamp;
 
-action main() -> bool {
+pub action main() -> bool {
 
         let header = ckb::header_dep(0);
         return header.timestamp <= header.timestamp;
@@ -196,7 +196,7 @@ fn typed_semantics_accepts_declared_vec_constructors_and_unsigned_widening() {
         r#"
 module checker::widening;
 
-action multiply(witness amount: u64, witness basis_points: u16) -> u64 {
+pub action multiply(witness amount: u64, witness basis_points: u16) -> u64 {
 
         return amount * basis_points;
 }
@@ -208,7 +208,7 @@ action multiply(witness amount: u64, witness basis_points: u16) -> u64 {
         r#"
 module checker::empty_array;
 
-action empty() -> [u8; 0] {
+pub action empty() -> [u8; 0] {
 
         return [];
 }
@@ -220,7 +220,7 @@ action empty() -> [u8; 0] {
         r#"
 module checker::script_tuple;
 
-action script_value() -> u64 {
+pub action script_value() -> u64 {
 
         let args = script::args_empty();
         let value = script::new(Hash::zero(), 0, args);
@@ -257,9 +257,9 @@ fn bounded_cell_runtime_contract_is_bound_to_typed_and_machine_evidence() {
         r#"
 module checker::bounded_cells;
 
-resource Token has store, consume { amount: u64, }
+pub resource Token has store, consume { amount: u64, }
 
-action verify(input inputs: BoundedCellSet<Token, 2>) -> u64 {
+pub action verify(input inputs: BoundedCellSet<Token, 2>) -> u64 {
 
         consume_each token in inputs {
             require token.amount > 0;
@@ -447,12 +447,12 @@ fn bounded_output_plan_contract_is_bound_to_typed_and_machine_evidence() {
         r#"
 module checker::bounded_outputs;
 
-struct Plan { owner: Address, amount: u64, }
-resource Token has store, create
+pub struct Plan { owner: Address, amount: u64, }
+pub resource Token has store, create
 with_capacity_floor(10000000000)
 { amount: u64, }
 
-action verify(witness plans: BoundedList<Plan, 2>) -> u64 {
+pub action verify(witness plans: BoundedList<Plan, 2>) -> u64 {
 
         create_each plan in plans {
             require plan.amount > 0;

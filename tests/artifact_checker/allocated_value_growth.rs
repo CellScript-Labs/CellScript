@@ -2,7 +2,7 @@
 fn allocated_allocations_reject_rebound_budget_state_and_zeroing_mutations() {
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         for bytes in [64, 65536] {
-            let source = format!("module allocation;\ncollections Work {{ limits {{ bytes: {bytes}, allocations: 2 }},\nvalues: Vec<u64> {{ items: 4 }} }}\naction inspect() -> u64 {{ let mut first = Work::new();\nfirst.values.reserve(1);\nlet mut moved = first;\nmoved.values.push(7);\nlet mut second = Work::new();\nsecond.values.push(8);\nrequire moved.values.get(0) == 7;\nreturn second.values.get(0); }}");
+            let source = format!("module allocation;\ncollections Work {{ limits {{ bytes: {bytes}, allocations: 2 }},\nvalues: Vec<u64> {{ items: 4 }} }}\npub action inspect() -> u64 {{ let mut first = Work::new();\nfirst.values.reserve(1);\nlet mut moved = first;\nmoved.values.push(7);\nlet mut second = Work::new();\nsecond.values.push(8);\nrequire moved.values.get(0) == 7;\nreturn second.values.get(0); }}");
             let valid = Fixture::from_result(
                 compile(
                     &source,
@@ -110,7 +110,7 @@ fn allocated_allocations_reject_rebound_budget_state_and_zeroing_mutations() {
 fn allocated_lifecycle_rejects_rebound_lookup_copy_and_retirement_mutations() {
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         for bytes in [512, 65536] {
-            let source = format!("module lifecycle;\ncollections Work {{ limits {{ bytes: {bytes}, allocations: 8 }},\nvalues: Vec<u64> {{ items: 8 }},\nseen: OrderedSet<u64> {{ items: 8 }},\ntotals: OrderedMap<u64, u128> {{ items: 8 }} }}\naction inspect() -> u64 {{ let mut first = Work::new();\nfirst.values.push(7);\nlet mut second = Work::new();\nsecond.values.push(8);\nsecond.values.push(9);\nsecond.values.reserve(8);\nrequire second.values.get(0) == 8;\nrequire second.values.get(1) == 9;\nsecond.drop();\nfirst.drop();\nreturn 0; }}");
+            let source = format!("module lifecycle;\ncollections Work {{ limits {{ bytes: {bytes}, allocations: 8 }},\nvalues: Vec<u64> {{ items: 8 }},\nseen: OrderedSet<u64> {{ items: 8 }},\ntotals: OrderedMap<u64, u128> {{ items: 8 }} }}\npub action inspect() -> u64 {{ let mut first = Work::new();\nfirst.values.push(7);\nlet mut second = Work::new();\nsecond.values.push(8);\nsecond.values.push(9);\nsecond.values.reserve(8);\nrequire second.values.get(0) == 8;\nrequire second.values.get(1) == 9;\nsecond.drop();\nfirst.drop();\nreturn 0; }}");
             let valid = Fixture::from_result(
                 compile(
                     &source,
@@ -247,7 +247,7 @@ fn allocated_lifecycle_rejects_rebound_lookup_copy_and_retirement_mutations() {
 fn allocated_descriptors_bind_member_growth_publication_and_drop() {
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         for bytes in [512, 65536] {
-            let source = format!("module descriptors;\nstruct Record {{ amount: u128, flag: u64 }}\ncollections Work {{ limits {{ bytes: {bytes}, allocations: 8 }},\nvalues: Vec<Record> {{ items: 4 }},\ntotals: OrderedMap<u64, Record> {{ items: 6 }},\nseen: OrderedSet<Hash> {{ items: 5 }} }}\naction inspect(witness flag: bool) -> u64 {{ if flag {{ return 0; }}\nlet mut first = Work::new();\nlet mut second = Work::new();\nsecond.values.reserve(4);\nsecond.totals.reserve(6);\nsecond.seen.reserve(5);\nsecond.drop();\nfirst.drop();\nreturn 0; }}");
+            let source = format!("module descriptors;\npub struct Record {{ amount: u128, flag: u64 }}\ncollections Work {{ limits {{ bytes: {bytes}, allocations: 8 }},\nvalues: Vec<Record> {{ items: 4 }},\ntotals: OrderedMap<u64, Record> {{ items: 6 }},\nseen: OrderedSet<Hash> {{ items: 5 }} }}\npub action inspect(witness flag: bool) -> u64 {{ if flag {{ return 0; }}\nlet mut first = Work::new();\nlet mut second = Work::new();\nsecond.values.reserve(4);\nsecond.totals.reserve(6);\nsecond.seen.reserve(5);\nsecond.drop();\nfirst.drop();\nreturn 0; }}");
             let valid = Fixture::from_result(
                 compile(
                     &source,
@@ -389,7 +389,7 @@ fn allocated_descriptors_bind_member_growth_publication_and_drop() {
 fn allocated_elements_bind_copy_direction_extent_and_length_transitions() {
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         for bytes in [512, 65536] {
-            let source = format!("module elements;\nstruct Item {{ amount: u128, tag: u64 }}\ncollections Work {{ limits {{ bytes: {bytes}, allocations: 16 }},\nvalues: Vec<Item> {{ items: 4 }},\ntotals: OrderedMap<u64, u128> {{ items: 4 }},\nseen: OrderedSet<u64> {{ items: 4 }} }}\naction inspect(witness flag: bool) -> u64 {{ if flag {{ return 0; }}\nlet mut first = Work::new();\nlet mut second = Work::new();\nsecond.values.push(new Item {{ amount: 3, tag: 4 }});\nsecond.values.insert(0, new Item {{ amount: 5, tag: 6 }});\nsecond.values.set(1, new Item {{ amount: 7, tag: 8 }});\nlet removed = second.values.remove(0);\nrequire removed.tag == 6;\nlet popped = second.values.pop();\nrequire popped.tag == 8;\nsecond.totals.insert(1, 2);\nsecond.totals.insert(1, 3);\nsecond.totals.remove(1);\nsecond.seen.insert(1);\nsecond.seen.remove(1);\nsecond.drop();\nfirst.drop();\nreturn 0; }}");
+            let source = format!("module elements;\npub struct Item {{ amount: u128, tag: u64 }}\ncollections Work {{ limits {{ bytes: {bytes}, allocations: 16 }},\nvalues: Vec<Item> {{ items: 4 }},\ntotals: OrderedMap<u64, u128> {{ items: 4 }},\nseen: OrderedSet<u64> {{ items: 4 }} }}\npub action inspect(witness flag: bool) -> u64 {{ if flag {{ return 0; }}\nlet mut first = Work::new();\nlet mut second = Work::new();\nsecond.values.push(new Item {{ amount: 3, tag: 4 }});\nsecond.values.insert(0, new Item {{ amount: 5, tag: 6 }});\nsecond.values.set(1, new Item {{ amount: 7, tag: 8 }});\nlet removed = second.values.remove(0);\nrequire removed.tag == 6;\nlet popped = second.values.pop();\nrequire popped.tag == 8;\nsecond.totals.insert(1, 2);\nsecond.totals.insert(1, 3);\nsecond.totals.remove(1);\nsecond.seen.insert(1);\nsecond.seen.remove(1);\nsecond.drop();\nfirst.drop();\nreturn 0; }}");
             let valid = Fixture::from_result(
                 compile(
                     &source,

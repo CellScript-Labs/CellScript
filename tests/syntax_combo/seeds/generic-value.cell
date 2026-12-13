@@ -2,16 +2,16 @@
 // audit: generic_identity=cellscript::audit::seed_generic_value::Pair<u64>
 module cellscript::audit::seed_generic_value;
 
-struct Pair<T: fixed_value> {
+pub struct Pair<T: fixed_value> {
     left: T,
     right: T,
 }
 
-fn first<T: fixed_value>(pair: Pair<T>) -> T {
+pub fn first<T: fixed_value>(pair: Pair<T>) -> T {
     pair.left
 }
 
-action verify() -> u64 {
+pub action verify() -> u64 {
 
         let pair: Pair<u64> = new Pair<u64> { left: 42, right: 7, };
         let optional: Option<u64> = Option::Some::<u64>(first(pair));

@@ -6,12 +6,12 @@
 
 module cellscript::audit::edition_2027_type_script;
 
-resource Token has store, replace, relock {
+pub resource Token has store, replace, relock {
     owner: Address,
     amount: u64,
 }
 
-action transfer(
+pub action transfer(
     input token: Token,
     witness recipient: Address,
     output next: Token,

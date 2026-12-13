@@ -7,10 +7,10 @@ use finance_concentrated_fee_policy::{authenticated_treasury, standard_signing_c
 use finance_concentrated_position::PoolState;
 use finance_layouts::{AssetData, ReserveData};
 
-private const MAX_AMOUNT: u128 = 1000000000000;
-private const VAULT_BYTES: u64 = 280;
+const MAX_AMOUNT: u128 = 1000000000000;
+const VAULT_BYTES: u64 = 280;
 
-private struct PoolOrigin has fixed, serializable {
+struct PoolOrigin has fixed, serializable {
     since: u64,
     tx_hash: Hash,
     index: u32,
@@ -18,25 +18,25 @@ private struct PoolOrigin has fixed, serializable {
     key: Hash,
 }
 
-private struct ReceiptOrigin has fixed, serializable {
+struct ReceiptOrigin has fixed, serializable {
     pool: Hash,
     tx_hash: Hash,
     index: u32,
 }
 
-private struct CommonCodes has fixed, serializable {
+struct CommonCodes has fixed, serializable {
     asset: Hash,
     reserve: Hash,
     controller: Hash,
     position: Hash,
 }
 
-private struct SettlementCodes has fixed, serializable {
+struct SettlementCodes has fixed, serializable {
     base: Hash,
     code: Hash,
 }
 
-public action verify(witness vault_input: u64, witness vault_output: u64) {
+pub action verify(witness vault_input: u64, witness vault_output: u64) {
     require valid_transition(vault_input, vault_output);
     if vault_input != 0 {
         let claims = vault_input == 6;
@@ -46,7 +46,7 @@ public action verify(witness vault_input: u64, witness vault_output: u64) {
     }
 }
 
-public action verify_pair(witness vault_input: u64, witness vault_output: u64) {
+pub action verify_pair(witness vault_input: u64, witness vault_output: u64) {
     require valid_pair_transition(vault_input, vault_output);
     if vault_input == 7 {
         let expected = settled_pair_quote();
@@ -55,7 +55,7 @@ public action verify_pair(witness vault_input: u64, witness vault_output: u64) {
     }
 }
 
-public action verify_mixed_pair(witness vault_input: u64, witness vault_output: u64) {
+pub action verify_mixed_pair(witness vault_input: u64, witness vault_output: u64) {
     require valid_mixed_pair_transition(vault_input, vault_output);
     if vault_input == 8 {
         let expected = settled_mixed_pair_quote();
@@ -66,7 +66,7 @@ public action verify_mixed_pair(witness vault_input: u64, witness vault_output: 
 
 // The deployment generator adds the exact child entry here when selected.
 
-private fn valid_transition(input_index: u64, output_index: u64) -> bool {
+fn valid_transition(input_index: u64, output_index: u64) -> bool {
     let group_inputs = ckb::cell_count(source::group_input(0));
     let inputs = ckb::cell_count(source::input(0));
     let outputs = ckb::cell_count(source::output(0));
@@ -85,7 +85,7 @@ private fn valid_transition(input_index: u64, output_index: u64) -> bool {
         continuation(input_index, output_index) && trade_receipt(input_index, output_index, claims);
 }
 
-private fn valid_pair_transition(input_index: u64, output_index: u64) -> bool {
+fn valid_pair_transition(input_index: u64, output_index: u64) -> bool {
     if input_index != 7 {
         return ((input_index == 0) && ((output_index == 0) || (output_index == 5))) &&
             valid_transition(input_index, output_index);
@@ -95,7 +95,7 @@ private fn valid_pair_transition(input_index: u64, output_index: u64) -> bool {
         continuation(7, 8) && authenticated_receipt(0, 0, 3, 7);
 }
 
-private fn valid_mixed_pair_transition(input_index: u64, output_index: u64) -> bool {
+fn valid_mixed_pair_transition(input_index: u64, output_index: u64) -> bool {
     if input_index != 8 {
         return ((input_index == 0) && ((output_index == 0) || (output_index == 5))) &&
             valid_transition(input_index, output_index);
@@ -105,7 +105,7 @@ private fn valid_mixed_pair_transition(input_index: u64, output_index: u64) -> b
         continuation(8, 11) && authenticated_receipt(3, 4, 7, 8);
 }
 
-private fn opening() -> bool {
+fn opening() -> bool {
     let pool = source::output(0);
     let position = source::output(5);
     if (ckb::cell_data_size(pool) != 504) || (ckb::cell_data_size(position) != VAULT_BYTES) {
@@ -151,7 +151,7 @@ private fn opening() -> bool {
         reserve_output(7, vault, authority, scope.asset_b, scope.reserve_code, 0);
 }
 
-private fn continuation(input_index: u64, output_index: u64) -> bool {
+fn continuation(input_index: u64, output_index: u64) -> bool {
     let input = source::input(input_index);
     let output = source::output(output_index);
     if (ckb::cell_data_size(input) != VAULT_BYTES) || (ckb::cell_data_size(output) != VAULT_BYTES) ||
@@ -179,7 +179,7 @@ private fn continuation(input_index: u64, output_index: u64) -> bool {
         reserve_output(output_index + 2, vault, authority, next.asset_b, next.reserve_code, next.balance_b);
 }
 
-private fn reserve_input(index: u64, next: u64, vault: Hash, controller: Hash, asset: Hash, amount: u128) -> bool {
+fn reserve_input(index: u64, next: u64, vault: Hash, controller: Hash, asset: Hash, amount: u128) -> bool {
     let cell = source::input(index);
     if (ckb::cell_data_size(cell) != 112) || (amount > MAX_AMOUNT) || (ckb::cell_capacity(cell) != ckb::cell_capacity(source::output(next))) {
         return false;
@@ -190,7 +190,7 @@ private fn reserve_input(index: u64, next: u64, vault: Hash, controller: Hash, a
     return (record.amount == amount) && (record.pool == vault) && (record.controller == controller) && (record.asset == asset);
 }
 
-private fn reserve_output(index: u64, vault: Hash, controller: Hash, asset: Hash, code: Hash, amount: u128) -> bool {
+fn reserve_output(index: u64, vault: Hash, controller: Hash, asset: Hash, code: Hash, amount: u128) -> bool {
     let cell = source::output(index);
     if (ckb::cell_data_size(cell) != 112) || (amount > MAX_AMOUNT) {
         return false;
@@ -202,7 +202,7 @@ private fn reserve_output(index: u64, vault: Hash, controller: Hash, asset: Hash
     return (record.amount == amount) && (record.pool == vault) && (record.controller == controller) && (record.asset == asset);
 }
 
-private fn management() -> bool {
+fn management() -> bool {
     let prior = ckb::input::<ExtensionVault>(0).data;
     let next = ckb::output::<ExtensionVault>(0).data;
     let authority = ckb::cell_lock_hash(source::input(0));
@@ -211,7 +211,7 @@ private fn management() -> bool {
         wallet_leg(4, authority, prior.asset_b, prior.balance_b, next.balance_b);
 }
 
-private fn wallet_leg(index: u64, authority: Hash, asset: Hash, prior: u128, next: u128) -> bool {
+fn wallet_leg(index: u64, authority: Hash, asset: Hash, prior: u128, next: u128) -> bool {
     let before = source::input(index);
     let after = source::output(index);
     if (ckb::cell_data_size(before) != 16) || (ckb::cell_data_size(after) != 16) || (ckb::cell_capacity(before) != ckb::cell_capacity(after)) {
@@ -226,7 +226,7 @@ private fn wallet_leg(index: u64, authority: Hash, asset: Hash, prior: u128, nex
     return (spent <= MAX_AMOUNT) && (returned <= MAX_AMOUNT) && (spent + prior == returned + next);
 }
 
-private fn trade_receipt(vault_input: u64, vault_output: u64, claims: bool) -> bool {
+fn trade_receipt(vault_input: u64, vault_output: u64, claims: bool) -> bool {
     let slot = if claims { 7 } else { 3 };
     if !authenticated_receipt(if claims { 3 } else { 0 }, if claims { 4 } else { 0 }, slot, vault_input) {
         return false;
@@ -239,7 +239,7 @@ private fn trade_receipt(vault_input: u64, vault_output: u64, claims: bool) -> b
         (if mode % 2 == 0 { prior.balance_b == next.balance_b } else { prior.balance_a == next.balance_a });
 }
 
-private fn authenticated_receipt(pool_input: u64, pool_output: u64, slot: u64, vault_input: u64) -> bool {
+fn authenticated_receipt(pool_input: u64, pool_output: u64, slot: u64, vault_input: u64) -> bool {
     let before = source::input(pool_input);
     let after = source::output(pool_output);
     let receipt = source::output(slot);
@@ -257,7 +257,7 @@ private fn authenticated_receipt(pool_input: u64, pool_output: u64, slot: u64, v
     return Hash::from_bytes(ckb::cell_data_bytes32(receipt, 0)) == prior.pool;
 }
 
-private fn settled_pair_quote() -> ExtensionPairQuote {
+fn settled_pair_quote() -> ExtensionPairQuote {
     let first = extension_pair_order(false);
     let second = extension_pair_order(true);
     let proof = witness::bounded_output_type(source::input(12), EXTENSION_PAIR_TAPE);
@@ -280,7 +280,7 @@ private fn settled_pair_quote() -> ExtensionPairQuote {
     };
 }
 
-private fn settled_mixed_pair_quote() -> ExtensionPairQuote {
+fn settled_mixed_pair_quote() -> ExtensionPairQuote {
     let first = extension_mixed_pair_order(false);
     let second = extension_mixed_pair_order(true);
     let proof = witness::bounded_output_type(source::input(EXTENSION_MIXED_PAIR_TAPE_INDEX), EXTENSION_PAIR_TAPE);
@@ -313,7 +313,7 @@ private fn settled_mixed_pair_quote() -> ExtensionPairQuote {
 
 // Each owner has a dedicated sold-asset input and change output. The
 // receipt binds purchased assets to the same wallets and verifies the curve.
-private fn pair_wallet_payment(input_base: u64, output_base: u64, sold: u64, asset_a: Hash, asset_b: Hash, upfront: u128, rebate: u128) -> bool {
+fn pair_wallet_payment(input_base: u64, output_base: u64, sold: u64, asset_a: Hash, asset_b: Hash, upfront: u128, rebate: u128) -> bool {
     let input = source::input(input_base + sold);
     let output = source::output(output_base + sold);
     if (ckb::cell_data_size(input) != 16) || (upfront > MAX_AMOUNT) || (rebate > MAX_AMOUNT) ||
@@ -336,7 +336,7 @@ private fn pair_wallet_payment(input_base: u64, output_base: u64, sold: u64, ass
     return (ckb::cell_data_size(output) == 16) && (ckb::output::<AssetData>(output_base + sold).data.amount == change);
 }
 
-private fn settled_quote(claims: bool) -> ExtensionQuote {
+fn settled_quote(claims: bool) -> ExtensionQuote {
     let mode = ckb::cell_data_u64_le(source::output(if claims { 7 } else { 3 }), 64);
     let order = extension_order(claims);
     let next = ckb::output::<ExtensionVault>(if claims { 9 } else { 6 }).data;
@@ -358,7 +358,7 @@ private fn settled_quote(claims: bool) -> ExtensionQuote {
     };
 }
 
-private fn claim_payment(asset: Hash, upfront: u128, rebate: u128, rebate_index: u64) -> bool {
+fn claim_payment(asset: Hash, upfront: u128, rebate: u128, rebate_index: u64) -> bool {
     let before = source::input(1);
     let after = source::output(1);
     let ticket = source::input(2);

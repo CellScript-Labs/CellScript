@@ -1,8 +1,8 @@
 // audit:phase=accept
 module lifecycle::claim_or_fresh;
-resource Token has store, create { amount: u64, }
-receipt Voucher -> Token has store, consume, burn { amount: u64, }
-action redeem(input voucher: Voucher, witness recipient: Address, witness claimed: bool, output token: Token) {
+pub resource Token has store, create { amount: u64, }
+pub resource Voucher has store, consume, burn claim_to(Token) { amount: u64, }
+pub action redeem(input voucher: Voucher, witness recipient: Address, witness claimed: bool, output token: Token) {
     if claimed {
         std::receipt::claim(voucher, token, recipient) { amount, }
     } else {

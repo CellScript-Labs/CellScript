@@ -66,9 +66,9 @@ fn verifier_source(expected_handle_hash: [u8; 32]) -> String {
         r#"
 module exact_handles::verifier;
 
-resource Token has store {{ amount: u64, }}
+pub resource Token has store {{ amount: u64, }}
 
-action verify(witness verifier_handle: ExactScriptHandle) -> u64 {{
+pub action verify(witness verifier_handle: ExactScriptHandle) -> u64 {{
     let dep = ckb::cell_dep(0);
     ckb::require_cell_dep_exact_verifier_handle(
         dep,
@@ -110,7 +110,7 @@ fn fixture(result: &cellscript::CompileResult, handle: Vec<u8>, dep_data: Bytes)
 #[test]
 fn swapped_equal_width_entry_parameters_change_identity_even_when_the_wire_still_decodes() {
     let first = r#"module handles::order;
-public action verify(witness paid: u64, witness due: u64) {
+pub action verify(witness paid: u64, witness due: u64) {
     require paid >= due;
 }
 "#;
@@ -184,8 +184,8 @@ fn exact_handle_surface_binds_abi_metadata_proof_plan_and_static_hashes() {
     let static_surface = format!(
         r#"
 module exact_handles::static_surface;
-resource Token has store {{ amount: u64, }}
-action verify(
+pub resource Token has store {{ amount: u64, }}
+pub action verify(
     witness lock_handle: ExactScriptHandle,
     witness type_handle: ExactScriptHandle
 ) -> u64 {{
@@ -350,8 +350,8 @@ fn tx_validate_binds_lock_and_type_handles_to_full_script_identity_and_parameter
     let source = format!(
         r#"
 module exact_handles::script_tx_validation;
-resource Token has store {{ amount: u64, }}
-action verify(
+pub resource Token has store {{ amount: u64, }}
+pub action verify(
     witness lock_handle: ExactScriptHandle,
     witness type_handle: ExactScriptHandle
 ) -> u64 {{
@@ -434,18 +434,18 @@ action verify(
 fn compatible_open_handle_spellings_stay_reserved() {
     use cellscript::{compile_with_executable_surface_policy, CompileOptions, ExecutableSurfacePolicy};
     let cases = [
-        ("reference-applied", "module reserved;\npublic struct Marker { tag: u64, }\npublic struct Envelope { handle: ScriptHandle<Marker>, }\npublic action verify() {  require true; }"),
-        ("reference-bare", "module reserved;\npublic action verify(witness handle: VerifierHandle) {  require true; }"),
+        ("reference-applied", "module reserved;\npub struct Marker { tag: u64, }\npub struct Envelope { handle: ScriptHandle<Marker>, }\npub action verify() {  require true; }"),
+        ("reference-bare", "module reserved;\npub action verify(witness handle: VerifierHandle) {  require true; }"),
         (
             "declaration",
-            "module reserved;\npublic struct ScriptHandle { value: u64, }\npublic action verify() {  require true; }",
+            "module reserved;\npub struct ScriptHandle { value: u64, }\npub action verify() {  require true; }",
         ),
         (
             "template-declaration",
-            "module reserved;\npublic struct VerifierHandle<T: fixed_value> { value: T, }\npublic action verify() {  require true; }",
+            "module reserved;\npub struct VerifierHandle<T: fixed_value> { value: T, }\npub action verify() {  require true; }",
         ),
-        ("instance-bare", "module reserved;\npublic action verify(witness handle: InstanceScriptHandle) {  require true; }"),
-        ("instance-declaration", "module reserved;\npublic struct InstanceScriptHandle { value: u64, }\npublic action verify() {  require true; }"),
+        ("instance-bare", "module reserved;\npub action verify(witness handle: InstanceScriptHandle) {  require true; }"),
+        ("instance-declaration", "module reserved;\npub struct InstanceScriptHandle { value: u64, }\npub action verify() {  require true; }"),
     ];
     for (label, source) in cases {
         for opt in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
@@ -473,7 +473,7 @@ fn compatible_open_handle_spellings_stay_reserved() {
 
 const OPEN_IFACE: &str = r#"
 module openiface::types;
-public struct Marker { tag: u64, }
+pub struct Marker { tag: u64, }
 "#;
 
 fn open_handle_source(root: [u8; 32], bust: u32) -> String {
@@ -483,7 +483,7 @@ fn open_handle_source(root: [u8; 32], bust: u32) -> String {
 module openmain::verify;
 use openiface::types::Marker;
 
-public action verify(witness handle: ScriptHandle<openiface::types>) -> u64 {{
+pub action verify(witness handle: ScriptHandle<openiface::types>) -> u64 {{
 
     let dep = ckb::cell_dep(0);
     ckb::require_cell_dep_open_script_handle(
@@ -706,7 +706,7 @@ fn open_handle_from_args_source(bust: u32) -> String {
 module openmain::verify;
 use openiface::types::Marker;
 
-public action verify(witness handle: ScriptHandle<openiface::types>) -> u64 {{
+pub action verify(witness handle: ScriptHandle<openiface::types>) -> u64 {{
 
     let dep = ckb::cell_dep(0);
     ckb::require_cell_dep_open_script_handle_from_args(
@@ -1041,7 +1041,7 @@ fn open_participant_observation_binds_role_source_and_complete_script_without_pe
     for opt in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         for subject in ["ckb::input::<Token>(1)", "ckb::output::<Token>(0)"] {
             let source = open_handle_from_args_source(0)
-                .replace("public action", "resource Token has store { amount: u64 }\npublic action")
+                .replace("pub action", "resource Token has store { amount: u64 }\npub action")
                 .replace("require_cell_dep_open_script_handle_from_args", "require_open_script_participant_from_args")
                 .replace("        handle\n", &format!("        handle,\n        {subject}\n"));
             let result = compile_open_handle(&source, opt);
@@ -1082,7 +1082,7 @@ fn open_participant_observation_binds_role_source_and_complete_script_without_pe
 
 fn instance_handle_source() -> String {
     open_handle_from_args_source(0)
-        .replace("public action", "public resource Document has store { digest: Hash }\npublic action")
+        .replace("pub action", "pub resource Document has store { digest: Hash }\npub action")
         .replace("ScriptHandle<", "InstanceScriptHandle<")
         .replace("require_cell_dep_open_script_handle_from_args", "require_instance_script_participant_from_args")
         .replace("        handle\n", "        handle,\n        ckb::input::<Document>(1)\n")

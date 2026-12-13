@@ -43,7 +43,7 @@ fn nested_value_helpers_bind_cell_fields_alongside_borrowed_cells() {
         let params = (0..padding).map(|i| format!("p{i}: u64, ")).collect::<String>();
         let args = "0, ".repeat(padding);
         let source = format!(
-            "module mixed_nested_helpers;\nresource Document has store, consume {{ entries: {shape}, }}\nfn count({params}values: {shape}, document: &Document) -> u64 {{ let alias = values;\nreturn alias.len() + document.entries.len(); }}\nfn forward(document: &Document) -> u64 {{ let values = document.entries;\nreturn count({args}values, document); }}\naction inspect(input before: Document) {{ \nlet values = before.entries;\nrequire (count({args}values, &before) == 2);\nrequire (forward(&before) == 2);\nconsume before; }}"
+            "module mixed_nested_helpers;\npub resource Document has store, consume {{ entries: {shape}, }}\npub fn count({params}values: {shape}, document: &Document) -> u64 {{ let alias = values;\nreturn alias.len() + document.entries.len(); }}\npub fn forward(document: &Document) -> u64 {{ let values = document.entries;\nreturn count({args}values, document); }}\npub action inspect(input before: Document) {{ \nlet values = before.entries;\nrequire (count({args}values, &before) == 2);\nrequire (forward(&before) == 2);\nconsume before; }}"
         );
         for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
             Fixture::from_result(
@@ -69,7 +69,7 @@ fn nested_value_helpers_reject_rebound_sources_spills_and_paired_arguments() {
         for padding in [0, 7, 8] {
             let params = (0..padding).map(|i| format!("p{i}: u64, ")).collect::<String>();
             let args = "0, ".repeat(padding);
-            let source = format!("module nested_helper_binding;\n{declaration}\nfn first({params}values: {parameter}) -> u64 {{ return {read} as u64; }}\nfn forward(a: {shape}, b: {shape}) -> u64 {{ let alias = a;\nlet left_value = alias{argument};\nlet right_value = b{argument};\nlet left = first({args}left_value);\nlet right = first({args}right_value);\nreturn left + right; }}\naction inspect(witness a: {shape}, witness b: {shape}, witness expected: u64) {{ require forward(a, b) == expected; }}");
+            let source = format!("module nested_helper_binding;\n{declaration}\npub fn first({params}values: {parameter}) -> u64 {{ return {read} as u64; }}\npub fn forward(a: {shape}, b: {shape}) -> u64 {{ let alias = a;\nlet left_value = alias{argument};\nlet right_value = b{argument};\nlet left = first({args}left_value);\nlet right = first({args}right_value);\nreturn left + right; }}\npub action inspect(witness a: {shape}, witness b: {shape}, witness expected: u64) {{ require forward(a, b) == expected; }}");
             for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
                 let valid = Fixture::from_result(
                     compile(&source, CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() })
@@ -206,7 +206,7 @@ fn nested_witness_decoder_rejects_rehashed_instruction_and_marker_changes() {
             ),
         ),
     ] {
-        let source = format!("module nested_machine;\n{declarations}\naction inspect(witness values: NestedValues<{element}, 32, 256, 4096>) -> u64 {{ return 0; }}");
+        let source = format!("module nested_machine;\n{declarations}\npub action inspect(witness values: NestedValues<{element}, 32, 256, 4096>) -> u64 {{ return 0; }}");
         for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
             let valid = Fixture::from_result(
                 compile(&source, CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() }).unwrap(),
@@ -251,7 +251,7 @@ fn nested_witness_decoder_rejects_rehashed_instruction_and_marker_changes() {
 
 #[test]
 fn nested_witness_machine_contract_covers_zero_bounds_and_multiple_parameters() {
-    let source = "module nested_multiple;\naction inspect(witness empty: NestedValues<Vec<u8>, 0, 0, 4>, witness nonempty: NestedValues<Vec<u8>, 2, 3, 32>) -> u64 {  return 0; }";
+    let source = "module nested_multiple;\npub action inspect(witness empty: NestedValues<Vec<u8>, 0, 0, 4>, witness nonempty: NestedValues<Vec<u8>, 2, 3, 32>) -> u64 {  return 0; }";
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         Fixture::from_result(
             compile(source, CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() }).unwrap(),
@@ -269,7 +269,7 @@ fn nested_witness_inputs_bind_register_stack_and_mixed_width_arguments() {
         "witness flag: bool, witness delta: i32, witness empty: (), witness small: [u8; 3], ".into(),
     ];
     for prefix in prefixes {
-        let source = format!("module nested_abi;\naction inspect({prefix}witness first: NestedValues<Vec<u8>, 2, 3, 32>, witness second: NestedValues<Vec<u8>, 2, 3, 32>) -> u64 {{ return 0; }}");
+        let source = format!("module nested_abi;\npub action inspect({prefix}witness first: NestedValues<Vec<u8>, 2, 3, 32>, witness second: NestedValues<Vec<u8>, 2, 3, 32>) -> u64 {{ return 0; }}");
         for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
             let valid = Fixture::from_result(
                 compile(&source, CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() }).unwrap(),
@@ -353,7 +353,7 @@ fn nested_witness_inputs_bind_register_stack_and_mixed_width_arguments() {
 
 #[test]
 fn nested_witness_transport_rejects_rehashed_envelope_and_argument_mutations() {
-    let source = "module nested_transport;\naction inspect(witness salt: u64, witness values: NestedValues<Vec<u8>, 2, 3, 32>, witness tail: Hash) -> u64 {  return 0; }";
+    let source = "module nested_transport;\npub action inspect(witness salt: u64, witness values: NestedValues<Vec<u8>, 2, 3, 32>, witness tail: Hash) -> u64 {  return 0; }";
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         let valid = Fixture::from_result(
             compile(source, CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() }).unwrap(),
@@ -391,7 +391,7 @@ fn nested_witness_transport_rejects_rehashed_envelope_and_argument_mutations() {
 
 #[test]
 fn nested_mixed_script_args_transport_binds_disjoint_buffers_and_live_cursors() {
-    let source = "module mixed_transport;\nlock inspect(lock_args domain: u64, witness a: u64, witness b: u64, witness c: u64, witness d: u64, witness e: u64, witness f: u64, witness values: NestedValues<Vec<u8>, 2, 3, 32>, lock_args owner: Hash, lock_args nonce: u16, lock_args delta: i32) {  true }";
+    let source = "module mixed_transport;\npub lock inspect(lock_args domain: u64, witness a: u64, witness b: u64, witness c: u64, witness d: u64, witness e: u64, witness f: u64, witness values: NestedValues<Vec<u8>, 2, 3, 32>, lock_args owner: Hash, lock_args nonce: u16, lock_args delta: i32) {  true }";
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         let valid = Fixture::from_result(
             compile(source, CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() }).unwrap(),
@@ -461,8 +461,8 @@ fn nested_view_type_rules_reject_rehashed_mutation_and_pointer_operations() {
     let valid = Fixture::from_source(
         r#"
 module checked_nested_views;
-struct Record { id: u64, payload: Vec<u8>, }
-action inspect(witness values: NestedValues<Record, 3, 8, 128>) -> u64 {
+pub struct Record { id: u64, payload: Vec<u8>, }
+pub action inspect(witness values: NestedValues<Record, 3, 8, 128>) -> u64 {
 
         require values.len() == 1;
         let record = values[0];

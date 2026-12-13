@@ -1,17 +1,17 @@
 module finance_concentrated_fee_policy;
 
-private const POLICY_BYTES: u64 = 56;
-private const TREASURY_BYTES: u64 = 96;
-private const MAX_BPS: u64 = 1000;
+const POLICY_BYTES: u64 = 56;
+const TREASURY_BYTES: u64 = 96;
+const MAX_BPS: u64 = 1000;
 
-public resource FeePolicy has store {
+pub resource FeePolicy has store {
     network: Hash,
     revision: u64,
     base_bps: u64,
     exact_output_bps: u64,
 }
 
-public resource TreasuryPolicy has store {
+pub resource TreasuryPolicy has store {
     network: Hash,
     revision: u64,
     base_bps: u64,
@@ -20,20 +20,20 @@ public resource TreasuryPolicy has store {
     beneficiary: Hash,
 }
 
-private struct PolicyOrigin has fixed, serializable {
+struct PolicyOrigin has fixed, serializable {
     since: u64,
     tx_hash: Hash,
     index: u32,
     output_index: u64,
 }
 
-public struct AppliedFee has fixed {
+pub struct AppliedFee has fixed {
     accepted: bool,
     revision: u64,
     bps: u64,
 }
 
-public struct AppliedTreasury has fixed {
+pub struct AppliedTreasury has fixed {
     accepted: bool,
     revision: u64,
     bps: u64,
@@ -41,15 +41,15 @@ public struct AppliedTreasury has fixed {
     beneficiary: Hash,
 }
 
-public fn standard_signing_code() -> Hash {
+pub fn standard_signing_code() -> Hash {
     return Hash::from_bytes(b"\x70\x9f\x3f\xda\x12\xf5\x61\xcf\xac\xf9\x22\x73\xc5\x7a\x98\xfe\xde\x18\x8a\x3f\x1a\x59\xb1\xf8\x88\xd1\x13\xf9\xcc\xe0\x86\x49");
 }
 
-public action verify(witness input_index: u64, witness output_index: u64) {
+pub action verify(witness input_index: u64, witness output_index: u64) {
     require valid_policy(input_index, output_index);
 }
 
-private fn valid_policy(input_index: u64, output_index: u64) -> bool {
+fn valid_policy(input_index: u64, output_index: u64) -> bool {
     if (output_index >= ckb::cell_count(source::output(0))) || (ckb::cell_count(source::group_output(0)) != 1) {
         return false;
     }
@@ -89,11 +89,11 @@ private fn valid_policy(input_index: u64, output_index: u64) -> bool {
     return (prior.network == next.network) && (next.revision > prior.revision) && (next.revision - prior.revision == 1);
 }
 
-public action verify_treasury(witness input_index: u64, witness output_index: u64) {
+pub action verify_treasury(witness input_index: u64, witness output_index: u64) {
     require valid_treasury_policy(input_index, output_index);
 }
 
-private fn valid_treasury_policy(input_index: u64, output_index: u64) -> bool {
+fn valid_treasury_policy(input_index: u64, output_index: u64) -> bool {
     if (output_index >= ckb::cell_count(source::output(0))) || (ckb::cell_count(source::group_output(0)) != 1) {
         return false;
     }
@@ -134,7 +134,7 @@ private fn valid_treasury_policy(input_index: u64, output_index: u64) -> bool {
         (prior.share_bps == next.share_bps) && (prior.beneficiary == next.beneficiary);
 }
 
-public fn treasury_governor(identity: Hash, code: Hash) -> Hash {
+pub fn treasury_governor(identity: Hash, code: Hash) -> Hash {
     let index = policy_coordinate(identity, code);
     if index == 32 {
         return Hash::zero();
@@ -147,7 +147,7 @@ public fn treasury_governor(identity: Hash, code: Hash) -> Hash {
     return ckb::cell_lock_hash(policy);
 }
 
-private fn policy_coordinate(identity: Hash, code: Hash) -> u64 {
+fn policy_coordinate(identity: Hash, code: Hash) -> u64 {
     if (identity == Hash::zero()) || (code == Hash::zero()) {
         return 32;
     }
@@ -165,7 +165,7 @@ private fn policy_coordinate(identity: Hash, code: Hash) -> u64 {
     return 32;
 }
 
-public fn authenticated_fee(identity: Hash, code: Hash, network: Hash, ceiling: u64, exact_output: bool) -> AppliedFee {
+pub fn authenticated_fee(identity: Hash, code: Hash, network: Hash, ceiling: u64, exact_output: bool) -> AppliedFee {
     let rejected = new AppliedFee { accepted: false, revision: 0, bps: 0 };
     let index = policy_coordinate(identity, code);
     if (index == 32) || (ceiling > MAX_BPS) {
@@ -188,7 +188,7 @@ public fn authenticated_fee(identity: Hash, code: Hash, network: Hash, ceiling: 
     };
 }
 
-public fn authenticated_treasury(identity: Hash, code: Hash, network: Hash, ceiling: u64, exact_output: bool) -> AppliedTreasury {
+pub fn authenticated_treasury(identity: Hash, code: Hash, network: Hash, ceiling: u64, exact_output: bool) -> AppliedTreasury {
     let rejected = new AppliedTreasury { accepted: false, revision: 0, bps: 0, share_bps: 0, beneficiary: Hash::zero() };
     let index = policy_coordinate(identity, code);
     if (index == 32) || (ceiling > MAX_BPS) {

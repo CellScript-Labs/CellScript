@@ -187,12 +187,12 @@ fn checked_u128_negation_preserves_literal_and_variable_failures() {
             "let _: u64 = ignore(-(1 as u128));",
         ] {
             let source = format!(
-                "module checked_negation;\nfn ignore(value: u128) -> u64 {{ return 0; }}\naction inspect() -> u64 {{\n{body}\nreturn 0;\n}}"
+                "module checked_negation;\npub fn ignore(value: u128) -> u64 {{ return 0; }}\npub action inspect() -> u64 {{\n{body}\nreturn 0;\n}}"
             );
             let outcome = execute(&source, diagnostics);
             assert_eq!(outcome.exit_code, 49, "{diagnostics}: {body}: {outcome:?}");
         }
-        let source = "module successful_negation;\naction inspect() -> u64 {\nlet mut zero: u128 = 0;\nlet _: u128 = -zero;\nlet _: u128 = -(0 as u128);\nlet _: u64 = -0;\nrequire -1 == 18446744073709551615;\nreturn 0;\n}";
+        let source = "module successful_negation;\npub action inspect() -> u64 {\nlet mut zero: u128 = 0;\nlet _: u128 = -zero;\nlet _: u128 = -(0 as u128);\nlet _: u64 = -0;\nrequire -1 == 18446744073709551615;\nreturn 0;\n}";
         let outcome = execute(source, diagnostics);
         assert_eq!(outcome.exit_code, 0, "{diagnostics}: {outcome:?}");
     }
@@ -202,10 +202,10 @@ fn checked_u128_negation_preserves_literal_and_variable_failures() {
 fn constant_if_scopes_preserve_bindings_returns_breaks_and_continues() {
     let source = r#"
 module scoped_constant_if;
-fn one() -> u128 {
+pub fn one() -> u128 {
     if true { return 1; } else { return 2; }
 }
-action inspect() -> u64 {
+pub action inspect() -> u64 {
     if true { let mut scratch = 1; }
     let mut scratch = 2;
     let mut index = 0;
@@ -253,12 +253,12 @@ fn allocated_coordinate_helpers_execute_after_guarded_writes_with_register_and_s
 #[test]
 fn allocated_modified_records_copy_current_fields_and_keep_snapshots() {
     let source = r#"module modified_record_copies;
-struct Pair { left: u64, right: u64, }
+pub struct Pair { left: u64, right: u64, }
 collections Work { limits { bytes: 512, allocations: 4 },
     values: Vec<Pair> { items: 4 }
 }
-fn total(pair: Pair) -> u64 { return pair.left + pair.right; }
-action inspect(witness input: Pair) -> u64 {
+pub fn total(pair: Pair) -> u64 { return pair.left + pair.right; }
+pub action inspect(witness input: Pair) -> u64 {
     let mut pair = input;
     let original = pair;
     pair.left = 2;
@@ -298,11 +298,11 @@ fn allocated_modified_record_fields_preserve_wide_siblings_and_whole_copies() {
     for width in [1, 8, 16, 32] {
         let source = format!(
             r#"module modified_record_fields;
-struct Record {{ left: u64, payload: [u8; {width}], right: u64 }}
+pub struct Record {{ left: u64, payload: [u8; {width}], right: u64 }}
 collections Work {{ limits {{ bytes: 512, allocations: 4 }},
     values: Vec<Record> {{ items: 4 }}
 }}
-action inspect(witness input: Record, witness next: [u8; {width}], witness change: bool) -> u64 {{
+pub action inspect(witness input: Record, witness next: [u8; {width}], witness change: bool) -> u64 {{
     let mut record = input;
     let original = record;
     let prior = record.payload;
@@ -354,11 +354,11 @@ action inspect(witness input: Record, witness next: [u8; {width}], witness chang
 #[test]
 fn allocated_value_projection_refresh_preserves_explicit_local_writes() {
     let source = r#"module projection_writes;
-struct Pair { left: u64, right: u64, }
+pub struct Pair { left: u64, right: u64, }
 collections Work { limits { bytes: 512, allocations: 4 },
     values: Vec<u64> { items: 4 }
 }
-action inspect() -> u64 {
+pub action inspect() -> u64 {
     let mut pair = new Pair { left: 1, right: 7, };
     pair.left = 2;
     let mut values = [3, 4];
@@ -386,12 +386,12 @@ fn allocated_sorted_inputs_keep_evaluated_fields_and_local_snapshots() {
     for count in [1, 8, 32] {
         let source = format!(
             r#"module sorted_snapshots;
-struct Batch {{ keys: [u8; {count}], }}
+pub struct Batch {{ keys: [u8; {count}], }}
 collections Work {{ limits {{ bytes: 512, allocations: 4 }},
     saved: OrderedSet<u8> {{ items: 32 }},
     recent: OrderedSet<u8> {{ items: 32 }}
 }}
-action inspect(witness first: Batch, witness second: Batch) -> u64 {{
+pub action inspect(witness first: Batch, witness second: Batch) -> u64 {{
     let mut parent = first;
     let mut chosen = parent.keys;
     let snapshot = chosen;
@@ -445,7 +445,7 @@ collections Work { limits { bytes: 8192, allocations: 2 },
     totals: OrderedMap<u16, u8> { items: 1024 },
     padding: Vec<u64> { items: 636 }
 }
-action inspect(witness input: [(u16, u8); 1024], witness count: u64, witness sum: u64) -> u64 {
+pub action inspect(witness input: [(u16, u8); 1024], witness count: u64, witness sum: u64) -> u64 {
     let mut work = Work::new();
     // PRECHARGE
     work.totals.load_sorted(input);
@@ -514,7 +514,7 @@ collections Work { limits { bytes: 512, allocations: 4 },
 totals: OrderedMap<u64, u64> { items: 4 },
 seen: OrderedSet<u64> { items: 4 }
 }
-action inspect(witness entries: [(u64, u64); 4], witness keys: [u64; 4], witness expected: u64) -> u64 {
+pub action inspect(witness entries: [(u64, u64); 4], witness keys: [u64; 4], witness expected: u64) -> u64 {
     let mut work = Work::new();
     work.totals.load_sorted(entries);
     work.seen.load_sorted(keys);
@@ -546,7 +546,7 @@ action inspect(witness entries: [(u64, u64); 4], witness keys: [u64; 4], witness
     let literal = r#"module sorted_literals;
 collections Work { limits { bytes: 256, allocations: 2 },
 totals: OrderedMap<u64, u64> { items: 2 } }
-action inspect() -> u64 {
+pub action inspect() -> u64 {
 let mut work = Work::new();
 work.totals.load_sorted([(1, 7), (1, 11), (2, 13)]);
 require work.totals.len() == 2;
@@ -592,8 +592,8 @@ fn allocated_records_import_generic_values_and_helpers_without_losing_identity()
     let sources = root.join("src");
     std::fs::create_dir(&sources).unwrap();
     let root = sources.as_path();
-    std::fs::write(root.join("values.cell"), "module values;\npublic struct Pair<T: fixed_value> { left: T, right: T, }\npublic fn swap<T: fixed_value>(pair: Pair<T>) -> Pair<T> { return new Pair<T> { left: pair.right, right: pair.left, }; }").unwrap();
-    std::fs::write(root.join("other.cell"), "module other;\npublic struct Pair<T: fixed_value> { value: T, }").unwrap();
+    std::fs::write(root.join("values.cell"), "module values;\npub struct Pair<T: fixed_value> { left: T, right: T, }\npub fn swap<T: fixed_value>(pair: Pair<T>) -> Pair<T> { return new Pair<T> { left: pair.right, right: pair.left, }; }").unwrap();
+    std::fs::write(root.join("other.cell"), "module other;\npub struct Pair<T: fixed_value> { value: T, }").unwrap();
     let input = root.join("main.cell");
     std::fs::write(
         &input,
@@ -606,8 +606,8 @@ collections Work { limits { bytes: 512, allocations: 4 },
 values: Vec<Duo<u64>> { items: 4 },
 unused: Vec<Other<u64>> { items: 4 }
 }
-fn first(view: &Work) -> Duo<u64> { return view.values.get(0); }
-action inspect(witness pair: Duo<u64>) -> u64 {
+pub fn first(view: &Work) -> Duo<u64> { return view.values.get(0); }
+pub action inspect(witness pair: Duo<u64>) -> u64 {
     let mut work = Work::new();
     work.values.push(pair);
     let copied = flip::<u64>(first(&work));
@@ -665,12 +665,12 @@ fn allocated_short_byte_snapshots_survive_reassignment_and_owner_drop() {
             let source = format!(
                 r#"
 module short_byte_snapshots;
-struct Value {{ bytes: [u8; {width}] }}
+pub struct Value {{ bytes: [u8; {width}] }}
 collections Work {{ limits {{ bytes: 512, allocations: 8 }},
     values: Vec<[u8; {width}]> {{ items: 4 }}
 }}
-fn read(view: &Work) -> [u8; {width}] {{ return view.values.get(0); }}
-action inspect(witness first: [u8; {width}], witness second: [u8; {width}], witness record: Value) -> u64 {{
+pub fn read(view: &Work) -> [u8; {width}] {{ return view.values.get(0); }}
+pub action inspect(witness first: [u8; {width}], witness second: [u8; {width}], witness record: Value) -> u64 {{
     let mut work = Work::new();
     work.values.push(first);
     let mut current = work.values.get(0);
@@ -715,11 +715,11 @@ fn allocated_short_bytes_index_the_value_across_storage_representations() {
         let source = format!(
             r#"
 module short_byte_indexes;
-struct Value {{ bytes: [u8; {width}] }}
+pub struct Value {{ bytes: [u8; {width}] }}
 collections Work {{ limits {{ bytes: 512, allocations: 4 }},
     values: Vec<[u8; {width}]> {{ items: 2 }}
 }}
-action inspect(witness record: Value, witness index: u64, witness expected: u8) -> u64 {{
+pub action inspect(witness record: Value, witness index: u64, witness expected: u8) -> u64 {{
     let constant = b"{literal}";
     let mut local = constant;
     let mut work = Work::new();
@@ -776,7 +776,7 @@ module short_array_elements;
 collections Work {{ limits {{ bytes: 512, allocations: 4 }},
     values: Vec<[u8; {width}]> {{ items: 2 }}
 }}
-action inspect(witness input: [[u8; {width}]; 2], witness replacement: [[u8; {width}]; 2], witness expected: [u8; {width}], witness expected_new: [u8; {width}], witness index: u64) -> u64 {{
+pub action inspect(witness input: [[u8; {width}]; 2], witness replacement: [[u8; {width}]; 2], witness expected: [u8; {width}], witness expected_new: [u8; {width}], witness index: u64) -> u64 {{
     let mut work = Work::new();
     let mut current = input;
     let snapshot = current;
@@ -836,15 +836,15 @@ fn allocated_wide_arguments_use_evaluated_fields_after_parent_reassignment() {
         let source = format!(
             r#"
 module evaluated_fields;
-struct Value {{ bytes: [u8; {width}] }}
+pub struct Value {{ bytes: [u8; {width}] }}
 collections Work {{ limits {{ bytes: 1024, allocations: 8 }},
     values: Vec<[u8; {width}]> {{ items: 2 }},
     totals: OrderedMap<u64, [u8; {width}]> {{ items: 2 }}
 }}
-fn missing(view: &Work, fallback: [u8; {width}]) -> [u8; {width}] {{
+pub fn missing(view: &Work, fallback: [u8; {width}]) -> [u8; {width}] {{
     return view.totals.get_or(99, fallback);
 }}
-action inspect(witness first: Value, witness second: Value) -> u64 {{
+pub action inspect(witness first: Value, witness second: Value) -> u64 {{
     let mut direct = first.bytes;
     let snapshot = direct;
     direct = second.bytes;
@@ -881,12 +881,12 @@ fn allocated_record_snapshots_survive_local_reassignment_and_owner_drop() {
             let source = format!(
                 r#"
 module record_snapshots;
-struct Value {{ bytes: [u8; {width}] }}
+pub struct Value {{ bytes: [u8; {width}] }}
 collections Work {{ limits {{ bytes: 1024, allocations: 8 }},
     values: Vec<Value> {{ items: 4 }}
 }}
-fn read(view: &Work) -> Value {{ return view.values.get(0); }}
-action inspect(witness first: Value, witness second: Value) -> u64 {{
+pub fn read(view: &Work) -> Value {{ return view.values.get(0); }}
+pub action inspect(witness first: Value, witness second: Value) -> u64 {{
     let mut work = Work::new();
     work.values.push(first);
     let mut current = read(&work);
@@ -918,13 +918,13 @@ fn allocated_records_cover_scalar_sized_and_maximum_copied_layouts() {
         let source = format!(
             r#"
 module record_widths;
-struct Value<T: fixed_value> {{ bytes: T }}
+pub struct Value<T: fixed_value> {{ bytes: T }}
 collections Work {{ limits {{ bytes: 1024, allocations: 8 }},
 values: Vec<Value<[u8; {width}]>> {{ items: 4 }}
 }}
-fn copy<T: fixed_value>(value: Value<T>) -> Value<T> {{ return value; }}
-fn read(view: &Work) -> Value<[u8; {width}]> {{ return view.values.get(0); }}
-action inspect(witness first: Value<[u8; {width}]>, witness second: Value<[u8; {width}]>) -> u64 {{
+pub fn copy<T: fixed_value>(value: Value<T>) -> Value<T> {{ return value; }}
+pub fn read(view: &Work) -> Value<[u8; {width}]> {{ return view.values.get(0); }}
+pub action inspect(witness first: Value<[u8; {width}]>, witness second: Value<[u8; {width}]>) -> u64 {{
     let mut work = Work::new();
     work.values.push(first);
     let copied = copy::<[u8; {width}]>(read(&work));
@@ -952,24 +952,24 @@ action inspect(witness first: Value<[u8; {width}]>, witness second: Value<[u8; {
 fn allocated_records_copy_through_helpers_mutation_and_owner_drop() {
     let source = r#"
 module record_collections;
-struct Pair<T: fixed_value> { left: T, right: T, }
-struct Envelope { tag: u64, pair: Pair<u64>, }
+pub struct Pair<T: fixed_value> { left: T, right: T, }
+pub struct Envelope { tag: u64, pair: Pair<u64>, }
 collections Work { limits { bytes: 65536, allocations: 16 },
 values: Vec<Envelope> { items: 8 },
 totals: OrderedMap<u64, Pair<u64>> { items: 8 }
 }
-fn read(view: &Work) -> Envelope { return view.values.get(0); }
-fn swap<T: fixed_value>(pair: Pair<T>) -> Pair<T> {
+pub fn read(view: &Work) -> Envelope { return view.values.get(0); }
+pub fn swap<T: fixed_value>(pair: Pair<T>) -> Pair<T> {
     return new Pair<T> { left: pair.right, right: pair.left, };
 }
-fn lookup(view: &Work, fallback: Pair<u64>) -> Pair<u64> { return view.totals.get_or(99, fallback); }
-fn stacked(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, view: &Work) -> Envelope {
+pub fn lookup(view: &Work, fallback: Pair<u64>) -> Pair<u64> { return view.totals.get_or(99, fallback); }
+pub fn stacked(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, view: &Work) -> Envelope {
     if (a + b + c + d + e + f + g + h != 36) {
         return new Envelope { tag: 0, pair: new Pair<u64> { left: 0, right: 0, }, };
     }
     return read(view);
 }
-action inspect(witness first: Envelope, witness second: Envelope) -> u64 {
+pub action inspect(witness first: Envelope, witness second: Envelope) -> u64 {
     let mut work = Work::new();
     work.values.push(first);
     work.totals.insert(2, first.pair);
@@ -1224,13 +1224,13 @@ bytes: OrderedMap<[u8; 3], [u8; 9]> { items: 4 },
 wide: Vec<u128> { items: 4 },
 small: Vec<[u8; 3]> { items: 4 }
 }
-fn bytes(view: &Work) -> [u8; 9] { return view.bytes.get_or(b"key", b"fallback!"); }
-fn wide(view: &Work) -> u128 { return view.wide.get(0); }
-fn small(view: &Work) -> [u8; 3] { return view.small.get(0); }
-fn stacked(a: &Work, b: &Work, c: &Work, d: &Work, e: &Work) -> u64 {
+pub fn bytes(view: &Work) -> [u8; 9] { return view.bytes.get_or(b"key", b"fallback!"); }
+pub fn wide(view: &Work) -> u128 { return view.wide.get(0); }
+pub fn small(view: &Work) -> [u8; 3] { return view.small.get(0); }
+pub fn stacked(a: &Work, b: &Work, c: &Work, d: &Work, e: &Work) -> u64 {
     return a.wide.len() + b.wide.len() + c.wide.len() + d.wide.len() + e.wide.len();
 }
-action inspect() -> u64 {
+pub action inspect() -> u64 {
     let mut work = Work::new();
     work.bytes.insert(b"key", b"old value");
     work.wide.push(340282366920938463463374607431768211455);
@@ -1325,7 +1325,7 @@ signed: Vec<i32> { items: 4 },
 short: Vec<[u8; 3]> { items: 4 },
 bytes: OrderedMap<[u8; 3], [u8; 9]> { items: 4 }
 }
-action inspect() -> u64 {
+pub action inspect() -> u64 {
     let mut work = Work::new();
     let small_one: u8 = 1;
     work.small.push(-small_one);
@@ -1382,16 +1382,16 @@ fn allocated_source_bounds_and_shared_exhaustion_fail_deterministically() {
         let result = execute(&source, cellscript::CompilerDiagnostics::default());
         assert_eq!(result.exit_code, 21, "{body}: {result:?}");
     }
-    let source = "module exhaustion;\ncollections Work { limits { bytes: 64, allocations: 1 },\na: Vec<u64> { items: 4 },\nb: OrderedSet<u64> { items: 4 } }\naction inspect() -> u64 { let mut work = Work::new();\nwork.a.push(1);\nwork.b.insert(1);\nreturn 0; }";
+    let source = "module exhaustion;\ncollections Work { limits { bytes: 64, allocations: 1 },\na: Vec<u64> { items: 4 },\nb: OrderedSet<u64> { items: 4 } }\npub action inspect() -> u64 { let mut work = Work::new();\nwork.a.push(1);\nwork.b.insert(1);\nreturn 0; }";
     assert_eq!(execute(source, cellscript::CompilerDiagnostics::default()).exit_code, 21);
-    let source = "module checked_wide_negation;\ncollections Work { limits { bytes: 128, allocations: 2 },\nvalues: Vec<u128> { items: 2 } }\naction inspect() -> u64 { let mut work = Work::new();\nlet one: u128 = 1;\nwork.values.push(-one);\nreturn 0; }";
+    let source = "module checked_wide_negation;\ncollections Work { limits { bytes: 128, allocations: 2 },\nvalues: Vec<u128> { items: 2 } }\npub action inspect() -> u64 { let mut work = Work::new();\nlet one: u128 = 1;\nwork.values.push(-one);\nreturn 0; }";
     assert_eq!(execute(source, cellscript::CompilerDiagnostics::default()).exit_code, 49);
 }
 
 #[test]
 fn allocated_sorted_batch_copies_wide_values_and_compares_byte_keys() {
     for (key_ty, value_ty, key_bytes, value_bytes) in [("u64", "u128", 8, 16), ("[u8; 32]", "[u8; 32]", 32, 32)] {
-        let source = format!("module sorted_wide;\ncollections Work {{ limits {{ bytes: 256, allocations: 1 }},\ntotals: OrderedMap<{key_ty}, {value_ty}> {{ items: 2 }} }}\naction inspect(witness entries: [({key_ty}, {value_ty}); 3], witness key: {key_ty}, witness expected: {value_ty}) -> u64 {{ let mut work = Work::new();\nwork.totals.load_sorted(entries);\nrequire work.totals.len() == 2;\nrequire work.totals.get(key) == expected;\nreturn 0; }}");
+        let source = format!("module sorted_wide;\ncollections Work {{ limits {{ bytes: 256, allocations: 1 }},\ntotals: OrderedMap<{key_ty}, {value_ty}> {{ items: 2 }} }}\npub action inspect(witness entries: [({key_ty}, {value_ty}); 3], witness key: {key_ty}, witness expected: {value_ty}) -> u64 {{ let mut work = Work::new();\nwork.totals.load_sorted(entries);\nrequire work.totals.len() == 2;\nrequire work.totals.get(key) == expected;\nreturn 0; }}");
         let first = vec![0u8; key_bytes];
         let mut last = first.clone();
         // Numeric little-endian and lexicographic keys both advance, but a

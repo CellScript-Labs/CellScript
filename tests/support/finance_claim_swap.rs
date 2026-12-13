@@ -76,7 +76,7 @@ fn claim_programs_with_genesis(programs: &Programs, genesis: [u8; 32]) -> ClaimP
         ("swap_pool_code_hash", programs.pool.script(&[]).code_hash().unpack()),
     ] {
         let literal = digest.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
-        bindings.push_str(&format!("public fn {function}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
+        bindings.push_str(&format!("pub fn {function}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
     }
     std::fs::write(finance.join("claim-deployment/src/lib.cell"), bindings).unwrap();
     let claims = Program::compile_entry_with_genesis(&finance.join("claims"), "claim-swap", true, "verify", genesis);

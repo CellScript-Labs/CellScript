@@ -1,15 +1,15 @@
 module committed_scenarios;
 
-struct State {
+pub struct State {
     counter: u64,
     index: u64,
 }
 
-resource Vault has store, create, consume {
+pub resource Vault has store, create, consume {
     state_commitment: Commitment<State>,
 }
 
-action rotate(
+pub action rotate(
     input before: Vault,
     witness opening: Opening<State>,
     witness next_state: State,

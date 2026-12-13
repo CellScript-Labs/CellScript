@@ -108,7 +108,7 @@ pub(crate) fn validate(typed: &TypedSemanticRecord) -> Result<(), CheckerError> 
         if entry.kind != "helper" {
             for param in &entry.params {
                 let Some(schema) = schemas.get(bare_type(&param.ty)) else { continue };
-                if !param.reference && !matches!(schema.kind.as_str(), "resource" | "shared" | "receipt") {
+                if !param.reference && !matches!(schema.kind.as_str(), "resource") {
                     continue;
                 }
                 if !entry.cell_bindings.iter().any(|binding| {

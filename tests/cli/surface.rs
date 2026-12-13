@@ -170,7 +170,7 @@ fn cellc_direct_parse_error_prints_source_context() {
         &input,
         r#"module demo::bad;
 
-resource Token {
+pub resource Token {
     amount:
 }
 "#,
@@ -211,15 +211,15 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-resource Fingerprint {
+pub resource Fingerprint {
     digest: Vec<u64>,
 }
 
-fn pass_digest(digest: Vec<u64>) -> Vec<u64> {
+pub fn pass_digest(digest: Vec<u64>) -> Vec<u64> {
     return digest;
 }
 
-action issue(witness digest: Vec<u64>) -> Fingerprint {
+pub action issue(witness digest: Vec<u64>) -> Fingerprint {
 
         let dynamic_digest = pass_digest(digest);
         let token = create Fingerprint {

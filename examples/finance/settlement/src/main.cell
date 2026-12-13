@@ -6,16 +6,16 @@ use finance_layouts::{
     PoolState
 };
 
-private const SETTLE: u64 = 0;
+const SETTLE: u64 = 0;
 
-private const RETURN_TO_AUTHORIZER: u64 = 1;
+const RETURN_TO_AUTHORIZER: u64 = 1;
 
-private const SETTLEMENT_INTENT_INPUT: u64 = 7;
+const SETTLEMENT_INTENT_INPUT: u64 = 7;
 
-private const SETTLEMENT_AUTHORIZER_INPUT: u64 = 8;
+const SETTLEMENT_AUTHORIZER_INPUT: u64 = 8;
 // User assets and funding are held by this ordinary application Lock. The
 // authentic authorizer must spend a real capacity Cell for every operation.
-public resource SettlementIntent has store {
+pub resource SettlementIntent has store {
     pool: Hash,
     pool_controller: Hash,
     order: Hash,
@@ -31,11 +31,11 @@ public resource SettlementIntent has store {
 }
 // 0: canonical one-order/one-pool direct settlement; 1: authorized unwrap.
 // This Lock has no authority over pool reserves, LP supply or maker pricing.
-public lock verify(witness mode: u64, witness intent_index: u64, witness authorizer_index: u64) {
+pub lock verify(witness mode: u64, witness intent_index: u64, witness authorizer_index: u64) {
     check_intent(mode, intent_index, authorizer_index)
 }
 
-private fn input_amount(index: u64) -> u128 {
+fn input_amount(index: u64) -> u128 {
     let cell = source::input(index);
     if ckb::cell_data_size(cell) != 16 {
         return 32000000000001;
@@ -47,7 +47,7 @@ private fn input_amount(index: u64) -> u128 {
     return amount;
 }
 
-private fn output_amount(index: u64) -> u128 {
+fn output_amount(index: u64) -> u128 {
     let cell = source::output(index);
     if ckb::cell_data_size(cell) != 16 {
         return 32000000000001;
@@ -59,7 +59,7 @@ private fn output_amount(index: u64) -> u128 {
     return amount;
 }
 
-private fn input_capacity_total(owner: Hash) -> u128 {
+fn input_capacity_total(owner: Hash) -> u128 {
     let mut total: u128 = 0;
     let mut index = 0;
     while index < ckb::cell_count(source::input(0)) {
@@ -72,7 +72,7 @@ private fn input_capacity_total(owner: Hash) -> u128 {
     return total;
 }
 
-private fn input_asset_total(owner: Hash, asset: Hash) -> u128 {
+fn input_asset_total(owner: Hash, asset: Hash) -> u128 {
     let mut total: u128 = 0;
     let mut index = 0;
     while index < ckb::cell_count(source::input(0)) {
@@ -87,7 +87,7 @@ private fn input_asset_total(owner: Hash, asset: Hash) -> u128 {
     return total;
 }
 
-private fn output_capacity_total(owner: Hash) -> u128 {
+fn output_capacity_total(owner: Hash) -> u128 {
     let mut total: u128 = 0;
     let mut index = 0;
     while index < ckb::cell_count(source::output(0)) {
@@ -100,7 +100,7 @@ private fn output_capacity_total(owner: Hash) -> u128 {
     return total;
 }
 
-private fn output_asset_total(owner: Hash, asset: Hash) -> u128 {
+fn output_asset_total(owner: Hash, asset: Hash) -> u128 {
     let mut total: u128 = 0;
     let mut index = 0;
     while index < ckb::cell_count(source::output(0)) {
@@ -115,7 +115,7 @@ private fn output_asset_total(owner: Hash, asset: Hash) -> u128 {
     return total;
 }
 
-private fn peers(pool: Hash, pool_controller: Hash, order: Hash, order_controller: Hash) -> bool {
+fn peers(pool: Hash, pool_controller: Hash, order: Hash, order_controller: Hash) -> bool {
     let mut pools_in = 0;
     let mut pools_out = 0;
     let mut orders_in = 0;
@@ -161,7 +161,7 @@ private fn peers(pool: Hash, pool_controller: Hash, order: Hash, order_controlle
     return (pools_in == 1) && (pools_out == 1) && (orders_in == 1) && (orders_out == 1);
 }
 
-private fn check_intent(mode: u64, intent_index: u64, authorizer_index: u64) -> bool {
+fn check_intent(mode: u64, intent_index: u64, authorizer_index: u64) -> bool {
     let inputs = ckb::cell_count(source::input(0));
     let outputs = ckb::cell_count(source::output(0));
     if ((mode != SETTLE && mode != RETURN_TO_AUTHORIZER)) || (inputs > 32) || (outputs > 32) || (intent_index >= inputs) || (authorizer_index >= inputs) {

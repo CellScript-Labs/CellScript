@@ -1,15 +1,15 @@
 module foreign;
 
-private struct Amount has copy, drop, store, fixed, serializable, non_linear { value: u64, }
-private struct Balances has copy, drop, store, fixed, serializable, non_linear { a: u64, b: u64, revision: u64, }
-private struct Custody has copy, drop, store, fixed, serializable, non_linear { pool: Hash, controller: Hash, asset: Hash, }
+struct Amount has copy, drop, store, fixed, serializable, non_linear { value: u64, }
+struct Balances has copy, drop, store, fixed, serializable, non_linear { a: u64, b: u64, revision: u64, }
+struct Custody has copy, drop, store, fixed, serializable, non_linear { pool: Hash, controller: Hash, asset: Hash, }
 
 // State: pool Type ID hash, two ordered asset Script hashes, owner Lock hash,
 // network domain (five full hashes), fee LE64, nonce LE64, balances/revision.
 // Lock args commit the immutable first 176 bytes. Bootstrap consumes a
 // separately funded, untyped instance of this Lock; Type ID authenticates the
 // first state output. Each pool has its own bootstrap and successor lineage.
-public lock verify(
+pub lock verify(
     witness before_a: u64, witness before_b: u64, witness after_a: u64, witness after_b: u64,
     witness revision: u64, witness input_base: u64, witness output_base: u64, witness fee: u64,
 ) {
@@ -17,7 +17,7 @@ public lock verify(
     check_pool(before_a, before_b, after_a, after_b, revision, input_base, output_base, fee)
 }
 
-private fn output_reserve(index: u64, amount: u64, pool: Hash, controller: Hash, asset: Hash) -> bool {
+fn output_reserve(index: u64, amount: u64, pool: Hash, controller: Hash, asset: Hash) -> bool {
     let reserve = source::output(index);
     if (ckb::cell_data_size(reserve) != 104) { return false; }
     if (ckb::cell_lock_hash_type(reserve) != 4) { return false; }
@@ -30,7 +30,7 @@ private fn output_reserve(index: u64, amount: u64, pool: Hash, controller: Hash,
     return (ckb::cell_data_blake2b_span(reserve, 0, 8) == ckb::hash_data_packed(new Amount { value: amount, }));
 }
 
-private fn input_reserve(index: u64, amount: u64, pool: Hash, controller: Hash, asset: Hash) -> bool {
+fn input_reserve(index: u64, amount: u64, pool: Hash, controller: Hash, asset: Hash) -> bool {
     let reserve = source::input(index);
     if (ckb::cell_data_size(reserve) != 104) { return false; }
     if (ckb::cell_lock_hash_type(reserve) != 4) { return false; }
@@ -43,7 +43,7 @@ private fn input_reserve(index: u64, amount: u64, pool: Hash, controller: Hash, 
     return (ckb::cell_data_blake2b_span(reserve, 0, 8) == ckb::hash_data_packed(new Amount { value: amount, }));
 }
 
-private fn check_pool(a: u64, b: u64, next_a: u64, next_b: u64, revision: u64, ib: u64, ob: u64, fee: u64) -> bool {
+fn check_pool(a: u64, b: u64, next_a: u64, next_b: u64, revision: u64, ib: u64, ob: u64, fee: u64) -> bool {
     if (ckb::cell_count(source::group_input(0)) != 1) { return false; }
     if (ib > 16) || (ob > 16) || (fee > 1000) || (revision > 1000000) { return false; }
     if (a == 0) || (b == 0) || (a > 1000000000) || (b > 1000000000) { return false; }

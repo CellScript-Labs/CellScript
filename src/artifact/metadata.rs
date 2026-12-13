@@ -166,10 +166,10 @@ mod tests {
 
     const SOURCE: &str = r#"
 module policy_metadata;
-resource Token has store { amount: u64, }
-action mint() {  require true; }
-action transfer(witness amount: u64) {  require amount > 0; }
-action retained(witness amount: u64) {  require amount > 0; }
+pub resource Token has store { amount: u64, }
+pub action mint() {  require true; }
+pub action transfer(witness amount: u64) {  require amount > 0; }
+pub action retained(witness amount: u64) {  require amount > 0; }
 "#;
 
     fn declaration() -> ArtifactDeclaration {

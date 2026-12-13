@@ -88,7 +88,7 @@ pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Resu
                 || (ty.starts_with('&')
                     && record.typed_semantics.types.iter().any(|layout| {
                         nominal(&layout.name) == nominal(&ty)
-                            && matches!(layout.kind.as_str(), "resource" | "shared" | "receipt")
+                            && matches!(layout.kind.as_str(), "resource")
                             && layout.fields.iter().any(|field| crate::checker::is_nested_source_type(&field.ty))
                     }))
             {

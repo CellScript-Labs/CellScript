@@ -1,17 +1,17 @@
 module acceptance::capability_anchor_order;
 
-struct Plan {
+pub struct Plan {
     owner: Address,
     amount: u64,
 }
 
-resource Order has store, consume, create
+pub resource Order has store, consume, create
 with_capacity_floor(10000000000)
 {
     amount: u64,
 }
 
-action settle(
+pub action settle(
     input orders: BoundedCellSet<Order, 2>,
     witness plans: BoundedList<Plan, 2>,
 ) -> u64 {

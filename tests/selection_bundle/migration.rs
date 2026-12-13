@@ -38,8 +38,8 @@ pub(super) fn package_sources(source: &str, shape: Shape) -> (String, String) {
     let action = source.find("action migrate").unwrap();
     let library = format!(
         "module shared::rules;\n{}\n{}",
-        source[schemas..catalog].replace("resource ", "public resource ").replace("struct ", "public struct "),
-        source[helpers..action].replace("fn ", "public fn ")
+        source[schemas..catalog].replace("resource ", "pub resource ").replace("struct ", "pub struct "),
+        source[helpers..action].replace("fn ", "pub fn ")
     );
     let imports = if shape == Shape::Records { "use shared::rules::Message;\n" } else { "" };
     let application = format!(
@@ -85,7 +85,7 @@ fn artifacts(
     let compiled = vec![
         main,
         compile(include_str!("../fixtures/nested_migration_registry.cell")),
-        compile("module auth;\nlock authorize() { return true; }"),
+        compile("module auth;\npub lock authorize() { return true; }"),
     ];
     let artifacts = participants(
         root,

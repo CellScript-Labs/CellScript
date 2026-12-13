@@ -66,7 +66,7 @@ pub(super) fn pin_claim_deployment(
         ("network_domain", node.network_domain),
     ] {
         let literal = digest.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
-        bindings.push_str(&format!("public fn {name}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
+        bindings.push_str(&format!("pub fn {name}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
     }
     fs::write(finance.join("claim-deployment/src/lib.cell"), bindings)?;
     Ok(())

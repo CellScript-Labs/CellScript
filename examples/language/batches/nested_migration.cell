@@ -12,13 +12,13 @@ data_shape Messages {
     }
 }
 
-resource Document has store {
+pub resource Document has store {
     messages: Messages,
     id: u64,
     revision: u64,
 }
 
-resource Registry has store {
+pub resource Registry has store {
     id: u64,
     revision: u64,
 }
@@ -50,7 +50,7 @@ cell_roles Migration {
     }
 }
 
-fn same_message(before: Messages::Item, after: Messages::Item) -> bool {
+pub fn same_message(before: Messages::Item, after: Messages::Item) -> bool {
     if before.len() != after.len() {
         return false;
     }
@@ -62,7 +62,7 @@ fn same_message(before: Messages::Item, after: Messages::Item) -> bool {
     return true;
 }
 
-fn migrate_document(before: InputView<Document>, after: OutputView<Document>, note: Messages::Item, revision: u64) -> bool {
+pub fn migrate_document(before: InputView<Document>, after: OutputView<Document>, note: Messages::Item, revision: u64) -> bool {
     if before.data.id != after.data.id {
         return false;
     }
@@ -97,7 +97,7 @@ fn migrate_document(before: InputView<Document>, after: OutputView<Document>, no
     return true;
 }
 
-action migrate(witness release_note: Messages) -> u64 {
+pub action migrate(witness release_note: Messages) -> u64 {
     require release_note.len() == 1;
     let selected = ckb::select_cell_roles::<Migration>();
     let registry_before = selected.registry.input(0);

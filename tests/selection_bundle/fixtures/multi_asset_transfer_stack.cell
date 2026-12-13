@@ -1,21 +1,21 @@
 // Fixed stack arrays implement the same transfer-only acceptance rule.
 // Copy up to 32 real Cells per side; unused array slots are never inspected.
 module cellscript::language::batches::multi_asset_transfer_stack;
-resource Note has store { asset: Hash, serial: u64, amount: u64, }
-struct CopyNote { asset: Hash, serial: u64, amount: u64, }
+pub resource Note has store { asset: Hash, serial: u64, amount: u64, }
+pub struct CopyNote { asset: Hash, serial: u64, amount: u64, }
 
-fn input_at(index: u64, count: u64) -> CopyNote {
+pub fn input_at(index: u64, count: u64) -> CopyNote {
     if (index >= count) { return new CopyNote { asset: Hash::from_bytes(b"00000000000000000000000000000000"), serial: 0, amount: 0, }; }
     let note = ckb::group_input::<Note>(index).data;
     return new CopyNote { asset: note.asset, serial: note.serial, amount: note.amount, };
 }
-fn output_at(index: u64, count: u64) -> CopyNote {
+pub fn output_at(index: u64, count: u64) -> CopyNote {
     if (index >= count) { return new CopyNote { asset: Hash::from_bytes(b"00000000000000000000000000000000"), serial: 0, amount: 0, }; }
     let note = ckb::group_output::<Note>(index).data;
     return new CopyNote { asset: note.asset, serial: note.serial, amount: note.amount, };
 }
 
-fn conserved_arrays(before_asset: [Hash; 32], before_serial: [u64; 32], before_amount: [u64; 32],
+pub fn conserved_arrays(before_asset: [Hash; 32], before_serial: [u64; 32], before_amount: [u64; 32],
     after_asset: [Hash; 32], after_serial: [u64; 32], after_amount: [u64; 32], inputs: u64, outputs: u64) -> bool {
     for i in 0..inputs { if (before_amount[i] == 0) { return false; } }
     for i in 0..outputs { if (after_amount[i] == 0) { return false; } }
@@ -41,7 +41,7 @@ fn conserved_arrays(before_asset: [Hash; 32], before_serial: [u64; 32], before_a
     return true;
 }
 
-action transfer() -> u64 {
+pub action transfer() -> u64 {
 
     let inputs = ckb::cell_count(ckb::group_input::<Note>(0));
     let outputs = ckb::cell_count(ckb::group_output::<Note>(0));

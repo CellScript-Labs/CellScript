@@ -43,8 +43,6 @@ pub struct SymbolTable {
 #[derive(Debug, Clone)]
 pub enum TypeDef {
     Resource(ResourceDef),
-    Shared(SharedDef),
-    Receipt(ReceiptDef),
     Struct(StructDef),
     Enum(EnumDef),
 }
@@ -53,8 +51,6 @@ impl TypeDef {
     pub(crate) fn name(&self) -> &str {
         match self {
             Self::Resource(def) => &def.name,
-            Self::Shared(def) => &def.name,
-            Self::Receipt(def) => &def.name,
             Self::Struct(def) => &def.name,
             Self::Enum(def) => &def.name,
         }
@@ -126,12 +122,6 @@ impl ModuleResolver {
                 }
                 Item::Resource(r) => {
                     Self::insert_type_symbol(&mut symbol_table, &r.name, TypeDef::Resource(r.clone()), r.span)?;
-                }
-                Item::Shared(s) => {
-                    Self::insert_type_symbol(&mut symbol_table, &s.name, TypeDef::Shared(s.clone()), s.span)?;
-                }
-                Item::Receipt(r) => {
-                    Self::insert_type_symbol(&mut symbol_table, &r.name, TypeDef::Receipt(r.clone()), r.span)?;
                 }
                 Item::Struct(s) => {
                     Self::insert_type_symbol(&mut symbol_table, &s.name, TypeDef::Struct(s.clone()), s.span)?;
@@ -304,9 +294,7 @@ impl ModuleResolver {
             }
         };
         match &mut ty {
-            TypeDef::Resource(def) => localize_fields(&mut def.fields),
-            TypeDef::Shared(def) => localize_fields(&mut def.fields),
-            TypeDef::Receipt(def) => {
+            TypeDef::Resource(def) => {
                 localize_fields(&mut def.fields);
                 def.claim_output = def.claim_output.as_ref().map(|ty| self.localize_type(requester, owner, ty));
             }
@@ -495,14 +483,12 @@ impl ModuleResolver {
     }
 
     pub fn type_is_linear(&self, module: &str, name: &str) -> bool {
-        matches!(self.resolve_type(module, name), Some(TypeDef::Resource(_)) | Some(TypeDef::Shared(_)) | Some(TypeDef::Receipt(_)))
+        matches!(self.resolve_type(module, name), Some(TypeDef::Resource(_)))
     }
 
     pub fn type_fields(&self, module: &str, name: &str) -> Option<Vec<(String, Type)>> {
         match self.resolve_type(module, name)? {
             TypeDef::Resource(resource) => Some(resource.fields.into_iter().map(|field| (field.name, field.ty)).collect()),
-            TypeDef::Shared(shared) => Some(shared.fields.into_iter().map(|field| (field.name, field.ty)).collect()),
-            TypeDef::Receipt(receipt) => Some(receipt.fields.into_iter().map(|field| (field.name, field.ty)).collect()),
             TypeDef::Struct(struct_def) => Some(struct_def.fields.into_iter().map(|field| (field.name, field.ty)).collect()),
             TypeDef::Enum(_) => None,
         }
@@ -584,7 +570,7 @@ impl ModuleResolver {
             Visibility::Package => {
                 self.module_packages.contains_key(requester) && self.module_packages.get(requester) == self.module_packages.get(owner)
             }
-            Visibility::ImplicitPublic | Visibility::Public => true,
+            Visibility::Public => true,
         }
     }
 
@@ -668,11 +654,11 @@ mod tests {
         ] {
             let mut resolver = ModuleResolver::new();
             let error = resolver
-                .register_module(source_module(&format!("module library;\npublic struct {name} {{ left: u64, right: u64, }}")))
+                .register_module(source_module(&format!("module library;\npub struct {name} {{ left: u64, right: u64, }}")))
                 .unwrap_err();
             assert_eq!(error.code, Some(crate::error::DiagnosticCode::E2111), "{name}: {error:?}");
 
-            for declaration in ["public struct Pair { left: u64, right: u64 }", "public struct Pair<T: fixed_value> { value: T }"] {
+            for declaration in ["pub struct Pair { left: u64, right: u64 }", "pub struct Pair<T: fixed_value> { value: T }"] {
                 let mut resolver = ModuleResolver::new();
                 resolver.register_module(source_module(&format!("module library;\n{declaration}"))).unwrap();
                 resolver.register_module(source_module(&format!("module consumer;\nuse library::Pair as {name};"))).unwrap();
@@ -687,7 +673,7 @@ mod tests {
         let mut resolver = ModuleResolver::new();
         resolver
             .register_module(source_module(
-                "module library;\npublic struct MyBlockNumber { left: u64, right: u64, }\npublic fn value() -> u64 { return 23; }",
+                "module library;\npub struct MyBlockNumber { left: u64, right: u64, }\npub fn value() -> u64 { return 23; }",
             ))
             .unwrap();
         resolver
@@ -706,7 +692,7 @@ mod tests {
         let mut resolver = ModuleResolver::new();
         resolver
             .register_module(source_module(
-                "module library;\nprivate struct Secret { value: u64, }\npublic(package) struct Shared { value: u64, }\n",
+                "module library;\nprivate struct Secret { value: u64, }\npub(package) struct Shared { value: u64, }\n",
             ))
             .unwrap();
         resolver.register_module(source_module("module consumer;\nuse library::Secret;\nuse library::Shared;\n")).unwrap();
@@ -719,9 +705,7 @@ mod tests {
         let mut resolver = ModuleResolver::new();
         resolver
             .register_module_in_package(
-                source_module(
-                    "module library;\npublic(package) struct Shared { value: u64, }\npublic struct Exported { value: u64, }\n",
-                ),
+                source_module("module library;\npub(package) struct Shared { value: u64, }\npub struct Exported { value: u64, }\n"),
                 "dependency",
             )
             .unwrap();
@@ -738,10 +722,7 @@ mod tests {
     fn package_symbols_remain_visible_across_modules_in_one_package() {
         let mut resolver = ModuleResolver::new();
         resolver
-            .register_module_in_package(
-                source_module("module library;\npublic(package) struct Shared { value: u64, }\n"),
-                "application",
-            )
+            .register_module_in_package(source_module("module library;\npub(package) struct Shared { value: u64, }\n"), "application")
             .unwrap();
         resolver.register_module_in_package(source_module("module consumer;\nuse library::Shared;\n"), "application").unwrap();
 
@@ -760,6 +741,8 @@ mod tests {
             specializations: Default::default(),
             visibilities: Default::default(),
             items: vec![Item::Resource(ResourceDef {
+                shared_contention: false,
+                claim_output: None,
                 name: "Token".to_string(),
                 type_id: None,
                 default_hash_type: None,
@@ -789,9 +772,11 @@ mod tests {
                 failure_abi: Vec::new(),
                 interface_templates: Vec::new(),
                 specializations: Default::default(),
-                visibilities: Default::default(),
+                visibilities: [("Token".to_owned(), Visibility::Public), ("MintAuthority".to_owned(), Visibility::Public)].into(),
                 items: vec![
                     Item::Resource(ResourceDef {
+                        shared_contention: false,
+                        claim_output: None,
                         name: "Token".to_string(),
                         type_id: None,
                         default_hash_type: None,
@@ -803,6 +788,8 @@ mod tests {
                         span: Span::default(),
                     }),
                     Item::Resource(ResourceDef {
+                        shared_contention: false,
+                        claim_output: None,
                         name: "MintAuthority".to_string(),
                         type_id: None,
                         default_hash_type: None,
@@ -853,6 +840,8 @@ mod tests {
                 visibilities: Default::default(),
                 items: vec![
                     Item::Resource(ResourceDef {
+                        shared_contention: false,
+                        claim_output: None,
                         name: "Token".to_string(),
                         type_id: None,
                         default_hash_type: None,
@@ -894,6 +883,8 @@ mod tests {
                 specializations: Default::default(),
                 visibilities: Default::default(),
                 items: vec![Item::Resource(ResourceDef {
+                    shared_contention: false,
+                    claim_output: None,
                     name: "Token".to_string(),
                     type_id: None,
                     default_hash_type: None,

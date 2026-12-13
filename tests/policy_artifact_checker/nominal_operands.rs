@@ -2,11 +2,11 @@
 fn distinct_zero_width_constructor_fields_reject_swapped_nominal_operands_after_rebinding() {
     let source = r#"
 module zero_width_constructor;
-struct EmptyZ {}
-struct EmptyA {}
-struct Payload { z_empty: EmptyZ, a_empty: EmptyA, tail: u64, }
-fn build() -> Payload { new Payload { tail: 37, z_empty: new EmptyZ {}, a_empty: new EmptyA {}, } }
-action verify() {
+pub struct EmptyZ {}
+pub struct EmptyA {}
+pub struct Payload { z_empty: EmptyZ, a_empty: EmptyA, tail: u64, }
+pub fn build() -> Payload { new Payload { tail: 37, z_empty: new EmptyZ {}, a_empty: new EmptyA {}, } }
+pub action verify() {
 
     let value: Payload = build();
     require value.tail == 37;
@@ -175,7 +175,7 @@ module nominal_call_contract;
 private struct Pair<T: fixed_value> { left: T, right: T, }
 private struct Twin<T: fixed_value> { left: T, right: T, }
 private fn inspect_pair(value: Pair<u64>) -> u64 { value.left }
-action verify(witness pair: Pair<u64>, witness twin: Twin<u64>) {
+pub action verify(witness pair: Pair<u64>, witness twin: Twin<u64>) {
 
     require inspect_pair(pair) == pair.left;
 }
@@ -335,7 +335,7 @@ fn private_generic_contracts_cannot_be_omitted_or_forged_after_rebinding() {
 
 #[test]
 fn typed_value_abilities_reject_field_contradictions_after_hash_rebinding() {
-    let source = format!("{SOURCE}\npublic struct Value has copy, drop, store, fixed, serializable, non_linear {{ amount: u64 }}")
+    let source = format!("{SOURCE}\npub struct Value has copy, drop, store, fixed, serializable, non_linear {{ amount: u64 }}")
         .replace("witness recipient: Address)", "witness recipient: Address, witness value: Value)");
     let baseline = Fixture::new_source_with(
         &source,

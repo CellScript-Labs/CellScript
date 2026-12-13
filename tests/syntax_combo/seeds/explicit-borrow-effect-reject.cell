@@ -2,18 +2,18 @@
 // audit: contains=function cannot receive borrowed linear view unless it is observation-only 'incompatible'
 module cellscript::audit::seed_explicit_borrow_effect_reject;
 
-resource Token has create, destroy, consume {
+pub resource Token has create, destroy, consume {
     amount: u64,
 }
 
-action change() {  let token = create Token { amount: 1, }; destroy token; }
+pub action change() {  let token = create Token { amount: 1, }; destroy token; }
 
-fn incompatible(token: &Token) -> bool {
+pub fn incompatible(token: &Token) -> bool {
     change();
     return (token.amount > 0);
 }
 
-action bad(input token: Token) {
+pub action bad(input token: Token) {
 
         borrow token as view {
             require incompatible(view);

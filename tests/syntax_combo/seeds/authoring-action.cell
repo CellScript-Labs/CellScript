@@ -3,9 +3,9 @@
 // audit:action=verify
 module cellscript::audit::authoring_action;
 
-fn threshold() -> u64 { 7 }
+pub fn threshold() -> u64 { 7 }
 
-action verify(witness value: u64) -> u64 {
+pub action verify(witness value: u64) -> u64 {
     let expected = threshold();
     if value > 0 {
         require value == expected, "UnexpectedValue";

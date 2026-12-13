@@ -6,7 +6,7 @@ use crate::ArtifactFormat;
 
 fn module() -> IrModule {
     let ast = crate::frontend::parse(
-        "module structural_admission;\nstruct Pair { left: u64, right: u64, }\naction verify() -> u64 {  return 0; }",
+        "module structural_admission;\npub struct Pair { left: u64, right: u64, }\npub action verify() -> u64 {  return 0; }",
         crate::CellScriptEdition::Edition2027,
     )
     .unwrap();
@@ -100,7 +100,7 @@ fn ir_structure_accepts_mutable_local_redefinitions_loops_and_noncontiguous_bloc
 #[test]
 fn wide_narrowing_requires_the_exact_range_and_success_edge() {
     let ast = crate::frontend::parse(
-        "module wide_cast;\npublic action verify(witness amount: u128) -> u64 { return amount as u64; }",
+        "module wide_cast;\npub action verify(witness amount: u128) -> u64 { return amount as u64; }",
         crate::CellScriptEdition::Edition2027,
     )
     .unwrap();
@@ -284,7 +284,7 @@ fn ir_structure_public_codegen_rejects_builtin_declarations_external_definitions
 #[test]
 fn ir_structure_public_codegen_preserves_builtin_uses_and_ordinary_nominal_controls() {
     let ast = crate::frontend::parse(
-        "module builtin_control;\nstruct MyBlockNumber { left: u64, right: u64, }\naction verify(witness block: BlockNumber) -> u64 {  require ckb::block_number_to_u64(block) == 42; return 0; }",
+        "module builtin_control;\npub struct MyBlockNumber { left: u64, right: u64, }\npub action verify(witness block: BlockNumber) -> u64 {  require ckb::block_number_to_u64(block) == 42; return 0; }",
         crate::CellScriptEdition::Edition2027,
     ).unwrap();
     crate::types::check(&ast).unwrap();

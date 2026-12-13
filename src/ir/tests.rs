@@ -137,10 +137,10 @@ fn struct_initializers_preserve_evaluation_order_and_use_declaration_order() {
     let ir = parse_and_lower(
         r#"
 module initializer_order;
-struct Pair { left: u64, right: u64, }
-fn left() -> u64 { 11 }
-fn right() -> u64 { 23 }
-fn build() -> Pair { new Pair { right: right(), left: left(), } }
+pub struct Pair { left: u64, right: u64, }
+pub fn left() -> u64 { 11 }
+pub fn right() -> u64 { 23 }
+pub fn build() -> Pair { new Pair { right: right(), left: left(), } }
 "#,
     );
     let function = ir
@@ -182,7 +182,7 @@ fn preserve_sugar_populates_preserved_fields() {
     let source = r#"
 module test;
 
-resource Offer has store {
+pub resource Offer has store {
     seller: u64,
     price: u64,
     payment_symbol: u64,
@@ -193,7 +193,7 @@ flow Offer.state {
     Live -> Filled;
 }
 
-action fill(input input: Offer,  output output: Offer) {
+pub action fill(input input: Offer,  output output: Offer) {
     transition input.state: Live -> output.state: Filled;
 
         preserve output from input {
@@ -233,7 +233,7 @@ fn separate_requirements_lower_to_atomic_checks() {
     let source = r#"
 module test;
 
-action check(witness x: u64, witness y: u64) -> u64 {
+pub action check(witness x: u64, witness y: u64) -> u64 {
 
         require x > 0;
 
@@ -274,7 +274,7 @@ fn byte_string_literal_materializes_fixed_array_constant_for_return() {
     let source = r#"
 module test;
 
-action symbol() -> [u8; 4]
+pub action symbol() -> [u8; 4]
 {
 
         return b"TEST";
@@ -316,9 +316,9 @@ fn typed_integer_literals_lower_with_expected_numeric_width() {
     let source = r#"
 module test;
 
-const SMALL: u8 = 2;
+pub const SMALL: u8 = 2;
 
-action literal_widths(witness flag: bool) -> u8 {
+pub action literal_widths(witness flag: bool) -> u8 {
 
         let left: u8 = 1;
         let right: u8 = if flag { SMALL } else { 3 };
@@ -352,11 +352,11 @@ fn stdlib_transfer_lowers_to_single_consumed_input_and_locked_output() {
     let source = r#"
 module test;
 
-resource Coin has store, replace, relock, consume, burn {
+pub resource Coin has store, replace, relock, consume, burn {
     amount: u64,
 }
 
-action transfer_only(input coin: Coin, witness to: Address,  output next_coin: Coin) {
+pub action transfer_only(input coin: Coin, witness to: Address,  output next_coin: Coin) {
 
         std::lifecycle::transfer(coin, next_coin, to) { amount, }
 }
@@ -388,16 +388,16 @@ fn stdlib_claim_lowers_to_consumed_receipt_and_locked_declared_output() {
     let source = r#"
 module test;
 
-resource Coin has store, replace, relock, consume, burn {
+pub resource Coin has store, replace, relock, consume, burn {
     amount: u64,
 }
 
-receipt Voucher -> Coin has destroy {
+pub resource Voucher has destroy claim_to(Coin) {
     amount: u64,
     holder: Address,
 }
 
-action claim_only(input voucher: Voucher,  output coin: Coin) {
+pub action claim_only(input voucher: Voucher,  output coin: Coin) {
 
         std::receipt::claim(voucher, coin, voucher.holder) { amount, }
 }
@@ -429,12 +429,12 @@ fn stdlib_settle_lowers_to_consumed_input_and_locked_output() {
     let source = r#"
 module test;
 
-resource Coin has store, replace, relock, consume, burn {
+pub resource Coin has store, replace, relock, consume, burn {
     amount: u64,
     owner: Address,
 }
 
-action settle_coin(input coin: Coin,  output next_coin: Coin) {
+pub action settle_coin(input coin: Coin,  output next_coin: Coin) {
 
         std::lifecycle::settle(coin, next_coin, coin.owner) {
             amount,
@@ -475,11 +475,11 @@ fn imported_function_effects_are_recomputed_transitively_from_source() {
         r#"
 module dep;
 
-resource Token has destroy {
+pub resource Token has destroy {
     amount: u64,
 }
 
-action issue(witness amount: u64) -> u64 {
+pub action issue(witness amount: u64) -> u64 {
 
         let token = create Token { amount: amount, };
         destroy token;
@@ -493,7 +493,7 @@ module bridge;
 
 use dep::{issue};
 
-fn hidden_issue(amount: u64) -> u64 {
+pub fn hidden_issue(amount: u64) -> u64 {
     return issue(amount);
 }
 "#,
@@ -504,7 +504,7 @@ module consumer;
 
 use bridge::{hidden_issue};
 
-action run(witness amount: u64) -> u64 {
+pub action run(witness amount: u64) -> u64 {
 
         return hidden_issue(amount);
 }
@@ -530,13 +530,13 @@ fn unique_lifecycle_operations_infer_creation_without_declarations() {
     let source = r#"
 module test;
 
-resource Token has store, create
+pub resource Token has store, create
     identity(field(id))
 {
     id: u64,
 }
 
-action issue(witness id: u64) -> Token {
+pub action issue(witness id: u64) -> Token {
 
         create_unique::<Token>(identity = field(id)) { id: id }
 }
@@ -560,14 +560,14 @@ fn imported_concrete_payload_enum_keeps_layout_and_constructor_lowering() {
     let dep = parse_module(
         r#"
 module dep;
-enum Limit { None, Some(u64), }
+pub enum Limit { None, Some(u64), }
 "#,
     );
     let consumer = parse_module(
         r#"
 module consumer;
 use dep::{Limit};
-fn make() -> Limit { Limit::Some(7) }
+pub fn make() -> Limit { Limit::Some(7) }
 "#,
     );
     let mut resolver = ModuleResolver::new();

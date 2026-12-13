@@ -4,12 +4,12 @@ module reserve;
 // and asset Type Script hash. Amount (first eight data bytes) may change only
 // alongside that authentic pool transition. Extra deposits cannot impersonate
 // a different pool or asset and do not create shares.
-public lock verify() {
+pub lock verify() {
 
     check_reserve()
 }
 
-private fn check_reserve() -> bool {
+fn check_reserve() -> bool {
     if (ckb::cell_count(source::group_input(0)) != 1) { return false; }
     let reserve = source::group_input(0);
     if (ckb::cell_data_size(reserve) != 104) { return false; }

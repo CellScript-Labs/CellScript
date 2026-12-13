@@ -1,8 +1,8 @@
 module temporal_scenarios;
 
-resource Token has store { amount: u64, }
+pub resource Token has store { amount: u64, }
 
-action validate(
+pub action validate(
     witness scenario: u64,
     witness minimum: u64,
     witness duration: u64,

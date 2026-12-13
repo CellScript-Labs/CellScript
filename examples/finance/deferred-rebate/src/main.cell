@@ -2,7 +2,7 @@ module finance_deferred_rebate;
 
 use finance_layouts::AssetData;
 
-public struct RebateTerms has fixed, serializable {
+pub struct RebateTerms has fixed, serializable {
     version: u64,
     operation: Hash,
     asset: Hash,
@@ -11,11 +11,11 @@ public struct RebateTerms has fixed, serializable {
     amount: u64,
 }
 
-public fn rebate_commitment(terms: RebateTerms) -> Hash {
+pub fn rebate_commitment(terms: RebateTerms) -> Hash {
     return ckb::hash_data_packed(terms);
 }
 
-public fn held_rebate(index: u64, code: Hash, terms: RebateTerms) -> bool {
+pub fn held_rebate(index: u64, code: Hash, terms: RebateTerms) -> bool {
     let held = source::output(index);
     ckb::require_cell_lock_script_hash_type(held, code, 4);
     ckb::require_cell_lock_args32(held, rebate_commitment(terms).0);
@@ -23,13 +23,13 @@ public fn held_rebate(index: u64, code: Hash, terms: RebateTerms) -> bool {
     return (ckb::cell_data_size(held) == 16) && (ckb::output::<AssetData>(index).data.amount == terms.amount as u128);
 }
 
-private fn signed_capacity(index: u64, owner: Hash) -> bool {
+fn signed_capacity(index: u64, owner: Hash) -> bool {
     let funding = source::input(index);
     ckb::require_cell_lock_hash(funding, owner);
     return !ckb::cell_has_type(funding) && (ckb::cell_data_size(funding) == 0);
 }
 
-public lock verify(witness operation: u64, witness terms: RebateTerms) {
+pub lock verify(witness operation: u64, witness terms: RebateTerms) {
     require (operation <= 1) && (terms.version == 1) && (terms.amount > 0) && (terms.beneficiary != terms.authority);
     require ckb::cell_count(source::group_input(0)) == 1;
     require ckb::cell_count(source::input(0)) == 2 + operation;

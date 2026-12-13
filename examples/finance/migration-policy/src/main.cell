@@ -7,7 +7,7 @@ use finance_pool::{
     check_policy_pool
 };
 
-public lock export(witness mode: u64, witness input_base: u64, witness output_base: u64, witness a_max: u128,
+pub lock export(witness mode: u64, witness input_base: u64, witness output_base: u64, witness a_max: u128,
 witness b_max: u128, witness shares: u128, witness min_a: u128, witness min_b: u128, witness owner: Hash,
 ) {
     let amounts = new WitnessAmounts {
@@ -20,7 +20,7 @@ witness b_max: u128, witness shares: u128, witness min_a: u128, witness min_b: u
     check_policy_pool(mode, input_base, output_base, amounts, owner, migration_policy_type(), true)
 }
 
-public lock import(witness mode: u64, witness input_base: u64, witness output_base: u64, witness a_max: u128,
+pub lock import(witness mode: u64, witness input_base: u64, witness output_base: u64, witness a_max: u128,
 witness b_max: u128, witness shares: u128, witness min_a: u128, witness min_b: u128, witness owner: Hash,
 ) {
     let amounts = new WitnessAmounts {

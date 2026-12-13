@@ -47,22 +47,22 @@ use cryptographic_resource_budgets::{assert_metrics, ResourceMetrics};
 
 const SOURCE: &str = r#"
 module issuer_authorized_token;
-resource Token has store, consume { amount: u64, }
-action mint(witness issuer_input: u64, witness amount: u64, witness recipient: Address) {
+pub resource Token has store, consume { amount: u64, }
+pub action mint(witness issuer_input: u64, witness amount: u64, witness recipient: Address) {
 
     require amount > 0;
     let issuer = Hash::from_bytes(ckb::cell_type_args32(source::group_output(0)));
     ckb::require_cell_lock_hash(source::input(issuer_input), issuer);
     create Token { amount: amount, } with_lock(recipient)
 }
-action transfer(input before: Token, witness recipient: Address) {
+pub action transfer(input before: Token, witness recipient: Address) {
 
     require before.amount > 0;
     let amount = before.amount;
     consume before;
     create Token { amount: amount, } with_lock(recipient)
 }
-action merge(input left: Token, input right: Token, witness recipient: Address) {
+pub action merge(input left: Token, input right: Token, witness recipient: Address) {
 
     require left.amount > 0;
     require right.amount > 0;
@@ -72,7 +72,7 @@ action merge(input left: Token, input right: Token, witness recipient: Address) 
     consume right;
     create Token { amount: amount, } with_lock(recipient)
 }
-action burn(input before: Token) {
+pub action burn(input before: Token) {
 
     require before.amount > 0;
     consume before;

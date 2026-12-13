@@ -7,23 +7,23 @@ module novaseal::rwa_receipt_lifecycle_type::v0;
 // nova_rwa_receipt_type.cell; this file is the live stateful acceptance surface
 // that checks actual transaction output data hashes for receipt cells/events.
 
-const RWA_RECEIPT_VERSION: u16 = 0;
-const U64_MAX: u64 = 18446744073709551615;
+pub const RWA_RECEIPT_VERSION: u16 = 0;
+pub const U64_MAX: u64 = 18446744073709551615;
 
-const OP_MATERIALIZE: u8 = 0;
-const OP_CLAIM: u8 = 1;
-const OP_SETTLE: u8 = 2;
+pub const OP_MATERIALIZE: u8 = 0;
+pub const OP_CLAIM: u8 = 1;
+pub const OP_SETTLE: u8 = 2;
 
-const STATUS_MATERIALIZED: u8 = 1;
-const STATUS_CLAIMED: u8 = 2;
-const STATUS_SETTLED: u8 = 3;
+pub const STATUS_MATERIALIZED: u8 = 1;
+pub const STATUS_CLAIMED: u8 = 2;
+pub const STATUS_SETTLED: u8 = 3;
 
-struct SignaturePayload {
+pub struct SignaturePayload {
     pubkey: [u8; 32],
     signature: [u8; 64],
 }
 
-struct NovaSealCanonicalEnvelopeV0 {
+pub struct NovaSealCanonicalEnvelopeV0 {
     profile_id: Hash,
     policy_hash: Hash,
     action: u8,
@@ -39,7 +39,7 @@ struct NovaSealCanonicalEnvelopeV0 {
     payout_commitment_hash: Hash,
 }
 
-struct NovaRwaReceiptIntentCoreV0 {
+pub struct NovaRwaReceiptIntentCoreV0 {
     action: u8,
     receipt_id: Hash,
     registry_hash: Hash,
@@ -57,7 +57,7 @@ struct NovaRwaReceiptIntentCoreV0 {
     payout_commitment_hash: Hash,
 }
 
-struct NovaRwaReceiptSignedIntentV0 {
+pub struct NovaRwaReceiptSignedIntentV0 {
     core: NovaRwaReceiptIntentCoreV0,
     canonical_envelope_hash: Hash,
     expected_receipt_hash: Hash,
@@ -65,7 +65,7 @@ struct NovaRwaReceiptSignedIntentV0 {
     expected_event_data_hash: Hash,
 }
 
-struct NovaRwaReceiptStateCommitmentV0 {
+pub struct NovaRwaReceiptStateCommitmentV0 {
     version: u16,
     receipt_id: Hash,
     registry_hash: Hash,
@@ -79,7 +79,7 @@ struct NovaRwaReceiptStateCommitmentV0 {
     expiry: u64,
 }
 
-struct NovaRwaReceiptEventCommitmentV0 {
+pub struct NovaRwaReceiptEventCommitmentV0 {
     action: u8,
     receipt_id: Hash,
     registry_hash: Hash,
@@ -97,7 +97,7 @@ struct NovaRwaReceiptEventCommitmentV0 {
     payout_commitment_hash: Hash,
 }
 
-struct NovaRwaReceiptCellV0 {
+pub struct NovaRwaReceiptCellV0 {
     version: u16,
     receipt_id: Hash,
     registry_hash: Hash,
@@ -112,7 +112,7 @@ struct NovaRwaReceiptCellV0 {
     expiry: u64,
 }
 
-struct NovaRwaReceiptEventV0 {
+pub struct NovaRwaReceiptEventV0 {
     action: u8,
     receipt_id: Hash,
     registry_hash: Hash,
@@ -133,7 +133,7 @@ struct NovaRwaReceiptEventV0 {
     expiry: u64,
 }
 
-action nova_rwa_receipt_lifecycle(
+pub action nova_rwa_receipt_lifecycle(
     witness op: u8,
     witness old_cell: NovaRwaReceiptCellV0,
     witness intent: NovaRwaReceiptSignedIntentV0,

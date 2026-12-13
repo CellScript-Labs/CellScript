@@ -48,6 +48,8 @@ ckb::trusted_exec_cell_dep_hex4(
     len3
 );
 
+ckb::trusted_spawn_wait_cell_dep_no_args(dep, code_hash);
+
 ckb::trusted_spawn_wait_cell_dep_hex4(
     dep,
     code_hash,
@@ -102,6 +104,15 @@ The `SPAWN` form waits for the child and accepts only a zero child exit status.
 Argument construction, child memory, syscall errors, and non-zero child status
 all fail closed through the ordinary runtime-error contract.
 
+Use `no-args-v1` only for a verifier that consumes the inherited transaction
+without argv. The caller checks the exact CellDep data hash before spawning.
+The adapter sets argc, argv and the inherited descriptor pointer to zero.
+It waits for that child and requires a zero exit status. A mapped guard can
+translate a nonzero child exit after a successful WAIT. Hash, SPAWN and WAIT
+failures remain terminal. The caller receives no typed payload. The
+independent checker verifies the call shape, adapter body, private frame,
+status path and failure branches. External business behavior remains trusted.
+
 ## Manifest declaration
 
 Each trusted call needs one matching declaration:
@@ -126,7 +137,7 @@ guarantees = [
 
 Valid scopes are the emitted semantic entry identities: `action:<name>`,
 `lock:<name>`, and `helper:<name>`. `operation` is `exec` or `spawn-wait`.
-EXEC accepts `u8-args-v1` or `hex4-v1`. SPAWN/WAIT accepts `hex4-v1`,
+EXEC accepts `u8-args-v1` or `hex4-v1`. SPAWN/WAIT accepts `no-args-v1`, `hex4-v1`,
 `u64-output-v1` or `bytes-output-v1:N`. Write the byte width in decimal
 without leading zeroes, for example `adapter = "bytes-output-v1:81"`.
 The declared width must equal the exact width at the source call.

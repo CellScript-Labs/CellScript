@@ -77,9 +77,9 @@ impl TypeChecker<'_> {
         let Some(type_name) = Self::base_type_name(ty) else {
             return Err(CompileError::new(format!("{} type argument must be a named cell-backed type", name), call.span));
         };
-        if self.resolve_cell_type_kind(type_name).is_none() {
+        if self.resolve_resource_policy(type_name).is_none() {
             return Err(CompileError::new(
-                format!("{} type argument '{}' is not a cell-backed resource, shared type, or receipt", name, type_repr(ty)),
+                format!("{} type argument '{}' is not a cell-backed resource", name, type_repr(ty)),
                 call.span,
             ));
         }

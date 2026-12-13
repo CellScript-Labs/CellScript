@@ -1,6 +1,6 @@
 module acceptance::capability_anchor_token;
 
-action preserve() -> u64 {
+pub action preserve() -> u64 {
 
         let input = source::group_input(0);
         let output = source::group_output(0);

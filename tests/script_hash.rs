@@ -33,7 +33,7 @@ fn source(code_hash: [u8; 32], hash_type: &str, args: &[u8]) -> String {
         r#"
 module script_hash::canonical;
 
-action verify(witness expected: ScriptHash) -> u64 {{
+pub action verify(witness expected: ScriptHash) -> u64 {{
     let code_hash = Hash::from_bytes({});
     let value = script::new(code_hash, script::{hash_type}(), {args});
     let complete: ScriptHash = script::hash(value);
@@ -121,7 +121,7 @@ fn script_hash_rejects_wrong_domains_oversized_args_and_dynamic_invalid_hash_typ
     for invalid in [
         r#"
 module script_hash::wrong_domain;
-action verify() -> u64 {
+pub action verify() -> u64 {
     let value = script::hash(Hash::zero());
     return 0;
 }
@@ -150,7 +150,7 @@ action verify() -> u64 {
 
     let dynamic_invalid = r#"
 module script_hash::invalid_hash_type;
-action verify(witness expected: Hash, witness invalid_hash_type: u64) -> u64 {
+pub action verify(witness expected: Hash, witness invalid_hash_type: u64) -> u64 {
     let value = script::new(Hash::zero(), invalid_hash_type, script::args_empty());
     let complete = script::hash(value);
     require complete == ckb::script_hash(expected);

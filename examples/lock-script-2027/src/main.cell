@@ -1,10 +1,10 @@
 module cellscript::examples::lock_script_2027;
 
-resource Vault has store {
+pub resource Vault has store {
     owner: Address,
 }
 
-lock unlock(protected vault: Vault, lock_args owner: Address, witness claimed_owner: Address,
+pub lock unlock(protected vault: Vault, lock_args owner: Address, witness claimed_owner: Address,
 ) {
     require vault.owner == owner;
     require claimed_owner == owner;

@@ -354,7 +354,7 @@ pub(crate) fn verify(record: &TypedSemanticRecord) -> Result<AbilityFacts, Check
     for (index, ty) in record.types.iter().enumerate() {
         let declared = declared(&ty.value_abilities)?;
         declared_sets.push(declared);
-        if matches!(ty.kind.as_str(), "resource" | "shared" | "receipt") {
+        if matches!(ty.kind.as_str(), "resource") {
             if declared != 0 {
                 return Err(invalid("Cell kinds cannot carry ordinary value-ability declarations"));
             }
@@ -398,7 +398,7 @@ pub(crate) fn verify(record: &TypedSemanticRecord) -> Result<AbilityFacts, Check
     let mut completed = 0;
     while let Some(index) = ready.pop_front() {
         let ty = &record.types[index];
-        let bits = if matches!(ty.kind.as_str(), "resource" | "shared" | "receipt") {
+        let bits = if matches!(ty.kind.as_str(), "resource") {
             Some(CELL | FIXED | SERIALIZABLE)
         } else {
             let mut supported = ALL;

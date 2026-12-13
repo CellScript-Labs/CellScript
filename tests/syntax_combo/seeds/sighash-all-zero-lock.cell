@@ -1,7 +1,7 @@
 // audit: phase=accept
 module cellscript::audit::seed_sighash_all_zero_lock;
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
 
         let digest = env::sighash_all_zero_lock(4, 8, 4, 4096);
         let expected = witness::lock_exact32(witness::args(0));

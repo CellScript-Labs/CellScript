@@ -30,7 +30,7 @@ use ckb_script_runner::{
 const PARAMETERIZED_ENTRY: &str = r#"
 module entry_witness_abi;
 
-action verify(witness expected: u64) -> u64 {
+pub action verify(witness expected: u64) -> u64 {
 
         require expected == 42;
         return 0;
@@ -40,7 +40,7 @@ action verify(witness expected: u64) -> u64 {
 const ALWAYS_SUCCESS_LOCK: &str = r#"
 module entry_witness_always_success;
 
-action always_success() -> u64 {
+pub action always_success() -> u64 {
 
         return 0;
 }
@@ -49,7 +49,7 @@ action always_success() -> u64 {
 const LOOP_CONTROL_ENTRY: &str = r#"
 module loop_control_entry;
 
-action verify() -> u64 {
+pub action verify() -> u64 {
 
         let mut total: u64 = 0;
         label outer: for i in 0..4 {
@@ -71,12 +71,12 @@ action verify() -> u64 {
 const BOUNDED_COLLECTION_FAIL_CLOSED_ENTRY: &str = r#"
 module bounded_collection_fail_closed_entry;
 
-resource Token has store, consume {
+pub resource Token has store, consume {
     amount: u64,
     memo: String,
 }
 
-action verify(input inputs: BoundedCellSet<Token, 2>) -> u64 {
+pub action verify(input inputs: BoundedCellSet<Token, 2>) -> u64 {
 
         consume_each token in inputs {
             require false;
@@ -89,11 +89,11 @@ action verify(input inputs: BoundedCellSet<Token, 2>) -> u64 {
 const BOUNDED_CONSUME_RUNTIME_ENTRY: &str = r#"
 module bounded_consume_runtime_entry;
 
-resource Token has store, consume {
+pub resource Token has store, consume {
     amount: u64,
 }
 
-action verify(input inputs: BoundedCellSet<Token, 2>) -> u64 {
+pub action verify(input inputs: BoundedCellSet<Token, 2>) -> u64 {
 
         consume_each token in inputs {
             require token.amount > 0;
@@ -105,15 +105,15 @@ action verify(input inputs: BoundedCellSet<Token, 2>) -> u64 {
 const BOUNDED_CREATE_FAIL_CLOSED_ENTRY: &str = r#"
 module bounded_create_fail_closed_entry;
 
-struct Plan {
+pub struct Plan {
     amount: u64,
 }
 
-resource Token has store, create {
+pub resource Token has store, create {
     amount: u64,
 }
 
-action verify(witness plans: BoundedList<Plan, 2>) -> u64 {
+pub action verify(witness plans: BoundedList<Plan, 2>) -> u64 {
 
         create_each plan in plans {
             require false;
@@ -126,18 +126,18 @@ action verify(witness plans: BoundedList<Plan, 2>) -> u64 {
 const BOUNDED_CREATE_RUNTIME_ENTRY: &str = r#"
 module bounded_create_runtime_entry;
 
-struct Plan {
+pub struct Plan {
     owner: Address,
     amount: u64,
 }
 
-resource Token has store, create
+pub resource Token has store, create
 with_capacity_floor(10000000000)
 {
     amount: u64,
 }
 
-action verify(witness plans: BoundedList<Plan, 2>) -> u64 {
+pub action verify(witness plans: BoundedList<Plan, 2>) -> u64 {
 
         create_each plan in plans {
             require plan.amount > 0;
@@ -155,7 +155,7 @@ const BRIDGE_ROLLUP_BATCH_EXAMPLE: &str = include_str!("../examples/language/bat
 const U128_DIV_REM_ENTRY: &str = r#"
 module entry_witness_u128_div_rem;
 
-action verify(
+pub action verify(
     witness left: u128,
     witness right: u128,
     witness expected_quotient: u128,
@@ -171,7 +171,7 @@ action verify(
 const SCALAR_DIV_REM_ENTRY: &str = r#"
 module entry_witness_scalar_div_rem;
 
-action verify(
+pub action verify(
     witness left: u64,
     witness right: u64,
     witness expected_quotient: u64,
@@ -187,7 +187,7 @@ action verify(
 const U128_BITWISE_SHIFT_ENTRY: &str = r#"
 module entry_witness_u128_bitwise_shift;
 
-action verify(
+pub action verify(
     witness value: u128,
     witness other: u128,
     witness count: u64,
@@ -210,12 +210,12 @@ action verify(
 const U128_DYNAMIC_SCHEMA_BITWISE_ENTRY: &str = r#"
 module entry_witness_u128_dynamic_schema_bitwise;
 
-struct Entry {
+pub struct Entry {
     amount: u128,
     note: Vec<u8>,
 }
 
-action verify(
+pub action verify(
     witness left: Entry,
     witness right: Entry,
     witness count: u64,
@@ -234,12 +234,12 @@ action verify(
 const U128_DYNAMIC_SCHEMA_ENTRY: &str = r#"
 module entry_witness_u128_dynamic_schema;
 
-struct Entry {
+pub struct Entry {
     amount: u128,
     note: Vec<u8>,
 }
 
-action verify(witness left: Entry, witness right: Entry, witness expected_add: u128) -> u64 {
+pub action verify(witness left: Entry, witness right: Entry, witness expected_add: u128) -> u64 {
 
         require left.amount + right.amount == expected_add;
         return 0;
@@ -249,7 +249,7 @@ action verify(witness left: Entry, witness right: Entry, witness expected_add: u
 const SCALAR_SHIFT_ENTRY: &str = r#"
 module entry_witness_scalar_shift;
 
-action verify(
+pub action verify(
     witness unsigned: u32,
     witness signed: i32,
     witness count: u64,
@@ -268,7 +268,7 @@ action verify(
 const U128_U64_ADD_ENTRY: &str = r#"
 module entry_witness_u128_u64_add;
 
-action verify_add(witness wide: u128, witness delta: u64, witness expected: u128) -> u64 {
+pub action verify_add(witness wide: u128, witness delta: u64, witness expected: u128) -> u64 {
 
         require wide + delta == expected;
         return 0;
@@ -278,16 +278,16 @@ action verify_add(witness wide: u128, witness delta: u64, witness expected: u128
 const GENERIC_VALUE_ENTRY: &str = r#"
 module entry_witness_generic_values;
 
-struct Pair<T: fixed_value> {
+pub struct Pair<T: fixed_value> {
     left: T,
     right: T,
 }
 
-fn first<T: fixed_value>(pair: Pair<T>) -> T {
+pub fn first<T: fixed_value>(pair: Pair<T>) -> T {
     return pair.left;
 }
 
-action verify(witness expected: u64) -> u64 {
+pub action verify(witness expected: u64) -> u64 {
 
         let pair: Pair<u64> = new Pair<u64> { left: expected, right: 0, };
         let optional: Option<u64> = Option::Some::<u64>(first::<u64>(pair));
@@ -303,12 +303,12 @@ action verify(witness expected: u64) -> u64 {
 const COMPLETE_PATTERN_ENTRY: &str = r#"
 module entry_witness_complete_patterns;
 
-struct Point { x: u64, y: u64, }
-enum Inner { None, Some((u64, u64)), }
-enum Outer { Empty, Wrapped(Inner), }
-enum Switch { Off, On, Unknown, }
+pub struct Point { x: u64, y: u64, }
+pub enum Inner { None, Some((u64, u64)), }
+pub enum Outer { Empty, Wrapped(Inner), }
+pub enum Switch { Off, On, Unknown, }
 
-action verify() -> u64 {
+pub action verify() -> u64 {
 
         let point: Point = new Point { x: 1, y: 2, };
         let point_sum = match point { Point { x, y } => { x + y } };
@@ -331,7 +331,7 @@ action verify() -> u64 {
 const U128_U64_SUB_ENTRY: &str = r#"
 module entry_witness_u128_u64_sub;
 
-action verify_sub(witness wide: u128, witness delta: u64, witness expected: u128) -> u64 {
+pub action verify_sub(witness wide: u128, witness delta: u64, witness expected: u128) -> u64 {
 
         require wide - delta == expected;
         return 0;
@@ -736,7 +736,7 @@ fn native_entry_limits_the_packed_slot_and_streams_a_separate_raw_witness() {
     let digest: String = blake2b_256(&extra).iter().map(|byte| format!("\\x{byte:02x}")).collect();
     let source = format!(
         r#"module entry_witness_stream;
-action verify(witness expected: u64) -> u64 {{
+pub action verify(witness expected: u64) -> u64 {{
     require expected == 42;
     let inputs = ckb::cell_count(source::input(0));
     require witness::count() == inputs + 1;
@@ -933,7 +933,7 @@ fn u128_witness_word_loads_use_only_the_checked_extent() {
                 .collect::<Vec<_>>()
                 .join(", ");
             let source = format!(
-                "module witness_u128_extent; action verify({params}) {{ let actual = value ^ {mask}; require actual == {expected}; }}"
+                "module witness_u128_extent; pub action verify({params}) {{ let actual = value ^ {mask}; require actual == {expected}; }}"
             );
             let asm = compile_with_executable_surface_policy(
                 &source,
@@ -992,8 +992,8 @@ fn generic_struct_function_and_option_execute_in_ckb_vm() {
 fn generic_empty_fields_around_a_scalar_preserve_witness_layout_in_ckb_vm() {
     let source = r#"
 module generic_empty_fields;
-struct Mixed<T: fixed_value> { z: T, a: T, value: u64, tail: T, }
-action verify(witness mixed: Mixed<()>) -> u64 {
+pub struct Mixed<T: fixed_value> { z: T, a: T, value: u64, tail: T, }
+pub action verify(witness mixed: Mixed<()>) -> u64 {
 
     require mixed.value == 42;
     return 0;
@@ -1381,8 +1381,8 @@ fn u128_literal_delta_checks_carry_and_borrow_across_immediate_widths() {
 fn length_prefixed_fixed_records_bind_the_exact_hash_preimage() {
     const SOURCE: &str = r#"
 module witness_fixed_record;
-struct Packet has fixed, serializable { payload: Hash, limit: u64, }
-action verify(witness tag: u64, witness packet: Packet, witness expected: Hash) {
+pub struct Packet has fixed, serializable { payload: Hash, limit: u64, }
+pub action verify(witness tag: u64, witness packet: Packet, witness expected: Hash) {
     require tag == 7;
     require ckb::hash_data_packed(packet) == expected;
 }

@@ -1,6 +1,6 @@
 module cellscript::fiber::reserve_compliance;
 
-invariant regulated_asset_conservation {
+pub invariant regulated_asset_conservation {
     trigger: type_group;
     scope: group;
     reads: group_inputs < RegulatedUsd >.quantity,
@@ -8,18 +8,18 @@ invariant regulated_asset_conservation {
     assert_sum(group_outputs < RegulatedUsd >.quantity) == assert_sum(group_inputs < RegulatedUsd >.quantity);
 }
 
-resource RegulatedUsd has store, create, consume {
+pub resource RegulatedUsd has store, create, consume {
     quantity: u128,
 }
 
-# [type_id("cellscript::fiber::reserve_compliance::ReservePolicy:v1")] resource ReservePolicy has store,
+# [type_id("cellscript::fiber::reserve_compliance::ReservePolicy:v1")] pub resource ReservePolicy has store,
 create, consume, replace identity(ckb_type_id) {
     reserve_units: u128,
     issued_units: u128,
     compliance_epoch: u64,
 }
 
-action create_policy(witness reserve_units: u128, witness compliance_epoch: u64, witness controller: Address,  output policy: ReservePolicy) {
+pub action create_policy(witness reserve_units: u128, witness compliance_epoch: u64, witness controller: Address,  output policy: ReservePolicy) {
     fresh policy {
         data {
             reserve_units = reserve_units,
@@ -31,7 +31,7 @@ action create_policy(witness reserve_units: u128, witness compliance_epoch: u64,
     }
 }
 
-action issue_backed(input policy_before: ReservePolicy, witness recipient: Address, witness quantity: u128,  output policy_after: ReservePolicy,
+pub action issue_backed(input policy_before: ReservePolicy, witness recipient: Address, witness quantity: u128,  output policy_after: ReservePolicy,
 output asset: RegulatedUsd) {
     transition policy_before -> policy_after;
     require policy_before.issued_units <= policy_before.reserve_units,
@@ -49,7 +49,7 @@ output asset: RegulatedUsd) {
     } with_lock(recipient)
 }
 
-action update_policy(input policy_before: ReservePolicy,  output policy_after: ReservePolicy) {
+pub action update_policy(input policy_before: ReservePolicy,  output policy_after: ReservePolicy) {
     transition policy_before -> policy_after;
     require policy_after.reserve_units >= policy_after.issued_units,
     "reserve below issued supply";

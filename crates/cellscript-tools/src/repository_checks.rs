@@ -426,7 +426,7 @@ fn check_source_contract_documents(root: &Path, schema_version: u32, failures: &
             source_edition.as_str(),
             manifest_edition.as_str(),
             source_schema.as_str(),
-            "implicit-public",
+            "module-private",
             "cellscript-deployed-v2",
             "cellscript-generated-action-builder-v1",
         ],
@@ -921,7 +921,7 @@ mod tests {
             "Edition {edition} is the sole source contract. [source contract]({SOURCE_CONTRACT_DOCUMENT})\ncellc publish --authorise\n"
         );
         let contract = format!(
-            "Edition {edition} is the sole source-language contract. edition = \"{edition}\"\nmetadata 999\nimplicit-public\ncellscript-deployed-v2\ncellscript-generated-action-builder-v1\n"
+            "Edition {edition} is the sole source-language contract. edition = \"{edition}\"\nmetadata 999\nmodule-private\ncellscript-deployed-v2\ncellscript-generated-action-builder-v1\n"
         );
         fs::write(root.join("README.md"), &readme).unwrap();
         fs::write(root.join(SOURCE_CONTRACT_DOCUMENT), &contract).unwrap();

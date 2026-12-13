@@ -172,6 +172,7 @@ pub(crate) fn validate_verifier_failures<'a>(
             *claims.entry((claim.entry_id.as_str(), edge.failure_block, edge.failure_error_code)).or_insert(0usize) += 1;
         }
     }
+    crate::entry_codec::verify_status_adapter(record, elf)?;
     let mut mapped = None;
     let mut owners = BTreeSet::new();
     for verifier in &record.typed_semantics.trusted_external_verifiers {
@@ -182,7 +183,7 @@ pub(crate) fn validate_verifier_failures<'a>(
         };
         if identity.exit == 1
             || verifier.operation != "spawn-wait"
-            || verifier.adapter != "hex4-v1"
+            || !matches!(verifier.adapter.as_str(), "hex4-v1" | "no-args-v1")
             || mapped.replace(identity).is_some_and(|previous| previous != identity)
             || !owners.insert(entry.id.as_str())
         {
@@ -200,9 +201,10 @@ pub(crate) fn validate_verifier_failures<'a>(
                 .iter()
                 .flat_map(|b| &b.operations)
                 .filter(|op| {
-                    op.call
-                        .as_ref()
-                        .is_some_and(|c| c.contract == "versioned-runtime-helper" && c.target == "__ckb_spawn_wait_cell_dep_hex4")
+                    op.call.as_ref().is_some_and(|c| {
+                        c.contract == "versioned-runtime-helper"
+                            && matches!(c.target.as_str(), "__ckb_spawn_wait_cell_dep_hex4" | "__ckb_spawn_wait_cell_dep_no_args")
+                    })
                 })
                 .count();
             if sites != usize::from(owners.contains(entry.id.as_str())) {

@@ -52,7 +52,7 @@ impl Programs {
             ("network_domain", NETWORK),
         ] {
             let literal = digest.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
-            deployment.push_str(&format!("public fn {function}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
+            deployment.push_str(&format!("pub fn {function}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
         }
         fs::write(finance.join("claim-deployment/src/lib.cell"), deployment).unwrap();
         let claims = Program::compile(&finance.join("claims"), "backed-claims", true);

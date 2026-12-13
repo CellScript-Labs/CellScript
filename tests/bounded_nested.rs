@@ -41,12 +41,12 @@ fn source_exit(ty: &str, predicate: &str, wire: &str) -> i64 {
         r#"
 module nested_length;
 
-struct Record {{
+pub struct Record {{
     id: u8,
     payload: Vec<u8>,
 }}
 
-action inspect(witness items: {ty}) -> u64 {{
+pub action inspect(witness items: {ty}) -> u64 {{
 
         require {predicate};
         return 0;
@@ -87,12 +87,12 @@ fn nested_fixture_source(element: &str, body: &str) -> String {
     format!(
         r#"
 module explicit_nested;
-struct Record {{
+pub struct Record {{
     id: u8,
     nonce: u16,
     payload: Vec<u8>,
 }}
-action inspect(witness values: NestedValues<{element}, 3, 8, 128>) -> u64 {{
+pub action inspect(witness values: NestedValues<{element}, 3, 8, 128>) -> u64 {{
 
         {body}
         return 0;
@@ -208,8 +208,8 @@ fn named_data_shapes_preserve_witness_bytes_bounds_and_vm_results() {
 
 #[test]
 fn generic_nested_shapes_keep_the_concrete_record_and_alias_projection() {
-    let direct = "module generic_nested;\npublic struct Entry<T: fixed_value> { key: T, payload: Vec<u8>, }\npublic action inspect(witness values: NestedValues<Entry<u64>, 2, 8, 128>) -> u64 {  require values.len() == 1; require values[0].key == 7; require values[0].payload.len() == 2; return 0; }";
-    let alias = direct.replace("public action inspect", "data_shape Messages { element: Entry<u64>, limits { items: 2, payload_bytes: 8, encoded_bytes: 128 } }\npublic action inspect")
+    let direct = "module generic_nested;\npub struct Entry<T: fixed_value> { key: T, payload: Vec<u8>, }\npub action inspect(witness values: NestedValues<Entry<u64>, 2, 8, 128>) -> u64 {  require values.len() == 1; require values[0].key == 7; require values[0].payload.len() == 2; return 0; }";
+    let alias = direct.replace("pub action inspect", "data_shape Messages { element: Entry<u64>, limits { items: 2, payload_bytes: 8, encoded_bytes: 128 } }\npub action inspect")
         .replace("witness values: NestedValues<Entry<u64>, 2, 8, 128>", "witness values: Messages");
     let wire = |key: u64| {
         let values = molecule_fields(&[molecule_fields(&[key.to_le_bytes().to_vec(), vec![2, 0, 0, 0, 0xaa, 0xbb]])]);
@@ -259,13 +259,13 @@ fn generic_nested_shapes_keep_the_concrete_record_and_alias_projection() {
 #[test]
 fn cross_owner_nested_records_keep_distinct_aliases_and_machine_layouts() {
     let root = tempfile::tempdir().unwrap();
-    std::fs::write(root.path().join("left.cell"), "module left;\npublic struct Entry { revision: u64, payload: Vec<u8>, }\n").unwrap();
-    std::fs::write(root.path().join("right.cell"), "module right;\npublic struct Entry { serial: u8, payload: Vec<u8>, }\n").unwrap();
+    std::fs::write(root.path().join("left.cell"), "module left;\npub struct Entry { revision: u64, payload: Vec<u8>, }\n").unwrap();
+    std::fs::write(root.path().join("right.cell"), "module right;\npub struct Entry { serial: u8, payload: Vec<u8>, }\n").unwrap();
     let source = r#"
 module nested_owners;
 use left::Entry as Left;
 use right::Entry as Right;
-public action inspect(witness lhs: NestedValues<Left, 2, 8, 128>, witness rhs: NestedValues<Right, 2, 8, 128>) -> u64 {
+pub action inspect(witness lhs: NestedValues<Left, 2, 8, 128>, witness rhs: NestedValues<Right, 2, 8, 128>) -> u64 {
 
     require lhs[0].revision == (rhs[0].serial as u64) * 256 + 52;
     require lhs[0].payload.len() == 1;
@@ -391,7 +391,7 @@ fn nested_views_survive_register_and_stack_fixed_result_calls() {
         let params = (0..count).map(|i| format!("p{i}: u64")).collect::<Vec<_>>().join(", ");
         let args = vec!["at"; count].join(", ");
         let last = count - 1;
-        let source = format!("module nested_result_vm;\nstruct Pair {{ left: u64, right: u64 }}\nfn make({params}) -> Pair {{ new Pair {{ left: p{last}, right: p{last} + 1 }} }}\nfn wrap(at: u64) -> Pair {{ make({args}) }}\naction inspect(witness values: NestedValues<Vec<u8>, 2, 3, 32>) {{\nlet bytes = values[0];\nlet pair = wrap(bytes.len());\nrequire pair.left == 3;\nrequire pair.right == 4;\nrequire values.len() == 1;\nrequire bytes.len() == 3;\nrequire bytes[2] == 204; }}");
+        let source = format!("module nested_result_vm;\npub struct Pair {{ left: u64, right: u64 }}\npub fn make({params}) -> Pair {{ new Pair {{ left: p{last}, right: p{last} + 1 }} }}\npub fn wrap(at: u64) -> Pair {{ make({args}) }}\npub action inspect(witness values: NestedValues<Vec<u8>, 2, 3, 32>) {{\nlet bytes = values[0];\nlet pair = wrap(bytes.len());\nrequire pair.left == 3;\nrequire pair.right == 4;\nrequire values.len() == 1;\nrequire bytes.len() == 3;\nrequire bytes[2] == 204; }}");
         let direct = source.replace("wrap(bytes.len())", &format!("make({})", vec!["bytes.len()"; count].join(", ")));
         for source in [source, direct] {
             for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
@@ -467,7 +467,7 @@ fn nested_witness_transport_rejects_wrong_field_source_and_framing() {
 fn nested_mixed_script_args_transport_preserves_both_cursors_and_stack_arguments() {
     let source = r#"
 module mixed_nested;
-lock inspect(lock_args domain: u64, witness a: u64, witness b: u64,
+pub lock inspect(lock_args domain: u64, witness a: u64, witness b: u64,
     witness c: u64, witness d: u64, witness e: u64, witness f: u64,
     witness values: NestedValues<Vec<u8>, 2, 3, 32>, lock_args owner: Hash,
     lock_args nonce: u16, lock_args delta: i32, witness expected_delta: i32,
@@ -547,8 +547,8 @@ lock inspect(lock_args domain: u64, witness a: u64, witness b: u64,
 fn nested_record_wide_fields_preserve_bytes_and_high_integer_bits() {
     let source = r#"
 module wide_nested;
-struct Record { tag: u8, amount: u128, digest: Hash, key: [u8; 17], payload: Vec<u8>, }
-action inspect(witness values: NestedValues<Record, 2, 8, 256>, witness expected: Hash) -> u64 {
+pub struct Record { tag: u8, amount: u128, digest: Hash, key: [u8; 17], payload: Vec<u8>, }
+pub action inspect(witness values: NestedValues<Record, 2, 8, 256>, witness expected: Hash) -> u64 {
 
         let record = values[0];
         require record.tag == 7;
@@ -585,7 +585,7 @@ action inspect(witness values: NestedValues<Record, 2, 8, 256>, witness expected
 fn nested_iteration_and_multiple_parameters_keep_independent_lengths() {
     let source = r#"
 module nested_loops;
-action inspect(witness left: NestedValues<Vec<u8>, 3, 8, 128>, witness right: NestedValues<Vec<u8>, 3, 8, 128>, witness a: u64, witness b: u64, witness c: u64, witness d: u64, witness e: u64, witness f: u64) -> u64 {
+pub action inspect(witness left: NestedValues<Vec<u8>, 3, 8, 128>, witness right: NestedValues<Vec<u8>, 3, 8, 128>, witness a: u64, witness b: u64, witness c: u64, witness d: u64, witness e: u64, witness f: u64) -> u64 {
 
         let mut total: u64 = 0;
         for bytes in left {
@@ -802,7 +802,7 @@ fn nested_source_rejects_unbounded_recursive_and_non_bitpattern_record_shapes() 
         "resource Record has store, consume { id: u8, payload: Vec<u8> }",
     ] {
         let source = format!(
-            "module invalid_nested;\n{record}\naction inspect(witness values: NestedValues<Record, 3, 8, 128>) -> u64 {{ return 0; }}"
+            "module invalid_nested;\n{record}\npub action inspect(witness values: NestedValues<Record, 3, 8, 128>) -> u64 {{ return 0; }}"
         );
         assert!(cellscript::compile(&source, Default::default()).is_err(), "invalid record admitted: {record}");
     }
@@ -831,11 +831,11 @@ fn nested_types_survive_formatting_and_reject_invalid_editor_input() {
 
 const NESTED_CELL_SOURCE: &str = r#"
 module nested_cell;
-resource Document has store, consume, create {
+pub resource Document has store, consume, create {
     id: u64,
     entries: NestedValues<Vec<u8>, 32, 256, 4096>,
 }
-action roll(input before: Document, witness recipient: Address,  output after: Document) {
+pub action roll(input before: Document, witness recipient: Address,  output after: Document) {
 
         require ckb::cell_capacity(source::output(0)) >= ckb::cell_occupied_capacity(source::output(0));
         let original = before.entries;
@@ -1283,8 +1283,8 @@ fn nested_policy_dispatch_executes_only_the_selected_bounded_arguments() {
     use cellscript::policy_witness::{encode_policy_witness_bundle, PolicyScriptRole, PolicyWitnessRecord};
     let source = r#"
 module nested_policy_vm;
-resource Token has store, consume { amount: u64, expected: Hash, }
-action first(input token: Token, witness a: u64, witness b: u64, witness c: u64, witness d: u64, witness e: u64, witness values: NestedValues<Vec<u8>, 1, 3, 32>, witness tail: Hash) {
+pub resource Token has store, consume { amount: u64, expected: Hash, }
+pub action first(input token: Token, witness a: u64, witness b: u64, witness c: u64, witness d: u64, witness e: u64, witness values: NestedValues<Vec<u8>, 1, 3, 32>, witness tail: Hash) {
 
     require a == 1;
     require b == 2;
@@ -1298,7 +1298,7 @@ action first(input token: Token, witness a: u64, witness b: u64, witness c: u64,
     require tail == token.expected;
     consume token;
 }
-action second(input token: Token, witness a: u64, witness b: u64, witness c: u64, witness d: u64, witness e: u64, witness values: NestedValues<Vec<u8>, 2, 5, 64>, witness tail: Hash) {
+pub action second(input token: Token, witness a: u64, witness b: u64, witness c: u64, witness d: u64, witness e: u64, witness values: NestedValues<Vec<u8>, 2, 5, 64>, witness tail: Hash) {
 
     require values.len() == 2;
     let value = values[1];

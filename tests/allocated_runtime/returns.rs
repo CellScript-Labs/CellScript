@@ -15,10 +15,10 @@ fn collection_helpers_receive_wide_literal_defaults_in_registers_and_on_stack() 
 collections Work {{ limits {{ bytes: 512, allocations: 4 }},
     values: OrderedMap<u64, {ty}> {{ items: 2 }}
 }}
-fn lookup({params}owner: &Work, key: u64, fallback: {ty}) -> {ty} {{
+pub fn lookup({params}owner: &Work, key: u64, fallback: {ty}) -> {ty} {{
     return owner.values.get_or(key, fallback);
 }}
-action inspect(witness key: u64) -> u64 {{
+pub action inspect(witness key: u64) -> u64 {{
     let mut work = Work::new();
     work.values.insert(7, {value});
     let result = lookup({args}&work, key, {value});
@@ -44,10 +44,10 @@ collections Work { limits { bytes: 512, allocations: 4 },
     values: Vec<u64> { items: 4 }
 }
 
-fn make(value: u64) -> (u64, u64) { return (value, 7); }
-fn echo(value: (u64, u64)) -> (u64, u64) { return value; }
-fn total(value: (u64, u64)) -> u64 { return value.0 + value.1; }
-action inspect(witness input: u64) -> u64 {
+pub fn make(value: u64) -> (u64, u64) { return (value, 7); }
+pub fn echo(value: (u64, u64)) -> (u64, u64) { return value; }
+pub fn total(value: (u64, u64)) -> u64 { return value.0 + value.1; }
+pub action inspect(witness input: u64) -> u64 {
     let mut value = make(input);
     let saved = value;
     value.0 += 1;
@@ -79,20 +79,20 @@ fn allocated_tuple_returns_copy_packed_and_wide_fields_before_other_calls() {
     for width in [1, 7, 8, 9, 32, 1024] {
         let source = format!(
             r#"module tuple_return_bytes;
-struct Count {{ value: u64 }}
+pub struct Count {{ value: u64 }}
 collections Work {{ limits {{ bytes: 512, allocations: 4 }},
     values: Vec<u64> {{ items: 4 }}
 }}
-fn make(bytes: [u8; {width}], number: u64) -> ([u8; {width}], u64) {{
+pub fn make(bytes: [u8; {width}], number: u64) -> ([u8; {width}], u64) {{
     return (bytes, number);
 }}
-fn count(value: u64) -> Count {{ return new Count {{ value: value }}; }}
-fn forward(value: ([u8; {width}], u64), change: bool) -> ([u8; {width}], u64) {{
+pub fn count(value: u64) -> Count {{ return new Count {{ value: value }}; }}
+pub fn forward(value: ([u8; {width}], u64), change: bool) -> ([u8; {width}], u64) {{
     let mut local = value;
     if change {{ local.1 += 1; }}
     return local;
 }}
-action inspect(witness bytes: [u8; {width}], witness other: [u8; {width}], witness change: bool) -> u64 {{
+pub action inspect(witness bytes: [u8; {width}], witness other: [u8; {width}], witness change: bool) -> u64 {{
     let before = count(53);
     let mut original = make(bytes, 17);
     let saved = original;
@@ -140,13 +140,13 @@ fn allocated_tuple_returns_preserve_all_registers_and_large_field_offsets() {
 collections Work { limits { bytes: 512, allocations: 4 },
     values: Vec<u64> { items: 4 }
 }
-fn make(a: [u8; 1024], b: [u8; 1024], c: [u8; 9], n: u128) -> ([u8; 1024], [u8; 1024], [u8; 9], u128, u64, u32, u16, u8) {
+pub fn make(a: [u8; 1024], b: [u8; 1024], c: [u8; 9], n: u128) -> ([u8; 1024], [u8; 1024], [u8; 9], u128, u64, u32, u16, u8) {
     return (a, b, c, n, 17, 19, 23, 29);
 }
-fn forward(value: ([u8; 1024], [u8; 1024], [u8; 9], u128, u64, u32, u16, u8)) -> ([u8; 1024], [u8; 1024], [u8; 9], u128, u64, u32, u16, u8) {
+pub fn forward(value: ([u8; 1024], [u8; 1024], [u8; 9], u128, u64, u32, u16, u8)) -> ([u8; 1024], [u8; 1024], [u8; 9], u128, u64, u32, u16, u8) {
     return value;
 }
-action inspect(witness a: [u8; 1024], witness b: [u8; 1024], witness c: [u8; 9], witness n: u128) -> u64 {
+pub action inspect(witness a: [u8; 1024], witness b: [u8; 1024], witness c: [u8; 9], witness n: u128) -> u64 {
     let first = make(a, b, c, n);
     let saved = forward(first);
     let second = make(b, a, c, n + 1);
@@ -187,11 +187,11 @@ fn allocated_tuple_returns_preserve_small_nested_and_empty_values() {
 collections Work { limits { bytes: 512, allocations: 4 },
     values: Vec<u8> { items: 4 }
 }
-fn small(value: u8) -> (u8, bool, (u16, u8)) { return (value, true, (513, 7)); }
-fn forward(value: (u8, bool, (u16, u8))) -> (u8, bool, (u16, u8)) { return value; }
-fn empty(value: u64) -> ((), u64, ()) { return ((), value, ()); }
-fn signed(value: i32) -> (i32, bool, u16) { return (value, false, 1025); }
-action inspect(witness input: u8, witness signed_input: i32) -> u64 {
+pub fn small(value: u8) -> (u8, bool, (u16, u8)) { return (value, true, (513, 7)); }
+pub fn forward(value: (u8, bool, (u16, u8))) -> (u8, bool, (u16, u8)) { return value; }
+pub fn empty(value: u64) -> ((), u64, ()) { return ((), value, ()); }
+pub fn signed(value: i32) -> (i32, bool, u16) { return (value, false, 1025); }
+pub action inspect(witness input: u8, witness signed_input: i32) -> u64 {
     let mut local = small(input);
     let saved = forward(local);
     local.2.1 = 11;
@@ -226,19 +226,19 @@ fn allocated_wide_tuple_returns_keep_whole_values_across_calls() {
 collections Work { limits { bytes: 512, allocations: 4 },
     values: Vec<u64> { items: 4 }
 }
-fn make(
+pub fn make(
     a: u64, b: bool, c: i32, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64,
 ) -> (u64, bool, i32, u64, u64, u64, u64, u64, (u64, u128)) {
     return (a, b, c, d, e, f, g, h, (i, 18446744073709551617));
 }
-fn echo(
+pub fn echo(
     values: (u64, bool, i32, u64, u64, u64, u64, u64, (u64, u128)), change: bool,
 ) -> (u64, bool, i32, u64, u64, u64, u64, u64, (u64, u128)) {
     let mut local = values;
     if change { local.0 += 1; }
     return local;
 }
-action inspect(witness input: u64, witness change: bool, witness signed: i32) -> u64 {
+pub action inspect(witness input: u64, witness change: bool, witness signed: i32) -> u64 {
     let values = make(input, change, signed, 4, 5, 6, 7, 8, 9);
     let forwarded = echo(values, change);
     let other = make(100, true, signed, 1, 2, 3, 4, 5, 10);
@@ -282,12 +282,12 @@ action inspect(witness input: u64, witness change: bool, witness signed: i32) ->
 #[test]
 fn fixed_tuple_fields_use_the_value_from_the_taken_branch() {
     let source = r#"module tuple_branch_value;
-struct Amount has fixed, serializable { value: u64 }
-fn pair(amount: Amount, include: bool) -> (u128, u64) {
+pub struct Amount has fixed, serializable { value: u64 }
+pub fn pair(amount: Amount, include: bool) -> (u128, u64) {
     let selected = if include { amount.value } else { 0 };
     return (18446744073709551617, selected);
 }
-action inspect(witness value: u64, witness include: bool, witness expected: u64) -> u64 {
+pub action inspect(witness value: u64, witness include: bool, witness expected: u64) -> u64 {
     let result = pair(new Amount { value: value }, include);
     require result.0 == 18446744073709551617;
     require result.1 == expected;

@@ -19,13 +19,13 @@ use policy_imports::types::Token;
 use policy_imports::helpers::positive as is_positive;
 use policy_imports::helpers::imported_action;
 
-action mint(witness amount: u64, witness recipient: Address) {
+pub action mint(witness amount: u64, witness recipient: Address) {
 
         require is_positive(amount);
         create Token { amount: amount, } with_lock(recipient)
 }
 
-action burn(input token: Token) {
+pub action burn(input token: Token) {
 
         require is_positive(token.amount);
         consume token;
@@ -34,13 +34,13 @@ action burn(input token: Token) {
 
 const TYPES: &str = r#"
 module policy_imports::types;
-resource Token has store, consume { amount: u64, }
+pub resource Token has store, consume { amount: u64, }
 "#;
 
 const HELPERS: &str = r#"
 module policy_imports::helpers;
-fn positive(value: u64) -> bool { return value > 0; }
-action imported_action(witness marker: u64) {
+pub fn positive(value: u64) -> bool { return value > 0; }
+pub action imported_action(witness marker: u64) {
 
         require marker == 77;
 }
@@ -414,7 +414,7 @@ fn imported_policy_resolution_and_declaration_errors_agree_across_compile_modes(
             ENTRY.replace("use policy_imports::types::Token;", "use policy_imports::types::Token;\nuse policy_imports::other::Token;");
         ambiguous.push(InMemorySource {
             path: "src/other.cell".into(),
-            source: "module policy_imports::other;\nresource Token has store, consume { amount: u64, nonce: u64, }\n".into(),
+            source: "module policy_imports::other;\npub resource Token has store, consume { amount: u64, nonce: u64, }\n".into(),
             role: None,
         });
         let cases = [
@@ -456,22 +456,22 @@ fn imported_policy_resolution_and_declaration_errors_agree_across_compile_modes(
 
 const TEMPLATE_A: &str = r#"
 module qual::a;
-public struct Pair<T: fixed_value> has copy, drop, store, fixed, serializable, non_linear { left: T, right: T, }
+pub struct Pair<T: fixed_value> has copy, drop, store, fixed, serializable, non_linear { left: T, right: T, }
 "#;
 
 const TEMPLATE_A_DERIVED: &str = r#"
 module qual::a;
-public struct Pair<T: fixed_value> { left: T, right: T, }
+pub struct Pair<T: fixed_value> { left: T, right: T, }
 "#;
 
 const TEMPLATE_B: &str = r#"
 module qual::b;
-public struct Pair<T: fixed_value> { amount: T, }
+pub struct Pair<T: fixed_value> { amount: T, }
 "#;
 
 const TEMPLATE_TOKEN: &str = r#"
 module qual::types;
-resource Token has store, consume { amount: u64, }
+pub resource Token has store, consume { amount: u64, }
 "#;
 
 const HOLDER_MAIN: &str = r#"
@@ -479,8 +479,8 @@ module qual::main;
 use qual::a::Pair;
 use qual::types::Token;
 
-public struct Holder<T: fixed_value> { first: T, }
-action verify(input token: Token, witness value: u64) {
+pub struct Holder<T: fixed_value> { first: T, }
+pub action verify(input token: Token, witness value: u64) {
 
     consume token;
     let held: Holder<Pair<u64>> = new Holder<Pair<u64>> { first: new Pair<u64> { left: value, right: value, }, };
@@ -494,8 +494,8 @@ use qual::a::Pair;
 use qual::b::Pair as OtherPair;
 use qual::types::Token;
 
-public struct Holder<T: fixed_value> { first: T, }
-action verify(input token: Token, witness value: u64) {
+pub struct Holder<T: fixed_value> { first: T, }
+pub action verify(input token: Token, witness value: u64) {
 
     consume token;
     let first: Holder<Pair<u64>> = new Holder<Pair<u64>> { first: new Pair<u64> { left: value, right: value, }, };
@@ -615,7 +615,7 @@ fn same_named_imported_templates_resolve_through_qualified_identities() {
 
 const X_HOLDER: &str = r#"
 module qual::x;
-public struct Holder<T: fixed_value> { first: T, }
+pub struct Holder<T: fixed_value> { first: T, }
 "#;
 
 const NESTED_MAIN: &str = r#"
@@ -624,7 +624,7 @@ use qual::a::Pair;
 use qual::x::Holder;
 use qual::types::Token;
 
-action verify(input token: Token, witness value: u64) {
+pub action verify(input token: Token, witness value: u64) {
 
     consume token;
     let held: Holder<Pair<u64>> = new Holder<Pair<u64>> { first: new Pair<u64> { left: value, right: value, }, };
@@ -674,8 +674,8 @@ const MARKER_MAIN: &str = r#"
 module qual::main;
 use qual::types::Token;
 
-public struct Wrapper<phantom H: copy> { tag: u64, }
-public action verify(input token: Token, witness value: u64) {
+pub struct Wrapper<phantom H: copy> { tag: u64, }
+pub action verify(input token: Token, witness value: u64) {
 
     consume token;
     let wrapped: Wrapper<ScriptHandle<qual::types>> = new Wrapper<ScriptHandle<qual::types>> { tag: value, };
@@ -781,10 +781,10 @@ fn interface_designation_identity_preserves_each_handle_class_in_default_and_exp
 
 fn imported_marker_sources(class: cellscript::ast::OpenHandleClass, placement: &str) -> Vec<InMemorySource> {
     let owner = if placement == "other-owner" { "qual::templates" } else { "qual::types" };
-    let wrapper = "public struct Wrapper<phantom H: copy> { tag: u64, }\n";
-    let make = "public fn make<H: copy>(tag: u64) -> Wrapper<H> { return new Wrapper<H> { tag: tag, }; }\n";
+    let wrapper = "pub struct Wrapper<phantom H: copy> { tag: u64, }\n";
+    let make = "pub fn make<H: copy>(tag: u64) -> Wrapper<H> { return new Wrapper<H> { tag: tag, }; }\n";
     let mut main = MARKER_MAIN
-        .replace("public struct Wrapper<phantom H: copy> { tag: u64, }", "")
+        .replace("pub struct Wrapper<phantom H: copy> { tag: u64, }", "")
         .replace("use qual::types::Token;", &format!("use qual::types::Token;\nuse {owner}::Wrapper;"));
     let mut sources = Vec::new();
     if placement == "forwarded" {
@@ -802,7 +802,7 @@ fn imported_marker_sources(class: cellscript::ast::OpenHandleClass, placement: &
             sources.push(InMemorySource {
                 path: format!("src/{name}.cell"),
                 source: format!(
-                    "module qual::{name};\nuse qual::types::Wrapper;\nuse qual::types::make;\npublic fn {name}(tag: u64) -> Wrapper<ScriptHandle<qual::types>> {{ return make::<ScriptHandle<qual::types>>(tag); }}"
+                    "module qual::{name};\nuse qual::types::Wrapper;\nuse qual::types::make;\npub fn {name}(tag: u64) -> Wrapper<ScriptHandle<qual::types>> {{ return make::<ScriptHandle<qual::types>>(tag); }}"
                 ).replace("ScriptHandle", class.constructor()),
                 role: None,
             });
@@ -816,7 +816,7 @@ fn imported_marker_sources(class: cellscript::ast::OpenHandleClass, placement: &
         source: main.replace("ScriptHandle", class.constructor()),
         role: None,
     });
-    let token = TEMPLATE_TOKEN.replace("resource Token", "public resource Token");
+    let token = TEMPLATE_TOKEN.replace("resource Token", "pub resource Token");
     if owner == "qual::types" {
         sources.push(InMemorySource { path: "src/types.cell".into(), source: format!("{token}\n{wrapper}{make}"), role: None });
     } else {
@@ -917,10 +917,10 @@ fn interface_designation_source_type_parameters_cannot_designate_modules() {
             let edition = CellScriptEdition::Edition2027;
             let mut valid = imported_marker_sources(class, "same-owner");
             let types = valid.iter_mut().find(|source| source.path == "src/types.cell").unwrap();
-            types.source.push_str(&format!("\nuse H::Marker;\npublic fn literal<K: copy>(tag: u64) -> u64 {{ let held = new Wrapper<{}<H>> {{ tag: tag }}; return held.tag; }}", class.constructor()));
+            types.source.push_str(&format!("\nuse H::Marker;\npub fn literal<K: copy>(tag: u64) -> u64 {{ let held = new Wrapper<{}<H>> {{ tag: tag }}; return held.tag; }}", class.constructor()));
             valid.push(InMemorySource {
                 path: "src/h.cell".into(),
-                source: "module H;\npublic struct Marker { tag: u64, }".into(),
+                source: "module H;\npub struct Marker { tag: u64, }".into(),
                 role: None,
             });
             let report = cellscript::compile_sources_metadata_with_diagnostics(&valid, "src/main.cell", edition, None);
@@ -992,7 +992,7 @@ fn interface_designation_source_roles_reject_self_in_constructor_and_forwarded_c
 #[test]
 fn interface_designation_identity_rejects_other_valid_classes_and_modules() {
     let main = MARKER_MAIN.replace("use qual::types::Token;", "use qual::types::Token;\nuse qual::other::Other;");
-    let other = "module qual::other;\npublic struct Other { tag: u64, }";
+    let other = "module qual::other;\npub struct Other { tag: u64, }";
     for alternative in ["VerifierHandle<qual::types>", "InstanceScriptHandle<qual::types>", "ScriptHandle<qual::other>"] {
         let valid = main.replace("ScriptHandle<qual::types>", alternative);
         let mismatch = main.replace("= new Wrapper<ScriptHandle<qual::types>>", &format!("= new Wrapper<{alternative}>"));
@@ -1204,7 +1204,7 @@ const WITNESS_HANDLE_MAIN: &str = r#"
 module qual::main;
 use qual::types::Token;
 
-public action verify(input token: Token, witness handle: ScriptHandle<qual::types>, witness value: u64) {
+pub action verify(input token: Token, witness handle: ScriptHandle<qual::types>, witness value: u64) {
 
     consume token;
     require value > 0;

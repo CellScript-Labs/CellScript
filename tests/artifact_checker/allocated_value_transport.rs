@@ -8,8 +8,8 @@ collections Work {{ limits {{ bytes: {bytes}, allocations: 8 }},
     values: Vec<u64> {{ items: 4 }},
     totals: OrderedMap<u64, u64> {{ items: 4 }}
 }}
-fn read(view: &Work, index: u64) -> u64 {{ return view.values.get(index); }}
-action inspect(witness index: u64, witness other: u64, witness flag: bool) -> u64 {{
+pub fn read(view: &Work, index: u64) -> u64 {{ return view.values.get(index); }}
+pub action inspect(witness index: u64, witness other: u64, witness flag: bool) -> u64 {{
     if flag {{ return 0; }}
     let mut work = Work::new();
     work.values.reserve(4);
@@ -190,8 +190,8 @@ fn allocated_transport_checks_scalar_widths_and_signed_publication() {
 collections Work {{ limits {{ bytes: 512, allocations: 4 }},
     values: Vec<{ty}> {{ items: 4 }}
 }}
-fn read(view: &Work, index: u64) -> {ty} {{ return view.values.get(index); }}
-action inspect(witness index: u64) -> u64 {{
+pub fn read(view: &Work, index: u64) -> {ty} {{ return view.values.get(index); }}
+pub action inspect(witness index: u64) -> u64 {{
     let value: {ty} = {literal};
     let mut work = Work::new();
     work.values.push(value);
@@ -243,14 +243,14 @@ fn allocated_borrowed_reads_preserve_reborrowed_parameter_storage() {
 collections Work { limits { bytes: 512, allocations: 4 },
     values: Vec<u64> { items: 4 }
 }
-fn read(view: &Work, delta: u64) -> u64 {
+pub fn read(view: &Work, delta: u64) -> u64 {
     borrow view as alias {
         let noise = delta + 1;
         if (noise <= delta) { return 0; }
         return alias.values.get(0);
     }
 }
-action inspect(witness delta: u64) -> u64 {
+pub action inspect(witness delta: u64) -> u64 {
     let mut work = Work::new();
     work.values.push(7);
     require (read(&work, delta) == 7);
@@ -326,15 +326,15 @@ fn allocated_helper_calls_bind_owner_identity_extent_and_intervening_writes() {
 collections Work {{ limits {{ bytes: {bytes}, allocations: 4 }},
     values: Vec<u64> {{ items: 4 }}
 }}
-fn read({params}first: &Work, second: &Work) -> u64 {{
+pub fn read({params}first: &Work, second: &Work) -> u64 {{
     return first.values.get(0) * 10 + second.values.get(0);
 }}
-fn forward({params}first: &Work, second: &Work) -> u64 {{
+pub fn forward({params}first: &Work, second: &Work) -> u64 {{
     borrow first as alias {{ borrow alias as nested {{
         return read({forwarded}nested, second);
     }} }}
 }}
-action inspect(witness delta: u64) -> u64 {{
+pub action inspect(witness delta: u64) -> u64 {{
     let mut first = Work::new();
     let mut second = Work::new();
     first.values.push(3);
@@ -553,8 +553,8 @@ fn allocated_helper_calls_recheck_pointer_provenance_on_loop_backedges() {
 collections Work {{ limits {{ bytes: {bytes}, allocations: 4 }},
     values: Vec<u64> {{ items: 4 }}
 }}
-fn read(work: &Work) -> u64 {{ return work.values.get(0); }}
-action inspect(witness delta: u64) -> u64 {{
+pub fn read(work: &Work) -> u64 {{ return work.values.get(0); }}
+pub action inspect(witness delta: u64) -> u64 {{
     let mut work = Work::new();
     work.values.push(7);
     for i in 0..2 {{
@@ -776,19 +776,19 @@ fn allocated_coordinate_calls_bind_guard_spills_bounds_and_restoration() {
 #[test]
 fn allocated_helper_parameters_compose_with_nested_and_coordinate_decoders() {
     let source = r#"module mixed_arena_parameters;
-resource Token has store { amount: u64, }
+pub resource Token has store { amount: u64, }
 collections Work {
     limits { bytes: 512, allocations: 4 },
     values: Vec<u64> { items: 4 }
 }
-fn read(view: &Work, before: InputView<Token>, items: NestedValues<Vec<u8>, 2, 8, 32>) -> u64 {
+pub fn read(view: &Work, before: InputView<Token>, items: NestedValues<Vec<u8>, 2, 8, 32>) -> u64 {
     if (items.len() == 0) { return 0; }
     return view.values.get(0) + before.capacity;
 }
-fn forward(view: &Work, before: InputView<Token>, items: NestedValues<Vec<u8>, 2, 8, 32>) -> u64 {
+pub fn forward(view: &Work, before: InputView<Token>, items: NestedValues<Vec<u8>, 2, 8, 32>) -> u64 {
     return read(view, before, items);
 }
-action inspect(witness items: NestedValues<Vec<u8>, 2, 8, 32>) -> u64 {
+pub action inspect(witness items: NestedValues<Vec<u8>, 2, 8, 32>) -> u64 {
 
     let mut work = Work::new();
     work.values.push(3);
@@ -843,14 +843,14 @@ fn allocated_reads_bind_copy_buffers_pop_and_missing_key_behavior() {
         for bytes in [512, 65536] {
             let source = format!(
                 r#"module read_proof;
-struct Item {{ amount: u128, tag: u64 }}
+pub struct Item {{ amount: u128, tag: u64 }}
 collections Work {{
     limits {{ bytes: {bytes}, allocations: 16 }},
     values: Vec<Item> {{ items: 4 }},
     totals: OrderedMap<u64, u128> {{ items: 4 }}
 }}
-fn copied(view: &Work) -> Item {{ return view.values.get(0); }}
-action inspect(witness flag: bool) -> u64 {{
+pub fn copied(view: &Work) -> Item {{ return view.values.get(0); }}
+pub action inspect(witness flag: bool) -> u64 {{
     if flag {{ return 0; }}
     let first = Work::new();
     let mut second = Work::new();
@@ -902,7 +902,7 @@ collections Work {{
     totals: OrderedMap<u64, u128> {{ items: 4 }},
     seen: OrderedSet<Hash> {{ items: 4 }}
 }}
-action inspect(witness flag: bool, witness entries: [(u64, u128); 4], witness keys: [Hash; 4]) -> u64 {{
+pub action inspect(witness flag: bool, witness entries: [(u64, u128); 4], witness keys: [Hash; 4]) -> u64 {{
     if flag {{ return 0; }}
     let first = Work::new();
     let mut second = Work::new();
@@ -935,7 +935,7 @@ action inspect(witness flag: bool, witness entries: [(u64, u128); 4], witness ke
     }
     for input in ["[]", "[(1, 7)]"] {
         for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
-            let source = format!("module short_sorted;\ncollections Work {{ limits {{ bytes: 256, allocations: 2 }},\nvalues: OrderedMap<u64, u64> {{ items: 4 }} }}\naction inspect() -> u64 {{ let mut work = Work::new();\nwork.values.reserve(4);\nwork.values.load_sorted({input});\nreturn 0; }}");
+            let source = format!("module short_sorted;\ncollections Work {{ limits {{ bytes: 256, allocations: 2 }},\nvalues: OrderedMap<u64, u64> {{ items: 4 }} }}\npub action inspect() -> u64 {{ let mut work = Work::new();\nwork.values.reserve(4);\nwork.values.load_sorted({input});\nreturn 0; }}");
             let valid = Fixture::from_result(
                 compile(
                     &source,

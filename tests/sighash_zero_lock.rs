@@ -17,7 +17,7 @@ use ckb_script_runner::{
 const SOURCE: &str = r#"
 module signing::zero_lock;
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
 
         let digest = env::sighash_all_zero_lock(4, 8, 4, 4096);
         let expected = witness::lock_exact32(witness::args(0));
@@ -29,12 +29,12 @@ action inspect() -> u64 {
 const HELPER_SOURCE: &str = r#"
 module signing::zero_lock_helper;
 
-fn signing_message_matches(expected: [u8; 32]) -> bool {
+pub fn signing_message_matches(expected: [u8; 32]) -> bool {
     let digest = env::sighash_all_zero_lock(4, 8, 4, 4096);
     return Hash::from_sighash_all(digest).0 == expected;
 }
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
 
         let expected = witness::lock_exact32(witness::args(0));
         require signing_message_matches(expected);
@@ -151,7 +151,7 @@ fn zero_lock_digest_is_accepted_directly_by_the_explicit_bip340_boundary() {
     let source = r#"
 module signing::zero_lock_bip340;
 
-action verify(
+pub action verify(
     witness verifier_data_hash: Hash,
     witness xonly_pubkey: [u8; 32],
     witness signature: [u8; 64],
@@ -270,15 +270,15 @@ fn zero_lock_domain_requires_literal_supported_bounds_and_distinct_digest_type()
 #[test]
 fn computed_signing_digest_survives_nominal_parameters_results_and_later_calls() {
     let source = r#"module signing::returned_domain;
-fn copy(value: SighashAllDigest) -> SighashAllDigest {
+pub fn copy(value: SighashAllDigest) -> SighashAllDigest {
     let snapshot = value;
     return snapshot;
 }
-fn compute() -> SighashAllDigest {
+pub fn compute() -> SighashAllDigest {
     let digest = env::sighash_all_zero_lock(4, 8, 4, 4096);
     return copy(digest);
 }
-action inspect() -> u64 {
+pub action inspect() -> u64 {
 
     let retained = compute();
     let later = compute();

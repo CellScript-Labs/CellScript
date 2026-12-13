@@ -2443,7 +2443,7 @@ mod tests {
         };
         let compile = |context| {
             compile_artifact_metadata(
-                "module shared; public action verify() -> u64 { return 0; }",
+                "module shared; pub action verify() -> u64 { return 0; }",
                 crate::CompileOptions { edition: crate::CURRENT_EDITION, ..Default::default() },
                 ArtifactDeclaration {
                     name: "shared".into(),
@@ -2494,7 +2494,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let base = root.path().canonicalize().unwrap();
         let compiled = crate::compile(
-            "module authorization; lock authorize(witness approved: bool) { approved }",
+            "module authorization; pub lock authorize(witness approved: bool) { approved }",
             crate::CompileOptions { target: Some("riscv64-elf".into()), ..Default::default() },
         )
         .unwrap();

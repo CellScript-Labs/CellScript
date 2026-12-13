@@ -7,12 +7,12 @@ error CheckError {
     InvalidLimit = -128,
 }
 
-private fn permits(value: u64, limit: u64) -> bool {
+fn permits(value: u64, limit: u64) -> bool {
     require limit != 0 else CheckError::InvalidLimit;
     return value <= limit;
 }
 
-public lock bounded(witness value: u64, lock_args limit: u64) {
+pub lock bounded(witness value: u64, lock_args limit: u64) {
     require permits(value, limit) else CheckError::Denied;
     true
 }

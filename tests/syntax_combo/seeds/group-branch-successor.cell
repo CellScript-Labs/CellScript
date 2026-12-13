@@ -6,9 +6,9 @@
 
 module cellscript::audit::group_branch_successor;
 
-resource Token has store, replace, relock { amount: u64, }
+pub resource Token has store, replace, relock { amount: u64, }
 
-action route(
+pub action route(
     input left: Token,
     input right: Token,
     witness recipient: ScriptHash,

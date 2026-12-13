@@ -8,20 +8,20 @@ module novaseal::fiber_candidate_profile::v0;
 // and materialised receipt. It is not a Fiber node, channel engine, HTLC
 // verifier, or payment-network proof.
 
-const FIBER_CANDIDATE_VERSION: u16 = 0;
-const U64_MAX: u64 = 18446744073709551615;
+pub const FIBER_CANDIDATE_VERSION: u16 = 0;
+pub const U64_MAX: u64 = 18446744073709551615;
 
-const OP_SETTLE_FIBER_CANDIDATE: u8 = 0;
-const OP_INITIALIZE_ACTIVE_CANDIDATE: u8 = 255;
-const STATUS_ACTIVE: u8 = 1;
-const STATUS_SETTLED: u8 = 2;
+pub const OP_SETTLE_FIBER_CANDIDATE: u8 = 0;
+pub const OP_INITIALIZE_ACTIVE_CANDIDATE: u8 = 255;
+pub const STATUS_ACTIVE: u8 = 1;
+pub const STATUS_SETTLED: u8 = 2;
 
-struct SignaturePayload {
+pub struct SignaturePayload {
     pubkey: [u8; 32],
     signature: [u8; 64],
 }
 
-struct NovaSealCanonicalEnvelopeV0 {
+pub struct NovaSealCanonicalEnvelopeV0 {
     profile_id: Hash,
     policy_hash: Hash,
     action: u8,
@@ -37,7 +37,7 @@ struct NovaSealCanonicalEnvelopeV0 {
     payout_commitment_hash: Hash,
 }
 
-struct FiberCandidateSettlementCommitmentV0 {
+pub struct FiberCandidateSettlementCommitmentV0 {
     channel_id: Hash,
     route_commitment_hash: Hash,
     payment_hash: Hash,
@@ -47,7 +47,7 @@ struct FiberCandidateSettlementCommitmentV0 {
     payout_commitment_hash: Hash,
 }
 
-struct NovaFiberCandidateIntentCoreV0 {
+pub struct NovaFiberCandidateIntentCoreV0 {
     action: u8,
     candidate_id: Hash,
     policy_hash: Hash,
@@ -66,13 +66,13 @@ struct NovaFiberCandidateIntentCoreV0 {
     payout_commitment_hash: Hash,
 }
 
-struct NovaFiberCandidateSignedIntentV0 {
+pub struct NovaFiberCandidateSignedIntentV0 {
     core: NovaFiberCandidateIntentCoreV0,
     canonical_envelope_hash: Hash,
     expected_receipt_hash: Hash,
 }
 
-struct NovaFiberCandidateStateV0 {
+pub struct NovaFiberCandidateStateV0 {
     version: u16,
     candidate_id: Hash,
     policy_hash: Hash,
@@ -84,7 +84,7 @@ struct NovaFiberCandidateStateV0 {
     expiry: u64,
 }
 
-struct NovaFiberCandidateCellDataV0 {
+pub struct NovaFiberCandidateCellDataV0 {
     version: u16,
     candidate_id: Hash,
     policy_hash: Hash,
@@ -97,7 +97,7 @@ struct NovaFiberCandidateCellDataV0 {
     expiry: u64,
 }
 
-struct NovaFiberCandidateReceiptCommitmentV0 {
+pub struct NovaFiberCandidateReceiptCommitmentV0 {
     action: u8,
     candidate_id: Hash,
     policy_hash: Hash,
@@ -116,43 +116,7 @@ struct NovaFiberCandidateReceiptCommitmentV0 {
     payout_commitment_hash: Hash,
 }
 
-struct NovaFiberCandidateReceiptDataV0 {
-    action: u8,
-    candidate_id: Hash,
-    policy_hash: Hash,
-    operator_authority_hash: Hash,
-    channel_id: Hash,
-    route_commitment_hash: Hash,
-    payment_hash: Hash,
-    old_balance_commitment_hash: Hash,
-    new_balance_commitment_hash: Hash,
-    settlement_amount: u64,
-    old_status: u8,
-    new_status: u8,
-    old_nonce: u64,
-    new_nonce: u64,
-    intent_core_hash: Hash,
-    signed_intent_hash: Hash,
-    payout_commitment_hash: Hash,
-    latest_receipt_hash: Hash,
-    signer_authority_hash: Hash,
-    expiry: u64,
-}
-
-resource NovaFiberCandidateCellV0 has store, create, consume, replace {
-    version: u16,
-    candidate_id: Hash,
-    policy_hash: Hash,
-    operator_authority_hash: Hash,
-    channel_id: Hash,
-    balance_commitment_hash: Hash,
-    status: u8,
-    latest_receipt_hash: Hash,
-    nonce: u64,
-    expiry: u64,
-}
-
-receipt NovaFiberCandidateReceiptV0 has store, create, consume {
+pub struct NovaFiberCandidateReceiptDataV0 {
     action: u8,
     candidate_id: Hash,
     policy_hash: Hash,
@@ -175,7 +139,43 @@ receipt NovaFiberCandidateReceiptV0 has store, create, consume {
     expiry: u64,
 }
 
-action settle_fiber_candidate(
+pub resource NovaFiberCandidateCellV0 has store, create, consume, replace {
+    version: u16,
+    candidate_id: Hash,
+    policy_hash: Hash,
+    operator_authority_hash: Hash,
+    channel_id: Hash,
+    balance_commitment_hash: Hash,
+    status: u8,
+    latest_receipt_hash: Hash,
+    nonce: u64,
+    expiry: u64,
+}
+
+pub resource NovaFiberCandidateReceiptV0 has store, create, consume {
+    action: u8,
+    candidate_id: Hash,
+    policy_hash: Hash,
+    operator_authority_hash: Hash,
+    channel_id: Hash,
+    route_commitment_hash: Hash,
+    payment_hash: Hash,
+    old_balance_commitment_hash: Hash,
+    new_balance_commitment_hash: Hash,
+    settlement_amount: u64,
+    old_status: u8,
+    new_status: u8,
+    old_nonce: u64,
+    new_nonce: u64,
+    intent_core_hash: Hash,
+    signed_intent_hash: Hash,
+    payout_commitment_hash: Hash,
+    latest_receipt_hash: Hash,
+    signer_authority_hash: Hash,
+    expiry: u64,
+}
+
+pub action settle_fiber_candidate(
     input old_cell: NovaFiberCandidateCellV0,
     witness intent: NovaFiberCandidateSignedIntentV0,
     witness operator_sig: SignaturePayload,
@@ -316,7 +316,7 @@ action settle_fiber_candidate(
     }
 
 }
-action nova_fiber_candidate_lifecycle(
+pub action nova_fiber_candidate_lifecycle(
     witness op: u8,
     witness old_cell: NovaFiberCandidateCellDataV0,
     witness intent: NovaFiberCandidateSignedIntentV0,

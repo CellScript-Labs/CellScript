@@ -58,11 +58,11 @@ fn protocol_bundle_checks_three_independent_artifacts_and_hashes_canonical_compo
             r#"
 module protocol::order;
 
-resource SharedRecord has store, create {
+pub resource SharedRecord has store, create {
     amount: u64,
 }
 
-action settle() -> bool {
+pub action settle() -> bool {
 
         true
 }
@@ -73,11 +73,11 @@ action settle() -> bool {
             r#"
 module protocol::token;
 
-resource SharedRecord has store, create {
+pub resource SharedRecord has store, create {
     amount: u64,
 }
 
-action transfer() -> SharedRecord {
+pub action transfer() -> SharedRecord {
 
         create SharedRecord { amount: 1, }
 }
@@ -88,11 +88,11 @@ action transfer() -> SharedRecord {
             r#"
 module protocol::auth;
 
-resource SharedRecord has store, create {
+pub resource SharedRecord has store, create {
     amount: u64,
 }
 
-lock authorize(witness approved: bool) {
+pub lock authorize(witness approved: bool) {
 
         approved
 }
@@ -569,11 +569,11 @@ fn cellc_receipt_sign_and_verify_binds_artifact_metadata() {
     let source = r#"
 module test;
 
-resource Pool has store {
+pub resource Pool has store {
     reserve: u64,
 }
 
-action swap(input input: Pool,  output output: Pool) {
+pub action swap(input input: Pool,  output output: Pool) {
 
         require output.reserve == input.reserve;
 }
@@ -688,11 +688,11 @@ target_profile = "ckb"
         r#"
 module demo::main;
 
-resource Token has store, replace, relock, consume {
+pub resource Token has store, replace, relock, consume {
     amount: u64,
 }
 
-action mint(witness amount: u64) -> Token {
+pub action mint(witness amount: u64) -> Token {
 
         create Token { amount: amount, }
 }
@@ -819,11 +819,11 @@ target_profile = "ckb"
         r#"
 module demo::main;
 
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 
-action withdraw(input token: Token, witness fee: u64) -> Token {
+pub action withdraw(input token: Token, witness fee: u64) -> Token {
 
         let amount = token.amount;
         let remaining = amount - fee;
@@ -891,11 +891,11 @@ target_profile = "ckb"
         r#"
 module demo::main;
 
-resource Token has store, replace, relock, consume {
+pub resource Token has store, replace, relock, consume {
     amount: u64,
 }
 
-action mint(witness amount: u64) -> Token {
+pub action mint(witness amount: u64) -> Token {
 
         create Token { amount: amount, }
 }
@@ -953,7 +953,7 @@ action mint(witness amount: u64) -> Token {
 fn cellc_generated_builder_without_schemas_imports_and_creates_a_plan() {
     let temp = tempfile::tempdir().unwrap();
     let source = temp.path().join("empty_schema.cell");
-    std::fs::write(&source, "module empty_schema;\naction ping() -> u64 {  return 0; }\n").unwrap();
+    std::fs::write(&source, "module empty_schema;\npub action ping() -> u64 {  return 0; }\n").unwrap();
     let package = temp.path().join("sdk");
     let generated = Command::new(env!("CARGO_BIN_EXE_cellc"))
         .args(["gen-builder", "--target", "typescript", "--target-profile", "ckb"])
@@ -1016,11 +1016,11 @@ target_profile = "ckb"
         r#"
 module demo::main;
 
-resource Token has store, replace, relock, consume {
+pub resource Token has store, replace, relock, consume {
     amount: u64,
 }
 
-action mint(witness amount: u64, witness owner: Address) -> Token {
+pub action mint(witness amount: u64, witness owner: Address) -> Token {
 
         create Token { amount: amount, }
 }
@@ -1224,7 +1224,7 @@ target_profile = "ckb"
         r#"
 module temporal_builder::main;
 
-action schedule(
+pub action schedule(
     witness epoch: EpochNumber,
     witness duration: EpochDuration,
     witness block: BlockNumber,
@@ -1325,9 +1325,9 @@ target_profile = "ckb"
         r#"
 module dynamic_index_builder::main;
 
-resource Token has store { amount: u64, }
+pub resource Token has store { amount: u64, }
 
-action inspect(witness source_index: u64) -> u64 {
+pub action inspect(witness source_index: u64) -> u64 {
     let input = ckb::input::<Token>(source_index);
     return input.capacity;
 }
@@ -1481,7 +1481,7 @@ target_profile = "ckb"
         r#"
 module bounded_witness_builder::main;
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
 
         let witness_args = witness::args(0);
         let lock = witness::bounded_lock(witness_args, 64);
@@ -1577,7 +1577,7 @@ target_profile = "ckb"
         r#"
 module sighash_zero_lock_builder::main;
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
 
         let digest = env::sighash_all_zero_lock(4, 8, 4, 4096);
         let expected = witness::lock_exact32(source::input(0));
@@ -1654,7 +1654,7 @@ target_profile = "ckb"
         r#"
 module raw_codec_demo::main;
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
 
         let input = source::group_input(0);
         let quantity = ckb::cell_data_u32_le(input, 0);
@@ -1861,11 +1861,11 @@ target_profile = "ckb"
         r#"
 module demo::main;
 
-resource Token has store, replace, relock, consume {
+pub resource Token has store, replace, relock, consume {
     amount: u64,
 }
 
-action mint(witness amount: u64, witness owner: Address) -> Token {
+pub action mint(witness amount: u64, witness owner: Address) -> Token {
 
         create Token { amount: amount, }
 }
@@ -2184,11 +2184,11 @@ target_profile = "ckb"
         r#"
 module scoped_builder;
 
-action first(witness amount: u64) {
+pub action first(witness amount: u64) {
     require amount == 7;
 }
 
-public action second(witness amount: u128) {
+pub action second(witness amount: u128) {
     require amount == 9;
 }
 "#,
@@ -2266,7 +2266,7 @@ fn cellc_generated_builder_replays_personalized_transaction_chunks() {
     let source = temp.path().join("transcript.cell");
     std::fs::write(&source, r#"
 module signing;
-action verify(witness expected: Hash) -> u64 {
+pub action verify(witness expected: Hash) -> u64 {
     let offsets: Vec<u64> = [16, 0, 16];
     let sizes: Vec<u64> = [131, 12, 131];
     let prefix: Vec<u8> = [97];

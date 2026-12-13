@@ -71,10 +71,11 @@ pub(crate) fn resolved_type_identity(
             }
             let local = name.strip_prefix(&format!("{}::", self.root.name)).unwrap_or(name);
             (scope == self.root.name
-                && self.root.items.iter().any(|item| {
-                    matches!(item, Item::Resource(_) | Item::Shared(_) | Item::Receipt(_) | Item::Struct(_) | Item::Enum(_))
-                        && item.name() == Some(local)
-                }))
+                && self
+                    .root
+                    .items
+                    .iter()
+                    .any(|item| matches!(item, Item::Resource(_) | Item::Struct(_) | Item::Enum(_)) && item.name() == Some(local)))
             .then(|| DeclarationIdentity { module: scope.into(), name: local.into() })
         }
 
@@ -152,7 +153,7 @@ pub(crate) fn nominal_identities(root: &Module, resolver: Option<&ModuleResolver
     let mut names = std::collections::BTreeSet::new();
     for item in &root.items {
         match item {
-            Item::Resource(_) | Item::Shared(_) | Item::Receipt(_) | Item::Struct(_) | Item::Enum(_) => {
+            Item::Resource(_) | Item::Struct(_) | Item::Enum(_) => {
                 if let Some(name) = item.name() {
                     names.insert(name.to_owned());
                     names.insert(format!("{}::{name}", root.name));

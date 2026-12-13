@@ -24,6 +24,45 @@ struct Contracts<'a> {
 }
 
 impl Contracts<'_> {
+    /// A view is a loan of one transaction coordinate to a read-only helper.
+    /// Admit it only at this boundary, never in the general value grammar.
+    fn view_parameter(
+        &mut self,
+        module: &str,
+        callable: &super::InterfaceCallable,
+        param: &super::InterfaceParam,
+    ) -> Result<bool, CheckerError> {
+        let scope = super::nominals::scope(self.catalog, module)?;
+        let source = super::qualified_source_type(&param.r#type, scope)?;
+        let SourceType::Named(constructor, arguments) = SourceType::parse(&source)? else { return Ok(false) };
+        if !matches!(constructor.as_str(), "InputView" | "OutputView" | "SourceView") {
+            return Ok(false);
+        }
+        if callable.kind != "function"
+            || !callable.type_parameters.is_empty()
+            || param.source != "default"
+            || param.mutable
+            || param.reference
+            || callable.effects.as_ref().is_none_or(|facts| !facts.allows_observation())
+        {
+            return Err(invalid("transaction views require a direct immutable observation-only helper parameter"));
+        }
+        if constructor == "SourceView" && arguments.is_empty() {
+            return Ok(true);
+        }
+        let [SourceArgument::Type(SourceType::Named(owner, args))] = arguments.as_slice() else {
+            return Err(invalid("typed transaction view lacks its defining Cell schema"));
+        };
+        let declaration = self
+            .nominals
+            .get(owner)
+            .copied()
+            .filter(|def| constructor != "SourceView" && args.is_empty() && def.kind == "resource" && def.visibility == "public")
+            .ok_or_else(|| invalid("exported transaction view requires a public resource in the defining scope"))?;
+        self.nominal(declaration, 0)?;
+        Ok(true)
+    }
+
     fn source(&mut self, value: &str, module: &str, parameters: &BTreeMap<String, u8>, depth: usize) -> Result<u8, CheckerError> {
         let scope = self
             .catalog
@@ -153,7 +192,7 @@ impl Contracts<'_> {
             return Err(invalid("universal nominal ability is unsupported by its declared fields"));
         }
         self.active.remove(&identity);
-        Ok(if matches!(declaration.kind.as_str(), "resource" | "shared" | "receipt") {
+        Ok(if matches!(declaration.kind.as_str(), "resource") {
             if supported & (FIXED | SERIALIZABLE) != FIXED | SERIALIZABLE {
                 return Err(invalid("universal Cell layout lacks fixed serializable fields"));
             }
@@ -288,7 +327,12 @@ pub(super) fn verify(inspection: &InterfaceInspection) -> Result<(), CheckerErro
             .iter()
             .map(|parameter| Ok((parameter.name.clone(), declared(&parameter.constraints)?)))
             .collect::<Result<BTreeMap<_, _>, CheckerError>>()?;
-        for parameter in callable.params.iter().chain(&callable.outputs) {
+        for parameter in &callable.params {
+            if !contracts.view_parameter(&record.module, callable, parameter)? {
+                contracts.source(&parameter.r#type, &record.module, &parameters, 0)?;
+            }
+        }
+        for parameter in &callable.outputs {
             contracts.source(&parameter.r#type, &record.module, &parameters, 0)?;
         }
         if let Some(ty) = &callable.return_type {

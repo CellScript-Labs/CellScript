@@ -6,7 +6,7 @@ mod common;
 
 const NATIVE_TYPE: &str = include_str!("syntax_combo/seeds/edition-2027-type-script.cell");
 const NATIVE_LOCK: &str = include_str!("syntax_combo/seeds/edition-2027-lock-script.cell");
-const ORDINARY: &str = "module format_example;\naction inspect(witness value: u64) -> u64 {  return value; }";
+const ORDINARY: &str = "module format_example;\npub action inspect(witness value: u64) -> u64 {  return value; }";
 
 #[test]
 fn flow_edges_share_termination_diagnostics_across_source_consumers() {
@@ -67,7 +67,7 @@ fn explicit_edition_formats_native_type_and_lock_entries_idempotently() {
 #[test]
 fn default_verifier_uses_edition_2027_for_ordinary_and_native_sources() {
     fmt::verify_idempotent(ORDINARY, Default::default()).unwrap();
-    let concise = "module concise;\naction inspect(witness value: u64) -> u64 { return value; }";
+    let concise = "module concise;\npub action inspect(witness value: u64) -> u64 { return value; }";
     fmt::verify_idempotent(concise, Default::default()).unwrap();
     fmt::verify_idempotent_for_edition(concise, CellScriptEdition::Edition2027, Default::default()).unwrap();
     let canonical = fmt::format_source(concise, CellScriptEdition::Edition2027, Default::default()).unwrap();
@@ -80,18 +80,19 @@ fn default_verifier_uses_edition_2027_for_ordinary_and_native_sources() {
 }
 
 #[test]
-fn formatter_preserves_implicit_and_explicit_visibility_distinctions() {
-    let source = "module visibility;\nfn implicit() -> u64 { return 0; }\npublic fn exported() -> u64 { return 1; }\npublic(package) fn in_package() -> u64 { return 2; }\nprivate fn hidden() -> u64 { return 3; }";
+fn formatter_canonicalizes_private_and_preserves_public_exports() {
+    let source = "module visibility;\nfn implicit() -> u64 { return 0; }\npub fn exported() -> u64 { return 1; }\npub(package) fn in_package() -> u64 { return 2; }\nprivate fn hidden() -> u64 { return 3; }";
     {
         let edition = CellScriptEdition::Edition2027;
         let formatted = fmt::format_source(source, edition, Default::default()).unwrap();
-        assert!(!formatted.contains("public fn implicit"));
-        assert!(formatted.contains("public fn exported"));
-        assert!(formatted.contains("public(package) fn in_package"));
-        assert!(formatted.contains("private fn hidden"));
+        assert!(!formatted.contains("pub fn implicit"));
+        assert!(formatted.contains("pub fn exported"));
+        assert!(formatted.contains("pub(package) fn in_package"));
+        assert!(!formatted.contains("private fn hidden"));
+        assert!(formatted.contains("fn hidden"));
         let parsed = frontend::parse(&formatted, edition).unwrap();
         for (name, visibility) in [
-            ("implicit", Visibility::ImplicitPublic),
+            ("implicit", Visibility::Private),
             ("exported", Visibility::Public),
             ("in_package", Visibility::Package),
             ("hidden", Visibility::Private),
@@ -101,19 +102,15 @@ fn formatter_preserves_implicit_and_explicit_visibility_distinctions() {
     }
     for (source, entry) in [(NATIVE_TYPE, "transfer"), (NATIVE_LOCK, "unlock")] {
         let formatted = fmt::format_source(source, CellScriptEdition::Edition2027, Default::default()).unwrap();
-        assert!(!formatted.contains("public action transfer"));
-        assert!(!formatted.contains("public lock unlock"));
-        assert_eq!(
-            frontend::parse(&formatted, CellScriptEdition::Edition2027).unwrap().visibility_of(entry),
-            Visibility::ImplicitPublic
-        );
+        assert!(formatted.contains(if entry == "unlock" { "pub lock unlock" } else { "pub action transfer" }));
+        assert_eq!(frontend::parse(&formatted, CellScriptEdition::Edition2027).unwrap().visibility_of(entry), Visibility::Public);
     }
 }
 
 #[test]
 fn nominal_operation_arguments_retain_trees_and_roundtrip_in_edition_2027() {
     use cellscript::ast::{Expr, Item, Stmt, Type, TypeArgument};
-    let source = "module constructors;\nfn inspect() {\nlet item = new Box<Family<Vec<(Hash, ())>, 64>> { value: 0, };\nread_ref::<Box<[u8; 2]>>();\ncreate_unique::<Box<[u8; 2]>>(identity = ckb_type_id) { value: 0 }\nreplace_unique::<Box<[u8; 2]>>(identity = ckb_type_id) item { value: 0 }\n}\ninvariant supply { scope: transaction; reads: inputs<Box<[u8; 2]>>.value; assert_sum(inputs<Box<[u8; 2]>>.value) == assert_sum(outputs<Box<[u8; 2]>>.value); }";
+    let source = "module constructors;\npub fn inspect() {\nlet item = new Box<Family<Vec<(Hash, ())>, 64>> { value: 0, };\nread_ref::<Box<[u8; 2]>>();\ncreate_unique::<Box<[u8; 2]>>(identity = ckb_type_id) { value: 0 }\nreplace_unique::<Box<[u8; 2]>>(identity = ckb_type_id) item { value: 0 }\n}\npub invariant supply { scope: transaction; reads: inputs<Box<[u8; 2]>>.value; assert_sum(inputs<Box<[u8; 2]>>.value) == assert_sum(outputs<Box<[u8; 2]>>.value); }";
     {
         let edition = CellScriptEdition::Edition2027;
         let parsed = frontend::parse(source, edition).unwrap();
@@ -148,7 +145,7 @@ fn formatter_propagates_frontend_errors_before_returning_canonical_source() {
         let edition = CellScriptEdition::Edition2027;
         for source in [
             "module invalid;\nunknown declaration",
-            "module invalid;\nfn value() -> u64 { return 1 + }",
+            "module invalid;\npub fn value() -> u64 { return 1 + }",
             "module invalid\nfn value() -> u64 { return \"unfinished",
         ] {
             let expected = frontend::parse(source, edition).unwrap_err();
@@ -182,7 +179,7 @@ fn cli_fmt_and_check_obey_the_package_edition_without_rewriting_rejected_input()
         let clean = common::cellc_command().current_dir(root.path()).args(["fmt", "--check", "--json"]).output().unwrap();
         assert!(clean.status.success(), "{} {}", String::from_utf8_lossy(&clean.stdout), String::from_utf8_lossy(&clean.stderr));
     }
-    for (edition, source) in [("2027", "module invalid;\nfn f() {"), ("2099", ORDINARY)] {
+    for (edition, source) in [("2027", "module invalid;\npub fn f() {"), ("2099", ORDINARY)] {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir(root.path().join("src")).unwrap();
         std::fs::write(root.path().join("Cell.toml"), format!("[package]\nname = \"format_rejected\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"{edition}\"\n")).unwrap();
@@ -212,7 +209,7 @@ fn cli_fmt_scopes_explicit_files_and_still_formats_selected_packages() {
         let selected = sources.join("main.cell");
         let sibling = sources.join("other.cell");
         std::fs::write(&selected, ORDINARY).unwrap();
-        std::fs::write(&sibling, "module other;\nfn unfinished() {").unwrap();
+        std::fs::write(&sibling, "module other;\npub fn unfinished() {").unwrap();
         let check = common::cellc_command().args(["fmt", "--check", "--json"]).arg(&selected).output().unwrap();
         assert!(!check.status.success());
         let result: serde_json::Value = serde_json::from_slice(&check.stdout).unwrap();
@@ -220,7 +217,7 @@ fn cli_fmt_scopes_explicit_files_and_still_formats_selected_packages() {
         assert_eq!(std::fs::read_to_string(&selected).unwrap(), ORDINARY);
         let write = common::cellc_command().args(["fmt", "--json"]).arg(&selected).output().unwrap();
         assert!(write.status.success(), "{}", String::from_utf8_lossy(&write.stderr));
-        assert_eq!(std::fs::read_to_string(&sibling).unwrap(), "module other;\nfn unfinished() {");
+        assert_eq!(std::fs::read_to_string(&sibling).unwrap(), "module other;\npub fn unfinished() {");
         assert_eq!(
             std::fs::read_to_string(&selected).unwrap(),
             fmt::format_source(ORDINARY, CellScriptEdition::Edition2027, Default::default()).unwrap()

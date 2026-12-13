@@ -235,8 +235,6 @@ fn project(ty: &str, field: &str, resolve_type: &dyn Fn(&str) -> Option<crate::r
     if let Some(schema) = crate::cell_data_view::schema(ty) {
         let fields = match resolve_type(schema)? {
             TypeDef::Resource(def) => def.fields,
-            TypeDef::Shared(def) => def.fields,
-            TypeDef::Receipt(def) => def.fields,
             _ => return None,
         };
         return fields.iter().find(|member| member.name == field).map(|member| type_to_string(&member.ty));

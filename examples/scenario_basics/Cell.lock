@@ -6,7 +6,7 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "scenario_basics"
 version = "0.1.0"
-source_hash = "bd6111e7cb407c4e00d80263100c3a9278e0cb000b29c200bf658cc4c32d8427"
+source_hash = "18ae2dfdf05789f35c595b9c6cf56995d6dcc49710ee3e4ba58493f29d96cf3e"
 compiler_requirement = ">=0.33.0-alpha.2"
 resolver_compiler_version = "0.33.0-alpha.2"
 

@@ -671,11 +671,11 @@ fn inventory_routes_bind_the_live_policy_and_rank_rebates_after_gross_caps() {
     let layouts = r#"
         module inventory_quote_fixture;
 
-        public resource InventoryBook has store {
+        pub resource InventoryBook has store {
             inventory: u64, first_price: u64, increment: u64, units_sold: u64, reserve_a: u64,
             inventory_b: u64, rate_bps: u64, protocol_share_bps: u64, revision: u64,
         }
-        public resource InventoryConfig has store {
+        pub resource InventoryConfig has store {
             asset_a: Hash, asset_b: Hash, authority: Hash, permissions: u64, maximum_charge: u64, maximum_rebate: u64,
         }
         "#;
@@ -734,7 +734,7 @@ fn inventory_routes_bind_the_live_policy_and_rank_rebates_after_gross_caps() {
     let mut returns_metadata = cellscript::compile_metadata(
         &format!(
             "{layouts}
-                public action verify(witness mode: u64, witness specified: u64, witness limit: u64,
+                pub action verify(witness mode: u64, witness specified: u64, witness limit: u64,
                 witness charge: u64, witness rebate: u64, witness after_charge: u64, witness after_rebate: u64,
                 witness expected: Hash) -> u64 {{ return 0; }}"
         ),
@@ -788,7 +788,7 @@ fn inventory_routes_bind_the_live_policy_and_rank_rebates_after_gross_caps() {
     let mut deferred_metadata = cellscript::compile_metadata(
         &format!(
             "{layouts}
-                public action verify(witness mode: u64, witness specified: u64, witness limit: u64,
+                pub action verify(witness mode: u64, witness specified: u64, witness limit: u64,
                 witness charge: u64, witness rebate: u64, witness after_charge: u64, witness after_rebate: u64,
                 witness deferred: u64, witness expected: Hash) -> u64 {{ return 0; }}"
         ),

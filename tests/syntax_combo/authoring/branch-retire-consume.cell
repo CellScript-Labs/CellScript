@@ -4,8 +4,8 @@
 // audit:edition=2027
 // audit:phase=accept
 module lifecycle::retire_consume;
-resource Token has store, consume, burn { amount: u64, }
-action close(input token: Token, witness retire_object: bool) {
+pub resource Token has store, consume, burn { amount: u64, }
+pub action close(input token: Token, witness retire_object: bool) {
     if retire_object {
         retire token { absence = singleton_type; }
     } else {

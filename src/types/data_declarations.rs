@@ -1,8 +1,7 @@
 use super::{aggregate_field_type_is_supported, expr_span, nested, type_repr, CallableKind, TypeChecker, TypeEnv};
 use crate::ast::{
     AggregateInvariant, AggregateInvariantKind, AggregateTarget, BoundedQuantifier, BoundedQuantifierKind, Capability, ConstDef,
-    EnumDef, Expr, Field, InvariantDef, OpenHandleClass, ReceiptDef, ResourceDef, SharedDef, SourceView, StructDef, Type,
-    TypeArgument, ValidityBlock,
+    EnumDef, Expr, Field, InvariantDef, OpenHandleClass, ResourceDef, SourceView, StructDef, Type, TypeArgument, ValidityBlock,
 };
 use crate::error::{CompileError, Result, Span};
 use std::collections::HashSet;
@@ -11,23 +10,11 @@ impl TypeChecker<'_> {
     pub(super) fn check_resource(&mut self, resource: &ResourceDef) -> Result<()> {
         self.validate_capability_set(&resource.name, &resource.capabilities, resource.span)?;
         self.validate_schema_fields(&resource.fields, "resource", &resource.name)?;
-        self.check_type_validity(&resource.name, &resource.fields, resource.validity.as_ref())
-    }
-
-    pub(super) fn check_shared(&mut self, shared: &SharedDef) -> Result<()> {
-        self.validate_capability_set(&shared.name, &shared.capabilities, shared.span)?;
-        self.validate_schema_fields(&shared.fields, "shared", &shared.name)?;
-        self.check_type_validity(&shared.name, &shared.fields, shared.validity.as_ref())
-    }
-
-    pub(super) fn check_receipt(&mut self, receipt: &ReceiptDef) -> Result<()> {
-        self.validate_capability_set(&receipt.name, &receipt.capabilities, receipt.span)?;
-        self.validate_schema_fields(&receipt.fields, "receipt", &receipt.name)?;
-        if let Some(output) = &receipt.claim_output {
+        if let Some(output) = &resource.claim_output {
             self.validate_type(output)?;
-            self.validate_receipt_claim_output(output, receipt.span)?;
+            self.validate_claim_output(output, resource.span)?;
         }
-        self.check_type_validity(&receipt.name, &receipt.fields, receipt.validity.as_ref())
+        self.check_type_validity(&resource.name, &resource.fields, resource.validity.as_ref())
     }
 
     fn validate_capability_set(&self, type_name: &str, capabilities: &[Capability], span: Span) -> Result<()> {
@@ -280,7 +267,7 @@ impl TypeChecker<'_> {
                 quantifier.span,
             ));
         };
-        if self.resolve_cell_type_kind(type_name).is_none() {
+        if self.resolve_resource_policy(type_name).is_none() {
             return Err(CompileError::new(
                 format!("bounded quantifier in '{}' references non-cell-backed type '{}'", invariant.name, type_name),
                 quantifier.span,
@@ -560,7 +547,7 @@ impl TypeChecker<'_> {
                 ));
             }
             let direct_nested = nested::whole_values(&field.ty);
-            if nested::contains_nested_type(&field.ty) && !(matches!(item_kind, "resource" | "shared" | "receipt") && direct_nested) {
+            if nested::contains_nested_type(&field.ty) && !(matches!(item_kind, "resource") && direct_nested) {
                 return Err(CompileError::new("only a direct NestedValues field may be encoded in a Cell; derived views and nested view containers cannot be stored", field.span));
             }
             if has_nested_values && !direct_nested && crate::nested_values::fixed_field_width(&field.ty).is_none() {
@@ -658,7 +645,7 @@ impl TypeChecker<'_> {
                 if name.contains('<') {
                     return None;
                 }
-                if self.resolve_cell_type_kind(name).is_some() {
+                if self.resolve_resource_policy(name).is_some() {
                     return Some(8);
                 }
                 if !visiting.insert(name.clone()) {

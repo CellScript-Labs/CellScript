@@ -703,7 +703,7 @@ fn tagged_policy_and_fixed_single_entries_verify_the_same_tick_proofs() {
     let mut source = include_str!("support/finance_concentrated_tick_index.cell").to_string();
     source.push_str("\nresource ProofMarker has store, consume { marker: u64, }\n");
     for (_, entry) in variants {
-        source = source.replace(&format!("public action {entry}("), &format!("public action {entry}(input marker: ProofMarker, "));
+        source = source.replace(&format!("pub action {entry}("), &format!("pub action {entry}(input marker: ProofMarker, "));
     }
     source = source.replace(");\n}", ");\n    consume marker;\n}");
     let dir = locked_probe("finance_tick_index_policy", &source, &[("finance_concentrated_tick_index", "concentrated-tick-index")]);

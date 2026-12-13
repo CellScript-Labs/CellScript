@@ -5,6 +5,48 @@ pub(crate) fn verify(record: &VerifiedLoweringRecord, elf: &ParsedElf, owner: &s
     check(record, elf, Some((owner, index)))
 }
 
+pub(crate) fn verify_status_adapter(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Result<(), CheckerError> {
+    const TARGET: &str = "__ckb_spawn_wait_cell_dep_no_args";
+    let mut expected = std::collections::BTreeMap::new();
+    for entry in &record.typed_semantics.entries {
+        let count = entry
+            .blocks
+            .iter()
+            .flat_map(|b| &b.operations)
+            .filter(|op| op.call.as_ref().is_some_and(|c| c.contract == "versioned-runtime-helper" && c.target == TARGET))
+            .count();
+        if count != 0 {
+            expected.insert(entry.id.as_str(), count);
+        }
+    }
+    let mut helpers = record.entries.iter().filter(|e| e.name == TARGET);
+    let Some(helper) = helpers.next() else {
+        return if expected.is_empty() { Ok(()) } else { Err(invalid("missing status-only adapter")) };
+    };
+    if helpers.next().is_some() || expected.is_empty() {
+        return Err(invalid("unexpected status-only adapter inventory"));
+    }
+    let normalized = crate::policy_machine::normalize_relaxed_branches(record, elf).map_err(invalid)?;
+    let (record, elf) = normalized.as_ref().map_or((record, elf), |(r, e)| (r, e));
+    let helper = record.entries.iter().find(|e| e.id == helper.id).ok_or_else(|| invalid("missing normalized status-only adapter"))?;
+    ProcessAdapter::SpawnNoArgs.verify_body(record, elf, helper)?;
+    let start = entry_start(record, &helper.id)?;
+    let abort = entry_start(record, "runtime:__cellscript_abort")?;
+    for call in elf.control_flow.iter().filter(|edge| edge.target == start) {
+        let block = crate::checker::block_for_address(record, call.address).ok_or_else(|| invalid("missing status-only caller"))?;
+        let count = expected.get_mut(block.owner_entry.as_str()).ok_or_else(|| invalid("unbound status-only call"))?;
+        *count = count.checked_sub(1).ok_or_else(|| invalid("extra status-only call"))?;
+        let mut c = Cursor { elf, address: call.address };
+        c.expect(is_jalr_call)?;
+        c.b(10, 0, 0, call.address + 12)?;
+        c.jump(abort)?;
+    }
+    if expected.values().any(|n| *n != 0) {
+        return Err(invalid("status-only call lacks machine coverage"));
+    }
+    Ok(())
+}
+
 pub(crate) fn verify_mapped(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Result<(), CheckerError> {
     check(record, elf, None)
 }
@@ -16,32 +58,36 @@ fn check(record: &VerifiedLoweringRecord, elf: &ParsedElf, selected: Option<(&st
     verify_logical(record, elf, selected)
 }
 fn verify_logical(record: &VerifiedLoweringRecord, elf: &ParsedElf, selected: Option<(&str, u64)>) -> Result<(), CheckerError> {
-    let helper = record
-        .entries
-        .iter()
-        .find(|e| e.name == "__ckb_spawn_wait_cell_dep_hex4")
-        .ok_or_else(|| invalid("missing spawn/wait machine helper"))?;
-    let start = entry_start(record, &helper.id)?;
-    ProcessAdapter::SpawnHex.verify_body(record, elf, helper)?;
-    let abort = record.entries.iter().find(|e| e.name == "__cellscript_abort").ok_or_else(|| invalid("missing caller abort"))?;
     let mut seen = std::collections::BTreeSet::new();
-    for call in elf.control_flow.iter().filter(|edge| edge.target == start) {
-        let block = crate::checker::block_for_address(record, call.address).ok_or_else(|| invalid("missing spawn caller block"))?;
-        if let Some((owner, index)) = selected {
-            if block.owner_entry != owner {
-                continue;
-            }
-            if crate::checker::register_constant_before(elf, block, call.address, 10) != Some(index) {
-                return Err(invalid("actual spawn dependency differs from the selected direct index"));
-            }
+    for helper in &record.entries {
+        let Some(adapter @ (ProcessAdapter::SpawnHex | ProcessAdapter::SpawnNoArgs)) = ProcessAdapter::for_entry(helper) else {
+            continue;
+        };
+        if selected.is_some() && adapter != ProcessAdapter::SpawnHex {
+            continue;
         }
-        if !seen.insert(block.owner_entry.as_str()) {
-            return Err(invalid("expected one actual child invocation per mapped scope"));
+        let start = entry_start(record, &helper.id)?;
+        adapter.verify_body(record, elf, helper)?;
+        let abort = record.entries.iter().find(|e| e.name == "__cellscript_abort").ok_or_else(|| invalid("missing caller abort"))?;
+        for call in elf.control_flow.iter().filter(|edge| edge.target == start) {
+            let block =
+                crate::checker::block_for_address(record, call.address).ok_or_else(|| invalid("missing spawn caller block"))?;
+            if let Some((owner, index)) = selected {
+                if block.owner_entry != owner {
+                    continue;
+                }
+                if crate::checker::register_constant_before(elf, block, call.address, 10) != Some(index) {
+                    return Err(invalid("actual spawn dependency differs from the selected direct index"));
+                }
+            }
+            if !seen.insert(block.owner_entry.as_str()) {
+                return Err(invalid("expected one actual child invocation per mapped scope"));
+            }
+            let mut c = Cursor { elf, address: call.address };
+            c.expect(is_jalr_call)?;
+            c.b(10, 0, 0, call.address + 12)?;
+            c.jump(entry_start(record, &abort.id)?)?;
         }
-        let mut c = Cursor { elf, address: call.address };
-        c.expect(is_jalr_call)?;
-        c.b(10, 0, 0, call.address + 12)?;
-        c.jump(entry_start(record, &abort.id)?)?;
     }
     if selected.is_some() && seen.len() != 1 {
         return Err(invalid("missing actual selected child invocation"));
@@ -66,9 +112,13 @@ pub(crate) enum ProcessAdapter {
     ExecByte,
     ExecHex,
     SpawnHex,
+    SpawnNoArgs,
 }
 
 impl ProcessAdapter {
+    pub(crate) fn replaces_process(self) -> bool {
+        matches!(self, Self::ExecByte | Self::ExecHex)
+    }
     pub(crate) fn for_entry(helper: &crate::LoweringEntry) -> Option<Self> {
         if helper.kind != crate::EntryKind::Runtime {
             return None;
@@ -76,6 +126,7 @@ impl ProcessAdapter {
         match helper.id.as_str() {
             "runtime:__ckb_exec_cell_dep_u8_args" => Some(Self::ExecByte),
             "runtime:__ckb_exec_cell_dep_hex4" => Some(Self::ExecHex),
+            "runtime:__ckb_spawn_wait_cell_dep_no_args" => Some(Self::SpawnNoArgs),
             "runtime:__ckb_spawn_wait_cell_dep_hex4" => Some(Self::SpawnHex),
             _ => None,
         }
@@ -121,7 +172,9 @@ impl ProcessAdapter {
             Ok(addresses)
         };
 
-        if self == Self::ExecByte {
+        if self == Self::SpawnNoArgs {
+            no_args(&mut c, record, labels)?;
+        } else if self == Self::ExecByte {
             byte_args(&mut c, labels(".Lexec_cell_dep_failed_", 1)?[0])?;
         } else {
             hex_args(&mut c, record, self == Self::SpawnHex, labels)?;
@@ -243,35 +296,7 @@ fn hex_args(
         c.store(5, 2, 576, false)?;
         c.i(5, 2, 520)?;
         c.store(5, 2, 584, false)?;
-        c.i(5, 2, 608)?;
-        c.store(5, 2, 592, false)?;
-        for offset in [600, 608, 616] {
-            c.store(0, 2, offset, false)?;
-        }
-        c.i(14, 2, 576)?;
-        c.li(15, 0)?;
-        c.li(17, 2601)?;
-        c.expect(|w| w == 0x73)?;
-        c.b(10, 0, 1, fail)?;
-        c.load(10, 2, 608, false)?;
-        c.i(11, 2, 616)?;
-        c.li(17, 2602)?;
-        c.expect(|w| w == 0x73)?;
-        c.b(10, 0, 1, fail)?;
-        c.load(5, 2, 616, true)?;
-        let rejection = record.typed_semantics.trusted_external_verifiers.iter().find_map(|v| v.child_rejection.as_ref());
-        let child = if rejection.is_some() { labels(".Lspawn_child_rejected_", 1)?[0] } else { fail };
-        c.b(5, 0, 1, child)?;
-        c.li(10, 0)?;
-        c.jump(done)?;
-        if let Some(mapping) = rejection {
-            c.at(child)?;
-            c.li(10, u64::from(mapping.exit as u8))?;
-            c.jump(done)?;
-        }
-        c.at(fail)?;
-        c.li(10, 1)?;
-        c.at(done)?;
+        wait_status(c, record, labels, 576, fail, done)?;
     } else {
         c.li(14, 4)?;
         c.i(15, 2, 520)?;
@@ -280,5 +305,66 @@ fn hex_args(
     c.load(1, 2, 560, false)?;
     c.i(2, 2, frame)?;
     c.expect(|w| w == 0x00008067)?;
+    Ok(())
+}
+
+fn no_args(
+    c: &mut Cursor<'_>,
+    record: &VerifiedLoweringRecord,
+    labels: impl Fn(&str, usize) -> Result<Vec<u64>, CheckerError>,
+) -> Result<(), CheckerError> {
+    let fail = labels(".Lspawn_no_args_failed_", 1)?[0];
+    let done = labels(".Lspawn_no_args_done_", 1)?[0];
+    c.i(2, 2, -64)?;
+    c.store(1, 2, 56, false)?;
+    c.li(11, 3)?;
+    c.li(12, 0)?;
+    c.li(13, 0)?;
+    c.store(0, 2, 0, false)?;
+    c.store(0, 2, 8, false)?;
+    wait_status(c, record, labels, 0, fail, done)?;
+    c.load(1, 2, 56, false)?;
+    c.i(2, 2, 64)?;
+    c.expect(|w| w == 0x00008067)?;
+    Ok(())
+}
+
+fn wait_status(
+    c: &mut Cursor<'_>,
+    record: &VerifiedLoweringRecord,
+    labels: impl Fn(&str, usize) -> Result<Vec<u64>, CheckerError>,
+    base: i32,
+    fail: u64,
+    done: u64,
+) -> Result<(), CheckerError> {
+    c.i(5, 2, base + 32)?;
+    c.store(5, 2, base + 16, false)?;
+    for offset in [base + 24, base + 32, base + 40] {
+        c.store(0, 2, offset, false)?;
+    }
+    c.i(14, 2, base)?;
+    c.li(15, 0)?;
+    c.li(17, 2601)?;
+    c.expect(|w| w == 0x73)?;
+    c.b(10, 0, 1, fail)?;
+    c.load(10, 2, base + 32, false)?;
+    c.i(11, 2, base + 40)?;
+    c.li(17, 2602)?;
+    c.expect(|w| w == 0x73)?;
+    c.b(10, 0, 1, fail)?;
+    c.load(5, 2, base + 40, true)?;
+    let rejection = record.typed_semantics.trusted_external_verifiers.iter().find_map(|v| v.child_rejection.as_ref());
+    let child = if rejection.is_some() { labels(".Lspawn_child_rejected_", 1)?[0] } else { fail };
+    c.b(5, 0, 1, child)?;
+    c.li(10, 0)?;
+    c.jump(done)?;
+    if let Some(mapping) = rejection {
+        c.at(child)?;
+        c.li(10, u64::from(mapping.exit as u8))?;
+        c.jump(done)?;
+    }
+    c.at(fail)?;
+    c.li(10, 1)?;
+    c.at(done)?;
     Ok(())
 }

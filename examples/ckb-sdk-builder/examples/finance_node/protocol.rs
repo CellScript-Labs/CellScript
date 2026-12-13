@@ -75,7 +75,7 @@ impl Programs {
             let literal = authority.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
             fs::write(
                 packages.join("finance/retirement-authority/src/lib.cell"),
-                format!("module finance_retirement_authority;\npublic fn retirement_owner() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"),
+                format!("module finance_retirement_authority;\npub fn retirement_owner() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"),
             )?;
         }
         let asset = compile("asset", true)?;
@@ -122,7 +122,7 @@ impl Programs {
             let mut source = String::from("module finance_deployment;\n");
             for (name, hash) in values {
                 let literal = hash.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
-                source.push_str(&format!("public fn {name}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
+                source.push_str(&format!("pub fn {name}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
             }
             fs::write(packages.join("finance/deployment/src/lib.cell"), source)?;
             Ok(())

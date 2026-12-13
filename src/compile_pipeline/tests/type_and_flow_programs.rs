@@ -1,11 +1,11 @@
 const TYPE_HASH_PROGRAM: &str = r#"
 module test;
 
-struct Pool {
+pub struct Pool {
     amount: u64,
 }
 
-action pool_id(witness pool: Pool) -> Hash {
+pub action pool_id(witness pool: Pool) -> Hash {
 
         return pool.type_hash();
 }
@@ -14,7 +14,7 @@ action pool_id(witness pool: Pool) -> Hash {
 const ZERO_PROGRAM: &str = r#"
 module test;
 
-action is_zero(witness target: Address) -> bool {
+pub action is_zero(witness target: Address) -> bool {
 
         return target == Address::zero();
 }
@@ -23,7 +23,7 @@ action is_zero(witness target: Address) -> bool {
 const LOCAL_ZERO_PROGRAM: &str = r#"
 module test;
 
-action is_zero(witness target: Address) -> bool {
+pub action is_zero(witness target: Address) -> bool {
 
         let zero = Address::zero();
         return target == zero;
@@ -33,7 +33,7 @@ action is_zero(witness target: Address) -> bool {
 const U128_EQ_PROGRAM: &str = r#"
 module test;
 
-action eq128(witness left: u128, witness right: u128) -> bool {
+pub action eq128(witness left: u128, witness right: u128) -> bool {
 
         return left == right;
 }
@@ -42,11 +42,11 @@ action eq128(witness left: u128, witness right: u128) -> bool {
 const U128_MOD_PROGRAM: &str = r#"
 module test;
 
-fn mod128(left: u128, right: u128) -> u128 {
+pub fn mod128(left: u128, right: u128) -> u128 {
     return left % right;
 }
 
-action remainder(witness left: u128, witness right: u128) -> u128 {
+pub action remainder(witness left: u128, witness right: u128) -> u128 {
 
         return mod128(left, right);
 }
@@ -55,14 +55,14 @@ action remainder(witness left: u128, witness right: u128) -> u128 {
 const U128_LITERAL_PROGRAM: &str = r#"
 module test;
 
-const MAX: u128 = 340282366920938463463374607431768211455;
+pub const MAX: u128 = 340282366920938463463374607431768211455;
 
-fn max_value() -> u128 {
+pub fn max_value() -> u128 {
     let inferred = 340282366920938463463374607431768211455;
     return inferred;
 }
 
-action is_max(witness value: u128) -> bool {
+pub action is_max(witness value: u128) -> bool {
 
         return (value == MAX) && (value == max_value());
 }
@@ -71,12 +71,12 @@ action is_max(witness value: u128) -> bool {
 const U128_MUTATE_PROGRAM: &str = r#"
 module test;
 
-shared Ledger has store {
+pub resource Ledger has store contention(shared) {
     balance: u128,
     owner: Address,
 }
 
-action credit(input ledger_before: Ledger, witness delta: u64,  output ledger_after: Ledger) {
+pub action credit(input ledger_before: Ledger, witness delta: u64,  output ledger_after: Ledger) {
 
         require ledger_after.owner == ledger_before.owner;
         require ledger_after.balance == ledger_before.balance + delta;
@@ -86,12 +86,12 @@ action credit(input ledger_before: Ledger, witness delta: u64,  output ledger_af
 const LARGE_PRESERVED_MUTATE_PROGRAM: &str = r#"
 module test;
 
-shared BigState has store {
+pub resource BigState has store contention(shared) {
     balance: u64,
     pad: [u8; 600],
 }
 
-action update(input state_before: BigState, witness delta: u64,  output state_after: BigState) {
+pub action update(input state_before: BigState, witness delta: u64,  output state_after: BigState) {
 
         require state_after.balance == state_before.balance + delta;
         require state_after.pad == state_before.pad;
@@ -101,15 +101,15 @@ action update(input state_before: BigState, witness delta: u64,  output state_af
 const SUMMARY_PROGRAM: &str = r#"
 module test;
 
-shared Config {
+pub resource Config contention(shared) {
     threshold: u64,
 }
 
-resource Token has store, replace, relock, consume, burn {
+pub resource Token has store, replace, relock, consume, burn {
     amount: u64,
 }
 
-action update(witness amount: u64) -> u64 {
+pub action update(witness amount: u64) -> u64 {
 
         let cfg = read_ref::<Config>();
         let token = create Token { amount: amount, };
@@ -121,7 +121,7 @@ action update(witness amount: u64) -> u64 {
 const BAD_LOCK_PROGRAM: &str = r#"
 module test;
 
-lock invalid(witness owner: Address) {
+pub lock invalid(witness owner: Address) {
 
         return 1;
 }
@@ -130,11 +130,11 @@ lock invalid(witness owner: Address) {
 const LOCK_CREATE_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-lock bad() {
+pub lock bad() {
 
         let token = create Token { amount: 1, };
         return true;
@@ -144,7 +144,7 @@ lock bad() {
 const LOCK_DESTROY_PROGRAM: &str = r#"
 module test;
 
-lock bad() {
+pub lock bad() {
 
         destroy token;
         return true;
@@ -154,11 +154,11 @@ lock bad() {
 const LOCK_READ_REF_PROGRAM: &str = r#"
 module test;
 
-shared Config {
+pub resource Config contention(shared) {
     threshold: u64,
 }
 
-lock guard() {
+pub lock guard() {
 
         let cfg = read_ref::<Config>();
         return cfg.threshold > 0;
@@ -168,22 +168,22 @@ lock guard() {
 const FIXED_BYTE_PARAM_AND_CONST_OUTPUT_PROGRAM: &str = r#"
 module test;
 
-resource Config has store {
+pub resource Config has store {
     symbol: [u8; 8],
 }
 
-resource Fingerprint has store {
+pub resource Fingerprint has store {
     digest: Hash,
 }
 
-action make_config(witness symbol: [u8; 8]) -> Config {
+pub action make_config(witness symbol: [u8; 8]) -> Config {
 
         create Config {
             symbol: symbol,
         }
 
 }
-action make_fingerprint() -> Fingerprint {
+pub action make_fingerprint() -> Fingerprint {
 
         create Fingerprint {
             digest: Hash::zero(),
@@ -194,11 +194,11 @@ action make_fingerprint() -> Fingerprint {
 const CONST_LOCK_OUTPUT_PROGRAM: &str = r#"
 module test;
 
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 
-action mint() -> Token {
+pub action mint() -> Token {
 
         create Token {
             amount: 42,
@@ -209,11 +209,11 @@ action mint() -> Token {
 const MISSING_DESTROY_CAPABILITY_PROGRAM: &str = r#"
 module test;
 
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 
-action burn(input token: Token) {
+pub action burn(input token: Token) {
 
         destroy token;
 }
@@ -222,7 +222,7 @@ action burn(input token: Token) {
 const STATE_MACHINE_NOOP_TRANSITION_PROGRAM: &str = r#"
 module test;
 
-receipt Ticket has store {
+pub resource Ticket has store {
     state: u8,
     id: u64,
 }
@@ -231,7 +231,7 @@ flow Ticket.state {
     Created -> Created;
 }
 
-action noop() -> u64 {
+pub action noop() -> u64 {
 
         return 0;
 }
@@ -240,7 +240,7 @@ action noop() -> u64 {
 const FLOW_MISSING_STATE_CREATE_PROGRAM: &str = r#"
 module test;
 
-receipt Ticket has store {
+pub resource Ticket has store {
     state: u8,
     id: u64,
 }
@@ -249,7 +249,7 @@ flow Ticket.state {
     Created -> Active;
 }
 
-action make() -> Ticket {
+pub action make() -> Ticket {
 
         return create Ticket {
             id: 1,
@@ -260,7 +260,7 @@ action make() -> Ticket {
 const FLOW_MISSING_STATE_FIELD_PROGRAM: &str = r#"
 module test;
 
-receipt Ticket has store {
+pub resource Ticket has store {
     id: u64,
 }
 
@@ -268,7 +268,7 @@ flow Ticket.state {
     Created -> Active;
 }
 
-action noop() -> u64 {
+pub action noop() -> u64 {
 
         return 0;
 }
@@ -277,7 +277,7 @@ action noop() -> u64 {
 const FLOW_BAD_STATE_TYPE_PROGRAM: &str = r#"
 module test;
 
-receipt Ticket has store {
+pub resource Ticket has store {
     state: bool,
     id: u64,
 }
@@ -286,7 +286,7 @@ flow Ticket.state {
     Created -> Active;
 }
 
-action noop() -> u64 {
+pub action noop() -> u64 {
 
         return 0;
 }
@@ -295,7 +295,7 @@ action noop() -> u64 {
 const FLOW_OUT_OF_RANGE_STATE_CREATE_PROGRAM: &str = r#"
 module test;
 
-receipt Ticket has store {
+pub resource Ticket has store {
     state: u8,
     id: u64,
 }
@@ -304,7 +304,7 @@ flow Ticket.state {
     Created -> Active;
 }
 
-action make() -> Ticket {
+pub action make() -> Ticket {
 
         return create Ticket {
             state: 2,
@@ -316,7 +316,7 @@ action make() -> Ticket {
 const FLOW_NON_INITIAL_CREATE_PROGRAM: &str = r#"
 module test;
 
-receipt Ticket has store {
+pub resource Ticket has store {
     state: u8,
     id: u64,
 }
@@ -325,7 +325,7 @@ flow Ticket.state {
     Created -> Active;
 }
 
-action make() -> Ticket {
+pub action make() -> Ticket {
 
         return create Ticket {
             state: 1,
@@ -337,7 +337,7 @@ action make() -> Ticket {
 const FLOW_DYNAMIC_INITIAL_CREATE_PROGRAM: &str = r#"
 module test;
 
-receipt Ticket has store {
+pub resource Ticket has store {
     state: u8,
     id: u64,
 }
@@ -346,7 +346,7 @@ flow Ticket.state {
     Created -> Active;
 }
 
-action make(witness state: u8) -> Ticket {
+pub action make(witness state: u8) -> Ticket {
 
         return create Ticket {
             state: state,
@@ -358,7 +358,7 @@ action make(witness state: u8) -> Ticket {
 const FLOW_RESET_UPDATE_PROGRAM: &str = r#"
 module test;
 
-receipt Ticket has store {
+pub resource Ticket has store {
     state: u8,
     id: u64,
 }
@@ -367,7 +367,7 @@ flow Ticket.state {
     Created -> Active;
 }
 
-action reset(input ticket: Ticket) -> Ticket {
+pub action reset(input ticket: Ticket) -> Ticket {
 
         consume ticket;
         return create Ticket {
@@ -380,7 +380,7 @@ action reset(input ticket: Ticket) -> Ticket {
 const FLOW_STATIC_UPDATE_PROGRAM: &str = r#"
 module test;
 
-receipt Ticket has store {
+pub resource Ticket has store {
     state: u8,
     id: u64,
 }
@@ -389,7 +389,7 @@ flow Ticket.state {
     Created -> Active;
 }
 
-action activate(input ticket: Ticket,  output output: Ticket) {
+pub action activate(input ticket: Ticket,  output output: Ticket) {
     transition ticket.state: Created -> output.state: Active;
 
         create output = Ticket {
@@ -402,7 +402,7 @@ action activate(input ticket: Ticket,  output output: Ticket) {
 const FLOW_SELF_LOOP_UPDATE_PROGRAM: &str = r#"
 module test;
 
-receipt Ticket has store {
+pub resource Ticket has store {
     state: u8,
     claimed: u64,
 }
@@ -412,7 +412,7 @@ flow Ticket.state {
     Active -> Closed;
 }
 
-action claim(input ticket: Ticket,  output output: Ticket) {
+pub action claim(input ticket: Ticket,  output output: Ticket) {
     transition ticket.state: Active -> output.state: Active;
 
         create output = Ticket {
@@ -425,7 +425,7 @@ action claim(input ticket: Ticket,  output output: Ticket) {
 const FLOW_INITIAL_STATE_NAME_CREATE_PROGRAM: &str = r#"
 module test;
 
-receipt Ticket has store {
+pub resource Ticket has store {
     state: u8,
     id: u64,
 }
@@ -434,7 +434,7 @@ flow Ticket.state {
     Created -> Active;
 }
 
-action make() -> Ticket {
+pub action make() -> Ticket {
 
         return create Ticket {
             state: Created,
@@ -446,7 +446,7 @@ action make() -> Ticket {
 const FLOW_QUALIFIED_STATE_NAME_PROGRAM: &str = r#"
 module test;
 
-receipt Ticket has store {
+pub resource Ticket has store {
     state: u8,
     id: u64,
 }
@@ -455,7 +455,7 @@ flow Ticket.state {
     Created -> Active;
 }
 
-action activate(input ticket: Ticket,  output output: Ticket) {
+pub action activate(input ticket: Ticket,  output output: Ticket) {
     transition ticket.state: Created -> output.state: Active;
 
         require ticket.state < Ticket::Active, "already active";
@@ -469,12 +469,12 @@ action activate(input ticket: Ticket,  output output: Ticket) {
 const FLOW_WRONG_QUALIFIED_STATE_FIELD_PROGRAM: &str = r#"
 module test;
 
-receipt Ticket has store {
+pub resource Ticket has store {
     state: u8,
     id: u64,
 }
 
-receipt OtherTicket has store {
+pub resource OtherTicket has store {
     state: u8,
     id: u64,
 }
@@ -487,7 +487,7 @@ flow OtherTicket.state {
     Draft -> Live;
 }
 
-action activate(input ticket: Ticket) -> Ticket {
+pub action activate(input ticket: Ticket) -> Ticket {
 
         consume ticket;
         return create Ticket {

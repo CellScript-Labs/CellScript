@@ -60,8 +60,6 @@ impl LspServer {
             let (name, fields) = match item {
                 Item::Struct(def) => (&def.name, &def.fields),
                 Item::Resource(def) => (&def.name, &def.fields),
-                Item::Shared(def) => (&def.name, &def.fields),
-                Item::Receipt(def) => (&def.name, &def.fields),
                 _ => return None,
             };
             fields.iter().any(|field| field.name == symbol && field.span.start <= offset && offset < field.span.end).then_some(name)

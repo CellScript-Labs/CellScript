@@ -2,7 +2,7 @@
 // cellscript-test: target: riscv64-elf
 module scenario_assertion_failure;
 
-action main() {
+pub action main() {
 
         require false, "expected failure";
 }

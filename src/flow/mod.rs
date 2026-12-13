@@ -612,7 +612,7 @@ mod tests {
     #[test]
     fn fresh_state_validation_does_not_depend_on_an_explicit_identity_request() {
         for identity in ["", "identity(field(id))"] {
-            let source = format!("module fresh_states; resource Note has store,create {identity} {{id:u64,state:u64,}} flow Note.state {{Live -> Closed;}} action mint(witness owner:Address,output next:Note) {{fresh next {{data {{id=7,state=0,}};lock=exact(owner);}}}}");
+            let source = format!("module fresh_states; pub resource Note has store,create {identity} {{id:u64,state:u64,}} flow Note.state {{Live -> Closed;}} pub action mint(witness owner:Address,output next:Note) {{fresh next {{data {{id=7,state=0,}};lock=exact(owner);}}}}");
             assert!(super::diagnostics(&parse_module(&source)).is_empty());
             let invalid = source.replace("state=0", "state=99");
             assert!(super::diagnostics(&parse_module(&invalid)).iter().any(|error| error.message.contains("out of range")));
@@ -625,13 +625,13 @@ mod tests {
             r#"
 module test;
 
-enum OfferState {
+pub enum OfferState {
     Live,
     Filled,
     Cancelled,
 }
 
-resource Offer has store {
+pub resource Offer has store {
     state: OfferState,
     amount: u64,
 }
@@ -640,7 +640,7 @@ flow Offer.state {
     Live -> Filled;
 }
 
-action cancel(input input: Offer,  output output: Offer) {
+pub action cancel(input input: Offer,  output output: Offer) {
     transition input.state: Live -> output.state: Cancelled;
 
         require input.amount == output.amount;
@@ -664,12 +664,12 @@ action cancel(input input: Offer,  output output: Offer) {
             r#"
 module test;
 
-enum OfferState {
+pub enum OfferState {
     Created,
     Live,
 }
 
-resource Offer has store {
+pub resource Offer has store {
     state: OfferState,
     amount: u64,
 }
@@ -679,7 +679,7 @@ flow Offer.state {
     Live -> Created;
 }
 
-action reset(input input: Offer,  output output: Offer) {
+pub action reset(input input: Offer,  output output: Offer) {
     transition input.state: Live -> output.state: Created;
 
         require input.amount == output.amount;

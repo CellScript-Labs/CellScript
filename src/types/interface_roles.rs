@@ -119,9 +119,7 @@ impl SourceRoles<'_, '_> {
                     self.ty(&role.schema, role.span)?;
                 }
             }
-            Item::Resource(def) => self.fields(&def.fields, def.validity.as_ref())?,
-            Item::Shared(def) => self.fields(&def.fields, def.validity.as_ref())?,
-            Item::Receipt(def) => {
+            Item::Resource(def) => {
                 self.fields(&def.fields, def.validity.as_ref())?;
                 if let Some(ty) = &def.claim_output {
                     self.ty(ty, def.span)?;
@@ -352,7 +350,7 @@ mod tests {
 
     #[test]
     fn source_role_scan_leaves_unrelated_type_limits_to_their_own_phase() {
-        let mut module = crate::parser::parse(&crate::lexer::lex("module roles; struct Data { value: u8, }").unwrap()).unwrap();
+        let mut module = crate::parser::parse(&crate::lexer::lex("module roles; pub struct Data { value: u8, }").unwrap()).unwrap();
         let Item::Struct(definition) = &mut module.items[0] else { panic!("expected source record") };
         for _ in 0..40 {
             definition.fields[0].ty = Type::Array(Box::new(definition.fields[0].ty.clone()), 1);

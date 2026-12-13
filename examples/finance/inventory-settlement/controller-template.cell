@@ -7,14 +7,14 @@ use finance_inventory_settlement::{
     valid_inventory_genesis
 };
 // INVENTORY_IMPORTS
-private struct Origin has fixed, serializable {
+struct Origin has fixed, serializable {
     since: u64,
     tx_hash: Hash,
     index: u32,
     output_index: u64,
 }
 
-public action verify(witness mode: u64, witness specified: u64, witness limit: u64, witness charge: u64,
+pub action verify(witness mode: u64, witness specified: u64, witness limit: u64, witness charge: u64,
 witness rebate: u64, witness expected: Hash) -> u64 {
     let before = source::input(0);
     let after = source::output(0);

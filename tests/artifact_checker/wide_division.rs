@@ -5,7 +5,7 @@ fn shared_wide_divider_rejects_a_changed_machine_body() {
     let fixture = Fixture::from_source(
         r#"
 module shared_divider;
-action verify(witness numerator: u128, witness divisor: u128, witness expected: u128) {
+pub action verify(witness numerator: u128, witness divisor: u128, witness expected: u128) {
     let quotient = numerator / divisor;
     let residue = numerator % divisor;
     let again = quotient / divisor;

@@ -2101,7 +2101,7 @@ mod verifier_failure_tests {
             ("let number = ckb::header_epoch_number();", Some("__ckb_header_epoch_number")),
             ("let since = ckb::input_since();", Some("__ckb_input_since")),
         ] {
-            let source = format!("module scalar_context;\naction main() -> u64 {{ \n{statement}\nreturn 0; }}");
+            let source = format!("module scalar_context;\npub action main() -> u64 {{ \n{statement}\nreturn 0; }}");
             let ast = crate::frontend::parse(&source, crate::CellScriptEdition::Edition2027).unwrap();
             let ir = crate::ir::generate(&ast).unwrap();
             let generated = generator().generate(&ir, ArtifactFormat::RiscvAssembly).unwrap();

@@ -292,7 +292,7 @@ fn relaxed_branches_preserve_the_physical_address_of_a_literal_script_hash_input
     let pushes = "        bytes.push(x as u8);\n".repeat(100);
     let source = format!(
         r#"module literal_address;
-action verify(witness x: u64, witness issuer: Hash, witness expected: ScriptHash) -> u64 {{
+pub action verify(witness x: u64, witness issuer: Hash, witness expected: ScriptHash) -> u64 {{
     let mut n = x;
     if x > 0 {{
         let mut bytes: Vec<u8> = Vec::new();

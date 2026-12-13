@@ -1,30 +1,30 @@
 module finance_deployment;
 // Replace these explicit source inputs with the exact compiled dependency
 // hashes before freezing a deployment. All-zero code hashes fail closed.
-public fn asset_code_hash() -> Hash {
+pub fn asset_code_hash() -> Hash {
     return Hash::zero();
 }
 
-public fn reserve_code_hash() -> Hash {
+pub fn reserve_code_hash() -> Hash {
     return Hash::zero();
 }
 
-public fn lp_code_hash() -> Hash {
+pub fn lp_code_hash() -> Hash {
     return Hash::zero();
 }
 
-public fn minimum_code_hash() -> Hash {
+pub fn minimum_code_hash() -> Hash {
     return Hash::zero();
 }
 
-public fn network_domain() -> Hash {
+pub fn network_domain() -> Hash {
     return Hash::zero();
 }
 
-public fn escrow_code_hash() -> Hash {
+pub fn escrow_code_hash() -> Hash {
     return Hash::zero();
 }
 
-public fn allocation_code_hash() -> Hash {
+pub fn allocation_code_hash() -> Hash {
     return Hash::zero();
 }

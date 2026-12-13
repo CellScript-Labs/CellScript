@@ -2,6 +2,6 @@
 // audit: contains=references are reserved
 module authoring::reserved_mutable_reference;
 
-resource Config has store { value: u64, }
-fn mutate(config: &mut Config) {}
-action verify() {}
+pub resource Config has store { value: u64, }
+pub fn mutate(config: &mut Config) {}
+pub action verify() {}

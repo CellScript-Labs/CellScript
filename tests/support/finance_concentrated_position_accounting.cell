@@ -14,7 +14,7 @@ use finance_concentrated_tick_index::{
     Tick
 };
 
-public action fund(witness pool: Hash, witness change: RangeLiquidityChange, witness lower_before: Tick,
+pub action fund(witness pool: Hash, witness change: RangeLiquidityChange, witness lower_before: Tick,
 witness lower_after: Tick, witness lower_path: [Hash; 14], witness upper_before: Tick, witness upper_after: Tick,
 witness upper_path: [Hash; 14], witness prior_root: Hash, witness intermediate_root: Hash, witness next_root: Hash,
 witness before: PositionBalance, witness after: PositionBalance, witness amounts: PositionSettlement) {
@@ -22,14 +22,14 @@ witness before: PositionBalance, witness after: PositionBalance, witness amounts
     upper_after, upper_path, prior_root, intermediate_root, next_root, before, after, amounts);
 }
 
-public action realise(witness pool: Hash, witness change: RangeLiquidityChange, witness lower: Tick,
+pub action realise(witness pool: Hash, witness change: RangeLiquidityChange, witness lower: Tick,
 witness lower_path: [Hash; 14], witness upper: Tick, witness upper_path: [Hash; 14], witness committed_root: Hash,
 witness before: PositionBalance, witness after: PositionBalance, witness amounts: PositionSettlement) {
     require check_position_realisation(pool, change, lower, lower_path, upper, upper_path, committed_root,
     before, after, amounts);
 }
 
-public resource PoolAccounting has store {
+pub resource PoolAccounting has store {
     tick: u64,
     active: u128,
     root: Hash,
@@ -44,7 +44,7 @@ public resource PoolAccounting has store {
     pool: Hash,
 }
 
-public resource PositionAccounting has store {
+pub resource PositionAccounting has store {
     liquidity: u128,
     checkpoint_a: u128,
     checkpoint_b: u128,
@@ -54,7 +54,7 @@ public resource PositionAccounting has store {
     fraction_b: u64,
 }
 
-public action fund_cells(witness pool: Hash, witness change: RangeLiquidityChange, witness lower_before: Tick,
+pub action fund_cells(witness pool: Hash, witness change: RangeLiquidityChange, witness lower_before: Tick,
 witness lower_after: Tick, witness lower_path: [Hash; 14], witness upper_before: Tick, witness upper_after: Tick,
 witness upper_path: [Hash; 14], witness intermediate_root: Hash, witness amounts: PositionSettlement) {
     let old_pool = ckb::input::<PoolAccounting>(0).data;

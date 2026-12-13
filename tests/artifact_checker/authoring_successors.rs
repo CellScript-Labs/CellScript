@@ -5,8 +5,8 @@ use std::sync::OnceLock;
 const SOURCE: &str = r#"// test-artifact: {"entry":"update","layout":"Note"}
 
 module authoring_checker::branches;
-resource Note has store, replace, relock { amount: u64, }
-action update(
+pub resource Note has store, replace, relock { amount: u64, }
+pub action update(
         input before: Note,
         witness choose: bool,
         output after: Note,
@@ -88,7 +88,7 @@ fn independent_checker_reconstructs_fresh_and_pool_script_authority() {
 
 #[test]
 fn independent_checker_requires_unique_creation_to_match_its_declared_identity() {
-    let source = "module identity_defaults; resource Token has store,create identity(field(amount)) {amount:u64,} action mint(witness recipient:Address)->Token {create_unique::<Token>() {amount:7,} with_lock(recipient)}";
+    let source = "module identity_defaults; pub resource Token has store,create identity(field(amount)) {amount:u64,} pub action mint(witness recipient:Address)->Token {create_unique::<Token>() {amount:7,} with_lock(recipient)}";
     let mut fixture = Fixture::from_source(source);
     let operation = fixture
         .record
@@ -268,7 +268,7 @@ fn independent_checker_binds_mixed_kernel_occurrences_and_rejects_rehashed_forge
 
 #[test]
 fn independent_checker_rejects_quantity_burn_relabelled_as_object_retirement() {
-    let source="module quantity_forgery; resource Token has store,consume,burn {amount:u64,} action burn(input token:Token) {burn_amount(token,field=amount);}";
+    let source="module quantity_forgery; pub resource Token has store,consume,burn {amount:u64,} pub action burn(input token:Token) {burn_amount(token,field=amount);}";
     let mut fixture = Fixture::from_source(source);
     let disposition = &mut fixture.record.typed_semantics.foundation.dispositions[0];
     assert!(matches!(&disposition.input,Some(InputDisposition::Consumed { operation,.. }) if operation=="burn-amount"));
@@ -291,7 +291,7 @@ fn independent_checker_rejects_quantity_burn_relabelled_as_object_retirement() {
             .unwrap_err();
     assert_eq!(error.code, CheckerRejectionCode::V2419TypedSemanticsInvalid, "{error}");
     assert!(error.message.contains("quantity destruction cannot establish an object-absence disposition"), "{error}");
-    let unreachable="module unreachable_quantity; resource Token has store,consume,burn {amount:u64,} action close(input token:Token) {if true {destroy_singleton_type(token);} else {burn_amount(token,field=amount);}}";
+    let unreachable="module unreachable_quantity; pub resource Token has store,consume,burn {amount:u64,} pub action close(input token:Token) {if true {destroy_singleton_type(token);} else {burn_amount(token,field=amount);}}";
     let result = cellscript::compile(
         unreachable,
         CompileOptions {

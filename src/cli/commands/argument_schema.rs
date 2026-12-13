@@ -1683,7 +1683,7 @@ impl CliParser {
                             .arg_required_else_help(true)
                             .subcommand(
                                 ClapCommand::new("create")
-                                    .about("Create a P-256 reproducer key and public policy enrollment record")
+                                    .about("Create a P-256 reproducer key and pub policy enrollment record")
                                     .arg(
                                         Arg::new("builder-id")
                                             .long("builder-id")

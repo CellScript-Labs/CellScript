@@ -1263,11 +1263,11 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-resource Token has store, replace, relock, consume {
+pub resource Token has store, replace, relock, consume {
     amount: u64,
 }
 
-action mint(witness amount: u64) -> Token {
+pub action mint(witness amount: u64) -> Token {
 
         create Token { amount: amount, }
 }
@@ -1317,11 +1317,11 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-resource Token has store, replace, relock, consume {
+pub resource Token has store, replace, relock, consume {
     amount: u64,
 }
 
-action mint(witness amount: u64) -> Token {
+pub action mint(witness amount: u64) -> Token {
 
         create Token { amount: amount, }
 }

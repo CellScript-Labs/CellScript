@@ -1,12 +1,12 @@
 module document_configuration;
 
-resource Document has store {
+pub resource Document has store {
     revision: u64,
 }
 
 // A non-financial descriptor admission: reading a typed document and computing
 // the complete Script identity are both existing, independently supported APIs.
-action verify(witness code: Hash, witness issuer: Hash, witness expected: ScriptHash) -> u64 {
+pub action verify(witness code: Hash, witness issuer: Hash, witness expected: ScriptHash) -> u64 {
 
         let revision = ckb::input::<Document>(0).data.revision;
         let descriptor = script::new(code, 4, script::args(issuer));

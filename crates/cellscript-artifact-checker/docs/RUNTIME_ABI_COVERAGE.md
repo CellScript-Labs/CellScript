@@ -4,7 +4,7 @@ Status: current coverage inventory, 2026-12-10. This inventories assurance;
 it does not claim complete runtime-body verification or source equivalence.
 
 The [closed registry](../src/runtime_contract.rs)
-contains 229 helper contracts across 12 return conventions, including eight
+contains 230 helper contracts across 12 return conventions, including eight
 inline contracts. Counts below include inline and deferred/failing contracts.
 They count descriptions, not independent proofs. The checker test
 `runtime_abi_coverage_inventory_matches_documented_counts` binds these counts to
@@ -16,7 +16,7 @@ the actual registry and requires an explicit row for every convention.
 | `ScalarOrAbort` | 19 | Result in a0; failures terminate internally | Bounded header, witness and profile recognizers cover their admitted paths. The exact child result has a machine-body and call-site proof. Raw IPC read and inherited-fd have focused VM controls. |
 | `ScalarZeroStatusOrAbort` | 16 | Value in a0 and zero in a1; failure aborts | Typed Cell property recognizers validate capacity/data-size bodies and caller transport; the compiler inventory requires decoded normal returns to establish zero in a1. This regression is separate from production body admission and memory-content proof. |
 | `ScalarStatusA1` | 53 | a0 valid only after checking a1 | Four legacy getters have complete helper and incoming-guard decoding; typed property recognizers cover additional named shapes. No generic decoder covers all 53. |
-| `StatusA0` | 58 | Caller interprets a0; EXEC may return only on failure | Selected membership/instance/handle/profile paths are checked separately. No single class-wide proof establishes successful status semantics. |
+| `StatusA0` | 59 | Caller interprets a0; EXEC may return only on failure | Selected membership/instance/handle/profile paths are checked separately. No single class-wide proof establishes successful status semantics. |
 | `ReturnedStatusA0` | 7 | Explicit returned status/predicate in a0 | The fixed-byte pipe writer has independent body and caller checks. WAIT, word write and close have VM fixtures. |
 | `BufferStatusA0` | 46 | Caller-owned output buffer plus a0 status | Named hash, witness and exact child byte result decoders bind finite buffer extents, calls and guards. The Type policy payload reader binds the witness and Type hash to the same Cell coordinate and checks the selected tag before hashing. |
 | `NoReturn` | 9 | No successful return | Abort sink and deferred-error paths are checked; six deferred symbols abort with 66/86/87, two inline collection guards with 24. Shared availability descriptions alone do not prove their bodies. |
@@ -297,6 +297,7 @@ above to each row. No unlisted helper can acquire an implicit ABI contract.
 | `__ckb_source_output` | `ScalarOrAbort` | standalone |
 | `__ckb_spawn_read_cell_dep_bytes` | `BufferStatusA0` | standalone |
 | `__ckb_spawn_read_cell_dep_u64` | `ScalarOrAbort` | standalone |
+| `__ckb_spawn_wait_cell_dep_no_args` | `StatusA0` | standalone |
 | `__ckb_spawn_wait_cell_dep_hex4` | `StatusA0` | standalone |
 | `__ckb_spawn_with_fd1` | `StatusA0ValueA1` | standalone |
 | `__ckb_timestamp_millis_to_u64` | `ScalarValue` | standalone |

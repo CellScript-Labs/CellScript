@@ -2,14 +2,14 @@ module finance_hook_policy;
 
 use finance_layouts::PoolState;
 
-public resource HookState has store {
+pub resource HookState has store {
     pool: Hash,
     calls: u64,
     last_pool_revision: u64,
     transcript: Hash,
 }
 
-private struct SwapHookReceipt has fixed, serializable {
+struct SwapHookReceipt has fixed, serializable {
     pool: Hash,
     previous_tx: Hash,
     previous_index: u32,
@@ -21,7 +21,7 @@ private struct SwapHookReceipt has fixed, serializable {
     after: u64,
 }
 
-private struct HookTransition has fixed, serializable {
+struct HookTransition has fixed, serializable {
     version: u8,
     previous_hook_tx: Hash,
     previous_hook_index: u32,
@@ -29,7 +29,7 @@ private struct HookTransition has fixed, serializable {
     approved_swap: Hash,
 }
 
-private fn swap_context() -> bool {
+fn swap_context() -> bool {
     let spent = source::input(0);
     let successor = source::output(0);
     if ((ckb::cell_data_size(spent) != 264) || (ckb::cell_data_size(successor) != 264)) {
@@ -41,7 +41,7 @@ private fn swap_context() -> bool {
     return (pool != Hash::zero()) && (after.data.pool == pool) && (before.data.pool == pool) && (ckb::cell_type_hash(successor) == pool) && (ckb::cell_lock_hash(spent) == ckb::cell_lock_hash(successor)) && (after.data.revision > before.data.revision) && ((after.data.revision - before.data.revision) == 1);
 }
 
-public fn before_swap() -> u64 {
+pub fn before_swap() -> u64 {
     if !swap_context() {
         return 0;
     }
@@ -53,7 +53,7 @@ public fn before_swap() -> u64 {
     return 1;
 }
 
-public fn after_swap() -> u64 {
+pub fn after_swap() -> u64 {
     if !swap_context() {
         return 0;
     }
@@ -65,7 +65,7 @@ public fn after_swap() -> u64 {
     return 1;
 }
 
-public fn approved_swap_receipt_hash() -> Hash {
+pub fn approved_swap_receipt_hash() -> Hash {
     let spent = source::input(0);
     return ckb::hash_data_packed(new SwapHookReceipt {
         pool: ckb::cell_type_hash(spent),
@@ -80,7 +80,7 @@ public fn approved_swap_receipt_hash() -> Hash {
     });
 }
 
-public fn check_hook_state_transition() -> bool {
+pub fn check_hook_state_transition() -> bool {
     let input = source::input(6);
     let output = source::output(6);
     if ((ckb::cell_data_size(input) != 80) || (ckb::cell_data_size(output) != 80)) {

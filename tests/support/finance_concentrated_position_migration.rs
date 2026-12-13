@@ -27,9 +27,9 @@ impl Deployment {
         let literal = |bytes: &[u8]| bytes.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
         let root = format!(
             "module finance_concentrated_migration_deployment;\n\
-             public fn migration_genesis() -> Hash {{ return Hash::from_bytes(b\"{}\"); }}\n\
-             public fn migration_permit_type() -> Hash {{ return Hash::from_bytes(b\"{}\"); }}\n\
-             public fn migration_immutable_lock() -> Hash {{ return Hash::from_bytes(b\"{}\"); }}\n",
+             pub fn migration_genesis() -> Hash {{ return Hash::from_bytes(b\"{}\"); }}\n\
+             pub fn migration_permit_type() -> Hash {{ return Hash::from_bytes(b\"{}\"); }}\n\
+             pub fn migration_immutable_lock() -> Hash {{ return Hash::from_bytes(b\"{}\"); }}\n",
             literal(&NETWORK),
             literal(permit.calc_script_hash().as_slice()),
             literal(minimum.script(&[]).code_hash().as_slice())

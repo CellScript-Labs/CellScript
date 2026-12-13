@@ -48,18 +48,6 @@ impl LspServer {
                 location: Location { uri: uri.to_string(), range: span_to_range(source, r.span) },
                 container_name: None,
             }),
-            Item::Shared(s) => Some(SymbolInformation {
-                name: s.name.clone(),
-                kind: SymbolKind::Struct,
-                location: Location { uri: uri.to_string(), range: span_to_range(source, s.span) },
-                container_name: None,
-            }),
-            Item::Receipt(r) => Some(SymbolInformation {
-                name: r.name.clone(),
-                kind: SymbolKind::Struct,
-                location: Location { uri: uri.to_string(), range: span_to_range(source, r.span) },
-                container_name: None,
-            }),
             Item::Struct(s) => Some(SymbolInformation {
                 name: s.name.clone(),
                 kind: SymbolKind::Struct,

@@ -1,10 +1,10 @@
 module cellscript::language::verification::transaction_views;
 
-resource AuditedCell has store {
+pub resource AuditedCell has store {
     amount: u64,
 }
 
-action inspect_transaction() -> u64 {
+pub action inspect_transaction() -> u64 {
     let input = ckb::input::<AuditedCell>(0);
     let output = ckb::output::<AuditedCell>(0);
     let dep = ckb::cell_dep(0);

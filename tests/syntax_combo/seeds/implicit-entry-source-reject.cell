@@ -3,4 +3,4 @@
 // audit: contains=witness amount: u64
 module cellscript::audit::implicit_entry_source;
 
-action inspect(amount: u64) -> u64 { amount }
+pub action inspect(amount: u64) -> u64 { amount }

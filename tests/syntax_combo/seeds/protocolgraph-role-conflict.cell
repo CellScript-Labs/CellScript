@@ -5,12 +5,12 @@
 // audit: protocol_role_conflict=true
 module cellscript::audit::seed_protocolgraph_role_conflict;
 
-enum SwapState {
+pub enum SwapState {
     Pending,
     Refunded,
 }
 
-resource SwapLock has store {
+pub resource SwapLock has store {
     state: SwapState,
     initiator: Address,
     participant: Address,
@@ -22,7 +22,7 @@ flow SwapLock.state {
     Pending -> Refunded;
 }
 
-action refund(input swap: SwapLock, witness initiator: Address,  output output: SwapLock) {
+pub action refund(input swap: SwapLock, witness initiator: Address,  output output: SwapLock) {
     transition swap.state: Pending -> output.state: Refunded;
 
         require initiator == swap.participant;

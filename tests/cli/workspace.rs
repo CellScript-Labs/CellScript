@@ -87,7 +87,7 @@ version = "0.1.0"
     std::fs::write(
         pkg_a.join("src").join("main.cell"),
         r#"module pkg_a;
-action hello() -> u64 {
+pub action hello() -> u64 {
 
         let x: u64 = 42;
         return x;
@@ -112,7 +112,7 @@ version = "0.1.0"
     std::fs::write(
         pkg_b.join("src").join("main.cell"),
         r#"module pkg_b;
-action world() -> u64 {
+pub action world() -> u64 {
 
         let y: u64 = 99;
         return y;
@@ -163,7 +163,7 @@ version = "0.1.0"
     std::fs::write(
         alpha.join("src").join("main.cell"),
         r#"module alpha;
-action run() -> u64 {  let x: u64 = 1; return x; }
+pub action run() -> u64 {  let x: u64 = 1; return x; }
 "#,
     )
     .unwrap();
@@ -184,7 +184,7 @@ version = "0.1.0"
     std::fs::write(
         beta.join("src").join("main.cell"),
         r#"module beta;
-action run() -> u64 {  let y: u64 = 2; return y; }
+pub action run() -> u64 {  let y: u64 = 2; return y; }
 "#,
     )
     .unwrap();
@@ -232,7 +232,7 @@ version = "0.1.0"
     std::fs::write(
         lib_a.join("src").join("main.cell"),
         r#"module lib_a;
-action compute() -> u64 {  let v: u64 = 7; return v; }
+pub action compute() -> u64 {  let v: u64 = 7; return v; }
 "#,
     )
     .unwrap();
@@ -304,7 +304,7 @@ entry = "src/types.cell"
         shared.join("src").join("types.cell"),
         r#"module shared::types;
 
-resource Token has store, replace, relock, consume, burn {
+pub resource Token has store, replace, relock, consume, burn {
     amount: u64,
 }
 
@@ -334,7 +334,7 @@ shared_types = { path = "../shared_types" }
 
 use shared::types::Token;
 
-action passthrough(input token: Token) -> Token {
+pub action passthrough(input token: Token) -> Token {
 
         token
 }
@@ -622,7 +622,7 @@ fn cellc_update_plan_includes_package_workspace_root_and_members() {
         "[package]\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\nname = \"root_package\"\nversion = \"1.0.0\"\n\n[workspace]\nmembers = [\"member\"]\n",
     )
     .unwrap();
-    std::fs::write(root.join("src/main.cell"), "module root_package;\n\naction run() -> u64 {\n    \n        1\n}\n")
+    std::fs::write(root.join("src/main.cell"), "module root_package;\n\npub action run() -> u64 {\n    \n        1\n}\n")
         .unwrap();
     let member = write_workspace_member(root, "member", "member", &[]);
     lock_package(root);

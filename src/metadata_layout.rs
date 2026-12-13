@@ -209,11 +209,21 @@ pub(super) fn metadata_flow_state_fields(ir: &ir::IrModule) -> HashMap<String, S
     fields
 }
 
-pub(super) fn metadata_cell_type_kinds(ir: &ir::IrModule) -> HashMap<String, ir::IrTypeKind> {
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ResourcePolicy {
+    pub shared_contention: bool,
+    pub claimable: bool,
+}
+pub(crate) type ResourcePolicies = HashMap<String, ResourcePolicy>;
+
+pub(super) fn metadata_resource_policies(ir: &ir::IrModule) -> crate::metadata_layout::ResourcePolicies {
     let mut kinds = HashMap::new();
     for type_def in &ir.external_type_defs {
         if type_def.kind != ir::IrTypeKind::Struct {
-            kinds.insert(type_def.name.clone(), type_def.kind);
+            kinds.insert(
+                type_def.name.clone(),
+                ResourcePolicy { shared_contention: type_def.shared_contention, claimable: type_def.claim_output.is_some() },
+            );
         }
     }
     for item in &ir.items {
@@ -221,7 +231,10 @@ pub(super) fn metadata_cell_type_kinds(ir: &ir::IrModule) -> HashMap<String, ir:
             continue;
         };
         if type_def.kind != ir::IrTypeKind::Struct {
-            kinds.insert(type_def.name.clone(), type_def.kind);
+            kinds.insert(
+                type_def.name.clone(),
+                ResourcePolicy { shared_contention: type_def.shared_contention, claimable: type_def.claim_output.is_some() },
+            );
         }
     }
     kinds
@@ -337,80 +350,80 @@ pub(super) fn module_validity_path_coverage(ir: &ir::IrModule) -> ValidityPathCo
 
 pub(super) fn ir_operand_contains_cell_backed_value(
     operand: &ir::IrOperand,
-    cell_type_kinds: &HashMap<String, ir::IrTypeKind>,
+    resource_policies: &crate::metadata_layout::ResourcePolicies,
 ) -> bool {
     match operand {
-        ir::IrOperand::Var(var) => ir_type_contains_cell_backed_value(&var.ty, cell_type_kinds),
+        ir::IrOperand::Var(var) => ir_type_contains_cell_backed_value(&var.ty, resource_policies),
         ir::IrOperand::Const(_) => false,
     }
 }
 
 pub(super) fn ir_operand_is_cell_backed_collection(
     operand: &ir::IrOperand,
-    cell_type_kinds: &HashMap<String, ir::IrTypeKind>,
+    resource_policies: &crate::metadata_layout::ResourcePolicies,
 ) -> bool {
     match operand {
-        ir::IrOperand::Var(var) => ir_type_is_cell_backed_collection(&var.ty, cell_type_kinds),
+        ir::IrOperand::Var(var) => ir_type_is_cell_backed_collection(&var.ty, resource_policies),
         ir::IrOperand::Const(_) => false,
     }
 }
 
 pub(super) fn ir_operand_cell_backed_type_names(
     operand: &ir::IrOperand,
-    cell_type_kinds: &HashMap<String, ir::IrTypeKind>,
+    resource_policies: &crate::metadata_layout::ResourcePolicies,
 ) -> Vec<String> {
     match operand {
-        ir::IrOperand::Var(var) => ir_type_cell_backed_value_type_names(&var.ty, cell_type_kinds),
+        ir::IrOperand::Var(var) => ir_type_cell_backed_value_type_names(&var.ty, resource_policies),
         ir::IrOperand::Const(_) => Vec::new(),
     }
 }
 
 pub(super) fn ir_operand_cell_backed_collection_type_names(
     operand: &ir::IrOperand,
-    cell_type_kinds: &HashMap<String, ir::IrTypeKind>,
+    resource_policies: &crate::metadata_layout::ResourcePolicies,
 ) -> Vec<String> {
     match operand {
-        ir::IrOperand::Var(var) => ir_type_cell_backed_collection_type_names(&var.ty, cell_type_kinds),
+        ir::IrOperand::Var(var) => ir_type_cell_backed_collection_type_names(&var.ty, resource_policies),
         ir::IrOperand::Const(_) => Vec::new(),
     }
 }
 
-fn ir_type_contains_cell_backed_value(ty: &ir::IrType, cell_type_kinds: &HashMap<String, ir::IrTypeKind>) -> bool {
+fn ir_type_contains_cell_backed_value(ty: &ir::IrType, resource_policies: &crate::metadata_layout::ResourcePolicies) -> bool {
     match ty {
-        ir::IrType::Bounded(collection) => ir_type_contains_cell_backed_value(&collection.element_type, cell_type_kinds),
-        ir::IrType::Vector(Some(element)) => ir_type_contains_cell_backed_value(element, cell_type_kinds),
-        ir::IrType::Array(inner, _) => ir_type_contains_cell_backed_value(inner, cell_type_kinds),
-        ir::IrType::Tuple(items) => items.iter().any(|item| ir_type_contains_cell_backed_value(item, cell_type_kinds)),
-        ir::IrType::Named(name) => cell_type_kinds.contains_key(name),
+        ir::IrType::Bounded(collection) => ir_type_contains_cell_backed_value(&collection.element_type, resource_policies),
+        ir::IrType::Vector(Some(element)) => ir_type_contains_cell_backed_value(element, resource_policies),
+        ir::IrType::Array(inner, _) => ir_type_contains_cell_backed_value(inner, resource_policies),
+        ir::IrType::Tuple(items) => items.iter().any(|item| ir_type_contains_cell_backed_value(item, resource_policies)),
+        ir::IrType::Named(name) => resource_policies.contains_key(name),
         ir::IrType::Ref(_) | ir::IrType::MutRef(_) => false,
         _ => false,
     }
 }
 
-fn ir_type_cell_backed_value_type_names(ty: &ir::IrType, cell_type_kinds: &HashMap<String, ir::IrTypeKind>) -> Vec<String> {
+fn ir_type_cell_backed_value_type_names(ty: &ir::IrType, resource_policies: &crate::metadata_layout::ResourcePolicies) -> Vec<String> {
     let mut names = BTreeSet::new();
-    collect_ir_type_cell_backed_value_type_names(ty, cell_type_kinds, &mut names);
+    collect_ir_type_cell_backed_value_type_names(ty, resource_policies, &mut names);
     names.into_iter().collect()
 }
 
 fn collect_ir_type_cell_backed_value_type_names(
     ty: &ir::IrType,
-    cell_type_kinds: &HashMap<String, ir::IrTypeKind>,
+    resource_policies: &crate::metadata_layout::ResourcePolicies,
     names: &mut BTreeSet<String>,
 ) {
     match ty {
         ir::IrType::Bounded(collection) => {
-            collect_ir_type_cell_backed_value_type_names(&collection.element_type, cell_type_kinds, names)
+            collect_ir_type_cell_backed_value_type_names(&collection.element_type, resource_policies, names)
         }
-        ir::IrType::Vector(Some(element)) => collect_ir_type_cell_backed_value_type_names(element, cell_type_kinds, names),
-        ir::IrType::Array(inner, _) => collect_ir_type_cell_backed_value_type_names(inner, cell_type_kinds, names),
+        ir::IrType::Vector(Some(element)) => collect_ir_type_cell_backed_value_type_names(element, resource_policies, names),
+        ir::IrType::Array(inner, _) => collect_ir_type_cell_backed_value_type_names(inner, resource_policies, names),
         ir::IrType::Tuple(items) => {
             for item in items {
-                collect_ir_type_cell_backed_value_type_names(item, cell_type_kinds, names);
+                collect_ir_type_cell_backed_value_type_names(item, resource_policies, names);
             }
         }
         ir::IrType::Named(name) => {
-            if cell_type_kinds.contains_key(name) {
+            if resource_policies.contains_key(name) {
                 names.insert(name.clone());
             }
         }
@@ -419,32 +432,35 @@ fn collect_ir_type_cell_backed_value_type_names(
     }
 }
 
-pub(super) fn ir_type_is_cell_backed_collection(ty: &ir::IrType, cell_type_kinds: &HashMap<String, ir::IrTypeKind>) -> bool {
+pub(super) fn ir_type_is_cell_backed_collection(
+    ty: &ir::IrType,
+    resource_policies: &crate::metadata_layout::ResourcePolicies,
+) -> bool {
     match ty {
-        ir::IrType::Vector(Some(element)) => ir_type_contains_cell_backed_value(element, cell_type_kinds),
-        ir::IrType::Ref(inner) | ir::IrType::MutRef(inner) => ir_type_is_cell_backed_collection(inner, cell_type_kinds),
+        ir::IrType::Vector(Some(element)) => ir_type_contains_cell_backed_value(element, resource_policies),
+        ir::IrType::Ref(inner) | ir::IrType::MutRef(inner) => ir_type_is_cell_backed_collection(inner, resource_policies),
         _ => false,
     }
 }
 
 pub(super) fn ir_type_cell_backed_collection_type_names(
     ty: &ir::IrType,
-    cell_type_kinds: &HashMap<String, ir::IrTypeKind>,
+    resource_policies: &crate::metadata_layout::ResourcePolicies,
 ) -> Vec<String> {
     let mut names = BTreeSet::new();
-    collect_ir_type_cell_backed_collection_type_names(ty, cell_type_kinds, &mut names);
+    collect_ir_type_cell_backed_collection_type_names(ty, resource_policies, &mut names);
     names.into_iter().collect()
 }
 
 fn collect_ir_type_cell_backed_collection_type_names(
     ty: &ir::IrType,
-    cell_type_kinds: &HashMap<String, ir::IrTypeKind>,
+    resource_policies: &crate::metadata_layout::ResourcePolicies,
     names: &mut BTreeSet<String>,
 ) {
     match ty {
-        ir::IrType::Vector(Some(element)) => collect_ir_type_cell_backed_value_type_names(element, cell_type_kinds, names),
+        ir::IrType::Vector(Some(element)) => collect_ir_type_cell_backed_value_type_names(element, resource_policies, names),
         ir::IrType::Ref(inner) | ir::IrType::MutRef(inner) => {
-            collect_ir_type_cell_backed_collection_type_names(inner, cell_type_kinds, names);
+            collect_ir_type_cell_backed_collection_type_names(inner, resource_policies, names);
         }
         _ => {}
     }

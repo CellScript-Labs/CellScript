@@ -2,7 +2,7 @@
 // audit:contains=E2113
 module cellscript::audit::trusted_external_missing_manifest;
 
-action verify() -> u64 {
+pub action verify() -> u64 {
 
     ckb::trusted_exec_cell_dep_u8_args(
         0,

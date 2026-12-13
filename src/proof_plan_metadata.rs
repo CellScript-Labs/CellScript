@@ -16,7 +16,7 @@ pub(super) fn module_proof_plan_metadata(
     type_layouts: &MetadataTypeLayouts,
     flow_states: &HashMap<String, Vec<String>>,
     flow_state_fields: &HashMap<String, String>,
-    cell_type_kinds: &HashMap<String, ir::IrTypeKind>,
+    resource_policies: &crate::metadata_layout::ResourcePolicies,
     pure_const_returns: &HashMap<String, ir::IrConst>,
     module_ckb_runtime_accesses: &[CkbRuntimeAccessMetadata],
 ) -> Vec<ProofPlanMetadata> {
@@ -39,19 +39,19 @@ pub(super) fn module_proof_plan_metadata(
                     &param_schema_vars,
                     type_layouts,
                     &action.params,
-                    cell_type_kinds,
+                    resource_policies,
                     action.return_type.as_ref(),
                     pure_const_returns,
                 );
                 let mut ckb_runtime_features = auto_lowered_aggregate_runtime_features_for_action(ir, action);
                 ckb_runtime_features.extend(merge_ckb_runtime_features(
-                    body_ckb_runtime_features(&action.name, &action.body, cell_type_kinds, type_layouts),
+                    body_ckb_runtime_features(&action.name, &action.body, resource_policies, type_layouts),
                     &action.params,
                 ));
                 let ckb_runtime_features = ckb_runtime_features.into_iter().collect::<Vec<_>>();
                 let mut ckb_runtime_accesses = auto_lowered_aggregate_runtime_accesses_for_action(ir, action);
                 ckb_runtime_accesses.extend(merge_ckb_runtime_accesses(
-                    body_ckb_runtime_accesses(&action.params, &action.body, cell_type_kinds, type_layouts),
+                    body_ckb_runtime_accesses(&action.params, &action.body, resource_policies, type_layouts),
                     &action.params,
                 ));
                 let mut verifier_obligations = body_verifier_obligations(
@@ -66,7 +66,7 @@ pub(super) fn module_proof_plan_metadata(
                     &action.params,
                     flow_states,
                     flow_state_fields,
-                    cell_type_kinds,
+                    resource_policies,
                     action.return_type.as_ref(),
                     pure_const_returns,
                 );
@@ -77,7 +77,7 @@ pub(super) fn module_proof_plan_metadata(
                     &action.body,
                     &action.params,
                     type_layouts,
-                    cell_type_kinds,
+                    resource_policies,
                     pure_const_returns,
                 );
                 proof_plan.extend(crate::proof_plan::build_for_body(
@@ -97,16 +97,16 @@ pub(super) fn module_proof_plan_metadata(
                     &param_schema_vars,
                     type_layouts,
                     &function.params,
-                    cell_type_kinds,
+                    resource_policies,
                     function.return_type.as_ref(),
                     pure_const_returns,
                 );
                 let ckb_runtime_features = merge_ckb_runtime_features(
-                    body_ckb_runtime_features(&function.name, &function.body, cell_type_kinds, type_layouts),
+                    body_ckb_runtime_features(&function.name, &function.body, resource_policies, type_layouts),
                     &function.params,
                 );
                 let ckb_runtime_accesses = merge_ckb_runtime_accesses(
-                    body_ckb_runtime_accesses(&function.params, &function.body, cell_type_kinds, type_layouts),
+                    body_ckb_runtime_accesses(&function.params, &function.body, resource_policies, type_layouts),
                     &function.params,
                 );
                 let verifier_obligations = body_verifier_obligations(
@@ -121,7 +121,7 @@ pub(super) fn module_proof_plan_metadata(
                     &function.params,
                     flow_states,
                     flow_state_fields,
-                    cell_type_kinds,
+                    resource_policies,
                     function.return_type.as_ref(),
                     pure_const_returns,
                 );
@@ -131,7 +131,7 @@ pub(super) fn module_proof_plan_metadata(
                     &function.body,
                     &function.params,
                     type_layouts,
-                    cell_type_kinds,
+                    resource_policies,
                     pure_const_returns,
                 );
                 proof_plan.extend(crate::proof_plan::build_for_body(
@@ -151,16 +151,16 @@ pub(super) fn module_proof_plan_metadata(
                     &param_schema_vars,
                     type_layouts,
                     &lock.params,
-                    cell_type_kinds,
+                    resource_policies,
                     None,
                     pure_const_returns,
                 );
                 let ckb_runtime_features = merge_ckb_runtime_features(
-                    body_ckb_runtime_features(&lock.name, &lock.body, cell_type_kinds, type_layouts),
+                    body_ckb_runtime_features(&lock.name, &lock.body, resource_policies, type_layouts),
                     &lock.params,
                 );
                 let ckb_runtime_accesses = merge_ckb_runtime_accesses(
-                    body_ckb_runtime_accesses(&lock.params, &lock.body, cell_type_kinds, type_layouts),
+                    body_ckb_runtime_accesses(&lock.params, &lock.body, resource_policies, type_layouts),
                     &lock.params,
                 );
                 let verifier_obligations = body_verifier_obligations(
@@ -175,7 +175,7 @@ pub(super) fn module_proof_plan_metadata(
                     &lock.params,
                     flow_states,
                     flow_state_fields,
-                    cell_type_kinds,
+                    resource_policies,
                     None,
                     pure_const_returns,
                 );
@@ -185,7 +185,7 @@ pub(super) fn module_proof_plan_metadata(
                     &lock.body,
                     &lock.params,
                     type_layouts,
-                    cell_type_kinds,
+                    resource_policies,
                     pure_const_returns,
                 );
                 proof_plan.extend(crate::proof_plan::build_for_body(

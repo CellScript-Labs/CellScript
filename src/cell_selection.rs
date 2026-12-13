@@ -287,7 +287,7 @@ pub fn parse(call: &CallExpr) -> Result<Contract> {
 #[cfg(test)]
 mod tests {
     fn source(role: &str, budgets: &str, fields: &str) -> String {
-        format!("module exact_roles::typing;\nresource Token has store {{ {fields} }}\naction verify() -> u64 {{\nckb::verify_cell_roles({budgets}, {role});\nreturn 0;\n}}")
+        format!("module exact_roles::typing;\npub resource Token has store {{ {fields} }}\npub action verify() -> u64 {{\nckb::verify_cell_roles({budgets}, {role});\nreturn 0;\n}}")
     }
 
     fn role() -> String {
@@ -326,7 +326,7 @@ mod tests {
     #[test]
     fn exact_role_source_declarations_cannot_escape_the_verification_call() {
         let source = format!(
-            "module exact_roles::escape;\nresource Token has store {{ id: u64, }}\naction verify() -> u64 {{\n\n{};\nreturn 0;\n}}",
+            "module exact_roles::escape;\npub resource Token has store {{ id: u64, }}\npub action verify() -> u64 {{\n\n{};\nreturn 0;\n}}",
             role()
         );
         let error = crate::compile(&source, crate::CompileOptions::default()).unwrap_err();

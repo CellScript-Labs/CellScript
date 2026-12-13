@@ -5,12 +5,12 @@
 
 module cellscript::audit::edition_2027_pool;
 
-resource Token has store, create, consume {
+pub resource Token has store, create, consume {
     owner: Address,
     amount: u64,
 }
 
-action merge(
+pub action merge(
     input left: Token,
     input right: Token,
     witness recipient: Address,

@@ -20,23 +20,23 @@ use finance_pool::{
 
 use finance_retirement_authority::retirement_owner;
 
-private const DRAIN: u64 = 16;
+const DRAIN: u64 = 16;
 
-private const RELEASE: u64 = 17;
+const RELEASE: u64 = 17;
 
-private const ATOMIC: u64 = 18;
+const ATOMIC: u64 = 18;
 
-private const MAX_NETWORK_FEE: u128 = 100000000;
+const MAX_NETWORK_FEE: u128 = 100000000;
 
-private const MAX_AMOUNT: u128 = 1000000000000;
+const MAX_AMOUNT: u128 = 1000000000000;
 
-private const MINIMUM_LP: u128 = 1000;
+const MINIMUM_LP: u128 = 1000;
 
-private const STATE_BYTES: u64 = 264;
+const STATE_BYTES: u64 = 264;
 
-private const CONFIG_BYTES: u64 = 208;
+const CONFIG_BYTES: u64 = 208;
 
-public lock verify(witness mode: u64, witness input_base: u64, witness output_base: u64, witness a_max: u128,
+pub lock verify(witness mode: u64, witness input_base: u64, witness output_base: u64, witness a_max: u128,
 witness b_max: u128, witness shares: u128, witness min_a: u128, witness min_b: u128, witness owner: Hash) {
     return verify_profile(mode, input_base, output_base, new WitnessAmounts {
         a_max,
@@ -47,7 +47,7 @@ witness b_max: u128, witness shares: u128, witness min_a: u128, witness min_b: u
     }, owner, false);
 }
 
-public fn verify_profile(mode: u64, input_base: u64, output_base: u64, amounts: WitnessAmounts, owner: Hash,
+pub fn verify_profile(mode: u64, input_base: u64, output_base: u64, amounts: WitnessAmounts, owner: Hash,
 atomic: bool) -> bool {
     let authority = retirement_owner();
     let current = source::group_input(0);
@@ -70,11 +70,11 @@ atomic: bool) -> bool {
     return check_pool(mode, input_base, output_base, amounts, owner);
 }
 
-private fn type_id() -> Hash {
+fn type_id() -> Hash {
     return Hash::from_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00TYPE_ID");
 }
 
-private fn bound_reserve(index: u64, amount: u128, pool: Hash, controller: Hash, asset: Hash) -> bool {
+fn bound_reserve(index: u64, amount: u128, pool: Hash, controller: Hash, asset: Hash) -> bool {
     let cell = source::input(index);
     if ckb::cell_data_size(cell) != 112 {
         return false;
@@ -92,7 +92,7 @@ private fn bound_reserve(index: u64, amount: u128, pool: Hash, controller: Hash,
     return true;
 }
 
-private fn wallet_settlement(first_funding: u64, refund_index: u64, owner: Hash, fee: u128, retired_capacity: u128,
+fn wallet_settlement(first_funding: u64, refund_index: u64, owner: Hash, fee: u128, retired_capacity: u128,
 retained_capacity: u128) -> bool {
     let count = ckb::cell_count(source::input(0));
     if (count <= first_funding) || (count > first_funding + 4) {
@@ -117,7 +117,7 @@ retained_capacity: u128) -> bool {
     return (capacity >= fee) && (capacity + retired_capacity == ckb::cell_capacity(refund) as u128 + retained_capacity + fee);
 }
 
-private fn retire(mode: u64, owner: Hash, fee: u128) -> bool {
+fn retire(mode: u64, owner: Hash, fee: u128) -> bool {
     let input = source::input(0);
     let controller = ckb::cell_lock_hash(source::group_input(0));
     if (ckb::cell_count(source::group_input(0)) != 1) || (ckb::cell_data_size(input) != STATE_BYTES) {

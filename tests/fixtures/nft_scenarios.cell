@@ -1,8 +1,8 @@
 module acceptance::nft_scenarios;
 
-resource Nft has store, create, consume, burn { state: u64, }
+pub resource Nft has store, create, consume, burn { state: u64, }
 
-action mint(witness issuer_input: u64, witness identity: u64, witness recipient: Address) {
+pub action mint(witness issuer_input: u64, witness identity: u64, witness recipient: Address) {
 
     require identity > 0;
     let issuer = Hash::from_bytes(ckb::cell_type_args32(source::group_output(0)));
@@ -10,7 +10,7 @@ action mint(witness issuer_input: u64, witness identity: u64, witness recipient:
     create Nft { state: identity, } with_lock(recipient)
 }
 
-action update(input before: Nft, witness recipient: Address) {
+pub action update(input before: Nft, witness recipient: Address) {
 
     require before.state < 18446744073709551615;
     let input = ckb::group_input::<Nft>(0);
@@ -21,7 +21,7 @@ action update(input before: Nft, witness recipient: Address) {
     create Nft { state: next_state, } with_lock(recipient)
 }
 
-action transfer(input before: Nft, witness recipient: Address) {
+pub action transfer(input before: Nft, witness recipient: Address) {
 
     let input = ckb::group_input::<Nft>(0);
     let output = ckb::group_output::<Nft>(0);
@@ -31,7 +31,7 @@ action transfer(input before: Nft, witness recipient: Address) {
     create Nft { state: state, } with_lock(recipient)
 }
 
-action burn(input before: Nft) {
+pub action burn(input before: Nft) {
 
     destroy before;
 }

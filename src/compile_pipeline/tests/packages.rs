@@ -200,9 +200,9 @@ source_roots = ["src", "shared"]
 "#,
         )
         .unwrap();
-        std::fs::write(root.join("src/main.cell"), "module demo::main;\naction ping() -> u64 {\n    \n        1\n}\n")
+        std::fs::write(root.join("src/main.cell"), "module demo::main;\npub action ping() -> u64 {\n    \n        1\n}\n")
             .unwrap();
-        std::fs::write(root.join("shared/types.cell"), "module demo::types;\nstruct Pair { left: u64, right: u64, }\n").unwrap();
+        std::fs::write(root.join("shared/types.cell"), "module demo::types;\npub struct Pair { left: u64, right: u64, }\n").unwrap();
 
         let modules = load_modules_for_input(root).unwrap();
         assert_eq!(modules.len(), 2);
@@ -234,7 +234,7 @@ version = "0.1.0"
             r#"
 module dep::token;
 
-resource Token has store, replace, relock, consume, burn {
+pub resource Token has store, replace, relock, consume, burn {
     amount: u64,
 }
 "#,
@@ -263,7 +263,7 @@ module app::main;
 
 use dep::token::Token;
 
-action pass_through(input token: Token) -> Token {
+pub action pass_through(input token: Token) -> Token {
 
         token
 }
@@ -297,7 +297,7 @@ action pass_through(input token: Token) -> Token {
         .unwrap();
         std::fs::write(
             dep_root.join("src").join("time.cell"),
-            "module legacy::time;\npublic fn legacy_epoch() -> u64 { return env::current_timepoint(); }\n",
+            "module legacy::time;\npub fn legacy_epoch() -> u64 { return env::current_timepoint(); }\n",
         )
         .unwrap();
         std::fs::write(
@@ -316,7 +316,7 @@ legacy_time = { path = "../legacy_time" }
         let entry = app_root.join("src").join("main.cell");
         let source = r#"module typed::app;
 use legacy::time::legacy_epoch;
-action inspect() -> u64 { return legacy_epoch(); }
+pub action inspect() -> u64 { return legacy_epoch(); }
 "#;
         std::fs::write(&entry, source).unwrap();
         lock_package_for_test(&app_root).unwrap();
@@ -336,7 +336,7 @@ action inspect() -> u64 { return legacy_epoch(); }
             &entry,
             &std::collections::BTreeMap::from([(
                 entry.clone(),
-                "module typed::app;\nuse legacy::time::legacy_epoch;\naction inspect() -> EpochNumber { return legacy_epoch(); }\n"
+                "module typed::app;\nuse legacy::time::legacy_epoch;\npub action inspect() -> EpochNumber { return legacy_epoch(); }\n"
                     .into(),
             )]),
             CompileOptions::default(),
@@ -376,12 +376,12 @@ version = "0.1.0"
             r#"
 module generic_dep::pairs;
 
-public struct Pair<T: fixed_value> {
+pub struct Pair<T: fixed_value> {
     left: T,
     right: T,
 }
 
-public fn swap<T: fixed_value>(pair: Pair<T>) -> Pair<T> {
+pub fn swap<T: fixed_value>(pair: Pair<T>) -> Pair<T> {
     return new Pair<T> { left: pair.right, right: pair.left, };
 }
 "#,
@@ -410,7 +410,7 @@ module generic_app::main;
 use generic_dep::pairs::Pair as Duo;
 use generic_dep::pairs::swap as flip;
 
-action verify() -> u64 {
+pub action verify() -> u64 {
 
         let pair: Duo<u64> = new Duo<u64> { left: 20, right: 22, };
         let swapped: Duo<u64> = flip::<u64>(pair);
@@ -455,7 +455,7 @@ action verify() -> u64 {
             r#"
 module audit::entry;
 
-action verify() -> u64 {
+pub action verify() -> u64 {
 
         return 42;
 }
@@ -467,16 +467,16 @@ action verify() -> u64 {
             r#"
 module audit::unrelated;
 
-resource Token has consume {
+pub resource Token has consume {
     amount: u64,
 }
 
-enum Boxed<T> {
+pub enum Boxed<T> {
     Empty,
     Some(T),
 }
 
-fn hide(input: Token) -> Boxed<Token> {
+pub fn hide(input: Token) -> Boxed<Token> {
     Boxed::Some::<Token>(input)
 }
 "#,
@@ -509,12 +509,12 @@ version = "0.1.0"
             r#"
 module nested_layout::schema;
 
-struct Core {
+pub struct Core {
     amount: u64,
     owner: Hash,
 }
 
-struct Signed {
+pub struct Signed {
     core: Core,
     digest: Hash,
     receipt: Hash,
@@ -530,7 +530,7 @@ module nested_layout::main;
 
 use nested_layout::schema::{Core, Signed};
 
-action inspect(witness signed: Signed) -> u64 {
+pub action inspect(witness signed: Signed) -> u64 {
 
         1
 }
@@ -567,7 +567,7 @@ version = "0.1.0"
             r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -602,7 +602,7 @@ version = "0.1.0"
             r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -645,7 +645,7 @@ version = "0.1.0"
             r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -687,7 +687,7 @@ out_dir = "artifacts"
             r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -726,7 +726,7 @@ target = "riscv64-elf"
             r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -765,7 +765,7 @@ target_profile = "ckb"
             r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -805,7 +805,7 @@ target = "riscv64-elf"
             r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -844,7 +844,7 @@ token_std = "0.1.0"
             r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -882,7 +882,7 @@ token_std = { path = "../missing_dep" }
             r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -918,7 +918,7 @@ version = "0.1.0"
             r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -955,7 +955,7 @@ entry = "contracts/main.cell"
             r#"
 module demo::helper;
 
-resource Token has store, replace, relock, consume, burn {
+pub resource Token has store, replace, relock, consume, burn {
     amount: u64,
 }
 "#,
@@ -968,7 +968,7 @@ module demo::main;
 
 use demo::helper::Token;
 
-action pass(input token: Token) -> Token {
+pub action pass(input token: Token) -> Token {
 
         token
 }
@@ -1010,7 +1010,7 @@ app_pkg = { path = "../app_pkg" }
             r#"
 module dep::main;
 
-action dep_ping() -> u64 {
+pub action dep_ping() -> u64 {
 
         1
 }
@@ -1037,7 +1037,7 @@ dep_pkg = { path = "../dep_pkg" }
             r#"
 module app::main;
 
-action app_ping() -> u64 {
+pub action app_ping() -> u64 {
 
         1
 }
@@ -1074,7 +1074,7 @@ source_roots = ["contracts", "shared"]
             r#"
 module demo::token;
 
-resource Token has store, replace, relock, consume, burn {
+pub resource Token has store, replace, relock, consume, burn {
     amount: u64,
 }
 "#,
@@ -1087,7 +1087,7 @@ module demo::main;
 
 use demo::token::Token;
 
-action pass(input token: Token) -> Token {
+pub action pass(input token: Token) -> Token {
 
         token
 }
@@ -1124,7 +1124,7 @@ source_roots = ["src"]
             r#"
 module real::other;
 
-resource Token {
+pub resource Token {
     value: u64,
 }
 "#,
@@ -1137,7 +1137,7 @@ module app;
 
 use missing::module::Token;
 
-action pass(input token: Token) -> Token {
+pub action pass(input token: Token) -> Token {
 
         token
 }
@@ -1173,7 +1173,7 @@ source_roots = ["src"]
             r#"
 module app;
 
-action ok() -> bool {
+pub action ok() -> bool {
 
         true
 }
@@ -1185,7 +1185,7 @@ action ok() -> bool {
             r#"
 module helper;
 
-action broken() -> u64 {
+pub action broken() -> u64 {
 
         true
 }
@@ -1222,7 +1222,7 @@ source_roots = ["src"]
             r#"
 module dep::types;
 
-resource Pair {
+pub resource Pair {
     value: u64,
 }
 "#,
@@ -1235,7 +1235,7 @@ module app;
 
 use dep::types::Pair;
 
-action keep(input pair: Pair) -> Pair {
+pub action keep(input pair: Pair) -> Pair {
 
         pair
 }
@@ -1251,7 +1251,7 @@ action keep(input pair: Pair) -> Pair {
             r#"
 module dep::types;
 
-resource Pair {
+pub resource Pair {
     value: u64,
     nonce: u64,
 }
@@ -1287,7 +1287,7 @@ source_roots = ["contracts", "shared"]
             r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -1325,7 +1325,7 @@ source_roots = ["contracts", "shared"]
             r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -1337,7 +1337,7 @@ action ping() -> u64 {
             r#"
 module demo::token;
 
-resource Token has store, replace, relock, consume, burn {
+pub resource Token has store, replace, relock, consume, burn {
     amount: u64,
 }
 "#,
@@ -1348,7 +1348,7 @@ resource Token has store, replace, relock, consume, burn {
             r#"
 module demo::token;
 
-resource Token has store, replace, relock, consume, burn {
+pub resource Token has store, replace, relock, consume, burn {
     amount: u64,
 }
 "#,
@@ -1370,7 +1370,7 @@ module validity::main;
 
 use validity::schema::{Token};
 
-action mint(witness amount: u64) -> Token {
+pub action mint(witness amount: u64) -> Token {
 
         return create Token { amount: amount, };
 }
@@ -1383,13 +1383,13 @@ action mint(witness amount: u64) -> Token {
                 source: r#"
 module validity::schema;
 
-const MIN_AMOUNT: u64 = 1;
+pub const MIN_AMOUNT: u64 = 1;
 
-fn positive(value: u64) -> bool {
+pub fn positive(value: u64) -> bool {
     return (value > 0);
 }
 
-resource Token has store, create {
+pub resource Token has store, create {
     amount: u64,
 
     validity {

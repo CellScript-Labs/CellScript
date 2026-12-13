@@ -1,7 +1,7 @@
 const INDEXED_TUPLE_PROGRAM: &str = r#"
 module test;
 
-action second(witness entries: [(Address, u64); 2]) -> u64 {
+pub action second(witness entries: [(Address, u64); 2]) -> u64 {
 
         return entries[0].1;
 }
@@ -10,7 +10,7 @@ action second(witness entries: [(Address, u64); 2]) -> u64 {
 const FOREACH_ARRAY_PROGRAM: &str = r#"
 module test;
 
-action sum(witness items: [u64; 3]) -> u64 {
+pub action sum(witness items: [u64; 3]) -> u64 {
 
         let mut total: u64 = 0;
         for item in items {
@@ -23,7 +23,7 @@ action sum(witness items: [u64; 3]) -> u64 {
 const LOCAL_FOREACH_ARRAY_PROGRAM: &str = r#"
 module test;
 
-action sum() -> u64 {
+pub action sum() -> u64 {
 
         let items = [1, 2, 3];
         let mut total: u64 = 0;
@@ -37,7 +37,7 @@ action sum() -> u64 {
 const LOCAL_FOREACH_ARRAY_OF_TUPLES_PROGRAM: &str = r#"
 module test;
 
-action sum() -> u64 {
+pub action sum() -> u64 {
 
         let entries = [(Address::zero, 2), (Address::zero, 5)];
         let mut total: u64 = 0;
@@ -51,7 +51,7 @@ action sum() -> u64 {
 const LEN_METHOD_PROGRAM: &str = r#"
 module test;
 
-action count(witness items: [u64; 3]) -> u64 {
+pub action count(witness items: [u64; 3]) -> u64 {
 
         return items.len();
 }
@@ -60,7 +60,7 @@ action count(witness items: [u64; 3]) -> u64 {
 const FORBIDDEN_UNWRAP_CALL_PROGRAM: &str = r#"
 module test;
 
-action bad(witness value: u64) -> u64 {
+pub action bad(witness value: u64) -> u64 {
 
         return unwrap(value);
 }
@@ -69,7 +69,7 @@ action bad(witness value: u64) -> u64 {
 const FORBIDDEN_EXPECT_METHOD_PROGRAM: &str = r#"
 module test;
 
-action bad(witness value: u64) -> u64 {
+pub action bad(witness value: u64) -> u64 {
 
         return value.expect("checked");
 }
@@ -78,7 +78,7 @@ action bad(witness value: u64) -> u64 {
 const FORBIDDEN_NAMESPACED_UNWRAP_OR_PROGRAM: &str = r#"
 module test;
 
-action bad(witness value: u64) -> u64 {
+pub action bad(witness value: u64) -> u64 {
 
         return Option::unwrap_or(value, 0);
 }
@@ -87,7 +87,7 @@ action bad(witness value: u64) -> u64 {
 const LOCAL_ARRAY_LEN_PROGRAM: &str = r#"
 module test;
 
-action count() -> u64 {
+pub action count() -> u64 {
 
         let items = [1, 2, 3];
         return items.len();
@@ -97,7 +97,7 @@ action count() -> u64 {
 const TYPED_EMPTY_ARRAY_PROGRAM: &str = r#"
 module test;
 
-action count() -> u64 {
+pub action count() -> u64 {
 
         let items: [u8; 0] = [];
         return items.len();
@@ -107,7 +107,7 @@ action count() -> u64 {
 const UNTYPED_EMPTY_ARRAY_PROGRAM: &str = r#"
 module test;
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         let items = [];
         return 0;
@@ -117,7 +117,7 @@ action bad() -> u64 {
 const WRONG_LENGTH_EMPTY_ARRAY_PROGRAM: &str = r#"
 module test;
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         let items: [u8; 1] = [];
         return 0;
@@ -127,11 +127,11 @@ action bad() -> u64 {
 const EMPTY_LITERAL_NON_VEC_CONTEXT_PROGRAM: &str = r#"
 module test;
 
-struct Snapshot {
+pub struct Snapshot {
     values: [u8; 1],
 }
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         let snapshot = new Snapshot {
             values: [],
@@ -143,7 +143,7 @@ action bad() -> u64 {
 const LOCAL_ARRAY_STATIC_INDEX_PROGRAM: &str = r#"
 module test;
 
-action tweak() -> u64 {
+pub action tweak() -> u64 {
 
         let mut items = [1, 2, 3];
         items[1] += 5;
@@ -155,7 +155,7 @@ action tweak() -> u64 {
 const IMMUTABLE_ARRAY_ASSIGN_PROGRAM: &str = r#"
 module test;
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         let items = [1, 2];
         items[0] = 3;
@@ -166,7 +166,7 @@ action bad() -> u64 {
 const HETEROGENEOUS_ARRAY_PROGRAM: &str = r#"
 module test;
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         let items = [1, false];
         return 1;
@@ -176,7 +176,7 @@ action bad() -> u64 {
 const LOCAL_ARRAY_OOB_READ_PROGRAM: &str = r#"
 module test;
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         let items = [1, 2];
         return items[2];
@@ -186,7 +186,7 @@ action bad() -> u64 {
 const LOCAL_ARRAY_OOB_WRITE_PROGRAM: &str = r#"
 module test;
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         let mut items = [1, 2];
         items[2] = 3;
@@ -197,7 +197,7 @@ action bad() -> u64 {
 const LOCAL_TUPLE_STATIC_FIELD_PROGRAM: &str = r#"
 module test;
 
-action tweak() -> u64 {
+pub action tweak() -> u64 {
 
         let mut pair = (1, 2);
         pair.1 += 5;
@@ -209,7 +209,7 @@ action tweak() -> u64 {
 const ARRAY_OF_TUPLES_STATIC_INDEX_PROGRAM: &str = r#"
 module test;
 
-action pick() -> u64 {
+pub action pick() -> u64 {
 
         let entries = [(Address::zero, 2), (Address::zero, 5)];
         return entries[1].1;
@@ -219,7 +219,7 @@ action pick() -> u64 {
 const IMMUTABLE_TUPLE_ASSIGN_PROGRAM: &str = r#"
 module test;
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         let pair = (1, 2);
         pair.1 = 3;
@@ -230,7 +230,7 @@ action bad() -> u64 {
 const LOCAL_TUPLE_DESTRUCTURE_PROGRAM: &str = r#"
 module test;
 
-action split() -> u64 {
+pub action split() -> u64 {
 
         let pair = (1, 2);
         let (a, b) = pair;
@@ -241,12 +241,12 @@ action split() -> u64 {
 const MATCH_PROGRAM: &str = r#"
 module test;
 
-enum Flag {
+pub enum Flag {
     On,
     Off,
 }
 
-action select(witness flag: Flag) -> u64 {
+pub action select(witness flag: Flag) -> u64 {
 
         return match flag {
             Flag::On => { 1 },
@@ -258,12 +258,12 @@ action select(witness flag: Flag) -> u64 {
 const EXHAUSTIVE_MATCH_PROGRAM: &str = r#"
 module test;
 
-enum Flag {
+pub enum Flag {
     On,
     Off,
 }
 
-action select(witness flag: Flag) -> u64 {
+pub action select(witness flag: Flag) -> u64 {
 
         return match flag {
             Flag::On => { 1 },
@@ -275,16 +275,16 @@ action select(witness flag: Flag) -> u64 {
 const LINEAR_MATCH_EXPR_LET_MOVE_PROGRAM: &str = r#"
 module test;
 
-enum Flag {
+pub enum Flag {
     On,
     Off,
 }
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action choose(input token: Token, witness flag: Flag) -> Token {
+pub action choose(input token: Token, witness flag: Flag) -> Token {
 
         let moved = match flag {
             Flag::On => { token },
@@ -297,16 +297,16 @@ action choose(input token: Token, witness flag: Flag) -> Token {
 const LINEAR_MATCH_EXPR_INCONSISTENT_LET_MOVE_PROGRAM: &str = r#"
 module test;
 
-enum Flag {
+pub enum Flag {
     On,
     Off,
 }
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action bad(input left: Token, input right: Token, witness flag: Flag) -> Token {
+pub action bad(input left: Token, input right: Token, witness flag: Flag) -> Token {
 
         let moved = match flag {
             Flag::On => { left },
@@ -319,16 +319,16 @@ action bad(input left: Token, input right: Token, witness flag: Flag) -> Token {
 const LINEAR_MATCH_EXPR_STATEFUL_ARMS_PROGRAM: &str = r#"
 module test;
 
-enum Flag {
+pub enum Flag {
     On,
     Off,
 }
 
-resource Token has destroy {
+pub resource Token has destroy {
     amount: u64,
 }
 
-action burn(input token: Token, witness flag: Flag) {
+pub action burn(input token: Token, witness flag: Flag) {
 
         match flag {
             Flag::On => { destroy token; },
@@ -340,16 +340,16 @@ action burn(input token: Token, witness flag: Flag) {
 const LINEAR_MATCH_EXPR_INCONSISTENT_STATEFUL_ARMS_PROGRAM: &str = r#"
 module test;
 
-enum Flag {
+pub enum Flag {
     On,
     Off,
 }
 
-resource Token has destroy {
+pub resource Token has destroy {
     amount: u64,
 }
 
-action bad(input token: Token, witness flag: Flag) {
+pub action bad(input token: Token, witness flag: Flag) {
 
         match flag {
             Flag::On => { destroy token; },
@@ -361,12 +361,12 @@ action bad(input token: Token, witness flag: Flag) {
 const UNKNOWN_MATCH_VARIANT_PROGRAM: &str = r#"
 module test;
 
-enum Flag {
+pub enum Flag {
     On,
     Off,
 }
 
-action select(witness flag: Flag) -> u64 {
+pub action select(witness flag: Flag) -> u64 {
 
         return match flag {
             Flag::Maybe => { 1 },
@@ -378,12 +378,12 @@ action select(witness flag: Flag) -> u64 {
 const DUPLICATE_MATCH_VARIANT_PROGRAM: &str = r#"
 module test;
 
-enum Flag {
+pub enum Flag {
     On,
     Off,
 }
 
-action select(witness flag: Flag) -> u64 {
+pub action select(witness flag: Flag) -> u64 {
 
         return match flag {
             Flag::On => { 1 },
@@ -396,12 +396,12 @@ action select(witness flag: Flag) -> u64 {
 const NON_EXHAUSTIVE_MATCH_PROGRAM: &str = r#"
 module test;
 
-enum Flag {
+pub enum Flag {
     On,
     Off,
 }
 
-action select(witness flag: Flag) -> u64 {
+pub action select(witness flag: Flag) -> u64 {
 
         return match flag {
             Flag::On => { 1 }
@@ -412,12 +412,12 @@ action select(witness flag: Flag) -> u64 {
 const ENUM_PAYLOAD_VARIANT_PROGRAM: &str = r#"
 module test;
 
-enum MaybeAmount {
+pub enum MaybeAmount {
     Some(u64),
     None,
 }
 
-action select(witness value: MaybeAmount) -> u64 {
+pub action select(witness value: MaybeAmount) -> u64 {
 
         return match value {
             MaybeAmount::Some => { 1 },
@@ -429,12 +429,12 @@ action select(witness value: MaybeAmount) -> u64 {
 const ENUM_PAYLOAD_VALUE_PROGRAM: &str = r#"
 module test;
 
-enum AssetType {
+pub enum AssetType {
     Native,
     Token(u64),
 }
 
-fn bad() -> AssetType {
+pub fn bad() -> AssetType {
     return AssetType::Token;
 }
 "#;
@@ -442,12 +442,12 @@ fn bad() -> AssetType {
 const UNKNOWN_ENUM_VALUE_PROGRAM: &str = r#"
 module test;
 
-enum Flag {
+pub enum Flag {
     On,
     Off,
 }
 
-action bad() -> Flag {
+pub action bad() -> Flag {
 
         return Flag::Maybe;
 }
@@ -456,11 +456,11 @@ action bad() -> Flag {
 const UNKNOWN_NAMED_TYPE_PROGRAM: &str = r#"
 module test;
 
-resource Bad {
+pub resource Bad {
     missing: MissingType,
 }
 
-action run(input value: Bad) -> u64 {
+pub action run(input value: Bad) -> u64 {
 
         destroy value;
         return 0;
@@ -470,7 +470,7 @@ action run(input value: Bad) -> u64 {
 const RESERVED_OPTION_TYPE_PROGRAM: &str = r#"
 module test;
 
-action bad(witness value: Option<u64>) -> u64 {
+pub action bad(witness value: Option<u64>) -> u64 {
 
         return 0;
 }
@@ -479,15 +479,15 @@ action bad(witness value: Option<u64>) -> u64 {
 const USER_GENERIC_TYPE_PROGRAM: &str = r#"
 module test;
 
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 
-resource Vault has store {
+pub resource Vault has store {
     amount: u64,
 }
 
-action bad(input: Vault<Token>) -> u64 {
+pub action bad(input: Vault<Token>) -> u64 {
 
         return 0;
 }
@@ -496,11 +496,11 @@ action bad(input: Vault<Token>) -> u64 {
 const DUPLICATE_TOP_LEVEL_SYMBOL_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action Token() -> u64 {
+pub action Token() -> u64 {
 
         return 0;
 }

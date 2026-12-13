@@ -6,7 +6,7 @@ fn conditional_collection_execution_binds_the_source_boolean_branch() {
 collections Work { limits { bytes: 512, allocations: 4 },
     values: Vec<u64> { items: 4 }
 }
-action inspect(witness take: bool) -> u64 {
+pub action inspect(witness take: bool) -> u64 {
     let mut work = Work::new();
     if take { work.values.push(7) }
     require work.values.len() == 1;
@@ -113,7 +113,7 @@ fn source_jumps_cannot_be_disguised_as_empty_fallthroughs() {
 collections Work { limits { bytes: 512, allocations: 4 },
     values: Vec<u64> { items: 4 }
 }
-action inspect() -> u64 {
+pub action inspect() -> u64 {
     let mut work = Work::new();
     for round in 0..2 { work.values.push(round) }
     require work.values.len() == 2;
@@ -177,7 +177,7 @@ collections Work { limits { bytes: 512, allocations: 4 },
     values: Vec<u64> { items: 4 }
 }
 
-action inspect(witness value: u64) -> u64 {
+pub action inspect(witness value: u64) -> u64 {
     let mut work = Work::new();
     work.values.push(value);
     require work.values.len() == 1;
@@ -276,12 +276,12 @@ fn borrowed_queries_cannot_skip_a_complete_producer_and_result() {
 collections Work { limits { bytes: 512, allocations: 4 },
     values: Vec<u64> { items: 4 }
 }
-fn inspect(owner: &Work) -> u64 {
+pub fn inspect(owner: &Work) -> u64 {
     let length = owner.values.len();
     let capacity = owner.values.capacity();
     return length + capacity;
 }
-action inspect_queries() -> u64 {
+pub action inspect_queries() -> u64 {
     let mut work = Work::new();
     work.values.push(7);
     require (inspect(&work) == 2);

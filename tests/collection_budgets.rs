@@ -26,7 +26,7 @@ collections Work {{ limits {{ bytes: {bytes}, allocations: {events} }},
     amounts: OrderedMap<u64, u8> {{ items: {items} }},
     seen: OrderedSet<u64> {{ items: {items} }},
 }}
-action inspect() -> u64 {{
+pub action inspect() -> u64 {{
     let mut work = Work::new();
     {reservations}
     let value: u8 = 7;

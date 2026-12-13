@@ -17,27 +17,27 @@ use finance_hook_policy::{
     check_hook_state_transition
 };
 
-private const STATE_BYTES: u64 = 80;
+const STATE_BYTES: u64 = 80;
 
-private const POOL_BYTES: u64 = 264;
+const POOL_BYTES: u64 = 264;
 
-private const POOL_WITNESS_BYTES: u64 = 144;
+const POOL_WITNESS_BYTES: u64 = 144;
 
-private const POOL_WITNESS_MAGIC: u64 = 0x0031764752415343;
+const POOL_WITNESS_MAGIC: u64 = 0x0031764752415343;
 // The exact Type owns the lifecycle. A trader needs no separate key for
 // the Hook Cell when the co-spent pool authorizes the transaction.
-public lock hold() {
+pub lock hold() {
     true
 }
 
-private struct TypeIdOrigin has fixed, serializable {
+struct TypeIdOrigin has fixed, serializable {
     since: u64,
     transaction: Hash,
     index: u32,
     output_index: u64,
 }
 
-private fn check_genesis(output_index: u64, calls: u64, transcript: Hash) -> bool {
+fn check_genesis(output_index: u64, calls: u64, transcript: Hash) -> bool {
     let pool = source::output(0);
     let state = source::output(output_index);
     let funding = source::input(0);
@@ -61,7 +61,7 @@ private fn check_genesis(output_index: u64, calls: u64, transcript: Hash) -> boo
     return (initial_pool.pool == pool_id) && (initial_pool.revision == 0) && (initial.pool == pool_id) && (initial.calls == calls) && (initial.last_pool_revision == 0) && (initial.transcript == transcript);
 }
 
-private fn check_state_pair(input_index: u64, output_index: u64) -> bool {
+fn check_state_pair(input_index: u64, output_index: u64) -> bool {
     let pool_input = source::input(0);
     let pool_output = source::output(0);
     let input = source::input(input_index);
@@ -77,7 +77,7 @@ private fn check_state_pair(input_index: u64, output_index: u64) -> bool {
     return (ckb::cell_data_size(pool_input) == POOL_BYTES) && (ckb::cell_data_size(pool_output) == POOL_BYTES) && (ckb::cell_capacity(input) == ckb::cell_capacity(output));
 }
 
-private fn check_swap_pair() -> bool {
+fn check_swap_pair() -> bool {
     if !check_state_pair(6, 6) {
         return false;
     }
@@ -89,7 +89,7 @@ private fn check_swap_pair() -> bool {
 }
 // Both entries own the same state transition and capacity. The child
 // deployment's pool Lock checks the two callback results itself.
-public action child_owner() -> u64 {
+pub action child_owner() -> u64 {
     let inputs = ckb::cell_count(source::group_input(0));
     require ckb::cell_count(source::group_output(0)) == 1;
     if inputs == 0 {
@@ -102,7 +102,7 @@ public action child_owner() -> u64 {
     return 0;
 }
 
-public action receipt_owner() -> u64 {
+pub action receipt_owner() -> u64 {
     let inputs = ckb::cell_count(source::group_input(0));
     require ckb::cell_count(source::group_output(0)) == 1;
     if inputs == 0 {
@@ -117,7 +117,7 @@ public action receipt_owner() -> u64 {
     return 0;
 }
 
-private fn lifecycle(evaluate_callbacks: bool) -> bool {
+fn lifecycle(evaluate_callbacks: bool) -> bool {
     let mode = lifecycle_mode();
     let expected_before = lifecycle_selector(mode, false);
     if (expected_before == 0) || (ckb::cell_count(source::group_output(0)) != 1) {
@@ -140,12 +140,12 @@ private fn lifecycle(evaluate_callbacks: bool) -> bool {
     inputs - 1, outputs - 1);
 }
 
-public action child_lifecycle() -> u64 {
+pub action child_lifecycle() -> u64 {
     require lifecycle(false);
     return 0;
 }
 
-public action receipt_lifecycle() -> u64 {
+pub action receipt_lifecycle() -> u64 {
     require lifecycle(true);
     return 0;
 }

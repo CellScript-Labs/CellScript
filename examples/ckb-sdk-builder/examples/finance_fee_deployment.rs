@@ -215,11 +215,11 @@ fn main() -> Result<()> {
     ] {
         let module = export.freeze(package, entry, package)?;
         let literal = fee_deployment::hash_literal(ckb_blake2b256(module.code()));
-        source.push_str(&format!("public fn {package}_code_hash() -> Hash {{ return {literal}; }}\n"));
+        source.push_str(&format!("pub fn {package}_code_hash() -> Hash {{ return {literal}; }}\n"));
     }
     let network = fee_deployment::hash_literal(options.genesis);
-    source.push_str(&format!("public fn network_domain() -> Hash {{ return {network}; }}\n"));
-    source.push_str("public fn allocation_code_hash() -> Hash { return Hash::zero(); }\n");
+    source.push_str(&format!("pub fn network_domain() -> Hash {{ return {network}; }}\n"));
+    source.push_str("pub fn allocation_code_hash() -> Hash { return Hash::zero(); }\n");
     fs::write(finance.join("deployment/src/lib.cell"), source)?;
 
     let hold = export.freeze("fee-hook", EntrySelection::Lock("hold".into()), "fee-hold")?;

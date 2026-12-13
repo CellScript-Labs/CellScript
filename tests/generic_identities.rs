@@ -11,7 +11,7 @@ mod ckb_script_runner;
 
 const SYNTAX: &str = r#"
 module identity_syntax;
-struct Types {
+pub struct Types {
     hash: Hash,
     address: Address,
     unit: (),
@@ -25,9 +25,9 @@ struct Types {
 
 const EMPTY: &str = r#"
 module identity_empty;
-public struct Mixed<T: fixed_value> { head: T, value: u64, tail: T, }
-public fn identity<T: fixed_value>(value: T) -> T { value }
-action verify(witness mixed: Mixed<()>) -> u64 {
+pub struct Mixed<T: fixed_value> { head: T, value: u64, tail: T, }
+pub fn identity<T: fixed_value>(value: T) -> T { value }
+pub action verify(witness mixed: Mixed<()>) -> u64 {
 
     require identity::<u64>(mixed.value) == 42;
     return 0;
@@ -36,9 +36,9 @@ action verify(witness mixed: Mixed<()>) -> u64 {
 
 const NESTED: &str = r#"
 module identity_nested;
-public struct Box<T: fixed_value> { value: T, }
-public fn identity<T: fixed_value>(value: T) -> T { value }
-action verify() -> u64 {
+pub struct Box<T: fixed_value> { value: T, }
+pub fn identity<T: fixed_value>(value: T) -> T { value }
+pub action verify() -> u64 {
 
     let value: Box<Box<(u64, [u8; 2])>> = new Box<Box<(u64, [u8; 2])>> { value: new Box<(u64, [u8; 2])> { value: (42, b"\x09\x0a"), }, };
     let copied = identity::<Box<Box<(u64, [u8; 2])>>>(value);
@@ -182,9 +182,9 @@ fn retained_origins_reject_missing_owner_role_and_cyclic_arguments() {
 fn a_type_parameter_can_shadow_a_generated_symbol_without_becoming_that_type() {
     let source = r#"
 module scoped_type_parameter;
-public struct Box<T: fixed_value> { value: T, }
-public fn shadow<Box__mono__753634: fixed_value>(value: Box__mono__753634) -> Box__mono__753634 { value }
-action verify() -> u64 {
+pub struct Box<T: fixed_value> { value: T, }
+pub fn shadow<Box__mono__753634: fixed_value>(value: Box__mono__753634) -> Box__mono__753634 { value }
+pub action verify() -> u64 {
 
     let value: Box<u64> = new Box<u64> { value: 42, };
     require shadow::<u64>(value.value) == 42;
@@ -236,13 +236,13 @@ action verify() -> u64 {
 fn unit_arguments_have_one_specialization_and_keep_evaluation() {
     let source = r#"
 module generic_unit;
-enum Choice { A, B, }
-public struct Mixed<T: fixed_value> { head: T, value: u64, tail: T, }
-public fn forward<T: fixed_value>(value: T) -> T { let copy: T = value; return copy; }
-public fn take<T: fixed_value>(value: T) -> u64 { 42 }
-fn checked(divisor: u64) -> () { let value = 42 / divisor; return (); }
-fn keep(value: ()) -> u64 { 42 }
-action verify() -> u64 {
+pub enum Choice { A, B, }
+pub struct Mixed<T: fixed_value> { head: T, value: u64, tail: T, }
+pub fn forward<T: fixed_value>(value: T) -> T { let copy: T = value; return copy; }
+pub fn take<T: fixed_value>(value: T) -> u64 { 42 }
+pub fn checked(divisor: u64) -> () { let value = 42 / divisor; return (); }
+pub fn keep(value: ()) -> u64 { 42 }
+pub action verify() -> u64 {
 
     let value: Mixed<()> = new Mixed<()> { head: (), value: 42, tail: (), };
     require take::<()>(()) == 42;
@@ -299,7 +299,7 @@ fn absent_returns_cannot_manufacture_unit_values() {
         "no_value()..1",
         "match (Choice::A) { Choice::A => no_value(), Choice::B => () }",
     ] {
-        let source = format!("module missing_value; enum Choice {{ A, B, }} fn no_value() {{}} fn take<T: fixed_value>(value: T) -> u64 {{ 42 }} action verify() -> u64 {{  let value = {expression}; return 0; }}");
+        let source = format!("module missing_value; pub enum Choice {{ A, B, }} pub fn no_value() {{}} pub fn take<T: fixed_value>(value: T) -> u64 {{ 42 }} pub action verify() -> u64 {{  let value = {expression}; return 0; }}");
         let error = cellscript::compile_with_executable_surface_policy(
             &source,
             CompileOptions::default(),
@@ -314,11 +314,11 @@ fn absent_returns_cannot_manufacture_unit_values() {
 fn literal_enums_keep_identity_in_matches_and_calls() {
     let source = r#"
 module literal_enum;
-public enum Choice { A, B, }
-fn tag(value: Choice) -> u64 {
+pub enum Choice { A, B, }
+pub fn tag(value: Choice) -> u64 {
     match value { Choice::A => 1, Choice::B => 2 }
 }
-action verify() -> u64 {
+pub action verify() -> u64 {
 
     let first = match (Choice::A) { Choice::A => 1, Choice::B => 2 };
     require first == 1;

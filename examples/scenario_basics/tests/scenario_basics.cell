@@ -1,8 +1,8 @@
 module scenario_basics_tests;
 
-action main() {}
+pub action main() {}
 
-action reject() {
+pub action reject() {
     require false,
     "expected failure";
 }

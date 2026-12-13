@@ -15,8 +15,8 @@ fn mixed_settlement_cross_package_helpers_preserve_transaction_and_authority() {
     let action = source.find("action settle").unwrap();
     let library = format!(
         "module shared::rules;\n{}\n{}",
-        source[schemas..catalog].replace("resource ", "public resource "),
-        source[helpers..action].replace("fn ", "public fn ")
+        source[schemas..catalog].replace("resource ", "pub resource "),
+        source[helpers..action].replace("fn ", "pub fn ")
     );
     let mut application = format!(
         "{}\nuse shared::rules::Order;\nuse shared::rules::Balance;\nuse shared::rules::full_fill;\nuse shared::rules::transfer_leg;\n{}\n{}",
@@ -37,7 +37,7 @@ fn mixed_settlement_cross_package_helpers_preserve_transaction_and_authority() {
             main,
             super::support::compile_at(asset, opt),
             super::support::compile_at(asset, opt),
-            super::support::compile_at("module auth;\nlock authorize() { return true; }", opt),
+            super::support::compile_at("module auth;\npub lock authorize() { return true; }", opt),
         ];
         let artifacts = participants(
             root,
@@ -121,7 +121,7 @@ fn artifacts_at(root: &Path, named: bool, diagnostics: cellscript::CompilerDiagn
         compile_at(&source, diagnostics),
         compile_at(asset, diagnostics),
         compile_at(asset, diagnostics),
-        compile_at("module auth;\nlock authorize() { return true; }", diagnostics),
+        compile_at("module auth;\npub lock authorize() { return true; }", diagnostics),
     ];
     let artifacts = participants(
         root,

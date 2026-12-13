@@ -3,29 +3,29 @@
     {
       "edition": "2027",
       "elf_sha256": "ad5d09b7371343ba5f313051778e797012c8fda5d0c165d2c4f3e7d26fde9c66",
-      "interface_hash": "f3638f13bd0445cb628f700a3a457c9804eb2fe413f93814cf9924b0b735b6b1",
+      "interface_hash": "50aa9a926226878b9c4ab01b3d18f59d47af6981a79dd21d93bd14dc2cdb6a89",
       "name": "record",
-      "source": "\nmodule committed;\n\nstruct State {\n    counter: u64,\n    owner: Address,\n}\n\naction reveal(witness expected: Commitment<State>, witness opening: Opening<State>) -> u64 {\n    \n        let state = commitment::open(expected, opening);\n        require state.counter > 0;\nreturn 0;\n}\n",
-      "source_sha256": "ac4b8f3111d43b0ed534f53ced2b1514ebb9b3d48ae90ea6fa8c1376215ce12b",
-      "typed_semantics_hash": "0de2f76660abcf753de382d48215dafc17cde2112bc00527cca703ff559b7de9"
+      "source": "\nmodule committed;\n\npub struct State {\n    counter: u64,\n    owner: Address,\n}\n\npub action reveal(witness expected: Commitment<State>, witness opening: Opening<State>) -> u64 {\n    \n        let state = commitment::open(expected, opening);\n        require state.counter > 0;\nreturn 0;\n}\n",
+      "source_sha256": "9c01b312c5efc1c46a7ce5730e03ab40a0ef037cb246b76367234b59e82215aa",
+      "typed_semantics_hash": "3b2265b713f4e0f8debe9f02b2335021d54f5b63d0f494fbbf08cba728878816"
     },
     {
       "edition": "2027",
       "elf_sha256": "d1142b8236b676151f961884d8b6cf0a40fd3321eeaa968a2d910e3e84124afc",
-      "interface_hash": "652b1bf891305827d1b6b82df31b32034961ca1c77a4fc5eb59a883a977f06c2",
+      "interface_hash": "b1eb847dece7eb4a3cdf4a9402579c9b6ede9bffe3abcad20c7ecb32649df328",
       "name": "scalar",
-      "source": "module committed_scalar;\naction verify(witness expected: Commitment<u64>, witness opening: Opening<u64>) -> u64 {  let value = commitment::open(expected, opening); require value > 0; return 0; }\n",
-      "source_sha256": "1bc453a1465cac0cfab4e98b8878a733af40134e56edda336bde132f6675f965",
-      "typed_semantics_hash": "c041e86e24e920d40029face0bdeaa82193d0d019f3db7774270a5261b91820b"
+      "source": "module committed_scalar;\npub action verify(witness expected: Commitment<u64>, witness opening: Opening<u64>) -> u64 {  let value = commitment::open(expected, opening); require value > 0; return 0; }\n",
+      "source_sha256": "9181cc581d7cd5b590af088c29c75e71e541868451783ca9f8e2d90e90e5621b",
+      "typed_semantics_hash": "d5f934c39d51dc324ec764d4eba05a059fd214134f47acf4e706d01ee48399cc"
     },
     {
       "edition": "2027",
       "elf_sha256": "bc19de96d2f079108a78b0bf68d972a67949f4e7ffc400a0dda0ee2530af3eef",
-      "interface_hash": "7a45ca36cffc401293e0a74a0bf63b557df2db7f555bcf5889533d6e3db2be7b",
+      "interface_hash": "d4a8a76b24fd461b91a006032e8c3921e7dd04561f5d93f58bad83f5ee7f65a1",
       "name": "construct",
-      "source": "module committed_construct;\nstruct State { counter: u64, }\naction verify(witness value: State) -> u64 {  let left = commitment::commit(value); let right = commitment::commit(value); require left == right; return 0; }\n",
-      "source_sha256": "e702f1159adcb0682c6fd1ae2f35608cd6080924c7462fa18d0c3478a820c859",
-      "typed_semantics_hash": "d8e88373e82e708a8a2c08cbcee5de2880b0ffca3d5e04ce64c6de5a38f984eb"
+      "source": "module committed_construct;\npub struct State { counter: u64, }\npub action verify(witness value: State) -> u64 {  let left = commitment::commit(value); let right = commitment::commit(value); require left == right; return 0; }\n",
+      "source_sha256": "d391276d0920139ed6aee41d2da36ca1b312c52d6f780c4e82865bbcd5055474",
+      "typed_semantics_hash": "061b6b69e0649a44a26bcbfe6d2dd6b2e6cda79c2121c29cb4f99efef0a5a061"
     }
   ],
   "edition": "2027",

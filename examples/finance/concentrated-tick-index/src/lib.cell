@@ -1,14 +1,14 @@
 module finance_concentrated_tick_index;
 
-private const TICK_MAX: u64 = 8192;
+const TICK_MAX: u64 = 8192;
 
-private const TICK_CENTER: u64 = 4096;
+const TICK_CENTER: u64 = 4096;
 
-private const PATH_LEVELS: u64 = 14;
+const PATH_LEVELS: u64 = 14;
 
-private const MAX_LIQUIDITY: u128 = 1000000000000;
+const MAX_LIQUIDITY: u128 = 1000000000000;
 
-public struct Tick has fixed, serializable {
+pub struct Tick has fixed, serializable {
     gross: u128,
     net: u128,
     negative: bool,
@@ -16,7 +16,7 @@ public struct Tick has fixed, serializable {
     growth_outside_b: u128,
 }
 
-public struct RangeLiquidityChange has fixed, serializable {
+pub struct RangeLiquidityChange has fixed, serializable {
     lower: u64,
     upper: u64,
     current: u64,
@@ -29,7 +29,7 @@ public struct RangeLiquidityChange has fixed, serializable {
     global_b: u128,
 }
 
-private struct TickLeaf has fixed, serializable {
+struct TickLeaf has fixed, serializable {
     domain: u8,
     pool: Hash,
     index: u64,
@@ -40,13 +40,13 @@ private struct TickLeaf has fixed, serializable {
     growth_outside_b: u128,
 }
 
-private struct Branch has fixed, serializable {
+struct Branch has fixed, serializable {
     domain: u8,
     left: Hash,
     right: Hash,
 }
 
-private fn canonical_tick(tick: Tick) -> bool {
+fn canonical_tick(tick: Tick) -> bool {
     if or {
         tick.gross > MAX_LIQUIDITY,
         tick.net > tick.gross,
@@ -59,7 +59,7 @@ private fn canonical_tick(tick: Tick) -> bool {
     return true;
 }
 
-private fn leaf_hash(pool: Hash, index: u64, tick: Tick) -> Hash {
+fn leaf_hash(pool: Hash, index: u64, tick: Tick) -> Hash {
     if (tick.gross == 0) {
         return Hash::zero();
     }
@@ -75,7 +75,7 @@ private fn leaf_hash(pool: Hash, index: u64, tick: Tick) -> Hash {
     });
 }
 
-private fn branch_hash(left: Hash, right: Hash) -> Hash {
+fn branch_hash(left: Hash, right: Hash) -> Hash {
     if ((left == Hash::zero()) && (right == Hash::zero())) {
         return Hash::zero();
     }
@@ -86,7 +86,7 @@ private fn branch_hash(left: Hash, right: Hash) -> Hash {
     });
 }
 
-private fn root(index: u64, leaf: Hash, siblings: [Hash; 14]) -> Hash {
+fn root(index: u64, leaf: Hash, siblings: [Hash; 14]) -> Hash {
     let mut key = index;
     let mut child = leaf;
     for level in 0..PATH_LEVELS {
@@ -101,12 +101,12 @@ private fn root(index: u64, leaf: Hash, siblings: [Hash; 14]) -> Hash {
     return child;
 }
 
-public fn check_tick_opening(pool: Hash, index: u64, tick: Tick, siblings: [Hash; 14], committed_root: Hash) -> bool {
+pub fn check_tick_opening(pool: Hash, index: u64, tick: Tick, siblings: [Hash; 14], committed_root: Hash) -> bool {
     return (index <= TICK_MAX) && canonical_tick(tick) && (root(index, leaf_hash(pool, index, tick),
     siblings) == committed_root);
 }
 
-public fn check_witness_tick_opening(pool: Hash, index: u64, tick: Tick, witness_index: u64, offset: u64,
+pub fn check_witness_tick_opening(pool: Hash, index: u64, tick: Tick, witness_index: u64, offset: u64,
 committed_root: Hash) -> bool {
     if ((index > TICK_MAX) || (!canonical_tick(tick))) {
         return false;
@@ -125,13 +125,13 @@ committed_root: Hash) -> bool {
     return child == committed_root;
 }
 
-private fn check_witness_tick_update(pool: Hash, index: u64, before: Tick, after: Tick, witness_index: u64,
+fn check_witness_tick_update(pool: Hash, index: u64, before: Tick, after: Tick, witness_index: u64,
 offset: u64, prior_root: Hash, next_root: Hash) -> bool {
     return (prior_root != next_root) && check_witness_tick_opening(pool, index, before, witness_index,
     offset, prior_root) && check_witness_tick_opening(pool, index, after, witness_index, offset, next_root);
 }
 // One changed leaf must use the same adjacent subtrees for both roots.
-public fn check_tick_update(pool: Hash, index: u64, before: Tick, after: Tick, siblings: [Hash; 14],
+pub fn check_tick_update(pool: Hash, index: u64, before: Tick, after: Tick, siblings: [Hash; 14],
 prior_root: Hash, next_root: Hash) -> bool {
     if or {
         index > TICK_MAX,
@@ -146,7 +146,7 @@ prior_root: Hash, next_root: Hash) -> bool {
     index, after), siblings) == next_root);
 }
 
-private fn aligned(index: u64, spacing: u64) -> bool {
+fn aligned(index: u64, spacing: u64) -> bool {
     let distance = if (index < TICK_CENTER) {
         TICK_CENTER - index
     } else {
@@ -155,7 +155,7 @@ private fn aligned(index: u64, spacing: u64) -> bool {
     return (distance % spacing) == 0;
 }
 
-private fn active_liquidity_matches(change: RangeLiquidityChange) -> bool {
+fn active_liquidity_matches(change: RangeLiquidityChange) -> bool {
     if ((change.current < change.lower) || (change.current >= change.upper)) {
         return change.active_after == change.active_before;
     }
@@ -165,7 +165,7 @@ private fn active_liquidity_matches(change: RangeLiquidityChange) -> bool {
     return (change.active_before >= change.amount) && (change.active_after == (change.active_before - change.amount));
 }
 
-private fn boundary_net_matches(before: Tick, after: Tick, amount: u128, negative_delta: bool) -> bool {
+fn boundary_net_matches(before: Tick, after: Tick, amount: u128, negative_delta: bool) -> bool {
     if (before.negative == negative_delta) {
         return (after.net == (before.net + amount)) && (after.negative == negative_delta);
     }
@@ -175,7 +175,7 @@ private fn boundary_net_matches(before: Tick, after: Tick, amount: u128, negativ
     return (after.net == (amount - before.net)) && (after.negative == negative_delta);
 }
 
-private fn boundary_liquidity_matches(change: RangeLiquidityChange, index: u64, before: Tick, after: Tick,
+fn boundary_liquidity_matches(change: RangeLiquidityChange, index: u64, before: Tick, after: Tick,
 negative_delta: bool) -> bool {
     if (change.increase) {
         if (after.gross != (before.gross + change.amount)) {
@@ -201,7 +201,7 @@ negative_delta: bool) -> bool {
     return (after.growth_outside_a == 0) && (after.growth_outside_b == 0);
 }
 
-private fn valid_range_change(change: RangeLiquidityChange) -> bool {
+fn valid_range_change(change: RangeLiquidityChange) -> bool {
     return and {
         change.lower < change.upper,
         change.upper <= TICK_MAX,
@@ -219,7 +219,7 @@ private fn valid_range_change(change: RangeLiquidityChange) -> bool {
 }
 // The lower path opens the predecessor. The upper path opens the tree
 // after the lower change, so both updates must agree on the same intermediate root.
-public fn check_range_liquidity(pool: Hash, change: RangeLiquidityChange, lower_before: Tick, lower_after: Tick,
+pub fn check_range_liquidity(pool: Hash, change: RangeLiquidityChange, lower_before: Tick, lower_after: Tick,
 lower_path: [Hash; 14], upper_before: Tick, upper_after: Tick, upper_path: [Hash; 14], prior_root: Hash,
 intermediate_root: Hash, next_root: Hash) -> bool {
     if (!valid_range_change(change)) {
@@ -234,7 +234,7 @@ intermediate_root: Hash, next_root: Hash) -> bool {
     };
 }
 
-public fn check_witness_range_liquidity(pool: Hash, change: RangeLiquidityChange, lower_before: Tick,
+pub fn check_witness_range_liquidity(pool: Hash, change: RangeLiquidityChange, lower_before: Tick,
 lower_after: Tick, upper_before: Tick, upper_after: Tick, witness_index: u64, lower_path: u64, upper_path: u64,
 prior_root: Hash, intermediate_root: Hash, next_root: Hash) -> bool {
     return and {
@@ -248,7 +248,7 @@ prior_root: Hash, intermediate_root: Hash, next_root: Hash) -> bool {
     };
 }
 
-private fn empty_gap(lower: u64, upper: u64, lower_path: [Hash; 14], upper_path: [Hash; 14]) -> bool {
+fn empty_gap(lower: u64, upper: u64, lower_path: [Hash; 14], upper_path: [Hash; 14]) -> bool {
     let mut a = lower;
     let mut b = upper;
     for level in 0..PATH_LEVELS {
@@ -269,7 +269,7 @@ private fn empty_gap(lower: u64, upper: u64, lower_path: [Hash; 14], upper_path:
     return true;
 }
 
-private fn extend_empty_subtree(index: u64, child: Hash) -> Hash {
+fn extend_empty_subtree(index: u64, child: Hash) -> Hash {
     if ((index % 2) == 0) {
         return branch_hash(child, Hash::zero());
     }
@@ -277,7 +277,7 @@ private fn extend_empty_subtree(index: u64, child: Hash) -> Hash {
 }
 // Both paths start in an all-empty tree. Join them at their first shared
 // parent and extend that subtree through the remaining empty siblings.
-public fn check_first_range_root(pool: Hash, change: RangeLiquidityChange, next_root: Hash) -> bool {
+pub fn check_first_range_root(pool: Hash, change: RangeLiquidityChange, next_root: Hash) -> bool {
     if or {
         change.lower >= change.upper,
         change.upper > TICK_MAX,
@@ -351,7 +351,7 @@ public fn check_first_range_root(pool: Hash, change: RangeLiquidityChange, next_
     return joined && (left == next_root);
 }
 // Find the first initialized tick strictly after or before the pivot.
-public fn check_nearest_tick(pool: Hash, committed_root: Hash, pivot: u64, at_pivot: Tick, pivot_path: [Hash; 14],
+pub fn check_nearest_tick(pool: Hash, committed_root: Hash, pivot: u64, at_pivot: Tick, pivot_path: [Hash; 14],
 candidate: u64, at_candidate: Tick, candidate_path: [Hash; 14], increasing: bool) -> bool {
     if or {
         pivot > TICK_MAX,
@@ -375,7 +375,7 @@ candidate: u64, at_candidate: Tick, candidate_path: [Hash; 14], increasing: bool
     return empty_gap(candidate, pivot, candidate_path, pivot_path);
 }
 
-public fn check_no_tick(pool: Hash, committed_root: Hash, pivot: u64, at_pivot: Tick, pivot_path: [Hash; 14],
+pub fn check_no_tick(pool: Hash, committed_root: Hash, pivot: u64, at_pivot: Tick, pivot_path: [Hash; 14],
 increasing: bool) -> bool {
     if ((pivot > TICK_MAX) || (!canonical_tick(at_pivot)) || (root(pivot, leaf_hash(pool, pivot, at_pivot),
     pivot_path) != committed_root)) {
@@ -393,7 +393,7 @@ increasing: bool) -> bool {
 }
 // A decreasing swap can cross the tick at its stored interval index.
 // The pivot opening rules out silently skipping that tick.
-public fn check_witness_swap_boundary(pool: Hash, committed_root: Hash, pivot: u64, at_pivot: Tick, witness_index: u64,
+pub fn check_witness_swap_boundary(pool: Hash, committed_root: Hash, pivot: u64, at_pivot: Tick, witness_index: u64,
 pivot_path: u64, candidate: u64, at_candidate: Tick, candidate_path: u64, increasing: bool) -> bool {
     if or {
         candidate > TICK_MAX,
@@ -445,7 +445,7 @@ pivot_path: u64, candidate: u64, at_candidate: Tick, candidate_path: u64, increa
     return true;
 }
 
-public fn check_witness_swap_exhaustion(pool: Hash, committed_root: Hash, pivot: u64, at_pivot: Tick,
+pub fn check_witness_swap_exhaustion(pool: Hash, committed_root: Hash, pivot: u64, at_pivot: Tick,
 witness_index: u64, pivot_path: u64, increasing: bool) -> bool {
     if (((!increasing) && (at_pivot.gross != 0)) || (!check_witness_tick_opening(pool, pivot, at_pivot,
     witness_index, pivot_path, committed_root))) {
@@ -463,7 +463,7 @@ witness_index: u64, pivot_path: u64, increasing: bool) -> bool {
     return true;
 }
 
-public fn check_witness_swap_crossing(pool: Hash, index: u64, tick: Tick, witness_index: u64, path: u64,
+pub fn check_witness_swap_crossing(pool: Hash, index: u64, tick: Tick, witness_index: u64, path: u64,
 growth_a: u128, growth_b: u128, next_root: Hash) -> bool {
     if ((tick.growth_outside_a > growth_a) || (tick.growth_outside_b > growth_b)) {
         return false;

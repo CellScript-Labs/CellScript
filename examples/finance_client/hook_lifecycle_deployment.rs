@@ -22,10 +22,10 @@ pub fn pin(
         [("STATE_CODE", state_code), ("HOLD_LOCK", hold_lock), ("BEFORE_CODE", before_code), ("AFTER_CODE", after_code)]
     {
         let bytes = hash.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
-        writeln!(source, "public const {name}: [u8; 32] = b\"{bytes}\";")?;
+        writeln!(source, "pub const {name}: [u8; 32] = b\"{bytes}\";")?;
     }
-    writeln!(source, "public const BEFORE_DEP: u64 = {before_dep};")?;
-    writeln!(source, "public const AFTER_DEP: u64 = {after_dep};")?;
+    writeln!(source, "pub const BEFORE_DEP: u64 = {before_dep};")?;
+    writeln!(source, "pub const AFTER_DEP: u64 = {after_dep};")?;
     let bindings = &mut manifest.deploy.ckb.get_or_insert_with(Default::default).trusted_external_verifiers;
     if let Some(children) = children {
         anyhow::ensure!(

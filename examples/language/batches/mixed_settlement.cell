@@ -3,7 +3,7 @@
 // Each order owns two distinct balance identities per asset: id*2 and id*2+1.
 module cellscript::language::batches::mixed_settlement;
 
-resource Order has store {
+pub resource Order has store {
     id: u64,
     seller: Hash,
     buyer: Hash,
@@ -12,7 +12,7 @@ resource Order has store {
     settled: u8,
 }
 
-resource Balance has store {
+pub resource Balance has store {
     id: u64,
     owner: Hash,
     amount: u64,
@@ -54,7 +54,7 @@ cell_roles Settlement {
     }
 }
 
-fn full_fill(before: InputView<Order>, after: OutputView<Order>) -> bool {
+pub fn full_fill(before: InputView<Order>, after: OutputView<Order>) -> bool {
     if (before.data.id > 9223372036854775807) {
         return false;
     }
@@ -91,7 +91,7 @@ fn full_fill(before: InputView<Order>, after: OutputView<Order>) -> bool {
     return (after.capacity >= ckb::cell_occupied_capacity(after));
 }
 
-fn transfer_leg(before: InputView<Balance>, after: OutputView<Balance>, owner: Hash, amount: u64, debit: bool) -> bool {
+pub fn transfer_leg(before: InputView<Balance>, after: OutputView<Balance>, owner: Hash, amount: u64, debit: bool) -> bool {
     if (before.data.id != after.data.id) {
         return false;
     }
@@ -116,7 +116,7 @@ fn transfer_leg(before: InputView<Balance>, after: OutputView<Balance>, owner: H
     return (after.data.amount == before.data.amount + amount);
 }
 
-action settle() -> u64 {
+pub action settle() -> u64 {
     let selected = ckb::select_cell_roles::<Settlement>();
     let count = selected.orders.input_count();
     require (selected.base.input_count() == count * 2);

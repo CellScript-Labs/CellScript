@@ -136,11 +136,11 @@ fn assert_bounded_admitted(fixture: &Fixture) {
 const FIXTURE_SOURCE: &str = r#"
 module artifact_checker_fixture;
 
-fn increment(value: u64) -> u64 {
+pub fn increment(value: u64) -> u64 {
     return value + 1;
 }
 
-action main(witness value: u64) -> u64 {
+pub action main(witness value: u64) -> u64 {
 
         return increment(value);
 }
@@ -156,8 +156,8 @@ fn cached_nested_source(hot: bool) -> String {
     format!(
         r#"
 module nested_cache::proof;
-resource Token has store {{ id: u64, }}
-action verify(witness items: NestedValues<Vec<u8>, 2, 8, 32>) -> u64 {{
+pub resource Token has store {{ id: u64, }}
+pub action verify(witness items: NestedValues<Vec<u8>, 2, 8, 32>) -> u64 {{
 
     let first = items[0];
     let view = ckb::input::<Token>(0);

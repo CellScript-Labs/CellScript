@@ -14,7 +14,7 @@ use ckb_script_runner::{build_simple_fixture, compile_cellscript_source_to_elf, 
 const SHA256_MERKLE_PROGRAM: &str = r#"
 module sha256_merkle_vm;
 
-action verify(
+pub action verify(
     witness leaf: Hash,
     witness other: Hash,
     witness siblings: [Hash; 16],
@@ -37,7 +37,7 @@ action verify(
 const BOUNDED_CELL_DEP_PROGRAM: &str = r#"
 module bounded_cell_dep_vm;
 
-action verify(witness expected_data_hash: Hash) -> u64 {
+pub action verify(witness expected_data_hash: Hash) -> u64 {
 
         ckb::require_bounded_cell_dep_data_hash(8, expected_data_hash);
         ckb::require_cell_data_hash(source::cell_dep(0), expected_data_hash);
@@ -48,7 +48,7 @@ action verify(witness expected_data_hash: Hash) -> u64 {
 const BLAKE2B_SHARED_COMPRESSION_PROGRAM: &str = r#"
 module blake2b_shared_compression_vm;
 
-action verify(
+pub action verify(
     witness input: Hash,
     witness expected_hash32: Hash,
     witness expected_empty: Hash,
@@ -67,7 +67,7 @@ action verify(
 const CACHED_EXACT_READ_PROGRAM: &str = r#"
 module cached_exact_read_vm;
 
-action verify() -> u64 {
+pub action verify() -> u64 {
 
         let input = source::input(0);
         require ckb::cell_data_u8(input, 0) == 11;
@@ -262,7 +262,7 @@ fn byte_loop_prefix_offset_preserves_success_and_last_byte_rejection_in_ckb_vm()
     let source = r#"
 module byte_loop_prefix_vm;
 
-fn same(start: u64, length: u64) -> bool {
+pub fn same(start: u64, length: u64) -> bool {
     let input = source::input(0);
     let mut index: u64 = 0;
     while index < length {
@@ -275,7 +275,7 @@ fn same(start: u64, length: u64) -> bool {
     return true;
 }
 
-action verify() -> u64 {
+pub action verify() -> u64 {
 
         require same(2, 20);
         return 0;
@@ -318,7 +318,7 @@ action verify() -> u64 {
 #[test]
 fn zero_byte_loop_keeps_division_failure() {
     let source = r#"module zero_prefix_audit;
-fn zero(divisor: u64) -> bool {
+pub fn zero(divisor: u64) -> bool {
     let input = source::input(0);
     let mut index: u64 = 0;
     while index < 1 {
@@ -328,7 +328,7 @@ fn zero(divisor: u64) -> bool {
     }
     return true;
 }
-action verify() -> u64 {  require zero(0); return 0; }
+pub action verify() -> u64 {  require zero(0); return 0; }
 "#;
     assert_byte_loop_trap_preserved(source);
 }
@@ -336,7 +336,7 @@ action verify() -> u64 {  require zero(0); return 0; }
 #[test]
 fn memory_byte_loop_keeps_division_failure() {
     let source = r#"module memory_prefix_audit;
-fn same(divisor: u64, expected: [u8; 32]) -> bool {
+pub fn same(divisor: u64, expected: [u8; 32]) -> bool {
     let input = source::input(0);
     let mut index: u64 = 0;
     while index < 1 {
@@ -346,7 +346,7 @@ fn same(divisor: u64, expected: [u8; 32]) -> bool {
     }
     return true;
 }
-action verify() -> u64 {  require same(0, b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"); return 0; }
+pub action verify() -> u64 {  require same(0, b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"); return 0; }
 "#;
     assert_byte_loop_trap_preserved(source);
 }

@@ -124,11 +124,11 @@ impl TypeChecker<'_> {
             self.validate_type(&output.ty)?;
             let Some(type_name) = Self::base_type_name(&output.ty) else {
                 return Err(CompileError::new(
-                    format!("action output '{}' must name a Cell-backed resource, shared cell, or receipt type", output.name),
+                    format!("action output '{}' must name a Cell-backed resource", output.name),
                     output.span,
                 ));
             };
-            if self.resolve_cell_type_kind(type_name).is_none() {
+            if self.resolve_resource_policy(type_name).is_none() {
                 return Err(CompileError::new(
                     format!(
                         "action output '{}' references non-Cell type {}; action outputs are proposed transaction output Cells",

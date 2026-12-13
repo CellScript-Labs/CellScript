@@ -962,33 +962,9 @@ fn item_doc(item: &Item) -> Option<ItemDoc> {
         Item::Resource(resource) => Some(ItemDoc {
             kind: "resource".to_string(),
             name: resource.name.clone(),
-            signature: format!("resource {}{}", resource.name, format_capability_clause(&resource.capabilities)),
+            signature: format!("resource {}{}{}{}", resource.name, format_capability_clause(&resource.capabilities), if resource.shared_contention {" contention(shared)"}else{""}, resource.claim_output.as_ref().map(|ty|format!(" claim_to({})",format_type(ty))).unwrap_or_default()),
             summary: format!("Fields: {}", format_fields(&resource.fields)),
         }),
-        Item::Shared(shared) => Some(ItemDoc {
-            kind: "shared".to_string(),
-            name: shared.name.clone(),
-            signature: format!("shared {}{}", shared.name, format_capability_clause(&shared.capabilities)),
-            summary: format!("Fields: {}", format_fields(&shared.fields)),
-        }),
-        Item::Receipt(receipt) => {
-            let mut summary = String::new();
-            if let Some(output) = &receipt.claim_output {
-                summary.push_str(&format!("Claim output: {}. ", format_type(output)));
-            }
-            summary.push_str(&format!("Fields: {}", format_fields(&receipt.fields)));
-            Some(ItemDoc {
-                kind: "receipt".to_string(),
-                name: receipt.name.clone(),
-                signature: format!(
-                    "receipt {}{}{}",
-                    receipt.name,
-                    receipt.claim_output.as_ref().map(|ty| format!(" -> {}", format_type(ty))).unwrap_or_default(),
-                    format_capability_clause(&receipt.capabilities)
-                ),
-                summary,
-            })
-        }
         Item::Struct(struct_def) => Some(ItemDoc {
             kind: "struct".to_string(),
             name: struct_def.name.clone(),
@@ -1212,8 +1188,6 @@ fn item_name_for_xref(item: &Item) -> Option<String> {
         Item::Collections(def) => Some(def.name.clone()),
         Item::CellRoles(def) => Some(def.name.clone()),
         Item::Resource(r) => Some(r.name.clone()),
-        Item::Shared(s) => Some(s.name.clone()),
-        Item::Receipt(r) => Some(r.name.clone()),
         Item::Struct(s) => Some(s.name.clone()),
         Item::Flow(machine) => machine.name.clone().or_else(|| Some(format!("{}.{}", machine.target.base, machine.target.field))),
         Item::Invariant(i) => Some(i.name.clone()),
@@ -1247,7 +1221,7 @@ mod tests {
 module demo;
 
 /// adds two numbers
-action add(witness x: u64, witness y: u64) -> u64 {
+pub action add(witness x: u64, witness y: u64) -> u64 {
 
         return x + y;
 }

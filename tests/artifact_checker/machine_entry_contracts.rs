@@ -79,7 +79,7 @@ fn large_policy_fixture(count: u32) -> CompileResult {
 fn policy_fixture_with_layouts(count: u32, distinct_layouts: bool) -> CompileResult {
     use cellscript::artifact::{compile_artifact, ArtifactAction, ArtifactContext, ArtifactDeclaration, ArtifactDispatch};
     let mut source =
-        "module policy_error_labels;\nresource Token has store, consume { amount: u64,\nexpected: [u8; 8], }\n".to_string();
+        "module policy_error_labels;\npub resource Token has store, consume { amount: u64,\nexpected: [u8; 8], }\n".to_string();
     for index in 0..count {
         let extra = if distinct_layouts { format!(", witness extra: [u8; {}]", index + 1) } else { String::new() };
         source.push_str(&format!("action check_{index}(input before: Token, witness payload: [u8; 8]{extra}) {{\nrequire before.amount == {};\nrequire payload == before.expected;\nconsume before;\n}}\n",index+1));
@@ -232,9 +232,9 @@ fn shared_policy_decoder_has_only_bound_callers_and_cannot_clobber_its_borrowed_
 const RUNTIME_PROVENANCE_SOURCE: &str = r#"
 module artifact_checker_runtime_provenance;
 
-resource Token has store { amount: u64, }
+pub resource Token has store { amount: u64, }
 
-action inspect(witness source_index: u64, witness expected_data_hash: Hash) -> u64 {
+pub action inspect(witness source_index: u64, witness expected_data_hash: Hash) -> u64 {
     let input = ckb::input::<Token>(source_index);
     let dep = ckb::cell_dep(source_index);
     let transaction_hash = ckb::transaction_hash();
@@ -248,7 +248,7 @@ action inspect(witness source_index: u64, witness expected_data_hash: Hash) -> u
 const BOUNDED_WITNESS_SOURCE: &str = r#"
 module artifact_checker_bounded_witness;
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
 
         let witness_args = witness::args(0);
         let bytes = witness::bounded_lock(witness_args, 64);
@@ -262,7 +262,7 @@ action inspect() -> u64 {
 const SIGHASH_ZERO_LOCK_SOURCE: &str = r#"
 module artifact_checker_sighash_zero_lock;
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
 
         let digest = env::sighash_all_zero_lock(4, 8, 4, 4096);
         return 0;
@@ -272,7 +272,7 @@ action inspect() -> u64 {
 const HEADER_DEP_SOURCE: &str = r#"
 module artifact_checker_header_dep;
 
-action inspect(witness source_index: u64) -> u64 {
+pub action inspect(witness source_index: u64) -> u64 {
     let header = ckb::header_dep(source_index);
     return ckb::epoch_number_to_u64(header.epoch_number)
         + ckb::block_number_to_u64(header.epoch_start_block_number)
@@ -285,7 +285,7 @@ action inspect(witness source_index: u64) -> u64 {
 const SCRIPT_HASH_SOURCE: &str = r#"
 module artifact_checker_script_hash;
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
     let value = script::new(Hash::zero(), script::hash_type_data2(), script::args(b"ckb!"));
     let complete: ScriptHash = script::hash(value);
     require complete != ckb::script_hash(Hash::zero());
@@ -296,9 +296,9 @@ action inspect() -> u64 {
 const COMMITTED_STATE_SOURCE: &str = r#"
 module artifact_checker_committed_state;
 
-struct State { counter: u64, }
+pub struct State { counter: u64, }
 
-action inspect(witness expected: Commitment<State>, witness opening: Opening<State>) -> u64 {
+pub action inspect(witness expected: Commitment<State>, witness opening: Opening<State>) -> u64 {
 
         let state = commitment::open(expected, opening);
         let successor = new State { counter: state.counter + 1, };
@@ -311,14 +311,14 @@ action inspect(witness expected: Commitment<State>, witness opening: Opening<Sta
 const COMMITTED_STATE_FIELD_SOURCE: &str = r#"
 module artifact_checker_committed_state_field;
 
-struct State { counter: u64, }
+pub struct State { counter: u64, }
 
-struct Envelope {
+pub struct Envelope {
     nonce: u64,
     state_commitment: Commitment<State>,
 }
 
-action inspect(witness envelope: Envelope, witness opening: Opening<State>) -> u64 {
+pub action inspect(witness envelope: Envelope, witness opening: Opening<State>) -> u64 {
 
         let state = commitment::open(envelope.state_commitment, opening);
         return state.counter;
@@ -328,9 +328,9 @@ action inspect(witness envelope: Envelope, witness opening: Opening<State>) -> u
 const EXACT_HANDLE_SOURCE: &str = r#"
 module artifact_checker_exact_handle;
 
-resource Token has store { amount: u64, }
+pub resource Token has store { amount: u64, }
 
-action inspect(witness handle: ExactScriptHandle) -> u64 {
+pub action inspect(witness handle: ExactScriptHandle) -> u64 {
     let dep = ckb::cell_dep(0);
     ckb::require_cell_dep_exact_verifier_handle(
         dep,
@@ -344,9 +344,9 @@ action inspect(witness handle: ExactScriptHandle) -> u64 {
 const DEPLOYMENT_LINE_HANDLE_SOURCE: &str = r#"
 module artifact_checker_deployment_line_handle;
 
-resource Token has store { amount: u64, }
+pub resource Token has store { amount: u64, }
 
-action inspect(witness line: DeploymentLineHandle) -> u64 {
+pub action inspect(witness line: DeploymentLineHandle) -> u64 {
     let admission = ckb::cell_dep(0);
     let code = ckb::cell_dep(1);
     ckb::require_cell_dep_deployment_line_verifier_handle(

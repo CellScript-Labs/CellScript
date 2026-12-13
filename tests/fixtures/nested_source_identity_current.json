@@ -2,23 +2,23 @@
   "cases": [
     {
       "edition": "2027",
-      "elf_sha256": "fdc815715c0a95dad8e61fb8bf7111a35d4b06ae90f192e016a88169e4d22ae2",
+      "elf_sha256": "85721a34539ffde03134c89f6d8603960aafe641e8f8ea2eac56266a9d07f395",
       "exit_code": 0,
-      "interface_hash": "3695b49718cdcba07cdf9e3d571880f54c238d1a9a6e45a373c37dcf2e6a613d",
+      "interface_hash": "8adff56bf2f014028eff3f1999c48b7b226634f28978ff458e68b4cf74195a4d",
       "name": "bytes",
-      "source": "module structured_nested_bytes;\nfn payload_size(values: NestedValues<Vec<u8>, 2, 8, 64>) -> u64 { return values[0].len(); }\naction verify(witness values: NestedValues<Vec<u8>, 2, 8, 64>) -> u64 {  require payload_size(values) == 2; return 0; }\n",
-      "source_sha256": "ac5d0a67c25313190fed238aa25a18db3323e17ea6df9bbf895f1fd683144512",
-      "typed_semantics_hash": "7e12135ec19602b770372708b779532ff4d6fff3c6f8e092d510c9fca2531e7c"
+      "source": "module structured_nested_bytes;\npub fn payload_size(values: NestedValues<Vec<u8>, 2, 8, 64>) -> u64 { return values[0].len(); }\npub action verify(witness values: NestedValues<Vec<u8>, 2, 8, 64>) -> u64 {  require payload_size(values) == 2; return 0; }\n",
+      "source_sha256": "cd21faabff45d02a56e5a8d59e6ca93954194c62d2385e7d56156d985f714953",
+      "typed_semantics_hash": "65cacd73a903c3780722e9109d3db32f75bff7153f8ccc663a4a626a7c26fcd1"
     },
     {
       "edition": "2027",
-      "elf_sha256": "48c8fcdd4cecf3e9d2ade04f155bdb6f7083cf73fc06ecab29e8527ee45b9be6",
+      "elf_sha256": "dc76b2059952712285810437a26be9a16bf5c6587d41e0ce131238a2a1037af7",
       "exit_code": 0,
-      "interface_hash": "373223ae41cc86141b2ba0682053b0645d798dedc623c6972e08fb2398a9c5a5",
+      "interface_hash": "545680d252ae3361e519d9a688923cccfcd0f2564deb773b84fa4c59dfcda6b5",
       "name": "records",
-      "source": "module structured_nested_records;\nstruct Entry { key: u64, payload: Vec<u8>, }\nfn key(entry: NestedRecordView<Entry, 8>) -> u64 { return entry.key; }\nfn inspect(values: NestedValues<Entry, 2, 8, 128>) -> bool { let entry = values[0]; return (key(entry) == 42) && (entry.payload[0] == 7); }\naction verify(witness values: NestedValues<Entry, 2, 8, 128>) -> u64 {  require inspect(values); return 0; }\n",
-      "source_sha256": "7277c5e0ceb7f7fc47293a61e345587632557b85715b9f041b0aa9a4ed9be3e1",
-      "typed_semantics_hash": "1673dd43fb8ddb3e965a7ec88d38254b5e8489020bbde9f789ca85bd77bc2742"
+      "source": "module structured_nested_records;\npub struct Entry { key: u64, payload: Vec<u8>, }\npub fn key(entry: NestedRecordView<Entry, 8>) -> u64 { return entry.key; }\npub fn inspect(values: NestedValues<Entry, 2, 8, 128>) -> bool { let entry = values[0]; return (key(entry) == 42) && (entry.payload[0] == 7); }\npub action verify(witness values: NestedValues<Entry, 2, 8, 128>) -> u64 {  require inspect(values); return 0; }\n",
+      "source_sha256": "8e7c3f4c8152a21ded4ca8bdfa8955381084f2034a110c147bff363db8804407",
+      "typed_semantics_hash": "375d8ca87d79c575f9f5d3dd96a94b759f89a1b0ab44946f5a4790d55a2eb279"
     }
   ],
   "edition": "2027",

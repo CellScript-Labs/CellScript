@@ -623,6 +623,7 @@ impl<'a> Parser<'a> {
 
     fn parse_item_inner(&mut self) -> Result<(Item, Visibility)> {
         let attrs = self.parse_attrs()?;
+        let explicit_visibility = matches!(self.current().kind, TokenKind::Public | TokenKind::Private);
         let visibility = self.parse_visibility()?;
         if self.check(&TokenKind::Pound) {
             return Err(CompileError::new("attributes must precede the visibility modifier", self.current().span));
@@ -653,8 +654,10 @@ impl<'a> Parser<'a> {
                 Ok(Item::Use(self.parse_use()?))
             }
             TokenKind::Resource => Ok(Item::Resource(self.parse_resource(attrs.type_id)?)),
-            TokenKind::Shared => Ok(Item::Shared(self.parse_shared(attrs.type_id)?)),
-            TokenKind::Receipt => Ok(Item::Receipt(self.parse_receipt(attrs.type_id)?)),
+            TokenKind::Shared => Err(crate::error::SourceDiagnosticCode::RemovedAuthoringSpelling
+                .error("use resource with contention(shared) after capabilities", self.current().span)),
+            TokenKind::Receipt => Err(crate::error::SourceDiagnosticCode::RemovedAuthoringSpelling
+                .error("use resource and declare claim_to(T) after capabilities for a claimable resource", self.current().span)),
             TokenKind::Struct => Ok(Item::Struct(self.parse_struct(attrs.type_id)?)),
             TokenKind::Identifier(name) if name == "flow" => {
                 self.reject_type_id_attr(&attrs)?;
@@ -686,16 +689,16 @@ impl<'a> Parser<'a> {
             }
             _ => Err(CompileError::new(format!("unexpected token: {}", self.current().kind), self.current().span)),
         }?;
-        if item.name().is_none() && visibility != Visibility::ImplicitPublic {
+        if item.name().is_none() && explicit_visibility {
             return Err(CompileError::new("visibility modifiers are only valid on named top-level declarations", self.current().span));
         }
         let visibility = if let Item::BoundPolicy(def) = &item {
-            if !matches!(visibility, Visibility::ImplicitPublic | Visibility::Private) {
+            if visibility != Visibility::Private {
                 return Err(CompileError::new("named policy declarations are module-local", def.span()));
             }
             Visibility::Private
         } else if let Item::Collections(def) = &item {
-            if !matches!(visibility, Visibility::ImplicitPublic | Visibility::Private) {
+            if visibility != Visibility::Private {
                 return Err(CompileError::new(
                     "collections declarations are module-local; exported owner contracts are not yet implemented",
                     def.span,
@@ -703,7 +706,7 @@ impl<'a> Parser<'a> {
             }
             Visibility::Private
         } else if let Item::CellRoles(def) = &item {
-            if !matches!(visibility, Visibility::ImplicitPublic | Visibility::Private) {
+            if visibility != Visibility::Private {
                 return Err(CompileError::new(
                     "cell_roles catalogs are module-local; exported catalog interfaces are not yet implemented",
                     def.span,
@@ -711,7 +714,7 @@ impl<'a> Parser<'a> {
             }
             Visibility::Private
         } else if let Item::DataShape(def) = &item {
-            if !matches!(visibility, Visibility::ImplicitPublic | Visibility::Private) {
+            if visibility != Visibility::Private {
                 return Err(CompileError::new(
                     "data_shape names are module-local; exported shape aliases are not yet implemented",
                     def.span,
@@ -730,7 +733,11 @@ impl<'a> Parser<'a> {
             return Ok(Visibility::Private);
         }
         if !self.check(&TokenKind::Public) {
-            return Ok(Visibility::ImplicitPublic);
+            if self.current().text == "public" {
+                return Err(crate::error::SourceDiagnosticCode::RemovedAuthoringSpelling
+                    .error("replace public with pub or public(package) with pub(package)", self.current().span));
+            }
+            return Ok(Visibility::Private);
         }
         let span = self.current().span;
         self.advance();
@@ -739,16 +746,16 @@ impl<'a> Parser<'a> {
         }
         self.advance();
         if self.current().text != "package" {
-            return Err(CompileError::new("expected 'package' in public(package)", self.current().span));
+            return Err(CompileError::new("expected 'package' in pub(package)", self.current().span));
         }
         self.advance();
-        self.expect(TokenKind::RParen).map_err(|_| CompileError::new("expected ')' after public(package)", span))?;
+        self.expect(TokenKind::RParen).map_err(|_| CompileError::new("expected ')' after pub(package)", span))?;
         Ok(Visibility::Package)
     }
 
     fn reject_type_id_attr(&self, attrs: &PendingAttrs) -> Result<()> {
         if let Some(type_id) = &attrs.type_id {
-            Err(CompileError::new("#[type_id] can only be applied to resource, shared, receipt, or struct definitions", type_id.span))
+            Err(CompileError::new("#[type_id] can only be applied to resource or struct definitions", type_id.span))
         } else {
             Ok(())
         }

@@ -9,7 +9,7 @@ fn marker(block: &cellscript_artifact_checker::LoweringBlock) -> bool {
 #[test]
 fn array_index_range_binds_the_actual_unsigned_guard_and_retained_span() {
     let source = r#"module array_edges;
-public action verify(witness index: u64, witness expected: u128, witness masks: [u128; 8]) {
+pub action verify(witness index: u64, witness expected: u128, witness masks: [u128; 8]) {
     if index < 8 {
         let selected = masks[index];
         require selected == expected;

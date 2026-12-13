@@ -7,21 +7,21 @@ use finance_layouts::{
 
 use finance_math::protocol_fee_cut;
 
-private const STATE_BYTES: u64 = 200;
+const STATE_BYTES: u64 = 200;
 
-private const POOL_BYTES: u64 = 264;
+const POOL_BYTES: u64 = 264;
 
-private const POOL_ENTRY_BYTES: u64 = 160;
+const POOL_ENTRY_BYTES: u64 = 160;
 
-private const POOL_ENTRY_MAGIC: u64 = 0x0031764752415343;
+const POOL_ENTRY_MAGIC: u64 = 0x0031764752415343;
 
-private const CUT_ENTRY_BYTES: u64 = 16;
+const CUT_ENTRY_BYTES: u64 = 16;
 
-private const CUT_ENTRY_MAGIC: u64 = 0x0031765455435343;
+const CUT_ENTRY_MAGIC: u64 = 0x0031765455435343;
 
-private const MAX_AMOUNT: u128 = 1000000000000;
+const MAX_AMOUNT: u128 = 1000000000000;
 
-public resource ProtocolState has store {
+pub resource ProtocolState has store {
     pool: Hash,
     beneficiary: Hash,
     asset_a: Hash,
@@ -32,14 +32,14 @@ public resource ProtocolState has store {
     transcript: Hash,
 }
 
-private struct TypeIdOrigin has fixed, serializable {
+struct TypeIdOrigin has fixed, serializable {
     since: u64,
     tx_hash: Hash,
     index: u32,
     output_index: u64,
 }
 
-private struct AccrualReceipt has fixed, serializable {
+struct AccrualReceipt has fixed, serializable {
     version: u8,
     pool: Hash,
     pool_predecessor_tx: Hash,
@@ -52,7 +52,7 @@ private struct AccrualReceipt has fixed, serializable {
     cut_witness: Hash,
 }
 
-public fn protocol_gross() -> u64 {
+pub fn protocol_gross() -> u64 {
     let witness = witness::bounded_output_type(source::input(0), CUT_ENTRY_BYTES);
     if (witness.size != CUT_ENTRY_BYTES) || (witness::u64_le(witness, 0) != CUT_ENTRY_MAGIC) {
         return 0;
@@ -60,7 +60,7 @@ public fn protocol_gross() -> u64 {
     return witness::u64_le(witness, 8);
 }
 // Both fungible vault inputs are checked by the exact continuing Type.
-public lock hold_vault() {
+pub lock hold_vault() {
     require ckb::cell_count(source::group_input(0)) == 2;
     let collection = ckb::cell_count(source::input(0)) == 4;
     let authority_index = if collection {
@@ -75,7 +75,7 @@ public lock hold_vault() {
     return true;
 }
 
-private fn has_input_vault(index: u64, asset: Hash, balance: u128, lock: Hash) -> bool {
+fn has_input_vault(index: u64, asset: Hash, balance: u128, lock: Hash) -> bool {
     let cell = source::input(index);
     if (ckb::cell_data_size(cell) != 16) || (balance > MAX_AMOUNT) {
         return false;
@@ -91,7 +91,7 @@ private fn has_input_vault(index: u64, asset: Hash, balance: u128, lock: Hash) -
     return true;
 }
 
-private fn has_output_vault(index: u64, asset: Hash, balance: u128, lock: Hash) -> bool {
+fn has_output_vault(index: u64, asset: Hash, balance: u128, lock: Hash) -> bool {
     let cell = source::output(index);
     if (ckb::cell_data_size(cell) != 16) || (balance > MAX_AMOUNT) {
         return false;
@@ -107,7 +107,7 @@ private fn has_output_vault(index: u64, asset: Hash, balance: u128, lock: Hash) 
     return true;
 }
 
-private fn check_genesis() -> bool {
+fn check_genesis() -> bool {
     let funding = source::input(0);
     let pool = source::output(0);
     let policy = source::output(9);
@@ -138,7 +138,7 @@ private fn check_genesis() -> bool {
     return has_output_vault(10, state.asset_a, 0, lock) && has_output_vault(11, state.asset_b, 0, lock);
 }
 
-private fn same_authority(input_index: u64, output_index: u64) -> bool {
+fn same_authority(input_index: u64, output_index: u64) -> bool {
     let input = source::input(input_index);
     let output = source::output(output_index);
     let own_type = ckb::current_script_hash();
@@ -153,7 +153,7 @@ private fn same_authority(input_index: u64, output_index: u64) -> bool {
     return (prior.pool == next.pool) && (prior.beneficiary == next.beneficiary) && (prior.asset_a == next.asset_a) && (prior.asset_b == next.asset_b) && (prior.share_bps == next.share_bps);
 }
 
-private fn check_vaults(input_index: u64, output_index: u64) -> bool {
+fn check_vaults(input_index: u64, output_index: u64) -> bool {
     let input = source::input(input_index);
     let vault_a = source::input(input_index + 1);
     let vault_b = source::input(input_index + 2);
@@ -175,7 +175,7 @@ private fn check_vaults(input_index: u64, output_index: u64) -> bool {
     lock) && has_output_vault(output_index + 2, next.asset_b, next.accrued_b, lock);
 }
 
-private fn check_paid_out(index: u64, asset: Hash, amount: u128, beneficiary: Hash) -> bool {
+fn check_paid_out(index: u64, asset: Hash, amount: u128, beneficiary: Hash) -> bool {
     let output = source::output(index);
     ckb::require_cell_lock_hash(output, beneficiary);
     if asset == Hash::zero() {
@@ -185,7 +185,7 @@ private fn check_paid_out(index: u64, asset: Hash, amount: u128, beneficiary: Ha
     return (ckb::cell_data_size(output) == 16) && (ckb::output::<AssetData>(index).data.amount == amount);
 }
 
-private fn check_collection() -> bool {
+fn check_collection() -> bool {
     if (ckb::cell_count(source::output(0)) != 6) || !same_authority(1, 0) || !check_vaults(1, 0) {
         return false;
     }
@@ -202,7 +202,7 @@ private fn check_collection() -> bool {
     prior.asset_b, prior.accrued_b - next.accrued_b, prior.beneficiary);
 }
 
-private fn check_trade() -> bool {
+fn check_trade() -> bool {
     if !same_authority(7, 7) || !check_vaults(7, 7) {
         return false;
     }
@@ -254,7 +254,7 @@ private fn check_trade() -> bool {
     return next.transcript == transcript;
 }
 
-public action verify() -> u64 {
+pub action verify() -> u64 {
     let inputs = ckb::cell_count(source::group_input(0));
     require ckb::cell_count(source::group_output(0)) == 1;
     if inputs == 0 {

@@ -1,10 +1,10 @@
 module language::ckb::typed_temporal;
 
-resource TimedCell has store {
+pub resource TimedCell has store {
     value: u64,
 }
 
-action validate_temporal_contract() -> bool {
+pub action validate_temporal_contract() -> bool {
     let input = ckb::input::<TimedCell>(0);
     let decoded = ckb::since_decode(input.since);
     let header = ckb::header_dep(0);

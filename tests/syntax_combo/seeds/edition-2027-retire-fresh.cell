@@ -5,13 +5,13 @@
 
 module cellscript::audit::edition_2027_retire_fresh;
 
-resource Note has store, create, consume, burn identity(field(note_id)) {
+pub resource Note has store, create, consume, burn identity(field(note_id)) {
     note_id: u64,
     owner: Address,
     amount: u64,
 }
 
-action rollover(
+pub action rollover(
     input expired: Note,
     witness next_id: u64,
     witness recipient: Address,

@@ -2,20 +2,20 @@ module cellscript::timelock;
 
 use cellscript::fungible_token::Token;
 
-const U64_MAX: u64 = 18446744073709551615;
+pub const U64_MAX: u64 = 18446744073709551615;
 
-const MIN_LOCK_PERIOD: u64 = 10;
+pub const MIN_LOCK_PERIOD: u64 = 10;
 
-const MAX_LOCK_PERIOD: u64 = 2628000;
+pub const MAX_LOCK_PERIOD: u64 = 2628000;
 
-const EMERGENCY_APPROVALS: u8 = 2;
+pub const EMERGENCY_APPROVALS: u8 = 2;
 
-enum LockType {
+pub enum LockType {
     Absolute,
     Relative,
 }
 
-resource TimeLock has store, create, consume, replace, burn, read_ref {
+pub resource TimeLock has store, create, consume, replace, burn, read_ref {
     lock_id: Hash,
     owner: Address,
     lock_type: LockType,
@@ -23,26 +23,26 @@ resource TimeLock has store, create, consume, replace, burn, read_ref {
     created_at: u64,
 }
 
-resource LockedAsset has store, create, consume, burn {
+pub resource LockedAsset has store, create, consume, burn {
     token_symbol: [u8; 8],
     amount: u64,
     lock_id: Hash,
 }
 
-receipt ReleaseRequest has create, consume, burn {
+pub resource ReleaseRequest has create, consume, burn {
     lock_id: Hash,
     requester: Address,
     requested_at: u64,
     state: u8,
 }
 
-receipt ReleaseRecord has create {
+pub resource ReleaseRecord has create {
     lock_id: Hash,
     released_at: u64,
     released_by: Address,
 }
 
-receipt EmergencyRelease has create, consume, replace, burn {
+pub resource EmergencyRelease has create, consume, replace, burn {
     lock_id: Hash,
     requester: Address,
     reason: String,
@@ -51,7 +51,7 @@ receipt EmergencyRelease has create, consume, replace, burn {
     state: u8,
 }
 
-action create_absolute_lock(witness lock_id: Hash, witness owner: Address, witness unlock_height: u64,  output created_lock: TimeLock) {
+pub action create_absolute_lock(witness lock_id: Hash, witness owner: Address, witness unlock_height: u64,  output created_lock: TimeLock) {
     let current_height = ckb::epoch_number_to_u64(ckb::header_dep(0).epoch_number);
     require (current_height <= U64_MAX - MAX_LOCK_PERIOD),
     "Lock range overflow";
@@ -68,7 +68,7 @@ action create_absolute_lock(witness lock_id: Hash, witness owner: Address, witne
     }
 }
 
-action create_relative_lock(witness lock_id: Hash, witness owner: Address, witness lock_period: u64,  output created_lock: TimeLock) {
+pub action create_relative_lock(witness lock_id: Hash, witness owner: Address, witness lock_period: u64,  output created_lock: TimeLock) {
     let current_height = ckb::epoch_number_to_u64(ckb::header_dep(0).epoch_number);
     require (lock_period >= MIN_LOCK_PERIOD),
     "Lock period too short";
@@ -85,7 +85,7 @@ action create_relative_lock(witness lock_id: Hash, witness owner: Address, witne
     }
 }
 
-action lock_asset(read time_lock: TimeLock, input asset: Token,  output locked: LockedAsset) {
+pub action lock_asset(read time_lock: TimeLock, input asset: Token,  output locked: LockedAsset) {
     require (asset.amount > 0),
     "Amount must be positive";
     consume asset;
@@ -96,7 +96,7 @@ action lock_asset(read time_lock: TimeLock, input asset: Token,  output locked: 
     } with_lock(time_lock.owner)
 }
 
-action request_release(read time_lock: TimeLock, witness requester: Address,  output request: ReleaseRequest) {
+pub action request_release(read time_lock: TimeLock, witness requester: Address,  output request: ReleaseRequest) {
     let current_height = ckb::epoch_number_to_u64(ckb::header_dep(0).epoch_number);
     require (requester == time_lock.owner),
     "Not the owner";
@@ -112,7 +112,7 @@ action request_release(read time_lock: TimeLock, witness requester: Address,  ou
     } with_lock(requester)
 }
 
-action execute_release(input time_lock: TimeLock, input locked_asset: LockedAsset, input request: ReleaseRequest, witness executor: Address,  output released_asset: Token,
+pub action execute_release(input time_lock: TimeLock, input locked_asset: LockedAsset, input request: ReleaseRequest, witness executor: Address,  output released_asset: Token,
 output record: ReleaseRecord) {
     let current_height = ckb::epoch_number_to_u64(ckb::header_dep(0).epoch_number);
     require (time_lock.owner == executor),
@@ -141,7 +141,7 @@ output record: ReleaseRecord) {
     }
 }
 
-action request_emergency_release(read time_lock: TimeLock, witness requester: Address, witness reason: String,  output emergency: EmergencyRelease) {
+pub action request_emergency_release(read time_lock: TimeLock, witness requester: Address, witness reason: String,  output emergency: EmergencyRelease) {
     let current_height = ckb::epoch_number_to_u64(ckb::header_dep(0).epoch_number);
     require (time_lock.owner == requester),
     "Not the owner";
@@ -157,7 +157,7 @@ action request_emergency_release(read time_lock: TimeLock, witness requester: Ad
     } with_lock(requester)
 }
 
-action approve_emergency_release(input emergency_before: EmergencyRelease, witness claimed_approver: Address,  output emergency_after: EmergencyRelease) {
+pub action approve_emergency_release(input emergency_before: EmergencyRelease, witness claimed_approver: Address,  output emergency_after: EmergencyRelease) {
     require (claimed_approver != emergency_before.requester),
     "Requester cannot self-approve";
     for existing in &emergency_before.approvers {
@@ -177,7 +177,7 @@ action approve_emergency_release(input emergency_before: EmergencyRelease, witne
     require (emergency_after.approvers[emergency_before.approvers.len()] == claimed_approver);
 }
 
-action execute_emergency_release(input time_lock: TimeLock, input locked_asset: LockedAsset, input emergency: EmergencyRelease,
+pub action execute_emergency_release(input time_lock: TimeLock, input locked_asset: LockedAsset, input emergency: EmergencyRelease,
 witness executor: Address,  output released_asset: Token, output record: ReleaseRecord) {
     let current_height = ckb::epoch_number_to_u64(ckb::header_dep(0).epoch_number);
     require (time_lock.owner == executor),
@@ -204,7 +204,7 @@ witness executor: Address,  output released_asset: Token, output record: Release
     }
 }
 
-action extend_lock(input time_lock_before: TimeLock, witness additional_period: u64, witness owner: Address,  output time_lock_after: TimeLock) {
+pub action extend_lock(input time_lock_before: TimeLock, witness additional_period: u64, witness owner: Address,  output time_lock_after: TimeLock) {
     let current_height = ckb::epoch_number_to_u64(ckb::header_dep(0).epoch_number);
     require (time_lock_before.owner == owner),
     "Not the owner";
@@ -224,7 +224,7 @@ action extend_lock(input time_lock_before: TimeLock, witness additional_period: 
     require (time_lock_after.unlock_height == new_unlock_height);
 }
 
-action batch_create_locks(witness lock_ids: [Hash; 4], witness owners: [Address; 4], witness unlock_heights: [u64; 4],  output lock0: TimeLock,
+pub action batch_create_locks(witness lock_ids: [Hash; 4], witness owners: [Address; 4], witness unlock_heights: [u64; 4],  output lock0: TimeLock,
 output lock1: TimeLock, output lock2: TimeLock, output lock3: TimeLock) {
     let current_height = ckb::epoch_number_to_u64(ckb::header_dep(0).epoch_number);
     require (current_height <= U64_MAX - MAX_LOCK_PERIOD),
@@ -275,11 +275,11 @@ output lock1: TimeLock, output lock2: TimeLock, output lock3: TimeLock) {
     }
 }
 
-fn can_unlock(time_lock: & TimeLock, current_height: u64) -> bool {
+pub fn can_unlock(time_lock: & TimeLock, current_height: u64) -> bool {
     (current_height >= time_lock.unlock_height)
 }
 
-fn input_since_satisfies(time_lock: & TimeLock) -> bool {
+pub fn input_since_satisfies(time_lock: & TimeLock) -> bool {
     let observed = ckb::since_decode(ckb::input::<TimeLock>(0).since);
     let absolute_minimum = ckb::since_absolute_epoch(time_lock.unlock_height, 0, 1);
     let lock_period = time_lock.unlock_height - time_lock.created_at;
@@ -290,7 +290,7 @@ fn input_since_satisfies(time_lock: & TimeLock) -> bool {
     return (ckb::since_as_relative_epoch(observed) >= relative_minimum);
 }
 
-fn remaining_blocks(time_lock: & TimeLock, current_height: u64) -> u64 {
+pub fn remaining_blocks(time_lock: & TimeLock, current_height: u64) -> u64 {
     if (current_height >= time_lock.unlock_height) {
         0
     } else if (current_height <= time_lock.created_at) {
@@ -300,7 +300,7 @@ fn remaining_blocks(time_lock: & TimeLock, current_height: u64) -> u64 {
     }
 }
 
-fn lock_progress(time_lock: & TimeLock, current_height: u64) -> u8 {
+pub fn lock_progress(time_lock: & TimeLock, current_height: u64) -> u8 {
     if (current_height >= time_lock.unlock_height) {
         100
     } else {
@@ -319,35 +319,35 @@ fn lock_progress(time_lock: & TimeLock, current_height: u64) -> u8 {
     }
 }
 
-lock can_unlock_lock(protected time_lock: TimeLock) {
+pub lock can_unlock_lock(protected time_lock: TimeLock) {
     let current_height = ckb::epoch_number_to_u64(ckb::header_dep(0).epoch_number);
     require can_unlock(time_lock, current_height);
     require input_since_satisfies(time_lock);
     true
 }
 
-lock is_owner(protected time_lock: TimeLock, witness addr: Address) {
+pub lock is_owner(protected time_lock: TimeLock, witness addr: Address) {
     require (time_lock.owner == addr);
     true
 }
 
-lock lock_id_commitment(protected time_lock: TimeLock, witness lock_seed: Hash) {
+pub lock lock_id_commitment(protected time_lock: TimeLock, witness lock_seed: Hash) {
     let expected_lock_id = hash_blake2b(lock_seed);
     require (time_lock.lock_id == expected_lock_id);
     true
 }
 
-lock asset_matches(protected locked_asset: LockedAsset, read time_lock: TimeLock) {
+pub lock asset_matches(protected locked_asset: LockedAsset, read time_lock: TimeLock) {
     require (locked_asset.lock_id == time_lock.lock_id);
     true
 }
 
-lock emergency_approved(protected emergency: EmergencyRelease) {
+pub lock emergency_approved(protected emergency: EmergencyRelease) {
     require (emergency.approvers.len() >= EMERGENCY_APPROVALS as usize);
     true
 }
 
-lock not_expired(protected time_lock: TimeLock) {
+pub lock not_expired(protected time_lock: TimeLock) {
     let current_height = ckb::epoch_number_to_u64(ckb::header_dep(0).epoch_number);
     require (current_height < time_lock.unlock_height);
     true

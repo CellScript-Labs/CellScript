@@ -8,7 +8,7 @@ fn hash(byte: u8) -> String {
 fn source() -> String {
     format!(
         r#"module zk_example;
-action update(witness proof: ZkTransitionProof, witness verifier: ExactScriptHandle) -> u64 {{
+pub action update(witness proof: ZkTransitionProof, witness verifier: ExactScriptHandle) -> u64 {{
 
     zk::require_valid("transition", proof, ckb::cell_dep(0), verifier, {}, {}, {}, {});
     return 0;
@@ -51,7 +51,7 @@ fn exact_zk_parent_compiles_and_checks() {
     assert!(compiled.metadata.constraints.runtime_errors.iter().any(|error| error.code == 74));
     assert!(compiled.metadata.constraints.runtime_errors.iter().any(|error| error.code == 84));
     let ordinary = compile(
-        "module ordinary;\naction update() -> u64 { \nreturn 0;\n}",
+        "module ordinary;\npub action update() -> u64 { \nreturn 0;\n}",
         CompileOptions { target: Some("riscv64-elf".into()), ..Default::default() },
     )
     .unwrap();

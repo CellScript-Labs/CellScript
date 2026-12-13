@@ -610,14 +610,14 @@ fn stable_rejection_codes_cover_elf_sections_instructions_flow_and_digests() {
 
 #[test]
 fn named_data_shapes_retain_independent_codec_bounds_and_source_checks() {
-    let unused = Fixture::from_source("module unused_nested_schema;\nresource Batch has store { entries: NestedValues<Vec<u8>, 3, 8, 128>, }\naction inspect() -> u64 {  return 0; }");
+    let unused = Fixture::from_source("module unused_nested_schema;\npub resource Batch has store { entries: NestedValues<Vec<u8>, 3, 8, 128>, }\npub action inspect() -> u64 {  return 0; }");
     assert!(
         unused.record.blocks.iter().all(|block| block.nested_cell_labels.is_empty() && block.nested_read_labels.is_empty()),
         "a declaration alone must not imply runtime nested decoding"
     );
     for source in [
         NESTED_CELL_CODEC_SOURCE,
-        "module unused_nested_field;\nresource Batch has store, consume { entries: NestedValues<Vec<u8>, 2, 3, 32>, }\naction remove(input before: Batch) {  consume before; }",
+        "module unused_nested_field;\npub resource Batch has store, consume { entries: NestedValues<Vec<u8>, 2, 3, 32>, }\npub action remove(input before: Batch) {  consume before; }",
     ] {
         assert_bounded_admitted(&Fixture::from_source(source));
     }

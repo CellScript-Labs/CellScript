@@ -49,7 +49,7 @@ impl RuntimeHelper {
                 processes: &[],
                 result: SourceResult::Value,
             },
-            H::CkbSpawnWaitCellDepHex4 => {
+            H::CkbSpawnWaitCellDepHex4 | H::CkbSpawnWaitCellDepNoArgs => {
                 RuntimeEffectTemplate { reads: &[], processes: &[P::Spawn, P::Wait], result: SourceResult::Value }
             }
             H::CkbSpawnReadCellDepU64 | H::CkbSpawnReadCellDepBytes => RuntimeEffectTemplate {

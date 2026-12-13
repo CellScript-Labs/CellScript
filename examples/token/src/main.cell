@@ -1,19 +1,19 @@
 module cellscript::fungible_token;
 
-const U64_MAX: u64 = 18446744073709551615;
+pub const U64_MAX: u64 = 18446744073709551615;
 
-resource Token has store, create, consume, replace, burn, relock {
+pub resource Token has store, create, consume, replace, burn, relock {
     amount: u64,
     symbol: [u8; 8],
 }
 
-resource MintAuthority has store, create, replace {
+pub resource MintAuthority has store, create, replace {
     token_symbol: [u8; 8],
     max_supply: u64,
     minted: u64,
 }
 
-action mint_with_authority(input auth_before: MintAuthority, witness to: Address, witness amount: u64,  output auth_after: MintAuthority,
+pub action mint_with_authority(input auth_before: MintAuthority, witness to: Address, witness amount: u64,  output auth_after: MintAuthority,
 output token: Token) {
     transition auth_before -> auth_after;
     require amount <= U64_MAX - auth_before.minted,
@@ -29,7 +29,7 @@ output token: Token) {
     } with_lock(to)
 }
 
-action transfer_token(input token: Token, witness to: Address,  output next_token: Token) {
+pub action transfer_token(input token: Token, witness to: Address,  output next_token: Token) {
     consume token;
     create next_token = Token {
         amount: token.amount,
@@ -37,13 +37,13 @@ action transfer_token(input token: Token, witness to: Address,  output next_toke
     } with_lock(to)
 }
 
-action burn(input token: Token) {
+pub action burn(input token: Token) {
     require token.amount > 0,
     "cannot burn zero";
     destroy token;
 }
 
-action merge(input a: Token, input b: Token, witness to: Address,  output merged: Token) {
+pub action merge(input a: Token, input b: Token, witness to: Address,  output merged: Token) {
     require a.symbol == b.symbol,
     "symbol mismatch";
     require b.amount <= U64_MAX - a.amount,

@@ -7,8 +7,8 @@ use crate::generic_projection::checked_source_type;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const PACKAGE_INTERFACE_SCHEMA: &str = "cellscript-package-interface-v7";
-pub const PACKAGE_INTERFACE_VERSION: u32 = 7;
+pub const PACKAGE_INTERFACE_SCHEMA: &str = "cellscript-package-interface-v8";
+pub const PACKAGE_INTERFACE_VERSION: u32 = 8;
 
 mod catalog;
 mod generics;
@@ -197,8 +197,7 @@ fn check_declaration_bindings(
             if ty.value_abilities != checked.value_abilities {
                 return Err(mismatch("interface value abilities differ from checked concrete type"));
             }
-            if ty.identity_policy.as_deref()
-                != matches!(checked.kind.as_str(), "resource" | "shared" | "receipt").then_some(checked.identity_policy.as_str())
+            if ty.identity_policy.as_deref() != matches!(checked.kind.as_str(), "resource").then_some(checked.identity_policy.as_str())
             {
                 return Err(mismatch("interface Cell identity policy differs from checked concrete type"));
             }
@@ -420,13 +419,14 @@ pub struct InterfaceType {
     pub type_identity: Option<String>,
     pub identity_policy: Option<String>,
     pub claim_output: Option<String>,
+    pub shared_contention: bool,
 }
 
 /// Closed, parser-free declaration boundary shared by interface consumers.
 pub fn validate_cell_policy_declaration(ty: &InterfaceType) -> Result<(), CheckerError> {
-    let cell = matches!(ty.kind.as_str(), "resource" | "shared" | "receipt");
+    let cell = matches!(ty.kind.as_str(), "resource");
     if cell != ty.identity_policy.is_some()
-        || ty.kind != "receipt" && ty.claim_output.is_some()
+        || ty.kind != "resource" && (ty.claim_output.is_some() || ty.shared_contention)
         || ty.claim_output.as_ref().is_some_and(|result| result.is_empty() || result.len() > 512)
         || ty.identity_policy.as_deref().is_some_and(|policy| {
             !matches!(policy, "none" | "ckb-type-id" | "script-args" | "singleton-type")

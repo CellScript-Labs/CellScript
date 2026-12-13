@@ -2,11 +2,11 @@ module finance_escrow;
 
 use finance_layouts::EscrowData;
 
-public lock verify() {
+pub lock verify() {
     check_escrow()
 }
 
-private fn check_escrow() -> bool {
+fn check_escrow() -> bool {
     if (ckb::cell_count(source::group_input(0)) != 1) {
         return false;
     }

@@ -519,6 +519,14 @@ impl CodeGenerator {
                 self.emit(format!("# call {}", func));
                 self.emit_hex4_transport_call(helper, args)
             }
+            RuntimeHelper::CkbSpawnWaitCellDepNoArgs => {
+                let [index] = args else {
+                    return Err(invalid_runtime_call(func));
+                };
+                self.emit_operand_to_register("a0", index);
+                self.emit_checked_process_call(func);
+                Ok(())
+            }
             RuntimeHelper::CkbSpawnWaitCellDepHex4 => {
                 self.emit(format!("# call {}", func));
                 self.emit_hex4_transport_call(helper, args)
@@ -854,12 +862,16 @@ impl CodeGenerator {
         for (arg, register) in args[2..].iter().zip(["a3", "a4", "a5", "a6"]) {
             self.emit_operand_to_register(register, arg);
         }
+        self.emit_checked_process_call(func);
+        Ok(())
+    }
+
+    fn emit_checked_process_call(&mut self, func: &str) {
         self.emit(format!("call {func}"));
         let ok = self.fresh_label("hex4_checked_return");
         self.emit(format!("beqz a0, {ok}"));
         self.emit_process_failure_status();
         self.emit_label(&ok);
-        Ok(())
     }
 
     fn emit_abi_call(

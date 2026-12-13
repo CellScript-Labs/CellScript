@@ -220,7 +220,7 @@ impl IrGenerator<'_> {
             let Some(type_name) = Self::named_type_name_from_ir_type(&param.ty) else {
                 continue;
             };
-            if !matches!(self.type_kinds.get(type_name), Some(IrTypeKind::Resource | IrTypeKind::Shared | IrTypeKind::Receipt)) {
+            if !matches!(self.type_kinds.get(type_name), Some(IrTypeKind::Resource)) {
                 continue;
             }
             let fields = self
@@ -329,12 +329,9 @@ impl IrGenerator<'_> {
         }
     }
 
-    pub(super) fn claim_output_type_for_operand(&self, operand: &IrOperand) -> IrType {
+    pub(super) fn claim_output_type_for_operand(&self, operand: &IrOperand) -> Option<IrType> {
         let ty = self.operand_type(operand);
-        Self::named_type_name_from_ir_type(&ty)
-            .and_then(|name| self.receipt_claim_outputs.get(name))
-            .and_then(Clone::clone)
-            .unwrap_or(IrType::U64)
+        Self::named_type_name_from_ir_type(&ty).and_then(|name| self.claim_outputs.get(name)).cloned()
     }
 
     pub(super) fn materialize_matching_output_fields(
@@ -380,11 +377,7 @@ impl IrGenerator<'_> {
     }
 
     pub(super) fn infer_touches_shared(&self, params: &[IrParam], body: &IrBody) -> Vec<[u8; 32]> {
-        let shared_hashes = self
-            .type_kinds
-            .iter()
-            .filter_map(|(name, kind)| (*kind == IrTypeKind::Shared).then_some(type_hash_for_name(name)))
-            .collect::<Vec<_>>();
+        let shared_hashes = self.contended_resources.iter().map(|name| type_hash_for_name(name)).collect::<Vec<_>>();
         let mut hashes = Vec::new();
         for param in params {
             if let Some(type_name) = self.param_shared_type_name(param) {
@@ -399,7 +392,7 @@ impl IrGenerator<'_> {
             }
         }
         for pattern in &body.create_set {
-            if self.type_kinds.get(&pattern.ty) == Some(&IrTypeKind::Shared) {
+            if self.contended_resources.contains(&pattern.ty) {
                 hashes.push(type_hash_for_name(&pattern.ty));
             }
         }
@@ -417,12 +410,12 @@ impl IrGenerator<'_> {
 
     fn param_shared_type_name<'a>(&self, param: &'a IrParam) -> Option<&'a str> {
         let type_name = Self::named_type_name_from_ir_type(&param.ty)?;
-        (self.type_kinds.get(type_name) == Some(&IrTypeKind::Shared)).then_some(type_name)
+        (self.contended_resources.contains(type_name)).then_some(type_name)
     }
 
     fn collect_shared_type_hashes_from_type(&self, ty: &IrType, hashes: &mut Vec<[u8; 32]>) {
         match ty {
-            IrType::Named(name) if self.type_kinds.get(name) == Some(&IrTypeKind::Shared) => {
+            IrType::Named(name) if self.contended_resources.contains(name) => {
                 hashes.push(type_hash_for_name(name));
             }
             IrType::Ref(inner) | IrType::MutRef(inner) | IrType::Array(inner, _) => {

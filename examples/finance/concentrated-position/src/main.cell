@@ -15,7 +15,7 @@ use finance_concentrated_tick_index::RangeLiquidityChange;
 
 use finance_layouts::AssetData;
 
-public resource PoolState has store {
+pub resource PoolState has store {
     asset_a: Hash,
     asset_b: Hash,
     network: Hash,
@@ -47,7 +47,7 @@ public resource PoolState has store {
     revision: u64,
 }
 
-public resource PositionState has store {
+pub resource PositionState has store {
     pool: Hash,
     owner: Hash,
     lower: u64,
@@ -61,7 +61,7 @@ public resource PositionState has store {
     fraction_b: u64,
 }
 
-private struct PositionOrigin has fixed, serializable {
+struct PositionOrigin has fixed, serializable {
     pool: Hash,
     owner: Hash,
     lower: u64,
@@ -70,7 +70,7 @@ private struct PositionOrigin has fixed, serializable {
     previous_index: u32,
 }
 
-private struct PoolOrigin has fixed, serializable {
+struct PoolOrigin has fixed, serializable {
     since: u64,
     tx_hash: Hash,
     index: u32,
@@ -79,7 +79,7 @@ private struct PoolOrigin has fixed, serializable {
 }
 
 // Pool and Position derive the same identity from the real first input.
-public fn pool_origin(output_index: u64) -> Hash {
+pub fn pool_origin(output_index: u64) -> Hash {
     let first = source::input(0);
     return ckb::hash_data_packed(new PoolOrigin {
         since: ckb::input_since_at(first),
@@ -90,7 +90,7 @@ public fn pool_origin(output_index: u64) -> Hash {
     });
 }
 
-public fn position_origin(pool: Hash, owner: Hash, lower: u64, upper: u64, previous_tx: Hash, previous_index: u32) -> Hash {
+pub fn position_origin(pool: Hash, owner: Hash, lower: u64, upper: u64, previous_tx: Hash, previous_index: u32) -> Hash {
     return ckb::hash_data_packed(new PositionOrigin {
         pool: pool,
         owner: owner,
@@ -101,7 +101,7 @@ public fn position_origin(pool: Hash, owner: Hash, lower: u64, upper: u64, previ
     });
 }
 
-public fn compact_opening(root: Hash, principal_a: u128, principal_b: u128, growth_a: u128, growth_b: u128) -> bool {
+pub fn compact_opening(root: Hash, principal_a: u128, principal_b: u128, growth_a: u128, growth_b: u128) -> bool {
     return and {
         root == Hash::zero(),
         principal_a == 0,
@@ -111,11 +111,11 @@ public fn compact_opening(root: Hash, principal_a: u128, principal_b: u128, grow
     };
 }
 
-public action verify(witness input_index: u64, witness output_index: u64) {
+pub action verify(witness input_index: u64, witness output_index: u64) {
     require valid_position_transaction(input_index, output_index);
 }
 
-public action verify_with_funded_genesis(witness input_index: u64, witness output_index: u64) {
+pub action verify_with_funded_genesis(witness input_index: u64, witness output_index: u64) {
     let origin = source::input(0);
     if !ckb::cell_has_type(origin) && (ckb::cell_count(source::input(0)) == 3) {
         require (input_index == 0) && (output_index == 0) && valid_genesis_position();
@@ -124,7 +124,7 @@ public action verify_with_funded_genesis(witness input_index: u64, witness outpu
     }
 }
 
-private fn valid_genesis_position() -> bool {
+fn valid_genesis_position() -> bool {
     if or {
         ckb::cell_count(source::group_input(0)) != 0,
         ckb::cell_count(source::group_output(0)) != 1,
@@ -183,7 +183,7 @@ private fn valid_genesis_position() -> bool {
     return check_principal_funding(change, initial);
 }
 
-public action verify_ordered(witness input_index: u64, witness output_index: u64) {
+pub action verify_ordered(witness input_index: u64, witness output_index: u64) {
     let first = source::output(3);
     if (ckb::cell_count(source::output(0)) > 3) && (ckb::cell_data_size(first) == 104) &&
         (ckb::cell_data_u64_le(first, 64) == POSITION_BATCH_MODE) {
@@ -193,7 +193,7 @@ public action verify_ordered(witness input_index: u64, witness output_index: u64
     }
 }
 
-private fn valid_ordered_position(input_index: u64, output_index: u64) -> bool {
+fn valid_ordered_position(input_index: u64, output_index: u64) -> bool {
     if (ckb::cell_count(source::group_input(0)) != 1) || (ckb::cell_count(source::group_output(0)) != 1) {
         return false;
     }
@@ -231,7 +231,7 @@ private fn valid_ordered_position(input_index: u64, output_index: u64) -> bool {
     return bind_ordered_position(batch, index, authority.position);
 }
 
-public fn valid_position_transaction(input_index: u64, output_index: u64) -> bool {
+pub fn valid_position_transaction(input_index: u64, output_index: u64) -> bool {
     let group_inputs = ckb::cell_count(source::group_input(0));
     let group_outputs = ckb::cell_count(source::group_output(0));
     if (group_outputs == 0) {
@@ -248,11 +248,11 @@ public fn valid_position_transaction(input_index: u64, output_index: u64) -> boo
 
 // The migration entry establishes the paired policy, signed command and
 // exact payout before calling this funding check for its own Position group.
-public fn valid_migrating_position(pool_index: u64) -> bool {
+pub fn valid_migrating_position(pool_index: u64) -> bool {
     return migrating_position_identity(pool_index) && valid_position_update(pool_index, pool_index, FundingSettlement::Migration);
 }
 
-public fn migrating_position_identity(pool_index: u64) -> bool {
+pub fn migrating_position_identity(pool_index: u64) -> bool {
     if (pool_index > 28) || (ckb::cell_count(source::group_input(0)) != 1) ||
         (ckb::cell_count(source::group_output(0)) != 1) {
         return false;
@@ -270,7 +270,7 @@ public fn migrating_position_identity(pool_index: u64) -> bool {
     return true;
 }
 
-private fn valid_transfer(input_index: u64, output_index: u64) -> bool {
+fn valid_transfer(input_index: u64, output_index: u64) -> bool {
     let prior = source::input(input_index);
     let next = source::output(output_index);
     if ((ckb::cell_data_size(prior) != 176) || (ckb::cell_data_size(next) != 176)) {
@@ -291,7 +291,7 @@ private fn valid_transfer(input_index: u64, output_index: u64) -> bool {
     };
 }
 
-private fn valid_close(input_index: u64, output_index: u64) -> bool {
+fn valid_close(input_index: u64, output_index: u64) -> bool {
     // Different input positions cannot share one capacity refund.
     if (input_index != output_index) {
         return false;
@@ -313,7 +313,7 @@ private fn valid_close(input_index: u64, output_index: u64) -> bool {
     };
 }
 
-private fn valid_pool_operation(pool_in: u64, pool_out: u64, update: bool) -> bool {
+fn valid_pool_operation(pool_in: u64, pool_out: u64, update: bool) -> bool {
     if ((pool_in > 28) || (pool_out > 28)) {
         return false;
     }
@@ -338,7 +338,7 @@ private fn valid_pool_operation(pool_in: u64, pool_out: u64, update: bool) -> bo
     return valid_mint(pool_in, pool_out);
 }
 
-private fn valid_range_swap(pool_in: u64, pool_out: u64) -> bool {
+fn valid_range_swap(pool_in: u64, pool_out: u64) -> bool {
     let outputs = ckb::cell_count(source::output(0));
     if (pool_out + 4 >= outputs) {
         return false;
@@ -357,7 +357,7 @@ private fn valid_range_swap(pool_in: u64, pool_out: u64) -> bool {
     return ckb::cell_data_blake2b_span(receipt, 72, 64) == deployment;
 }
 
-private fn owner_payout(index: u64, asset: Hash, owner: Hash, quantity: u128) -> bool {
+fn owner_payout(index: u64, asset: Hash, owner: Hash, quantity: u128) -> bool {
     if (quantity == 0) {
         return true;
     }
@@ -373,13 +373,13 @@ private fn owner_payout(index: u64, asset: Hash, owner: Hash, quantity: u128) ->
     return ckb::output::<AssetData>(index).data.amount == quantity;
 }
 
-private enum FundingSettlement {
+enum FundingSettlement {
     Wallet,
     CompactMint,
     Migration,
 }
 
-private fn valid_position_update(pool_in: u64, pool_out: u64, settlement: FundingSettlement) -> bool {
+fn valid_position_update(pool_in: u64, pool_out: u64, settlement: FundingSettlement) -> bool {
     let prior = ckb::input::<PoolState>(pool_in).data;
     let next = ckb::output::<PoolState>(pool_out).data;
     let position = ckb::input::<PositionState>(pool_in + 3).data;
@@ -442,7 +442,7 @@ private fn valid_position_update(pool_in: u64, pool_out: u64, settlement: Fundin
     amounts.collect_b);
 }
 
-private fn valid_position_funding(pool_in: u64, pool_out: u64, owner: Hash, change: RangeLiquidityChange,
+fn valid_position_funding(pool_in: u64, pool_out: u64, owner: Hash, change: RangeLiquidityChange,
 before_fees: PositionBalance, after_fees: PositionBalance, settlement: FundingSettlement) -> bool {
     let prior = ckb::input::<PoolState>(pool_in).data;
     let next = ckb::output::<PoolState>(pool_out).data;
@@ -477,7 +477,7 @@ before_fees: PositionBalance, after_fees: PositionBalance, settlement: FundingSe
         owner_payout(pool_out + 5, prior.asset_b, owner, principal_b)));
 }
 
-private fn valid_mint(pool_in: u64, pool_out: u64) -> bool {
+fn valid_mint(pool_in: u64, pool_out: u64) -> bool {
     let prior = source::input(pool_in);
     let state = ckb::output::<PositionState>(pool_out + 3).data;
     let prior_pool = ckb::input::<PoolState>(pool_in).data;

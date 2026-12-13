@@ -2,7 +2,6 @@ use super::metadata_abi_binding::{mutate_field_equality_status, mutate_field_tra
 use super::schema_metadata::named_type_name;
 use super::verifier_obligations::{cell_metadata_field_byte_len, TransactionResourceObligation};
 use super::{ir, MetadataTypeLayouts, TransactionRuntimeInputRequirementMetadata, VerifierObligationMetadata};
-use std::collections::HashMap;
 
 fn operation_input_feature(feature: &str) -> Option<(&'static str, &str)> {
     if let Some(binding) = feature.strip_prefix("consume-input:") {
@@ -402,7 +401,7 @@ pub(super) fn destroy_group_output_absence_scan_is_checked(body: &ir::IrBody, _t
 pub(super) fn body_mutable_cell_state_obligations(
     body: &ir::IrBody,
     params: &[ir::IrParam],
-    cell_type_kinds: &HashMap<String, ir::IrTypeKind>,
+    resource_policies: &crate::metadata_layout::ResourcePolicies,
     type_layouts: &MetadataTypeLayouts,
 ) -> Vec<TransactionResourceObligation> {
     let mut obligations = Vec::new();
@@ -415,8 +414,8 @@ pub(super) fn body_mutable_cell_state_obligations(
         }
         let mutated_fields = mutate_set_field_summary(body, type_name, &param.name, type_layouts);
         let obligation_status = mutate_set_obligation_status(body, type_name, &param.name, type_layouts);
-        match cell_type_kinds.get(type_name).copied() {
-            Some(ir::IrTypeKind::Shared) => obligations.push(TransactionResourceObligation {
+        match resource_policies.get(type_name).copied() {
+            Some(policy) if policy.shared_contention => obligations.push(TransactionResourceObligation {
                 category: "shared-state",
                 feature: format!("shared-mutation:{}", type_name),
                 status: obligation_status,
@@ -425,7 +424,7 @@ pub(super) fn body_mutable_cell_state_obligations(
                     param.name, type_name, mutated_fields
                 ),
             }),
-            Some(ir::IrTypeKind::Resource | ir::IrTypeKind::Receipt) => obligations.push(TransactionResourceObligation {
+            Some(_) => obligations.push(TransactionResourceObligation {
                 category: "cell-state",
                 feature: format!("mutable-cell:{}", type_name),
                 status: obligation_status,
@@ -434,7 +433,7 @@ pub(super) fn body_mutable_cell_state_obligations(
                     param.name, type_name, mutated_fields
                 ),
             }),
-            Some(ir::IrTypeKind::Struct) | None => {}
+            None => {}
         }
     }
     obligations

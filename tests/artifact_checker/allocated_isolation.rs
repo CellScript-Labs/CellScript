@@ -6,8 +6,8 @@ fn inline_tuple_copies_cannot_overwrite_live_arena_elements() {
 collections Work { limits { bytes: 512, allocations: 4 },
     values: Vec<u64> { items: 4 }
 }
-fn copied(value: [u8; 9]) -> ([u8; 9], u64) { return (value, 3); }
-action inspect(witness bytes: [u8; 9]) -> u64 {
+pub fn copied(value: [u8; 9]) -> ([u8; 9], u64) { return (value, 3); }
+pub action inspect(witness bytes: [u8; 9]) -> u64 {
     let mut work = Work::new();
     work.values.push(7);
     let result = copied(bytes);
@@ -84,9 +84,9 @@ fn ordinary_call_results_cannot_rewrite_live_arena_storage() {
 collections Work {{ limits {{ bytes: {bytes}, allocations: 4 }},
     values: Vec<u64> {{ items: 4 }}
 }}
-fn ordinary(value: u64) -> u64 {{ if value > 1 {{ return value - 1; }}
+pub fn ordinary(value: u64) -> u64 {{ if value > 1 {{ return value - 1; }}
     return value; }}
-action inspect(witness zero: u64) -> u64 {{
+pub action inspect(witness zero: u64) -> u64 {{
     let mut work = Work::new();
     work.values.push(7);
     let observed = ordinary(zero);

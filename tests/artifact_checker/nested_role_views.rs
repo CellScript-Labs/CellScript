@@ -1,11 +1,11 @@
 #[test]
 fn nested_data_view_buffers_cannot_alias_after_coherent_machine_and_marker_rebinding() {
     let source = include_str!("../syntax_combo/seeds/named-nested-data-views.cell")
-        .split("fn total")
+        .split("pub fn total")
         .next()
         .unwrap()
         .replace("encoded_bytes: 4096", "encoded_bytes: 128");
-    let source = format!("{source}\naction verify() -> u64 {{ let before = ckb::input::<Batch>(1).data.messages;\nlet after = ckb::output::<Batch>(0).data.messages;\nrequire before[0][0] == 1;\nrequire after[0][0] == 4;\nreturn 0;\n}}");
+    let source = format!("{source}\npub action verify() -> u64 {{ let before = ckb::input::<Batch>(1).data.messages;\nlet after = ckb::output::<Batch>(0).data.messages;\nrequire before[0][0] == 1;\nrequire after[0][0] == 4;\nreturn 0;\n}}");
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         let valid = Fixture::from_result(
             compile(

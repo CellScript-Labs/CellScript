@@ -16,7 +16,7 @@ fn only_edition_2027_is_constructible_from_external_source_contracts() {
 
 #[test]
 fn current_artifacts_record_only_the_supported_source_contract() {
-    let source = "module current_edition;\naction verify(witness value: u64) -> u64 { require value == 7; return 0; }";
+    let source = "module current_edition;\npub action verify(witness value: u64) -> u64 { require value == 7; return 0; }";
     let result = cellscript::compile(source, CompileOptions { target: Some("riscv64-elf".into()), ..Default::default() }).unwrap();
     result.validate().unwrap();
     assert_eq!(result.metadata.edition, CURRENT_EDITION);
@@ -59,4 +59,60 @@ fn export_source_contract_fixtures() {
         case["interface"] = serde_json::to_value(result.metadata.public_interface).unwrap();
     }
     std::fs::write(output.join("effect_facts_interfaces.json"), serde_json::to_string_pretty(&effects).unwrap() + "\n").unwrap();
+}
+
+#[test]
+fn removed_declarations_are_not_accepted_as_aliases() {
+    for (old, hint) in [
+        ("public fn helper() {}", "pub"),
+        ("public(package) struct Value { x:u64, }", "pub(package)"),
+        ("shared Pool has store { x:u64, }", "contention(shared)"),
+        ("receipt Voucher -> Token has consume { x:u64, }", "claim_to(T)"),
+    ] {
+        let source = format!("module retired;\n{old}");
+        let err = cellscript::frontend::parse(&source, CURRENT_EDITION).unwrap_err();
+        assert_eq!(err.span.line, 2);
+        assert!(err.message.contains(hint), "{err:?}");
+        assert!(cellscript::fmt::format_source(&source, CURRENT_EDITION, Default::default()).is_err());
+    }
+}
+
+#[test]
+fn resource_policy_and_visibility_have_independent_contracts() {
+    let source = r#"module modern;
+        pub resource Token has store { amount:u64, }
+        pub resource Voucher has store, consume claim_to(Token) { amount:u64, }
+        pub resource Pool has store contention(shared) { amount:u64, }
+        fn same(amount: u64) -> bool { return amount > 0; }
+        #[scheduler_hint(parallel, estimated_cycles = 100)]
+        action observe(read pool: Pool) { require same(amount: pool.amount); }
+        pub action redeem(input voucher: Voucher) -> Token { claim voucher }
+    "#;
+    let result = cellscript::compile(source, CompileOptions { target: Some("riscv64-elf".into()), ..Default::default() }).unwrap();
+    result.validate().unwrap();
+    let meta = &result.metadata;
+    assert_eq!(meta.public_interface.callables.len(), 1);
+    assert_eq!(meta.public_interface.callables[0].name, "redeem");
+    assert!(meta.public_interface.types.iter().all(|ty| ty.kind == "resource"));
+    assert!(meta.public_interface.types.iter().find(|ty| ty.name == "Pool").unwrap().shared_contention);
+    let private = meta.actions.iter().find(|action| action.name == "observe").unwrap();
+    assert!(!private.parallelizable);
+    assert_eq!(private.touches_shared.len(), 1);
+    for bad in ["claim_to(Token) claim_to(Token)", "claim_to(Voucher)", "claim_to(u64)", "claim_to(&Token)", ""] {
+        let err = cellscript::compile(&source.replace("claim_to(Token)", bad), CompileOptions::default()).unwrap_err();
+        assert!(err.message.contains("claim"), "{bad} {err:?}");
+    }
+    assert!(cellscript::compile(
+        &source.replace("contention(shared)", "contention(shared) contention(shared)"),
+        CompileOptions::default()
+    )
+    .is_err());
+}
+
+#[test]
+fn exported_view_rejects_a_module_local_schema_at_the_parameter() {
+    let invalid="module hidden;\nresource Note has store { id: u64, }\npub fn read(view: InputView<Note>) -> u64 { return ckb::cell_data_size(view); }";
+    let error = cellscript::compile(invalid, CompileOptions::default()).unwrap_err();
+    assert_eq!(error.span.line, 3, "{error:?}");
+    assert!(error.message.contains("public resource schema"), "{error:?}");
 }

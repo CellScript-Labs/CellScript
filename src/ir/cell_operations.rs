@@ -352,7 +352,10 @@ impl IrGenerator<'_> {
         let Some(active) = lowered_receipt.current else {
             return lowered_receipt;
         };
-        let dest_ty = self.claim_output_type_for_operand(&lowered_receipt.operand);
+        let Some(dest_ty) = self.claim_output_type_for_operand(&lowered_receipt.operand) else {
+            self.record_error("claim operand lacks a resolved claim_to(T) policy", claim.span);
+            return lowered_receipt;
+        };
         let dest = self.new_var("claim_tmp", dest_ty);
         let claim_output_fields = self.materialize_matching_output_fields(&lowered_receipt.operand, &dest.ty, active, blocks);
         let validity_active = if let IrType::Named(type_name) = &dest.ty {

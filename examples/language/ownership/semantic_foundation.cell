@@ -1,16 +1,16 @@
 module cellscript::language::ownership::semantic_foundation;
 // Every transaction-facing parameter has an explicit source. Replacement is
 // expressed as a checked successor relation with policy-bound field values.
-resource GovernedToken has store, replace, relock {
+pub resource GovernedToken has store, replace, relock {
     owner: Address,
     amount: u64,
 }
 
-shared TransferPolicy {
+pub resource TransferPolicy contention(shared) {
     minimum_amount: u64,
 }
 
-action transfer(input token: GovernedToken, witness recipient: Address,  output next: GovernedToken) {
+pub action transfer(input token: GovernedToken, witness recipient: Address,  output next: GovernedToken) {
     let policy = read_ref::< TransferPolicy > ();
     require token.amount >= policy.minimum_amount;
     std::lifecycle::transfer(token, next, recipient) {

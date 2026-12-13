@@ -64,7 +64,7 @@ fn ordinary_value_tuple_and_anonymous_cell_returns_keep_their_domain() {
         "action pair(witness value: u64) -> (u64, bool) { (value, true) }",
         "action mint(witness value: u64, witness recipient: Address) -> Token { create Token { amount: value, } with_lock(recipient) }",
     ] {
-        let source = format!("module returned_values; resource Token has store, create {{ amount: u64, }} {declaration}");
+        let source = format!("module returned_values; pub resource Token has store, create {{ amount: u64, }} {declaration}");
         let document = frontend::parse_document(&source, CellScriptEdition::Edition2027).unwrap();
         let formatted = cellscript::fmt::format_source(&source, CellScriptEdition::Edition2027, Default::default()).unwrap();
         match document.ast.items.last().unwrap() {
@@ -90,7 +90,7 @@ fn inferred_and_explicit_input_sources_share_accepting_path_checks() {
         "for index in 0..1 { consume token; }",
         "if flag { return; } else { consume token; return; }",
     ] {
-        let source = format!("module input_paths; resource Token has store, consume {{ amount:u64, }} action bad(token:Token,witness flag:bool) {{ {body} }}");
+        let source = format!("module input_paths; pub resource Token has store, consume {{ amount:u64, }} pub action bad(token:Token,witness flag:bool) {{ {body} }}");
         let explicit = source.replace("bad(token:", "bad(input token:");
         assert_ne!(source, explicit);
         let before = frontend::parse(&source, CellScriptEdition::Edition2027).unwrap_err();
@@ -102,7 +102,7 @@ fn inferred_and_explicit_input_sources_share_accepting_path_checks() {
 
 #[test]
 fn ownership_diagnostics_are_stable_across_fresh_compiler_instances() {
-    let source = "module stable_ownership; resource Token has store, consume { amount:u64, } action bad(input left:Token,input right:Token,witness flag:bool) { let moved = if flag { left } else { right }; consume moved; }";
+    let source = "module stable_ownership; pub resource Token has store, consume { amount:u64, } pub action bad(input left:Token,input right:Token,witness flag:bool) { let moved = if flag { left } else { right }; consume moved; }";
     let mut expected = None;
     for _ in 0..32 {
         let report = cellscript::compile_metadata_with_diagnostics(source, CellScriptEdition::Edition2027, None);
@@ -127,7 +127,7 @@ fn implicit_entry_sources_fail_after_resolving_their_actual_role() {
         ("action verify(value: Option<u64>) -> u64 { 0 }", "witness value: Option<u64>"),
         ("action verify(value: Vault) { consume value; }", "input value: Vault"),
     ] {
-        let source = format!("module explicit_provenance; resource Vault has store, consume {{ value:u64, }} {declaration}");
+        let source = format!("module explicit_provenance; pub resource Vault has store, consume {{ value:u64, }} {declaration}");
         let error = cellscript::compile_metadata(&source, CellScriptEdition::Edition2027, None).unwrap_err();
         assert_eq!(error.code.as_deref(), Some(Code::RemovedAuthoringSpelling.code()), "{error}");
         assert!(error.message.contains(spelling), "{error}");
@@ -165,9 +165,10 @@ fn implicit_entry_sources_fail_after_resolving_their_actual_role() {
 #[test]
 fn entry_source_migration_uses_imported_schema_identity_and_retains_read_helpers() {
     let schema =
-        frontend::parse("module schema; resource Token has store, consume { value:u64, }", CellScriptEdition::Edition2027).unwrap();
+        frontend::parse("module schema; pub resource Token has store, consume { value:u64, }", CellScriptEdition::Edition2027)
+            .unwrap();
     let module = frontend::parse(
-        "module caller; use schema::Token as Asset; action verify(value: Asset) { consume value; }",
+        "module caller; use schema::Token as Asset; pub action verify(value: Asset) { consume value; }",
         CellScriptEdition::Edition2027,
     )
     .unwrap();
@@ -177,13 +178,13 @@ fn entry_source_migration_uses_imported_schema_identity_and_retains_read_helpers
     let error = cellscript::types::check_with_resolver(&module, &resolver, &module.name).unwrap_err();
     assert_eq!(error.code.as_deref(), Some(Code::RemovedAuthoringSpelling.code()));
     assert!(error.message.contains("input value: Asset"), "{error}");
-    let source = "module explicit_reads; resource Config has store { value:u64, } fn amount(value: &Config) -> u64 { value.value } action verify(read config: Config) -> u64 { amount(config) }";
+    let source = "module explicit_reads; pub resource Config has store { value:u64, } pub fn amount(value: &Config) -> u64 { value.value } pub action verify(read config: Config) -> u64 { amount(config) }";
     cellscript::compile_metadata(source, CellScriptEdition::Edition2027, None).unwrap();
 }
 
 #[test]
 fn mutable_witness_value_bindings_keep_cell_and_reference_restrictions() {
-    let source = "module local_witness; action increment(mut witness value: u64) -> u64 { value = value + 1; value }";
+    let source = "module local_witness; pub action increment(mut witness value: u64) -> u64 { value = value + 1; value }";
     let result =
         cellscript::compile(source, cellscript::CompileOptions { target: Some("riscv64-elf".into()), ..Default::default() }).unwrap();
     result.validate().unwrap();
@@ -202,7 +203,7 @@ fn mutable_witness_value_bindings_keep_cell_and_reference_restrictions() {
         ("lock bad(mut lock_args value: u64) { true }", "plain typed script args"),
     ] {
         let source = format!(
-            "module invalid_witness; struct Payout {{ value:u64, }} resource Vault has store, consume {{ value:u64, }} {declaration}"
+            "module invalid_witness; pub struct Payout {{ value:u64, }} pub resource Vault has store, consume {{ value:u64, }} {declaration}"
         );
         let error = cellscript::compile_metadata(&source, CellScriptEdition::Edition2027, None).unwrap_err();
         assert!(error.message.contains(expected), "{error}");
@@ -245,7 +246,7 @@ fn postfix_entry_sources_have_precise_shared_migration_diagnostics() {
 #[test]
 fn source_words_remain_nominal_types_and_qualified_type_paths() {
     for ty in ["witness", "protected", "lock_args", "witness<u64>", "types::protected", "types::lock_args<u64>"] {
-        let source = format!("module contextual_sources; fn identity(value: {ty}) -> {ty} {{ value }}");
+        let source = format!("module contextual_sources; pub fn identity(value: {ty}) -> {ty} {{ value }}");
         let module = frontend::parse(&source, CellScriptEdition::Edition2027).unwrap();
         let cellscript::ast::Item::Function(function) = &module.items[0] else { panic!("function") };
         assert_eq!(function.params[0].source, cellscript::ast::ParamSource::Default);
@@ -257,7 +258,7 @@ fn source_words_remain_nominal_types_and_qualified_type_paths() {
 
 #[test]
 fn canonical_prefix_sources_preserve_comments_and_bindings() {
-    let source = "module prefix_sources; resource Vault has store { value: u64, }\nlock unlock(\n protected /* bound Cell */ vault: Vault,\n lock_args limit: /* args */ u64,\n witness claimed: /* witness */ u64,\n) { vault.value == limit && claimed == limit }";
+    let source = "module prefix_sources; pub resource Vault has store { value: u64, }\npub lock unlock(\n protected /* bound Cell */ vault: Vault,\n lock_args limit: /* args */ u64,\n witness claimed: /* witness */ u64,\n) { vault.value == limit && claimed == limit }";
     let formatted = cellscript::fmt::format_source(source, CellScriptEdition::Edition2027, Default::default()).unwrap();
     for comment in ["/* bound Cell */", "/* args */", "/* witness */"] {
         assert_eq!(formatted.matches(comment).count(), 1);
@@ -308,7 +309,7 @@ fn lifecycle_context_and_audit_placement_report_the_actual_unsupported_boundary(
             format!("while true {{ {policy} subject {{ }} }}"),
             format!("{policy} subject {{ }}"),
         ] {
-            let source = format!("module policy_placement; fn helper() {{ {body} }}");
+            let source = format!("module policy_placement; pub fn helper() {{ {body} }}");
             let error = frontend::parse(&source, CellScriptEdition::Edition2027).unwrap_err();
             let expected = if policy == "audit" {
                 "`audit` is an entry-level policy"
@@ -333,7 +334,7 @@ fn lifecycle_context_and_audit_placement_report_the_actual_unsupported_boundary(
             }
         }
     }
-    let source = "module policy_names; fn pool(n: u64) -> u64 { n } fn retire(n: u64) -> u64 { n } fn fresh(n: u64) -> u64 { n } fn audit(n: u64) -> u64 { n } action inspect() -> u64 { pool(1) + retire(2) + fresh(3) + audit(4) }";
+    let source = "module policy_names; pub fn pool(n: u64) -> u64 { n } pub fn retire(n: u64) -> u64 { n } pub fn fresh(n: u64) -> u64 { n } pub fn audit(n: u64) -> u64 { n } pub action inspect() -> u64 { pool(1) + retire(2) + fresh(3) + audit(4) }";
     cellscript::compile_metadata(source, CellScriptEdition::Edition2027, None).unwrap();
 }
 
@@ -350,7 +351,7 @@ fn unrepresentable_fixed_extents_return_diagnostics_before_metadata_or_codegen()
     for ty in types {
         {
             let edition = CellScriptEdition::Edition2027;
-            let source = format!("module fixed_layout;\naction inspect(witness payload: {ty}) {{  }}");
+            let source = format!("module fixed_layout;\npub action inspect(witness payload: {ty}) {{  }}");
             let metadata = cellscript::compile_metadata(&source, edition, None).unwrap_err();
             let artifact = cellscript::compile(&source, cellscript::CompileOptions { edition, ..Default::default() }).unwrap_err();
             for error in [&metadata, &artifact] {
@@ -359,7 +360,7 @@ fn unrepresentable_fixed_extents_return_diagnostics_before_metadata_or_codegen()
             }
         }
     }
-    let valid = "module fixed_layout;\naction inspect(witness payload: [u8; 32]) {  require payload[0] == 7; }";
+    let valid = "module fixed_layout;\npub action inspect(witness payload: [u8; 32]) {  require payload[0] == 7; }";
     assert!(cellscript::compile(valid, Default::default()).is_ok());
 }
 
@@ -367,7 +368,7 @@ fn unrepresentable_fixed_extents_return_diagnostics_before_metadata_or_codegen()
 #[cfg(target_pointer_width = "64")]
 fn oversized_fixed_aliases_do_not_reach_typed_parameter_alignment() {
     let source = format!(
-        "module fixed_alias;\naction inspect(witness payload: [u8; {}]) {{ let alias = payload; require alias[0] == 7; }}",
+        "module fixed_alias;\npub action inspect(witness payload: [u8; {}]) {{ let alias = payload; require alias[0] == 7; }}",
         i64::MAX
     );
     {
@@ -388,7 +389,7 @@ fn oversized_aggregate_rebuilds_reject_before_any_expansion_budget() {
     // work is the aggregate rebuild budget. The rejection must precede any
     // materialization on every consumer path, including unexecuted actions.
     let source =
-        "module aggregate_rebuild;\naction inspect(witness payload: [u8; 100000000]) {\n    let mut xs = payload;\n    xs[0] = 7;\n}";
+        "module aggregate_rebuild;\npub action inspect(witness payload: [u8; 100000000]) {\n    let mut xs = payload;\n    xs[0] = 7;\n}";
     {
         let edition = CellScriptEdition::Edition2027;
         let report = cellscript::compile_metadata_with_diagnostics(source, edition, None);
@@ -410,7 +411,7 @@ fn oversized_aggregate_rebuilds_reject_before_any_expansion_budget() {
             .iter()
             .any(|diagnostic| diagnostic.message.contains("rebuilds 100000000 components")));
     }
-    let admitted = "module aggregate_rebuild;\naction inspect(witness payload: [u8; 32]) {\n    let mut xs = payload;\n    xs[0] = 7;\n    require xs[0] == 7;\n}";
+    let admitted = "module aggregate_rebuild;\npub action inspect(witness payload: [u8; 32]) {\n    let mut xs = payload;\n    xs[0] = 7;\n    require xs[0] == 7;\n}";
     assert!(cellscript::compile_metadata(admitted, CellScriptEdition::Edition2027, None).is_ok());
 }
 
@@ -420,7 +421,7 @@ fn aggregate_rebuild_module_budget_bounds_cumulative_lowering_work() {
     // budget; the seventeenth must reject before materializing its parts.
     let assignments = (0..17).map(|index| format!("    xs[{index}] = {index};")).collect::<Vec<_>>().join("\n");
     let source = format!(
-        "module aggregate_module_budget;\naction inspect(witness payload: [u8; 65536]) {{\n    let mut xs = payload;\n{assignments}\n}}"
+        "module aggregate_module_budget;\npub action inspect(witness payload: [u8; 65536]) {{\n    let mut xs = payload;\n{assignments}\n}}"
     );
     let edition = CellScriptEdition::Edition2027;
     let report = cellscript::compile_metadata_with_diagnostics(&source, edition, None);
@@ -436,7 +437,7 @@ fn aggregate_rebuild_module_budget_bounds_cumulative_lowering_work() {
 fn reserved_specialization_names_are_diagnosed_before_internal_decoding() {
     for name in ["value__mono__汉字", "value__mono__éé", "value__mono__u64", "value__mono__0g"] {
         let source =
-            format!("module unicode_names;\nfn {name}() -> u64 {{ return 7; }}\naction main() -> u64 {{  return {name}(); }}");
+            format!("module unicode_names;\nfn {name}() -> u64 {{ return 7; }}\npub action main() -> u64 {{  return {name}(); }}");
         {
             let edition = CellScriptEdition::Edition2027;
             let error = cellscript::compile_metadata(&source, edition, None).unwrap_err();
@@ -455,8 +456,8 @@ fn pool(outputs: usize, assignments: &str) -> String {
     format!(
         r#"// π
 module pool_boundary;
-resource Token has store, create, consume {{ owner: Address, amount: u64 }}
-action merge(
+pub resource Token has store, create, consume {{ owner: Address, amount: u64 }}
+pub action merge(
         input left: Token,
         input right: Token,
         witness recipient: Address,
@@ -618,8 +619,8 @@ fn double_quoted_text_and_byte_hex_errors_have_stable_codes() {
 #[test]
 fn unterminated_byte_strings_reject_metadata_and_every_artifact_with_source_spans() {
     for prefix in [
-        "// π🙂\nmodule byte_boundary;\naction inspect() {  let bytes = ",
-        "module byte_boundary;\naction inspect() {  /* π🙂 */ let bytes = ",
+        "// π🙂\nmodule byte_boundary;\npub action inspect() {  let bytes = ",
+        "module byte_boundary;\npub action inspect() {  /* π🙂 */ let bytes = ",
     ] {
         for (tail, code, delimiter) in [
             ("b\"", Code::UnterminatedByteString, "b\""),
@@ -661,7 +662,8 @@ fn unterminated_byte_strings_reject_metadata_and_every_artifact_with_source_span
             }
         }
     }
-    let valid = "module byte_boundary;\naction inspect() -> u64 {  let payload = b\"\\x2A\"; require payload[0] == 42; return 0; }";
+    let valid =
+        "module byte_boundary;\npub action inspect() -> u64 {  let payload = b\"\\x2A\"; require payload[0] == 42; return 0; }";
     {
         let edition = CellScriptEdition::Edition2027;
         assert!(cellscript::compile_metadata(valid, edition, None).is_ok());
@@ -683,7 +685,7 @@ fn scheduler_hint_unknown_names_reject_before_metadata_or_artifacts() {
         ("sequential, 未知 = 1", "未知"),
     ] {
         let source =
-            format!("// π🙂\nmodule hint_boundary;\n/* π🙂 */ #[scheduler_hint({hints})]\naction inspect() {{ require true; }}");
+            format!("// π🙂\nmodule hint_boundary;\n/* π🙂 */ #[scheduler_hint({hints})]\npub action inspect() {{ require true; }}");
         let expected_start = source.find(unknown).unwrap();
         {
             let edition = CellScriptEdition::Edition2027;
@@ -722,7 +724,7 @@ fn scheduler_hint_known_names_keep_literal_values_and_defaults() {
         ("sequential, estimated_cycles = 7", false, 7),
         ("parallel, estimated_cycles = 8,", true, 8),
     ] {
-        let source = format!("module hint_boundary;\n#[scheduler_hint({hints})]\naction inspect() {{ require true; }}");
+        let source = format!("module hint_boundary;\n#[scheduler_hint({hints})]\npub action inspect() {{ require true; }}");
         {
             let edition = CellScriptEdition::Edition2027;
             let module = frontend::parse(&source, edition).unwrap();
@@ -752,7 +754,7 @@ fn scheduler_hint_known_values_remain_literal_only() {
         "estimated_cycles = -1",
         "parallel(value)",
     ] {
-        let source = format!("module hint_boundary;\n#[scheduler_hint({hints})]\naction inspect() {{ require true; }}");
+        let source = format!("module hint_boundary;\n#[scheduler_hint({hints})]\npub action inspect() {{ require true; }}");
         {
             let edition = CellScriptEdition::Edition2027;
             let error = frontend::parse(&source, edition).unwrap_err();
@@ -785,7 +787,7 @@ fn explicit_group_bodies_reject_retired_condition_and_relation_spellings() {
 
 #[test]
 fn removed_group_spellings_do_not_reserve_ordinary_helper_names() {
-    let source = "module contextual_names;\nfn enforce(value: u64) -> bool { return value > 0; }\nfn verify(value: u64) -> bool { return enforce(value); }\naction entry(witness value: u64) -> bool { return verify(value); }";
+    let source = "module contextual_names;\npub fn enforce(value: u64) -> bool { return value > 0; }\npub fn verify(value: u64) -> bool { return enforce(value); }\npub action entry(witness value: u64) -> bool { return verify(value); }";
     let ast = frontend::parse(source, CellScriptEdition::Edition2027).unwrap();
     let formatted = cellscript::fmt::format_default(&ast).unwrap();
     assert!(formatted.contains("fn enforce("));

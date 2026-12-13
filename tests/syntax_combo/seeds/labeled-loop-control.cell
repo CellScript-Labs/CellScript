@@ -2,7 +2,7 @@
 // audit: control_flow=labeled_loop
 module cellscript::audit::seed_labeled_loop_control;
 
-action verify() -> u64 {
+pub action verify() -> u64 {
 
         let mut total: u64 = 0;
         label outer: for i in 0..4 {

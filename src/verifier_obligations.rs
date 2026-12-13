@@ -50,7 +50,7 @@ pub(super) fn module_verifier_obligations(
     type_layouts: &MetadataTypeLayouts,
     flow_states: &HashMap<String, Vec<String>>,
     flow_state_fields: &HashMap<String, String>,
-    cell_type_kinds: &HashMap<String, ir::IrTypeKind>,
+    resource_policies: &crate::metadata_layout::ResourcePolicies,
     pure_const_returns: &HashMap<String, ir::IrConst>,
 ) -> Vec<VerifierObligationMetadata> {
     let mut obligations = Vec::new();
@@ -63,19 +63,19 @@ pub(super) fn module_verifier_obligations(
                     &param_schema_vars,
                     type_layouts,
                     &action.params,
-                    cell_type_kinds,
+                    resource_policies,
                     action.return_type.as_ref(),
                     pure_const_returns,
                 );
                 let mut ckb_runtime_features = auto_lowered_aggregate_runtime_features_for_action(ir, action);
                 ckb_runtime_features.extend(merge_ckb_runtime_features(
-                    body_ckb_runtime_features(&action.name, &action.body, cell_type_kinds, type_layouts),
+                    body_ckb_runtime_features(&action.name, &action.body, resource_policies, type_layouts),
                     &action.params,
                 ));
                 let ckb_runtime_features = ckb_runtime_features.into_iter().collect::<Vec<_>>();
                 let mut ckb_runtime_accesses = auto_lowered_aggregate_runtime_accesses_for_action(ir, action);
                 ckb_runtime_accesses.extend(merge_ckb_runtime_accesses(
-                    body_ckb_runtime_accesses(&action.params, &action.body, cell_type_kinds, type_layouts),
+                    body_ckb_runtime_accesses(&action.params, &action.body, resource_policies, type_layouts),
                     &action.params,
                 ));
                 let mut action_obligations = body_verifier_obligations(
@@ -90,7 +90,7 @@ pub(super) fn module_verifier_obligations(
                     &action.params,
                     flow_states,
                     flow_state_fields,
-                    cell_type_kinds,
+                    resource_policies,
                     action.return_type.as_ref(),
                     pure_const_returns,
                 );
@@ -104,16 +104,16 @@ pub(super) fn module_verifier_obligations(
                     &param_schema_vars,
                     type_layouts,
                     &function.params,
-                    cell_type_kinds,
+                    resource_policies,
                     function.return_type.as_ref(),
                     pure_const_returns,
                 );
                 let ckb_runtime_features = merge_ckb_runtime_features(
-                    body_ckb_runtime_features(&function.name, &function.body, cell_type_kinds, type_layouts),
+                    body_ckb_runtime_features(&function.name, &function.body, resource_policies, type_layouts),
                     &function.params,
                 );
                 let ckb_runtime_accesses = merge_ckb_runtime_accesses(
-                    body_ckb_runtime_accesses(&function.params, &function.body, cell_type_kinds, type_layouts),
+                    body_ckb_runtime_accesses(&function.params, &function.body, resource_policies, type_layouts),
                     &function.params,
                 );
                 obligations.extend(body_verifier_obligations(
@@ -128,7 +128,7 @@ pub(super) fn module_verifier_obligations(
                     &function.params,
                     flow_states,
                     flow_state_fields,
-                    cell_type_kinds,
+                    resource_policies,
                     function.return_type.as_ref(),
                     pure_const_returns,
                 ));
@@ -140,16 +140,16 @@ pub(super) fn module_verifier_obligations(
                     &param_schema_vars,
                     type_layouts,
                     &lock.params,
-                    cell_type_kinds,
+                    resource_policies,
                     None,
                     pure_const_returns,
                 );
                 let ckb_runtime_features = merge_ckb_runtime_features(
-                    body_ckb_runtime_features(&lock.name, &lock.body, cell_type_kinds, type_layouts),
+                    body_ckb_runtime_features(&lock.name, &lock.body, resource_policies, type_layouts),
                     &lock.params,
                 );
                 let ckb_runtime_accesses = merge_ckb_runtime_accesses(
-                    body_ckb_runtime_accesses(&lock.params, &lock.body, cell_type_kinds, type_layouts),
+                    body_ckb_runtime_accesses(&lock.params, &lock.body, resource_policies, type_layouts),
                     &lock.params,
                 );
                 obligations.extend(body_verifier_obligations(
@@ -164,7 +164,7 @@ pub(super) fn module_verifier_obligations(
                     &lock.params,
                     flow_states,
                     flow_state_fields,
-                    cell_type_kinds,
+                    resource_policies,
                     None,
                     pure_const_returns,
                 ));
@@ -188,7 +188,7 @@ pub(super) fn body_verifier_obligations(
     params: &[ir::IrParam],
     flow_states: &HashMap<String, Vec<String>>,
     flow_state_fields: &HashMap<String, String>,
-    cell_type_kinds: &HashMap<String, ir::IrTypeKind>,
+    resource_policies: &crate::metadata_layout::ResourcePolicies,
     return_type: Option<&ir::IrType>,
     pure_const_returns: &HashMap<String, ir::IrConst>,
 ) -> Vec<VerifierObligationMetadata> {
@@ -204,7 +204,7 @@ pub(super) fn body_verifier_obligations(
             "ckb-runtime",
             feature,
             "ckb-runtime",
-            "Requires the CKB-style transaction context and syscall ABI during verification",
+            "Requires CKB transaction and syscall ABI",
         );
     }
 
@@ -279,22 +279,22 @@ pub(super) fn body_verifier_obligations(
         params,
         flow_states,
         flow_state_fields,
-        cell_type_kinds,
+        resource_policies,
         pure_const_returns,
     ) {
         push_verifier_obligation(&mut obligations, &mut seen, &scope, check.category, &check.feature, check.status, &check.detail);
     }
 
-    for check in body_linear_collection_obligations(body, return_type, cell_type_kinds) {
+    for check in body_linear_collection_obligations(body, return_type, resource_policies) {
         push_verifier_obligation(&mut obligations, &mut seen, &scope, check.category, &check.feature, check.status, &check.detail);
     }
 
-    for check in body_mutable_cell_state_obligations(body, params, cell_type_kinds, type_layouts) {
+    for check in body_mutable_cell_state_obligations(body, params, resource_policies, type_layouts) {
         push_verifier_obligation(&mut obligations, &mut seen, &scope, check.category, &check.feature, check.status, &check.detail);
     }
 
     let pool_primitives =
-        body_pool_primitive_metadata(scope_kind, name, body, params, type_layouts, cell_type_kinds, pure_const_returns);
+        body_pool_primitive_metadata(scope_kind, name, body, params, type_layouts, resource_policies, pure_const_returns);
     for check in body_pool_primitive_obligations(&pool_primitives) {
         push_verifier_obligation(&mut obligations, &mut seen, &scope, check.category, &check.feature, check.status, &check.detail);
     }
@@ -442,7 +442,7 @@ fn body_transaction_resource_obligations(
     params: &[ir::IrParam],
     _flow_states: &HashMap<String, Vec<String>>,
     _flow_state_fields: &HashMap<String, String>,
-    cell_type_kinds: &HashMap<String, ir::IrTypeKind>,
+    resource_policies: &crate::metadata_layout::ResourcePolicies,
     pure_const_returns: &HashMap<String, ir::IrConst>,
 ) -> Vec<TransactionResourceObligation> {
     let param_schema_vars = schema_pointer_var_ids(body, params);
@@ -541,7 +541,7 @@ fn body_transaction_resource_obligations(
         type_layouts,
         &availability,
         params,
-        cell_type_kinds,
+        resource_policies,
     ));
     checks
 }
@@ -561,10 +561,7 @@ fn operation_input_data_obligation(
         category: "transaction-invariant",
         feature: format!("{feature_operation}-input:{}:{}", type_name, binding),
         status: "checked-runtime",
-        detail: format!(
-            "Compiler-emitted runtime verifier loads '{}' Input cell data for '{}' through LOAD_CELL Source::Input; {}=checked-runtime",
-            type_name, binding, component
-        ),
+        detail: format!("LOAD_CELL Source::Input '{}' as '{}', {}=checked-runtime", type_name, binding, component),
     })
 }
 
@@ -612,7 +609,7 @@ fn read_ref_cell_dep_data_obligations(body: &ir::IrBody) -> Vec<TransactionResou
             feature: format!("read-ref:{}#{}", pattern.binding, index),
             status: "checked-runtime",
             detail: format!(
-                "Compiler-emitted runtime verifier loads read_ref CellDep data for '{}' through LOAD_CELL Source::CellDep index {}; read-ref-cell-dep-data=checked-runtime",
+                "LOAD_CELL read_ref '{}' at Source::CellDep #{}, read-ref-cell-dep-data=checked-runtime",
                 pattern.binding, index
             ),
         })
@@ -649,11 +646,11 @@ fn create_output_verification_obligation(
         status,
         detail: if status == "checked-runtime" {
             format!(
-                "Compiler-emitted runtime verifier checks {} output '{}' bound to '{}' has verifier-covered fields{}; {}-output-fields={}; {}-output-lock={}",
+                "Checks {} '{}' as '{}' fields{}, {}-output-fields={}, {}-output-lock={}",
                 pattern.operation,
                 pattern.ty,
                 pattern.binding,
-                if pattern.lock.is_some() { " and lock binding" } else { "" },
+                if pattern.lock.is_some() { " and lock" } else { "" },
                 operation_feature,
                 fields_status,
                 operation_feature,
@@ -700,29 +697,29 @@ fn unique_identity_obligation(
 fn body_linear_collection_obligations(
     body: &ir::IrBody,
     return_type: Option<&ir::IrType>,
-    cell_type_kinds: &HashMap<String, ir::IrTypeKind>,
+    resource_policies: &crate::metadata_layout::ResourcePolicies,
 ) -> Vec<TransactionResourceObligation> {
     let mut operations_by_type = BTreeMap::<String, BTreeSet<&'static str>>::new();
     for block in &body.blocks {
         for instruction in &block.instructions {
             match instruction {
                 ir::IrInstruction::CollectionPush { value, .. } => {
-                    for type_name in ir_operand_cell_backed_type_names(value, cell_type_kinds) {
+                    for type_name in ir_operand_cell_backed_type_names(value, resource_policies) {
                         operations_by_type.entry(type_name).or_default().insert("push");
                     }
                 }
                 ir::IrInstruction::CollectionExtend { slice, .. } => {
-                    for type_name in ir_operand_cell_backed_collection_type_names(slice, cell_type_kinds) {
+                    for type_name in ir_operand_cell_backed_collection_type_names(slice, resource_policies) {
                         operations_by_type.entry(type_name).or_default().insert("extend");
                     }
                 }
                 ir::IrInstruction::CollectionInsert { value, .. } => {
-                    for type_name in ir_operand_cell_backed_type_names(value, cell_type_kinds) {
+                    for type_name in ir_operand_cell_backed_type_names(value, resource_policies) {
                         operations_by_type.entry(type_name).or_default().insert("insert");
                     }
                 }
                 ir::IrInstruction::CollectionSet { value, .. } => {
-                    for type_name in ir_operand_cell_backed_type_names(value, cell_type_kinds) {
+                    for type_name in ir_operand_cell_backed_type_names(value, resource_policies) {
                         operations_by_type.entry(type_name).or_default().insert("set");
                     }
                 }
@@ -732,7 +729,7 @@ fn body_linear_collection_obligations(
     }
 
     if let Some(return_type) = return_type {
-        for type_name in ir_type_cell_backed_collection_type_names(return_type, cell_type_kinds) {
+        for type_name in ir_type_cell_backed_collection_type_names(return_type, resource_policies) {
             operations_by_type.entry(type_name).or_default().insert("return");
         }
     }
@@ -831,7 +828,7 @@ fn body_state_transition_checks(
                 feature: pattern.ty.clone(),
                 field: state_field,
                 status: "checked-runtime".to_string(),
-                detail: "Compiler emits runtime state graph and input/output state range checks, and the state output is already fully covered by the fixed-field verifier".to_string(),
+                detail: "Checks state graph, input and output ranges and fixed output fields".to_string(),
             });
         } else {
             checks.push(StateTransitionCheck {

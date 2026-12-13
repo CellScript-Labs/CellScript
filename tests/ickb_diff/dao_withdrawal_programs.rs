@@ -2,7 +2,7 @@ const DAO_WITHDRAWAL_CAPACITY_CELLSCRIPT_ACTION: &str = "test_dao_withdrawal_cap
 const DAO_WITHDRAWAL_CAPACITY_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_dao_withdrawal_capacity;
 
-action test_dao_withdrawal_capacity() -> u64 {
+pub action test_dao_withdrawal_capacity() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input = source::group_input(0);
@@ -36,7 +36,7 @@ const DAO_TWO_INPUT_WITHDRAWAL_CAPACITY_CELLSCRIPT_ACTION: &str = "test_dao_two_
 const DAO_TWO_INPUT_WITHDRAWAL_CAPACITY_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_dao_two_input_withdrawal_capacity;
 
-action test_dao_two_input_withdrawal_capacity() -> u64 {
+pub action test_dao_two_input_withdrawal_capacity() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input0 = source::group_input(0);
@@ -90,7 +90,7 @@ const DAO_THREE_INPUT_WITHDRAWAL_CAPACITY_CELLSCRIPT_ACTION: &str = "test_dao_th
 const DAO_THREE_INPUT_WITHDRAWAL_CAPACITY_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_dao_three_input_withdrawal_capacity;
 
-action test_dao_three_input_withdrawal_capacity() -> u64 {
+pub action test_dao_three_input_withdrawal_capacity() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input0 = source::group_input(0);

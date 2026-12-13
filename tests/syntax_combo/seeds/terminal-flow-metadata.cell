@@ -1,13 +1,13 @@
 // audit: phase=accept
 module cellscript::audit::seed_terminal_flow_metadata;
 
-enum SwapState {
+pub enum SwapState {
     Pending,
     Claimed,
     Refunded,
 }
 
-resource SwapLock {
+pub resource SwapLock {
     state: SwapState,
 }
 

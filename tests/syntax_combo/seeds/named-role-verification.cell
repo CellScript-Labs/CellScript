@@ -2,7 +2,7 @@
 // audit:phase=accept
 
 module named_roles;
-resource Order has store { id: u64, amount: u64, }
+pub resource Order has store { id: u64, amount: u64, }
 cell_roles Settlement {
     limits {
         input_scan: 64,
@@ -20,7 +20,7 @@ cell_roles Settlement {
         outputs: 1..=16,
     }
 }
-action inspect() -> u64 {
+pub action inspect() -> u64 {
     ckb::verify_cell_roles::<Settlement>();
     return 0;
 }

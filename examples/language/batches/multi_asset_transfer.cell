@@ -3,7 +3,7 @@
 // Spending Locks authorize transfers; collections exist only for this invocation.
 module cellscript::language::batches::multi_asset_transfer;
 
-resource Note has store {
+pub resource Note has store {
     asset: Hash,
     serial: u64,
     amount: u64,
@@ -30,7 +30,7 @@ collections Totals {
     }
 }
 
-fn conserved(totals: & Totals) -> bool {
+pub fn conserved(totals: & Totals) -> bool {
     if (totals.incoming.len() != totals.outgoing.len()) {
         return false;
     }
@@ -45,7 +45,7 @@ fn conserved(totals: & Totals) -> bool {
     return true;
 }
 
-action transfer() -> u64 {
+pub action transfer() -> u64 {
     let inputs = ckb::cell_count(ckb::group_input::<Note>(0));
     let outputs = ckb::cell_count(ckb::group_output::<Note>(0));
     require (inputs >= 1) && (inputs <= 32);

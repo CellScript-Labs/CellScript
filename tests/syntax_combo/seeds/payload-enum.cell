@@ -2,12 +2,12 @@
 // audit: payload_enum=Limit
 module cellscript::audit::seed_payload_enum;
 
-enum Limit {
+pub enum Limit {
     None,
     Some(u64),
 }
 
-fn get_limit(enabled: bool) -> Limit {
+pub fn get_limit(enabled: bool) -> Limit {
     if enabled {
         Limit::Some(100)
     } else {
@@ -15,7 +15,7 @@ fn get_limit(enabled: bool) -> Limit {
     }
 }
 
-action spend(witness amount: u64, witness enabled: bool) {
+pub action spend(witness amount: u64, witness enabled: bool) {
     match get_limit(enabled) {
         Limit::Some(value) => {
             require amount <= value;

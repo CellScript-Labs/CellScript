@@ -258,8 +258,8 @@ mod tests {
     #[test]
     fn temporal_migration_preserves_raw_results_comments_and_nested_calls() {
         let source = r#"module temporal;
-resource Token has store { amount: u64, }
-fn inspect() -> u64 {
+pub resource Token has store { amount: u64, }
+pub fn inspect() -> u64 {
     let input = ckb::input::<Token>(0);
     let epoch = env::current_timepoint();
     let header_epoch = ckb::header_epoch_number();

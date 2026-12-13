@@ -3,40 +3,40 @@ module finance_signed_intent;
 use finance_deployment::{asset_code_hash, network_domain};
 use finance_layouts::{AssetData, PoolState};
 
-private const EXECUTE_REGISTERED: u64 = 0;
-private const EXECUTE_DETACHED: u64 = 1;
-private const REGISTER: u64 = 2;
-private const REVOKE: u64 = 3;
-private const REFUND: u64 = 4;
-private const BATCH_REGISTERED: u64 = 5;
-private const BATCH_DETACHED: u64 = 6;
-private const REGISTER_BATCH: u64 = 7;
-private const SCOPE_BYTES: u64 = 304;
-private const STATE_BYTES: u64 = 344;
-private const MAX_ASSET: u128 = 1000000000000;
-private const VERIFIER_DEP: u64 = 8;
-private const SINGLE_DOMAIN: [u8; 16] = b"CSFIN-A-TO-B-V1!";
-private const BATCH_DOMAIN: [u8; 16] = b"CSFIN-BATCH-V1!!";
+const EXECUTE_REGISTERED: u64 = 0;
+const EXECUTE_DETACHED: u64 = 1;
+const REGISTER: u64 = 2;
+const REVOKE: u64 = 3;
+const REFUND: u64 = 4;
+const BATCH_REGISTERED: u64 = 5;
+const BATCH_DETACHED: u64 = 6;
+const REGISTER_BATCH: u64 = 7;
+const SCOPE_BYTES: u64 = 304;
+const STATE_BYTES: u64 = 344;
+const MAX_ASSET: u128 = 1000000000000;
+const VERIFIER_DEP: u64 = 8;
+const SINGLE_DOMAIN: [u8; 16] = b"CSFIN-A-TO-B-V1!";
+const BATCH_DOMAIN: [u8; 16] = b"CSFIN-BATCH-V1!!";
 
 // The manifest's finance deployment dependency pins the network domain and
 // enforcing asset code. The deployment generator sets the paired genesis.
-private fn genesis_hash() -> Hash {
+fn genesis_hash() -> Hash {
     return Hash::zero(); // INTENT_GENESIS
 }
 
-private fn signing_code() -> Hash {
+fn signing_code() -> Hash {
     return Hash::zero(); // INTENT_SIGNER
 }
 
-private fn bip340_code() -> Hash {
+fn bip340_code() -> Hash {
     return Hash::zero(); // INTENT_BIP340
 }
 
-private fn type_id_code() -> Hash {
+fn type_id_code() -> Hash {
     return Hash::from_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00TYPE_ID");
 }
 
-public resource IntentState has store {
+pub resource IntentState has store {
     owner: Hash,
     owner_key: Hash,
     delegate: Hash,
@@ -53,7 +53,7 @@ public resource IntentState has store {
     registered: Hash,
 }
 
-private struct SwapAuthorization has fixed, serializable {
+struct SwapAuthorization has fixed, serializable {
     domain: [u8; 16],
     network: Hash,
     genesis: Hash,
@@ -62,7 +62,7 @@ private struct SwapAuthorization has fixed, serializable {
     nonce: u64,
 }
 
-private fn authorization(instance: Hash, scope: Hash, nonce: u64, domain: [u8; 16]) -> Hash {
+fn authorization(instance: Hash, scope: Hash, nonce: u64, domain: [u8; 16]) -> Hash {
     return ckb::hash_data_packed(new SwapAuthorization {
         domain,
         network: network_domain(),
@@ -73,20 +73,20 @@ private fn authorization(instance: Hash, scope: Hash, nonce: u64, domain: [u8; 1
     });
 }
 
-private fn native_signer(index: u64, owner: Hash) -> bool {
+fn native_signer(index: u64, owner: Hash) -> bool {
     let input = source::input(index);
     ckb::require_cell_lock_hash(input, owner);
     ckb::require_cell_lock_script_hash_type(input, signing_code(), 4);
     return !ckb::cell_has_type(input) && (ckb::cell_data_size(input) == 0);
 }
 
-private fn plain_output(index: u64, owner: Hash) -> bool {
+fn plain_output(index: u64, owner: Hash) -> bool {
     let output = source::output(index);
     ckb::require_cell_lock_hash(output, owner);
     return !ckb::cell_has_type(output) && (ckb::cell_data_size(output) == 0);
 }
 
-private fn fee_within(inputs: u64, outputs: u64, cap: u64) -> bool {
+fn fee_within(inputs: u64, outputs: u64, cap: u64) -> bool {
     let mut incoming: u128 = 0;
     let mut outgoing: u128 = 0;
     for i in 0..13 {
@@ -100,7 +100,7 @@ private fn fee_within(inputs: u64, outputs: u64, cap: u64) -> bool {
     return (incoming >= outgoing) && (incoming - outgoing <= cap as u128);
 }
 
-private fn valid_state_input(index: u64, lock: Hash, instance: Hash) -> bool {
+fn valid_state_input(index: u64, lock: Hash, instance: Hash) -> bool {
     let input = source::input(index);
     ckb::require_cell_lock_hash(input, lock);
     ckb::require_cell_type_hash(input, instance);
@@ -109,7 +109,7 @@ private fn valid_state_input(index: u64, lock: Hash, instance: Hash) -> bool {
     return ckb::cell_data_size(input) == STATE_BYTES;
 }
 
-private fn valid_state_output(index: u64, lock: Hash, instance: Hash, scope: Hash) -> bool {
+fn valid_state_output(index: u64, lock: Hash, instance: Hash, scope: Hash) -> bool {
     let output = source::output(index);
     ckb::require_cell_lock_hash(output, lock);
     ckb::require_cell_type_hash(output, instance);
@@ -117,7 +117,7 @@ private fn valid_state_output(index: u64, lock: Hash, instance: Hash, scope: Has
         && (ckb::cell_data_blake2b_span(output, 0, SCOPE_BYTES) == scope);
 }
 
-private fn valid_asset_input(index: u64, lock: Hash, identity: Hash) -> bool {
+fn valid_asset_input(index: u64, lock: Hash, identity: Hash) -> bool {
     let input = source::input(index);
     ckb::require_cell_lock_hash(input, lock);
     ckb::require_cell_type_hash(input, identity);
@@ -125,7 +125,7 @@ private fn valid_asset_input(index: u64, lock: Hash, identity: Hash) -> bool {
     return (ckb::cell_data_size(input) == 16) && (ckb::input::<AssetData>(index).data.amount <= MAX_ASSET);
 }
 
-private fn valid_asset_output(index: u64, lock: Hash, identity: Hash) -> bool {
+fn valid_asset_output(index: u64, lock: Hash, identity: Hash) -> bool {
     let output = source::output(index);
     ckb::require_cell_lock_hash(output, lock);
     ckb::require_cell_type_hash(output, identity);
@@ -133,7 +133,7 @@ private fn valid_asset_output(index: u64, lock: Hash, identity: Hash) -> bool {
     return (ckb::cell_data_size(output) == 16) && (ckb::output::<AssetData>(index).data.amount <= MAX_ASSET);
 }
 
-private fn settle_swap(lock: Hash, input_base: u64, output_base: u64) -> bool {
+fn settle_swap(lock: Hash, input_base: u64, output_base: u64) -> bool {
     let state = ckb::input::<IntentState>(input_base + 3).data;
     if (state.owner == state.delegate) || (lock == state.recipient) || (state.asset_a == state.asset_b) || (state.maximum_input == 0) ||
         (state.maximum_input > MAX_ASSET) || (state.minimum_output == 0) || (state.minimum_output > MAX_ASSET) {
@@ -171,13 +171,13 @@ private fn settle_swap(lock: Hash, input_base: u64, output_base: u64) -> bool {
     return custody_out + state.maximum_capacity_debit as u128 >= custody_in;
 }
 
-private fn owner_refund(lock: Hash, owner: Hash, asset: Hash, max_fee: u64) -> bool {
+fn owner_refund(lock: Hash, owner: Hash, asset: Hash, max_fee: u64) -> bool {
     return native_signer(2, owner) && plain_output(1, owner) && fee_within(3, 2, max_fee)
         && valid_asset_input(1, lock, asset) && valid_asset_output(0, owner, asset)
         && (ckb::input::<AssetData>(1).data.amount == ckb::output::<AssetData>(0).data.amount);
 }
 
-public lock verify(witness operation: u64, witness signature: [u8; 64]) {
+pub lock verify(witness operation: u64, witness signature: [u8; 64]) {
     let lock_view = source::group_input(0);
     let lock = ckb::cell_lock_hash(lock_view);
     let instance_args = ckb::cell_lock_args32(lock_view);

@@ -2,11 +2,11 @@
 // audit: contains=already Consumed
 module cellscript::audit::seed_bounded_collection_duplicate_consume_reject;
 
-resource Token has store, consume {
+pub resource Token has store, consume {
     amount: u64,
 }
 
-action batch(input inputs: BoundedCellSet<Token, 4>) -> u64 {
+pub action batch(input inputs: BoundedCellSet<Token, 4>) -> u64 {
 
         consume_each token in inputs {
             require token.amount > 0;

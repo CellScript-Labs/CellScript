@@ -519,9 +519,9 @@ fn fixed_named_cell_data_checker_binds_the_record_copy() {
     let valid = Fixture::from_source(
         r#"
 module direct_fixed_cell_copy;
-struct Row has fixed, serializable { owner: Hash, amount: u128, }
-resource Page has store { tag: u8, head: Row, }
-action inspect(witness owner: Hash) {
+pub struct Row has fixed, serializable { owner: Hash, amount: u128, }
+pub resource Page has store { tag: u8, head: Row, }
+pub action inspect(witness owner: Hash) {
     let row = ckb::cell_dep_data::<Page>(0).head;
     require row.owner == owner;
     require row.amount > 0;

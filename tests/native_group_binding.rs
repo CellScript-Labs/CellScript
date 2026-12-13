@@ -11,8 +11,8 @@ use ckb_testtool::{
 const NATIVE_REPLACEMENT: &str = r#"// test-artifact: {"entry":"retain_value","layout":"Token"}
 
 module native_group_binding;
-resource Token has store, replace, relock { amount: u64, }
-action retain_value(
+pub resource Token has store, replace, relock { amount: u64, }
+pub action retain_value(
         input before: Token,
         witness recipient: Address,
         output after: Token,
@@ -29,7 +29,7 @@ action retain_value(
 
 const ALWAYS_SUCCESS: &str = r#"
 module unrelated_group;
-action main() -> u64 {  return 0; }
+pub action main() -> u64 {  return 0; }
 "#;
 
 #[test]
@@ -117,9 +117,9 @@ fn action_defined_coverage_preserves_absolute_bindings_with_multiple_layouts() {
     let source = r#"// test-artifact: {"entry":"settle","layout":"State"}
 
 module absolute_payment;
-resource State has store, replace { amount: u64, }
-resource Fee has store, consume { amount: u64, }
-action settle(input state: State, input fee: Fee, output next: State) {
+pub resource State has store, replace { amount: u64, }
+pub resource Fee has store, consume { amount: u64, }
+pub action settle(input state: State, input fee: Fee, output next: State) {
     require fee.amount > 0;
     consume fee;
     replace state -> next {

@@ -2,6 +2,9 @@
 
 ## 0.40 — current development branch
 
+Current source uses authoring-v15. See the [one-way migration](tools/authoring-migration/README.md)
+for v14 packages. Regenerate interfaces, builders and artifacts together.
+
 On 2026-12-12, the maintainer renamed `0.36` to `0.40` after integrating the
 [DeFi and Recipe work](docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md),
 compiler and Registry hardening, and the matching browser compiler.

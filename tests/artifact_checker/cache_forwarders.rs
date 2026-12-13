@@ -202,7 +202,7 @@ fn cache_forwarders_reject_rebound_parameter_result_frame_and_call_mutations() {
 #[test]
 fn cache_forwarders_bind_action_parameters_literal_and_assertion() {
     let action = SOURCE
-        .replace("public lock verify", "public action verify")
+        .replace("pub lock verify", "pub action verify")
         .replace("expected: u64, offset: u64) -> bool", "expected: u64, offset: u64, alternate: bool) -> bool")
         .replace("return (revision(index)", "return !alternate && (revision(index)")
         .replace("check(index, expected, offset)", "require check(index, expected, offset, false);");

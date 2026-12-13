@@ -181,7 +181,7 @@ impl Programs {
         .zip(hashes.into_iter().chain([NETWORK]))
         {
             let literal = hash.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
-            bindings.push_str(&format!("public fn {name}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
+            bindings.push_str(&format!("pub fn {name}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
         }
         fs::write(finance.join("concentrated-deployment/src/lib.cell"), bindings).unwrap();
         let entry = if funded_genesis { "verify_with_funded_genesis" } else { "verify" };

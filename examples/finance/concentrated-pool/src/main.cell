@@ -40,19 +40,19 @@ use finance_concentrated_tick_index::{
 
 use finance_layouts::{AssetData, ReserveData};
 
-private const KEY_BYTES: u64 = 200;
+const KEY_BYTES: u64 = 200;
 
-private const STATE_BYTES: u64 = 504;
+const STATE_BYTES: u64 = 504;
 
-private const Q64: u128 = 18446744073709551616;
+const Q64: u128 = 18446744073709551616;
 
-private const RESERVE_BYTES: u64 = 112;
+const RESERVE_BYTES: u64 = 112;
 
-private const MAX_AMOUNT: u128 = 1000000000000;
+const MAX_AMOUNT: u128 = 1000000000000;
 
-private const MAX_U64: u64 = 18446744073709551615;
+const MAX_U64: u64 = 18446744073709551615;
 
-public struct PoolKey has fixed, serializable {
+pub struct PoolKey has fixed, serializable {
     asset_a: Hash,
     asset_b: Hash,
     network: Hash,
@@ -65,7 +65,7 @@ public struct PoolKey has fixed, serializable {
     hook_permissions: u64,
 }
 
-private struct PoolIdentity has fixed, serializable {
+struct PoolIdentity has fixed, serializable {
     since: u64,
     tx_hash: Hash,
     index: u32,
@@ -73,28 +73,28 @@ private struct PoolIdentity has fixed, serializable {
     key_hash: Hash,
 }
 
-private struct DeploymentCodes has fixed, serializable {
+struct DeploymentCodes has fixed, serializable {
     asset_code: Hash,
     reserve_code: Hash,
     state_code: Hash,
     position_code: Hash,
 }
 
-private struct FundingCodes has fixed, serializable {
+struct FundingCodes has fixed, serializable {
     base: Hash,
     funding: Hash,
 }
 
-private struct SettlementCodes has fixed, serializable {
+struct SettlementCodes has fixed, serializable {
     base: Hash,
     swap: Hash,
 }
 
-public action verify(witness state_input: u64, witness state_output: u64) {
+pub action verify(witness state_input: u64, witness state_output: u64) {
     require valid_transition(state_input, state_output, 0);
 }
 
-public action verify_with_funded_genesis(witness state_input: u64, witness state_output: u64) {
+pub action verify_with_funded_genesis(witness state_input: u64, witness state_output: u64) {
     if and {
         state_input == 0,
         state_output == 0,
@@ -108,7 +108,7 @@ public action verify_with_funded_genesis(witness state_input: u64, witness state
     }
 }
 
-public action verify_governed(witness state_input: u64, witness state_output: u64) {
+pub action verify_governed(witness state_input: u64, witness state_output: u64) {
     require valid_transition(state_input, state_output, 1);
     if ckb::cell_count(source::group_input(0)) == 0 {
         let next = ckb::output::<PoolState>(state_output).data;
@@ -116,7 +116,7 @@ public action verify_governed(witness state_input: u64, witness state_output: u6
     }
 }
 
-public action verify_treasury(witness state_input: u64, witness state_output: u64) {
+pub action verify_treasury(witness state_input: u64, witness state_output: u64) {
     require valid_transition(state_input, state_output, 2);
     if ckb::cell_count(source::group_input(0)) == 0 {
         let next = ckb::output::<PoolState>(state_output).data;
@@ -124,7 +124,7 @@ public action verify_treasury(witness state_input: u64, witness state_output: u6
     }
 }
 
-public action verify_treasury_extension(witness state_input: u64, witness state_output: u64) {
+pub action verify_treasury_extension(witness state_input: u64, witness state_output: u64) {
     require valid_transition(state_input, state_output, 2);
     if ckb::cell_count(source::group_input(0)) == 0 {
         require (state_output == 0) && (ckb::cell_count(source::output(0)) == 9);
@@ -134,12 +134,12 @@ public action verify_treasury_extension(witness state_input: u64, witness state_
     }
 }
 
-public action verify_external_treasury(witness state_input: u64, witness state_output: u64) {
+pub action verify_external_treasury(witness state_input: u64, witness state_output: u64) {
     require valid_transition(state_input, state_output, 3);
     require external_treasury(state_output);
 }
 
-private fn external_treasury(state_output: u64) -> bool {
+fn external_treasury(state_output: u64) -> bool {
     let out = source::output(state_output);
     if Hash::from_bytes(ckb::cell_data_bytes32(out, 336)) != Hash::zero() {
         return false;
@@ -156,7 +156,7 @@ private fn external_treasury(state_output: u64) -> bool {
     return true;
 }
 
-private fn strictly_ordered_assets(state_output: u64) -> bool {
+fn strictly_ordered_assets(state_output: u64) -> bool {
     let state = source::output(state_output);
     for index in 0..32 {
         let a = ckb::cell_data_u8(state, index);
@@ -168,7 +168,7 @@ private fn strictly_ordered_assets(state_output: u64) -> bool {
     return false;
 }
 
-private fn admitted_key(key: PoolKey, fee_mode: u64) -> bool {
+fn admitted_key(key: PoolKey, fee_mode: u64) -> bool {
     let asset_code = asset_code_hash();
     let reserve_code = reserve_code_hash();
     let state_code = state_lock_code_hash();
@@ -191,7 +191,7 @@ private fn admitted_key(key: PoolKey, fee_mode: u64) -> bool {
     return (funding_code != Hash::zero()) && (key.version == 2) && fee_profile && (key.fee_bps <= 1000) && (key.tick_spacing > 0) && (key.tick_spacing <= 4096) && (key.network != Hash::zero()) && (key.network == network_domain()) && (asset_code != Hash::zero()) && (reserve_code != Hash::zero()) && (state_code != Hash::zero()) && (position_code != Hash::zero()) && (swap_code != Hash::zero()) && (key.deployment == ckb::hash_data_packed(settlement));
 }
 
-private fn reserve_total(principal: u128, positions: u128, protocol: u128, extensions: u128, claims: u128,
+fn reserve_total(principal: u128, positions: u128, protocol: u128, extensions: u128, claims: u128,
 surplus: u128) -> u128 {
     if or {
         principal > MAX_AMOUNT,
@@ -207,7 +207,7 @@ surplus: u128) -> u128 {
     return principal + positions + protocol + extensions + claims + surplus;
 }
 
-private fn reserve_output(index: u64, amount: u128, pool: Hash, controller: Hash, asset: Hash) -> bool {
+fn reserve_output(index: u64, amount: u128, pool: Hash, controller: Hash, asset: Hash) -> bool {
     let view = source::output(index);
     if ((amount > MAX_AMOUNT) || (ckb::cell_data_size(view) != RESERVE_BYTES)) {
         return false;
@@ -220,7 +220,7 @@ private fn reserve_output(index: u64, amount: u128, pool: Hash, controller: Hash
     return (reserve.amount == amount) && (reserve.pool == pool) && (reserve.controller == controller) && (reserve.asset == asset);
 }
 
-private fn reserve_input(index: u64, next: u64, previous_tx: Hash, previous_index: u64, amount: u128,
+fn reserve_input(index: u64, next: u64, previous_tx: Hash, previous_index: u64, amount: u128,
 pool: Hash, controller: Hash, asset: Hash,) -> bool {
     let view = source::input(index);
     if ((amount > MAX_AMOUNT) || (ckb::cell_data_size(view) != RESERVE_BYTES)) {
@@ -235,7 +235,7 @@ pool: Hash, controller: Hash, asset: Hash,) -> bool {
     return (reserve.amount == amount) && (reserve.pool == pool) && (reserve.controller == controller) && (reserve.asset == asset) && (ckb::cell_capacity(view) == ckb::cell_capacity(source::output(next)));
 }
 
-private fn admitted_pool_output(state_output: u64, view: OutputView<PoolState>, pool: Hash, fee_mode: u64) -> bool {
+fn admitted_pool_output(state_output: u64, view: OutputView<PoolState>, pool: Hash, fee_mode: u64) -> bool {
     let out = source::output(state_output);
     if ((ckb::cell_data_size(out) != STATE_BYTES) || (ckb::cell_type_hash_type(out) != 4)) {
         return false;
@@ -259,7 +259,7 @@ private fn admitted_pool_output(state_output: u64, view: OutputView<PoolState>, 
     return admitted_key(key, fee_mode) && strictly_ordered_assets(state_output);
 }
 
-private fn valid_genesis(state_output: u64, view: OutputView<PoolState>, total_a: u128, total_b: u128) -> bool {
+fn valid_genesis(state_output: u64, view: OutputView<PoolState>, total_a: u128, total_b: u128) -> bool {
     let state = view.data;
     if or {
         state.revision != 0,
@@ -291,7 +291,7 @@ private fn valid_genesis(state_output: u64, view: OutputView<PoolState>, total_a
     return true;
 }
 
-private fn initial_funding(input_index: u64, refund_index: u64, owner: Hash, asset: Hash, principal: u128) -> bool {
+fn initial_funding(input_index: u64, refund_index: u64, owner: Hash, asset: Hash, principal: u128) -> bool {
     let funding = source::input(input_index);
     let refund = source::output(refund_index);
     if (ckb::cell_data_size(funding) != 16) || (ckb::cell_data_size(refund) != 16) {
@@ -305,7 +305,7 @@ private fn initial_funding(input_index: u64, refund_index: u64, owner: Hash, ass
     return (supplied >= principal) && (supplied - principal == ckb::output::<AssetData>(refund_index).data.amount);
 }
 
-private fn valid_funded_genesis() -> bool {
+fn valid_funded_genesis() -> bool {
     let out = source::output(0);
     let pool = ckb::current_script_hash();
     if (ckb::cell_count(source::input(0)) != 3) || (ckb::cell_count(source::output(0)) != 7) || !minted_position(3) ||
@@ -377,7 +377,7 @@ private fn valid_funded_genesis() -> bool {
         initial_funding(1, 4, owner, state.asset_a, total_a) && initial_funding(2, 5, owner, state.asset_b, total_b);
 }
 
-private fn valid_continuation(state_input: u64, state_output: u64, next_view: OutputView<PoolState>,
+fn valid_continuation(state_input: u64, state_output: u64, next_view: OutputView<PoolState>,
 pool: Hash, controller: Hash,) -> bool {
     let before = source::input(state_input);
     let after = source::output(state_output);
@@ -428,7 +428,7 @@ pool: Hash, controller: Hash,) -> bool {
     next.asset_b);
 }
 
-private fn swap_receipt(index: u64, pool: Hash) -> bool {
+fn swap_receipt(index: u64, pool: Hash) -> bool {
     if (index >= ckb::cell_count(source::output(0))) {
         return false;
     }
@@ -436,7 +436,7 @@ private fn swap_receipt(index: u64, pool: Hash) -> bool {
     return ckb::cell_has_type(view) && (ckb::cell_type_hash_type(view) == 4) && (ckb::cell_type_code_hash(view) == swap_code_hash()) && (ckb::cell_data_size(view) == 104) && (ckb::output::<SwapReceipt>(index).data.pool == pool);
 }
 
-private fn range_swap_receipt(index: u64, pool: Hash) -> bool {
+fn range_swap_receipt(index: u64, pool: Hash) -> bool {
     if (index >= ckb::cell_count(source::output(0))) {
         return false;
     }
@@ -449,7 +449,7 @@ private fn range_swap_receipt(index: u64, pool: Hash) -> bool {
         ((receipt.mode >= 20) && (receipt.mode <= 23)));
 }
 
-private fn existing_position(index: u64) -> bool {
+fn existing_position(index: u64) -> bool {
     if (index >= ckb::cell_count(source::input(0))) {
         return false;
     }
@@ -457,7 +457,7 @@ private fn existing_position(index: u64) -> bool {
     return ckb::cell_has_type(view) && (ckb::cell_type_hash_type(view) == 4) && (ckb::cell_type_code_hash(view) == position_code_hash());
 }
 
-private fn minted_position(index: u64) -> bool {
+fn minted_position(index: u64) -> bool {
     if (index >= ckb::cell_count(source::output(0))) {
         return false;
     }
@@ -465,7 +465,7 @@ private fn minted_position(index: u64) -> bool {
     return ckb::cell_has_type(view) && (ckb::cell_type_hash_type(view) == 4) && (ckb::cell_type_code_hash(view) == position_code_hash());
 }
 
-private fn valid_position_update(state_input: u64, state_output: u64, prior_view: InputView<PoolState>,
+fn valid_position_update(state_input: u64, state_output: u64, prior_view: InputView<PoolState>,
 next_view: OutputView<PoolState>, pool: Hash) -> bool {
     let before = source::input(state_input);
     let after = source::output(state_output);
@@ -527,7 +527,7 @@ next_view: OutputView<PoolState>, pool: Hash) -> bool {
     };
 }
 
-private fn valid_position_mint(state_input: u64, state_output: u64, prior_view: InputView<PoolState>,
+fn valid_position_mint(state_input: u64, state_output: u64, prior_view: InputView<PoolState>,
 next_view: OutputView<PoolState>, pool: Hash) -> bool {
     let before = source::input(state_input);
     let after = source::output(state_output);
@@ -571,14 +571,14 @@ next_view: OutputView<PoolState>, pool: Hash) -> bool {
     return check_witnessed_range_funding(state_input, pool, range, prior.tick_root, next.tick_root);
 }
 
-private fn donation_growth(active: u128, before: u128, after: u128, previous_growth: u128, next_growth: u128) -> bool {
+fn donation_growth(active: u128, before: u128, after: u128, previous_growth: u128, next_growth: u128) -> bool {
     if ((after < before) || (after > MAX_AMOUNT) || (next_growth < previous_growth)) {
         return false;
     }
     return (next_growth - previous_growth) == ((after - before) * Q64 / active);
 }
 
-private fn valid_active_donation(state_input: u64, state_output: u64, prior_view: InputView<PoolState>,
+fn valid_active_donation(state_input: u64, state_output: u64, prior_view: InputView<PoolState>,
 next_view: OutputView<PoolState>) -> bool {
     let before = source::input(state_input);
     let after = source::output(state_output);
@@ -604,7 +604,7 @@ next_view: OutputView<PoolState>) -> bool {
     prior.fee_growth_b, next.fee_growth_b);
 }
 
-private fn valid_transition(state_input: u64, state_output: u64, fee_mode: u64) -> bool {
+fn valid_transition(state_input: u64, state_output: u64, fee_mode: u64) -> bool {
     let inputs = ckb::cell_count(source::input(0));
     let outputs = ckb::cell_count(source::output(0));
     let group_inputs = ckb::cell_count(source::group_input(0));

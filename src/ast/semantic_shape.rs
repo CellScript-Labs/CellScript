@@ -74,7 +74,6 @@ impl SemanticEq for Module {
 impl SemanticEq for Visibility {
     fn same_semantics(&self, other: &Self) -> bool {
         match self {
-            Self::ImplicitPublic => matches!(other, Self::ImplicitPublic),
             Self::Public => matches!(other, Self::Public),
             Self::Package => matches!(other, Self::Package),
             Self::Private => matches!(other, Self::Private),
@@ -109,20 +108,6 @@ impl SemanticEq for Item {
             }
             Self::Resource(a0) => {
                 if let Self::Resource(b0) = other {
-                    a0.same_semantics(b0)
-                } else {
-                    false
-                }
-            }
-            Self::Shared(a0) => {
-                if let Self::Shared(b0) = other {
-                    a0.same_semantics(b0)
-                } else {
-                    false
-                }
-            }
-            Self::Receipt(a0) => {
-                if let Self::Receipt(b0) = other {
                     a0.same_semantics(b0)
                 } else {
                     false
@@ -344,57 +329,8 @@ impl SemanticEq for ResourceDef {
             identity: _,
             default_hash_type: _,
             capacity_floor: _,
-            capabilities: _,
-            fields: _,
-            validity: _,
-            span: _,
-        } = self;
-        self.name.same_semantics(&other.name)
-            && self.type_id.same_semantics(&other.type_id)
-            && self.identity.same_semantics(&other.identity)
-            && self.default_hash_type.same_semantics(&other.default_hash_type)
-            && self.capacity_floor.same_semantics(&other.capacity_floor)
-            && self.capabilities.same_semantics(&other.capabilities)
-            && self.fields.same_semantics(&other.fields)
-            && self.validity.same_semantics(&other.validity)
-            && self.span.same_semantics(&other.span)
-    }
-}
-
-impl SemanticEq for SharedDef {
-    fn same_semantics(&self, other: &Self) -> bool {
-        let Self {
-            name: _,
-            type_id: _,
-            identity: _,
-            default_hash_type: _,
-            capacity_floor: _,
-            capabilities: _,
-            fields: _,
-            validity: _,
-            span: _,
-        } = self;
-        self.name.same_semantics(&other.name)
-            && self.type_id.same_semantics(&other.type_id)
-            && self.identity.same_semantics(&other.identity)
-            && self.default_hash_type.same_semantics(&other.default_hash_type)
-            && self.capacity_floor.same_semantics(&other.capacity_floor)
-            && self.capabilities.same_semantics(&other.capabilities)
-            && self.fields.same_semantics(&other.fields)
-            && self.validity.same_semantics(&other.validity)
-            && self.span.same_semantics(&other.span)
-    }
-}
-
-impl SemanticEq for ReceiptDef {
-    fn same_semantics(&self, other: &Self) -> bool {
-        let Self {
-            name: _,
-            type_id: _,
-            identity: _,
-            default_hash_type: _,
-            capacity_floor: _,
             claim_output: _,
+            shared_contention: _,
             capabilities: _,
             fields: _,
             validity: _,
@@ -405,6 +341,7 @@ impl SemanticEq for ReceiptDef {
             && self.identity.same_semantics(&other.identity)
             && self.default_hash_type.same_semantics(&other.default_hash_type)
             && self.capacity_floor.same_semantics(&other.capacity_floor)
+            && self.shared_contention == other.shared_contention
             && self.claim_output.same_semantics(&other.claim_output)
             && self.capabilities.same_semantics(&other.capabilities)
             && self.fields.same_semantics(&other.fields)
@@ -2021,7 +1958,7 @@ mod tests {
 
     #[test]
     fn semantic_comparison_ignores_spans_but_keeps_operations_types_and_scopes() {
-        let source = "module shape;\naction main() -> u64 { let _: u128 = -(1 as u128);\nreturn 0; }";
+        let source = "module shape;\npub action main() -> u64 { let _: u128 = -(1 as u128);\nreturn 0; }";
         let original = crate::frontend::parse(source, crate::CURRENT_EDITION).unwrap();
         let moved = crate::frontend::parse(&source.replace("\naction", "\n\n\naction"), crate::CURRENT_EDITION).unwrap();
         assert!(original.same_semantics(&moved));

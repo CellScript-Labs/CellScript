@@ -2,12 +2,12 @@
 // audit: contains=non-exhaustive match
 module cellscript::audit::seed_payload_enum_nonexhaustive_reject;
 
-enum Limit {
+pub enum Limit {
     None,
     Some(u64),
 }
 
-action spend(witness limit: Limit) {
+pub action spend(witness limit: Limit) {
 
         match limit {
             Limit::Some(value) => { require value > 0; true },

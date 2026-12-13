@@ -74,7 +74,7 @@ fn named_lock_artifacts_select_one_lock_and_inline_its_pure_helper() {
 #[test]
 fn lock_artifact_binding_is_independent_of_schema_imports_and_helper_placement() {
     let declaration = ArtifactDeclaration::single_lock_group("vault", "unlock");
-    let schema = "resource Vault has store { value: u64, }";
+    let schema = "pub resource Vault has store { value: u64, }";
     let imported = SOURCE.replace(schema, "use lock_schema::Vault as State;").replace("vault: Vault", "vault: State");
     let sources = [
         InMemorySource { path: "main.cell".into(), source: imported, role: None },
@@ -84,8 +84,8 @@ fn lock_artifact_binding_is_independent_of_schema_imports_and_helper_placement()
         .unwrap()
         .validate()
         .unwrap();
-    let helper = "fn permitted(value: u64, expected: u64) -> bool {\n    value == expected\n}";
-    let moved = SOURCE.replace(helper, "").replace("lock unlock", &format!("{helper}\nlock unlock"));
+    let helper = "pub fn permitted(value: u64, expected: u64) -> bool {\n    value == expected\n}";
+    let moved = SOURCE.replace(helper, "").replace("pub lock unlock", &format!("{helper}\npub lock unlock"));
     let before = compile_artifact(SOURCE, options(), declaration.clone(), ExecutableSurfacePolicy::DenyFailClosed).unwrap();
     let after = compile_artifact(&moved, options(), declaration, ExecutableSurfacePolicy::DenyFailClosed).unwrap();
     assert_eq!(before.metadata.typed_semantics, after.metadata.typed_semantics);
@@ -97,7 +97,7 @@ fn lock_artifact_binding_is_independent_of_schema_imports_and_helper_placement()
 
 #[test]
 fn lock_artifact_retains_explicit_read_only_cell_dependencies() {
-    let source = "module lock_dependency;\nresource Config has store { value: u64, }\nlock configured(read config: Config) { config.value == 7 }";
+    let source = "module lock_dependency;\npub resource Config has store { value: u64, }\npub lock configured(read config: Config) { config.value == 7 }";
     let result = compile_artifact(
         source,
         options(),
@@ -168,7 +168,7 @@ fn execute_code(source: &str, value: u64, claimed: u64, limit: u64, payload: boo
     )
     .unwrap();
     native.validate().unwrap();
-    let foreign = cellscript::compile("module foreign; lock allow() { true }", options()).unwrap();
+    let foreign = cellscript::compile("module foreign; pub lock allow() { true }", options()).unwrap();
     let mut context = Context::new_with_deterministic_rng();
     let foreign_code = context.deploy_cell(Bytes::copy_from_slice(strip_vm_abi_trailer(&foreign.artifact_bytes)));
     let foreign_lock = context.build_script(&foreign_code, Bytes::new()).unwrap();
@@ -221,9 +221,9 @@ error SpendError {
     WrongClaim = 7,
     WrongValue = -128,
 }
-resource Vault has store { value: u64, }
+pub resource Vault has store { value: u64, }
 
-lock unlock(protected vault: Vault, lock_args limit: u64, witness claimed: u64) {
+pub lock unlock(protected vault: Vault, lock_args limit: u64, witness claimed: u64) {
     require claimed == limit else SpendError::WrongClaim;
     require vault.value == limit else SpendError::WrongValue;
     true
@@ -254,7 +254,7 @@ fn failure_abi_rejects_invalid_declarations_and_unresolved_variants() {
 
 #[test]
 fn failure_abi_preserves_short_circuit_traps_and_helper_precedence() {
-    let src = TYPED_LOCK.replace("resource Vault", "private fn permits(value: u64, limit: u64) -> bool { require value != 9 else SpendError::WrongClaim; return value == limit || 42 / value == 6; }\nresource Vault")
+    let src = TYPED_LOCK.replace("pub resource Vault", "fn permits(value: u64, limit: u64) -> bool { require value != 9 else SpendError::WrongClaim; return value == limit || 42 / value == 6; }\npub resource Vault")
         .replace("require claimed == limit else SpendError::WrongClaim;","require permits(claimed, limit) else SpendError::WrongValue;");
     // A skipped division, a taken trap, a nested rejection, then an ordinary false result.
     assert!(execute_code(&src, 0, 0, 0, true).unwrap() > 0);
@@ -296,7 +296,7 @@ fn script_args_exit(code: &[u8], args: &[u8]) -> i8 {
 #[test]
 fn script_args_only_keep_fixed_pointers_and_outgoing_words_in_a_smaller_frame() {
     let source = r#"module fixed_arguments;
-lock unlock(lock_args first: Hash, lock_args second: Hash, lock_args wide: u128,
+pub lock unlock(lock_args first: Hash, lock_args second: Hash, lock_args wide: u128,
             lock_args small: u8, lock_args medium: u16, lock_args last: u64) {
     require first == second;
     require wide == 18446744073709551617;
@@ -347,7 +347,7 @@ lock unlock(lock_args first: Hash, lock_args second: Hash, lock_args wide: u128,
 
 #[test]
 fn script_args_only_retain_the_full_load_script_bound() {
-    let source = "module large_parameter; lock unlock(lock_args payload: [u8; 971]) { require payload[970] == 7; true }";
+    let source = "module large_parameter; pub lock unlock(lock_args payload: [u8; 971]) { require payload[970] == 7; true }";
     let result = compile_artifact(
         source,
         options(),

@@ -3,38 +3,38 @@
     {
       "edition": "2027",
       "elf_sha256": "214c35881d090e4404be2a5a106a2cdae2b2ac823a5af1b3c73046f344d444ca",
-      "interface_hash": "f59217dac6726178144c89b2dbcbdd2583b2666ac0091941c39c577c1a260ce3",
+      "interface_hash": "6474ae625c0950ce9d2d6b43638ea704410e6e4a8b77abbf233155cf8bb24aa2",
       "name": "BOUNDED_CONSUME_RUNTIME_ENTRY",
-      "source": "\nmodule bounded_consume_runtime_entry;\n\nresource Token has store, consume {\n    amount: u64,\n}\n\naction verify(input inputs: BoundedCellSet<Token, 2>) -> u64 {\n    \n        consume_each token in inputs {\n            require token.amount > 0;\n        }\n        return 0;\n}\n",
-      "source_sha256": "06cf03538e7eba0e31f3428249548b349c87fe385af554c81f4b469383ba56ba",
-      "typed_semantics_hash": "ae88192b26701e8f99f83156bccb16df2778e9961d687afe282d7cf1c448739a"
+      "source": "\nmodule bounded_consume_runtime_entry;\n\npub resource Token has store, consume {\n    amount: u64,\n}\n\npub action verify(input inputs: BoundedCellSet<Token, 2>) -> u64 {\n    \n        consume_each token in inputs {\n            require token.amount > 0;\n        }\n        return 0;\n}\n",
+      "source_sha256": "ac2f42f14bb8733394375c08e3e8b472e701129a89af38417d7afa0fd70ee993",
+      "typed_semantics_hash": "465a69fa83482ef0f48330ca1dd2fdde734d05f39a72af69ba8c47676585a6d9"
     },
     {
       "edition": "2027",
       "elf_sha256": "a099bd60eb04cfa745f23c2455362ba8c2ceb3b8dd27af251f8d3a52af285cf7",
-      "interface_hash": "02d3f67de8a08758eb97ecdc8cecdaa88af94f66bcd527676e52c7de1a856730",
+      "interface_hash": "21a767201a4893ceab3631f0cfa619308888c6671b98115a8aba117eff70ae91",
       "name": "BOUNDED_CREATE_RUNTIME_ENTRY",
-      "source": "\nmodule bounded_create_runtime_entry;\n\nstruct Plan {\n    owner: Address,\n    amount: u64,\n}\n\nresource Token has store, create\nwith_capacity_floor(10000000000)\n{\n    amount: u64,\n}\n\naction verify(witness plans: BoundedList<Plan, 2>) -> u64 {\n    \n        create_each plan in plans {\n            require plan.amount > 0;\n            create Token { amount: plan.amount, } with_lock(plan.owner)\n        }\n        return 0;\n}\n",
-      "source_sha256": "ab12288ebd3280635323158768bfa9efd331d586607fa39066605a35ac205e74",
-      "typed_semantics_hash": "699b12f8eec5f9782ff5419254fc7b02f608e82858265c6679163da19cf86cc3"
+      "source": "\nmodule bounded_create_runtime_entry;\n\npub struct Plan {\n    owner: Address,\n    amount: u64,\n}\n\npub resource Token has store, create\nwith_capacity_floor(10000000000)\n{\n    amount: u64,\n}\n\npub action verify(witness plans: BoundedList<Plan, 2>) -> u64 {\n    \n        create_each plan in plans {\n            require plan.amount > 0;\n            create Token { amount: plan.amount, } with_lock(plan.owner)\n        }\n        return 0;\n}\n",
+      "source_sha256": "854490c00765bcf3645e53e8a1770c1552255ece638be95d062a3596bca2f520",
+      "typed_semantics_hash": "f5c5ee1fb40f20458c2b93761d086846bbb3988293c69d8ba8e7a7ce9b9f3f3a"
     },
     {
       "edition": "2027",
-      "elf_sha256": "035e4c19278d65fa8adfec5581116e945cfd1e2adbf581ec502e63dee02c275c",
-      "interface_hash": "ef730a0a36a643629d75cf016f0fec3417c98e2986bc15a20fc6eef0fc1fc185",
+      "elf_sha256": "a22b936362dff11c69f28c3e7fb8aed7f560ba5efe40130b426d80d90d2f9eb0",
+      "interface_hash": "a3934227d144bc4acb4b7c927c76dc9bb3d9a3ef7a5591e3ee5a66ffd44e6873",
       "name": "BOUNDED_COLLECTION_FAIL_CLOSED_ENTRY",
-      "source": "\nmodule bounded_collection_fail_closed_entry;\n\nresource Token has store, consume {\n    amount: u64,\n    memo: String,\n}\n\naction verify(input inputs: BoundedCellSet<Token, 2>) -> u64 {\n    \n        consume_each token in inputs {\n            require false;\n            require token.amount > 0;\n        }\n        return 0;\n}\n",
-      "source_sha256": "e1c0c95029d302a3c362d857e44081b0227fb062618028c831ce4df3cf2a2a8f",
-      "typed_semantics_hash": "3b76a911fb4146316eed6acb04a8144933f85411bb00d9ee31955aec153423ea"
+      "source": "\nmodule bounded_collection_fail_closed_entry;\n\npub resource Token has store, consume {\n    amount: u64,\n    memo: String,\n}\n\npub action verify(input inputs: BoundedCellSet<Token, 2>) -> u64 {\n    \n        consume_each token in inputs {\n            require false;\n            require token.amount > 0;\n        }\n        return 0;\n}\n",
+      "source_sha256": "e3433f48ebcec935a574d1b1ee3126ff683224658dfb904f60fed071873050b4",
+      "typed_semantics_hash": "d8bc45e015520104376cac93ea043cc06f4f351f18d69742dc8664bdc9243dd1"
     },
     {
       "edition": "2027",
-      "elf_sha256": "035e4c19278d65fa8adfec5581116e945cfd1e2adbf581ec502e63dee02c275c",
-      "interface_hash": "40f42e29c811c7add6a216ae0deb107c6a0f2f8ed9348bcfd05d6299bc8b7a66",
+      "elf_sha256": "a22b936362dff11c69f28c3e7fb8aed7f560ba5efe40130b426d80d90d2f9eb0",
+      "interface_hash": "3cad45819e4dfd54666b712e141aa6d2c1dfe872b62167ee6a3c99d25341a767",
       "name": "BOUNDED_CREATE_FAIL_CLOSED_ENTRY",
-      "source": "\nmodule bounded_create_fail_closed_entry;\n\nstruct Plan {\n    amount: u64,\n}\n\nresource Token has store, create {\n    amount: u64,\n}\n\naction verify(witness plans: BoundedList<Plan, 2>) -> u64 {\n    \n        create_each plan in plans {\n            require false;\n            create Token { amount: plan.amount, }\n        }\n        return 0;\n}\n",
-      "source_sha256": "c7a20b8502ed35075286b4a9ee81c821a7748e43d78fe9968c0e9efd3aebcb57",
-      "typed_semantics_hash": "4399284fadcb3237969b685ab5889eb0f4106da3f0193ebbf7854ea39643b8f0"
+      "source": "\nmodule bounded_create_fail_closed_entry;\n\npub struct Plan {\n    amount: u64,\n}\n\npub resource Token has store, create {\n    amount: u64,\n}\n\npub action verify(witness plans: BoundedList<Plan, 2>) -> u64 {\n    \n        create_each plan in plans {\n            require false;\n            create Token { amount: plan.amount, }\n        }\n        return 0;\n}\n",
+      "source_sha256": "177d4ecc0a8978753440e19d451a99d830608570c72429be9102eaece115b0e5",
+      "typed_semantics_hash": "56c164e9bba1b2ad139357f0b180b485b3d0b8a314080a8469caab8080a9fb25"
     }
   ],
   "edition": "2027",

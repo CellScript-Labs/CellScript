@@ -23,7 +23,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -35,7 +35,7 @@ action ping() -> u64 {
         r#"
 module demo::tests::math;
 
-action adds() -> u64 {
+pub action adds() -> u64 {
 
         1 + 2
 }
@@ -89,7 +89,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -103,7 +103,7 @@ action ping() -> u64 {
 module demo::tests::negative;
 
 #[effect(Pure)]
-fn helper() -> u64 {
+pub fn helper() -> u64 {
     return env::current_timepoint()
 }
 "#,
@@ -141,7 +141,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -155,7 +155,7 @@ action ping() -> u64 {
 module demo::tests::negative;
 
 #[effect(Pure)]
-fn helper() -> u64 {
+pub fn helper() -> u64 {
     return env::current_timepoint()
 }
 "#,
@@ -192,7 +192,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -205,7 +205,7 @@ action ping() -> u64 {
 // cellscript-test: target: riscv64-elf
 module demo::tests::elf;
 
-action main() -> u64 {
+pub action main() -> u64 {
 
         0
 }
@@ -244,7 +244,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -258,15 +258,15 @@ action ping() -> u64 {
 // cellscript-test: expect-error: create-output:Fingerprint
 module demo::tests::policy;
 
-resource Fingerprint {
+pub resource Fingerprint {
     digest: Vec<u64>,
 }
 
-fn pass_digest(digest: Vec<u64>) -> Vec<u64> {
+pub fn pass_digest(digest: Vec<u64>) -> Vec<u64> {
     return digest;
 }
 
-action issue(witness digest: Vec<u64>) -> Fingerprint {
+pub action issue(witness digest: Vec<u64>) -> Fingerprint {
 
         let dynamic_digest = pass_digest(digest);
         let token = create Fingerprint {
@@ -308,7 +308,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -326,15 +326,15 @@ action ping() -> u64 {
 // cellscript-test: expect-no-verifier-obligation: not-present
 module demo::tests::metadata;
 
-resource Fingerprint {
+pub resource Fingerprint {
     digest: Hash,
 }
 
-fn pass_digest(digest: Hash) -> Hash {
+pub fn pass_digest(digest: Hash) -> Hash {
     return digest;
 }
 
-action issue(witness digest: Hash) -> Fingerprint {
+pub action issue(witness digest: Hash) -> Fingerprint {
 
         let dynamic_digest = pass_digest(digest);
         let token = create Fingerprint {
@@ -376,7 +376,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -389,7 +389,7 @@ action ping() -> u64 {
 // cellscript-test: expect-runtime-feature: not-present
 module demo::tests::metadata;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -427,7 +427,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -445,16 +445,16 @@ action ping() -> u64 {
 // cellscript-test: expect-no-lock: run
 module demo::tests::entries;
 
-fn helper(x: u64) -> u64 {
+pub fn helper(x: u64) -> u64 {
     if x == 0 { return 0; }
     return 1 + helper(x - 1);
 }
 
-fn increment(x: u64) -> u64 {
+pub fn increment(x: u64) -> u64 {
     x + 1
 }
 
-action run(witness x: u64) -> u64 {
+pub action run(witness x: u64) -> u64 {
     increment(helper(x))
 }
 "#,
@@ -491,7 +491,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -504,7 +504,7 @@ action ping() -> u64 {
 // cellscript-test: expect-function: missing_helper
 module demo::tests::entries;
 
-action run(witness x: u64) -> u64 {
+pub action run(witness x: u64) -> u64 {
 
         x
 }
@@ -542,7 +542,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -555,7 +555,7 @@ action ping() -> u64 {
 // cellscript-test: expect-eror: typo should not be ignored
 module demo::tests::typo;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -594,7 +594,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -608,7 +608,7 @@ action ping() -> u64 {
 // cellscript-test: expect-fail
 module demo::tests::conflict;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }

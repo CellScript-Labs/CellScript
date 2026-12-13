@@ -45,7 +45,7 @@ impl TypeChecker<'_> {
                     || self.is_linear_type(ty)
                     || self.type_contains_reference(ty)
                     || self.collection_owner(ty).is_some()
-                    || Self::base_type_name(ty).is_some_and(|name| self.resolve_cell_type_kind(name).is_some())
+                    || Self::base_type_name(ty).is_some_and(|name| self.resolve_resource_policy(name).is_some())
                 {
                     return Err(CompileError::new(
                         "pattern bindings require an immutable binding of an owned, non-linear value",

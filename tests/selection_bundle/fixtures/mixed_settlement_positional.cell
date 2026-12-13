@@ -4,7 +4,7 @@
 // Each order owns two distinct balance identities per asset: id*2 and id*2+1.
 module cellscript::fixtures::mixed_settlement_positional;
 
-resource Order has store {
+pub resource Order has store {
     id: u64,
     seller: Hash,
     buyer: Hash,
@@ -12,9 +12,9 @@ resource Order has store {
     take: u64,
     settled: u8,
 }
-resource Balance has store { id: u64, owner: Hash, amount: u64, }
+pub resource Balance has store { id: u64, owner: Hash, amount: u64, }
 
-fn full_fill(before: InputView<Order>, after: OutputView<Order>) -> bool {
+pub fn full_fill(before: InputView<Order>, after: OutputView<Order>) -> bool {
     if (before.data.id > 9223372036854775807) { return false; }
     if (before.data.settled != 0) { return false; }
     if (after.data.settled != 1) { return false; }
@@ -29,7 +29,7 @@ fn full_fill(before: InputView<Order>, after: OutputView<Order>) -> bool {
     return (after.capacity >= ckb::cell_occupied_capacity(after));
 }
 
-fn transfer_leg(before: InputView<Balance>, after: OutputView<Balance>, owner: Hash, amount: u64, debit: bool) -> bool {
+pub fn transfer_leg(before: InputView<Balance>, after: OutputView<Balance>, owner: Hash, amount: u64, debit: bool) -> bool {
     if (before.data.id != after.data.id) { return false; }
     if (before.data.owner != owner) || (after.data.owner != owner) { return false; }
     if (after.capacity < before.capacity) { return false; }
@@ -42,7 +42,7 @@ fn transfer_leg(before: InputView<Balance>, after: OutputView<Balance>, owner: H
     return (after.data.amount == before.data.amount + amount);
 }
 
-action settle() -> u64 {
+pub action settle() -> u64 {
 
     let selected = ckb::select_cell_roles(32, 32, 30, 8192,
         ckb::exact_cell_role::<Order>("0x1111111111111111111111111111111111111111111111111111111111111111", "0x4444444444444444444444444444444444444444444444444444444444444444", "id", "local-type", "preserve", 1, 6, 1, 6),

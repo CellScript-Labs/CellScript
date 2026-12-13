@@ -57,7 +57,7 @@ fn exec_source(hash: &[u8; 32], argument: u64) -> String {
     format!(
         r#"module acceptance::external_exec;
 
-action verify() -> u64 {{
+pub action verify() -> u64 {{
 
     ckb::trusted_exec_cell_dep_u8_args(
         0,
@@ -80,7 +80,7 @@ fn hex_exec_source(hash: &[u8; 32]) -> String {
     format!(
         r#"module acceptance::external_hex_exec;
 
-action verify() -> u64 {{
+pub action verify() -> u64 {{
 
     let mut bytes = Vec::new();
     bytes.push(97 as u8);
@@ -107,7 +107,7 @@ fn spawn_source(hash: &[u8; 32]) -> String {
     format!(
         r#"module acceptance::external_spawn;
 
-action verify() -> u64 {{
+pub action verify() -> u64 {{
 
     let mut bytes = Vec::new();
     bytes.push(97 as u8);
@@ -170,7 +170,7 @@ fn exact_handle_source(expected_handle_hash: &[u8; 32]) -> String {
     format!(
         r#"module acceptance::external_exact_handle;
 
-action verify(witness verifier: ExactScriptHandle) -> u64 {{
+pub action verify(witness verifier: ExactScriptHandle) -> u64 {{
     let dependency = ckb::cell_dep(0);
     ckb::require_cell_dep_exact_verifier_handle(
         dependency,

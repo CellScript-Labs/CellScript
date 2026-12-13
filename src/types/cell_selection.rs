@@ -26,15 +26,13 @@ impl TypeChecker<'_> {
         {
             let declared_name = match declaration {
                 TypeDef::Resource(declaration) => declaration.name,
-                TypeDef::Shared(declaration) => declaration.name,
-                TypeDef::Receipt(declaration) => declaration.name,
                 TypeDef::Struct(_) | TypeDef::Enum(_) => return None,
             };
             return Some((owner, declared_name));
         }
         let module = self.current_module.as_deref()?;
         let local_name = name.strip_prefix(module).and_then(|name| name.strip_prefix("::")).unwrap_or(name);
-        self.cell_type_kinds.contains_key(local_name).then(|| (module.to_string(), local_name.to_string()))
+        self.resource_policies.contains_key(local_name).then(|| (module.to_string(), local_name.to_string()))
     }
 
     pub(super) fn cell_data_view_field_type(&self, ty: &Type, field: &str, span: Span) -> Result<Option<Type>> {
@@ -64,8 +62,6 @@ impl TypeChecker<'_> {
                 let (resolver, module) = self.resolver.zip(self.current_module.as_deref())?;
                 let fields = match resolver.resolve_type(module, schema)? {
                     TypeDef::Resource(value) => value.fields,
-                    TypeDef::Shared(value) => value.fields,
-                    TypeDef::Receipt(value) => value.fields,
                     _ => return None,
                 };
                 Some(fields.into_iter().map(|field| (field.name, field.ty)).collect())
@@ -205,11 +201,8 @@ impl TypeChecker<'_> {
     pub(super) fn validate_cell_role_contract(&self, contract: &crate::cell_selection::Contract, span: Span) -> Result<()> {
         contract.validate().map_err(|message| CompileError::new(message, span))?;
         for role in &contract.roles {
-            if self.resolve_cell_type_kind(&role.type_name).is_none() {
-                return Err(CompileError::new(
-                    format!("exact role '{}' must name a Cell-backed resource, shared type or receipt", role.type_name),
-                    span,
-                ));
+            if self.resolve_resource_policy(&role.type_name).is_none() {
+                return Err(CompileError::new(format!("exact role '{}' must name a Cell-backed resource", role.type_name), span));
             }
             let fields = self
                 .type_fields
@@ -219,8 +212,6 @@ impl TypeChecker<'_> {
                     let (resolver, module) = self.resolver.zip(self.current_module.as_deref())?;
                     let fields = match resolver.resolve_type(module, &role.type_name)? {
                         TypeDef::Resource(value) => value.fields,
-                        TypeDef::Shared(value) => value.fields,
-                        TypeDef::Receipt(value) => value.fields,
                         _ => return None,
                     };
                     Some(fields.into_iter().map(|field| (field.name, field.ty)).collect())

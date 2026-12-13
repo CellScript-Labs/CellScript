@@ -387,7 +387,7 @@ fn fee_entry(
     };
     format!(
         r#"
-public lock {LOCK_ENTRY}(witness mode: u64, witness input_base: u64, witness output_base: u64, witness a_max: u128,
+pub lock {LOCK_ENTRY}(witness mode: u64, witness input_base: u64, witness output_base: u64, witness a_max: u128,
     witness b_max: u128, witness shares: u128, witness min_a: u128, witness min_b: u128, witness owner: Hash,
     witness quoted_fee: u64, witness fee_epoch: u64,) {{
     let amounts = new WitnessAmounts {{ a_max, b_max, shares, min_a, min_b }};

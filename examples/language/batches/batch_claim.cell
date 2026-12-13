@@ -2,21 +2,21 @@ module cellscript::language::batches::batch_claim;
 // Consume an unknown, non-zero number of claim Cells and create exactly one
 // checked payout Cell for every claim. Aggregate amount and cardinality checks
 // bind the input Type Script group to the canonical output plan.
-struct ClaimPayoutPlan {
+pub struct ClaimPayoutPlan {
     claimant: Address,
     amount: u64,
 }
 
-resource Claim has store, consume {
+pub resource Claim has store, consume {
     claimant: Address,
     amount: u64,
 }
 
-resource ClaimedPayout has store, create with_capacity_floor(10000000000) {
+pub resource ClaimedPayout has store, create with_capacity_floor(10000000000) {
     amount: u64,
 }
 
-action claim_many(input claims: BoundedCellSet<Claim, 64>, witness payouts: BoundedList<ClaimPayoutPlan,
+pub action claim_many(input claims: BoundedCellSet<Claim, 64>, witness payouts: BoundedList<ClaimPayoutPlan,
 64>,) -> u64 {
     let mut claimed_amount: u64 = 0;
     let mut claim_count: u64 = 0;

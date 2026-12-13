@@ -186,7 +186,7 @@ fn occupied_capacity_lowering_uses_ckb_occupied_capacity_field() {
     let source = r#"
 module compat::occupied;
 
-action occupied() -> u64 {
+pub action occupied() -> u64 {
 
         return ckb::cell_occupied_capacity(source::input(0));
 }

@@ -37,8 +37,6 @@ pub(super) fn successor_completeness_diagnostics(module: &Module) -> Vec<Compile
         .iter()
         .filter_map(|item| match item {
             Item::Resource(def) => Some(def.name.clone()),
-            Item::Shared(def) => Some(def.name.clone()),
-            Item::Receipt(def) => Some(def.name.clone()),
             _ => None,
         })
         .collect();

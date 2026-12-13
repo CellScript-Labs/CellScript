@@ -37,7 +37,7 @@ pub fn nested_cell_contracts(metadata: &CompileMetadata) -> Result<BTreeMap<Stri
             continue;
         }
         if !matches!(definition.kind.as_str(), "Resource" | "Shared" | "Receipt") {
-            return Err(invalid("nested Cell fields require a resource, shared or receipt definition"));
+            return Err(invalid("nested Cell fields require a resource definition"));
         }
         let schema = definition
             .molecule_schema

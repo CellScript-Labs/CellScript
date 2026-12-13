@@ -129,7 +129,7 @@ fn allocated_body_mutations(valid: &Fixture, prefix: &str, children: &[&str], mi
 fn allocated_initializers_bind_every_state_word_and_reject_rebound_bypasses() {
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         for bytes in [512, 65536] {
-            let source = format!("module initialization;\ncollections Work {{ limits {{ bytes: {bytes}, allocations: 8 }},\nvalues: Vec<u64> {{ items: 4 }},\ntotals: OrderedMap<Hash, u128> {{ items: 4 }},\nseen: OrderedSet<u64> {{ items: 4 }} }}\naction inspect(witness flag: bool) -> u64 {{ if flag {{ return 0; }}\nlet mut first = Work::new();\nfirst.values.push(7);\nlet mut second = Work::new();\nsecond.values.push(8);\nrequire first.values.get(0) == 7;\nrequire second.values.get(0) == 8;\nreturn 0; }}");
+            let source = format!("module initialization;\ncollections Work {{ limits {{ bytes: {bytes}, allocations: 8 }},\nvalues: Vec<u64> {{ items: 4 }},\ntotals: OrderedMap<Hash, u128> {{ items: 4 }},\nseen: OrderedSet<u64> {{ items: 4 }} }}\npub action inspect(witness flag: bool) -> u64 {{ if flag {{ return 0; }}\nlet mut first = Work::new();\nfirst.values.push(7);\nlet mut second = Work::new();\nsecond.values.push(8);\nrequire first.values.get(0) == 7;\nrequire second.values.get(0) == 8;\nreturn 0; }}");
             let valid = Fixture::from_result(
                 compile(
                     &source,
@@ -258,8 +258,8 @@ fn allocated_initializers_bind_every_state_word_and_reject_rebound_bypasses() {
 fn inlined_allocated_loans_bind_their_live_source_slot() {
     let source = r#"module inlined_arena_lifetime;
 collections Work { limits { bytes: 256, allocations: 4 }, values: Vec<u64> { items: 8 }, }
-fn count(view: &Work) -> u64 { borrow view as alias { return alias.values.len(); } }
-action inspect(witness prior: bool) -> u64 {
+pub fn count(view: &Work) -> u64 { borrow view as alias { return alias.values.len(); } }
+pub action inspect(witness prior: bool) -> u64 {
     if prior { let mut work = Work::new(); work.values.push(7); work.drop(); }
     let mut work = Work::new();
     work.values.push(9);
@@ -289,13 +289,13 @@ fn inlined_conditional_loan_must_end_before_the_caller_writes() {
     use cellscript_artifact_checker::allocated_values::Operation;
     let source = r#"module inlined_conditional_loan;
 collections Work { limits { bytes: 512, allocations: 4 }, values: Vec<u64> { items: 4 }, }
-fn select(owner: &Work, use_len: bool) -> u64 {
+pub fn select(owner: &Work, use_len: bool) -> u64 {
     borrow owner as view {
         if use_len { return view.values.len(); }
         return view.values[0];
     }
 }
-action inspect(witness use_len: bool) -> u64 {
+pub action inspect(witness use_len: bool) -> u64 {
     let mut work = Work::new();
     work.values.push(9);
     let actual = select(&work, use_len);
@@ -385,7 +385,7 @@ fn allocated_slot_reuse_rejects_construction_before_retirement() {
 #[test]
 fn allocated_values_owner_lifetimes_reject_rebound_stale_and_borrowed_handles() {
     use cellscript_artifact_checker::allocated_values::Operation as O;
-    let source = "module lifetime;\ncollections Work { limits { bytes: 256, allocations: 4 },\nvalues: Vec<u64> { items: 8 } }\nfn count(view: &Work) -> u64 { return view.values.len(); }\naction inspect() -> u64 { let mut original = Work::new();\noriginal.values.push(7);\nlet moved = original;\nlet observed = count(&moved);\nmoved.drop();\nreturn observed; }";
+    let source = "module lifetime;\ncollections Work { limits { bytes: 256, allocations: 4 },\nvalues: Vec<u64> { items: 8 } }\npub fn count(view: &Work) -> u64 { return view.values.len(); }\npub action inspect() -> u64 { let mut original = Work::new();\noriginal.values.push(7);\nlet moved = original;\nlet observed = count(&moved);\nmoved.drop();\nreturn observed; }";
     let reject = |mut fixture: Fixture, signature_rejection: bool| {
         fixture.rebind_layered_identities();
         let error = check_bundle_values(

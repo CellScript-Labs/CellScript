@@ -72,8 +72,6 @@ impl Formatter {
             first = false;
             let type_id = match item {
                 Item::Resource(value) => value.type_id.as_ref(),
-                Item::Shared(value) => value.type_id.as_ref(),
-                Item::Receipt(value) => value.type_id.as_ref(),
                 Item::Struct(value) => value.type_id.as_ref(),
                 _ => None,
             };
@@ -86,10 +84,9 @@ impl Formatter {
             }
             if let Some(name) = item.name() {
                 match module.visibility_of(name) {
-                    Visibility::ImplicitPublic => {}
-                    Visibility::Public => self.output.push_str("public "),
-                    Visibility::Package => self.output.push_str("public(package) "),
-                    Visibility::Private => self.output.push_str("private "),
+                    Visibility::Public => self.output.push_str("pub "),
+                    Visibility::Package => self.output.push_str("pub(package) "),
+                    Visibility::Private => {}
                 }
             }
             self.format_item(item)?;
@@ -117,25 +114,13 @@ impl Formatter {
                 "resource",
                 &resource.name,
                 &resource.fields,
-                Some(&resource.capabilities),
+                Some(resource),
                 None,
                 Some(&resource.identity),
                 resource.default_hash_type.as_ref(),
                 resource.capacity_floor.as_ref(),
                 resource.validity.as_ref(),
             ),
-            Item::Shared(shared) => self.format_type_def(
-                "shared",
-                &shared.name,
-                &shared.fields,
-                Some(&shared.capabilities),
-                None,
-                Some(&shared.identity),
-                shared.default_hash_type.as_ref(),
-                shared.capacity_floor.as_ref(),
-                shared.validity.as_ref(),
-            ),
-            Item::Receipt(receipt) => self.format_receipt_def(receipt),
             Item::Struct(struct_def) => {
                 let name = format!("{}{}", struct_def.name, format_type_params(&struct_def.type_params));
                 let abilities = struct_def.abilities.as_slice();
@@ -263,7 +248,7 @@ impl Formatter {
         keyword: &str,
         name: &str,
         fields: &[Field],
-        capabilities: Option<&[Capability]>,
+        resource: Option<&ResourceDef>,
         value_abilities: Option<&[ValueAbility]>,
         identity: Option<&IdentityPolicy>,
         default_hash_type: Option<&HashTypeDecl>,
@@ -271,11 +256,17 @@ impl Formatter {
         validity: Option<&ValidityBlock>,
     ) -> Result<()> {
         let mut header = format!("{} {}", keyword, name);
-        if let Some(capabilities) = capabilities
-            && !capabilities.is_empty()
-        {
-            let rendered = capabilities.iter().map(format_capability).collect::<Vec<_>>().join(", ");
-            header.push_str(&format!(" has {}", rendered));
+        if let Some(resource) = resource {
+            if !resource.capabilities.is_empty() {
+                let rendered = resource.capabilities.iter().map(format_capability).collect::<Vec<_>>().join(", ");
+                header.push_str(&format!(" has {}", rendered));
+            }
+            if resource.shared_contention {
+                header.push_str(" contention(shared)");
+            }
+            if let Some(output) = &resource.claim_output {
+                header.push_str(&format!(" claim_to({})", format_type(output)));
+            }
         }
         if let Some(abilities) = value_abilities
             && !abilities.is_empty()
@@ -294,32 +285,6 @@ impl Formatter {
             self.push_line(&format!("{}: {},", field.name, format_type(&field.ty)));
         }
         self.format_validity_block(validity);
-        self.indent_level -= 1;
-        self.push_line("}");
-        Ok(())
-    }
-
-    fn format_receipt_def(&mut self, receipt: &ReceiptDef) -> Result<()> {
-        let mut header = format!("receipt {}", receipt.name);
-        if let Some(output) = &receipt.claim_output {
-            header.push_str(&format!(" -> {}", format_type(output)));
-        }
-        if !receipt.capabilities.is_empty() {
-            let rendered = receipt.capabilities.iter().map(format_capability).collect::<Vec<_>>().join(", ");
-            header.push_str(&format!(" has {}", rendered));
-        }
-        if has_type_policy(Some(&receipt.identity), receipt.default_hash_type.as_ref(), receipt.capacity_floor.as_ref()) {
-            self.push_line(&header);
-            self.format_type_policy(Some(&receipt.identity), receipt.default_hash_type.as_ref(), receipt.capacity_floor.as_ref());
-            self.push_line("{");
-        } else {
-            self.push_line(&format!("{} {{", header));
-        }
-        self.indent_level += 1;
-        for field in &receipt.fields {
-            self.push_line(&format!("{}: {},", field.name, format_type(&field.ty)));
-        }
-        self.format_validity_block(receipt.validity.as_ref());
         self.indent_level -= 1;
         self.push_line("}");
         Ok(())
@@ -1366,7 +1331,7 @@ mod tests {
         let source = r#"
 module demo;
 
-fn count() -> u64 {
+pub fn count() -> u64 {
     label outer: for i in 0..4 {
         if i == 1 {
             continue outer;
@@ -1391,7 +1356,7 @@ fn count() -> u64 {
         let source = r#"
 module demo;
 
-action add(witness x: u64, witness y: u64) -> u64 {
+pub action add(witness x: u64, witness y: u64) -> u64 {
 
         let z = x + y;
         return z;
@@ -1410,7 +1375,7 @@ action add(witness x: u64, witness y: u64) -> u64 {
 
     #[test]
     fn format_round_trips_the_explicit_source_preview_frontend() {
-        let source = "module preview;\naction main(witness value:u64)->u64 {\n\nreturn value;\n}\n";
+        let source = "module preview;\npub action main(witness value:u64)->u64 {\n\nreturn value;\n}\n";
         let module = crate::frontend::parse(source, crate::CURRENT_EDITION).unwrap();
         let formatted = format_default(&module).unwrap();
         crate::frontend::parse(&formatted, crate::CURRENT_EDITION).unwrap();
@@ -1422,7 +1387,7 @@ action add(witness x: u64, witness y: u64) -> u64 {
         let source = r#"
 module temporal_format;
 
-fn inspect(
+pub fn inspect(
     encoded: EncodedSince,
     epoch: EpochNumber,
     duration: EpochDuration,
@@ -1468,9 +1433,9 @@ fn inspect(
         let source = r#"
 module demo;
 
-const MAX: u128 = 340282366920938463463374607431768211455;
+pub const MAX: u128 = 340282366920938463463374607431768211455;
 
-fn max_value() -> u128 {
+pub fn max_value() -> u128 {
     return MAX;
 }
 "#;
@@ -1489,7 +1454,7 @@ fn max_value() -> u128 {
         let source = r#"
 module demo;
 
-fn mix(value: u64, mask: u64, count: u64) -> u64 {
+pub fn mix(value: u64, mask: u64, count: u64) -> u64 {
     return ((value & mask) | (value ^ mask)) << count;
 }
 "#;
@@ -1504,7 +1469,7 @@ fn mix(value: u64, mask: u64, count: u64) -> u64 {
     #[test]
     fn format_preserves_cast_of_binary_expression() {
         for expression in ["(left - right) as u8", "(left & right) as u128", "(left << right) as u128", "(left == right) as u8"] {
-            let source = format!("module cast_precedence;\nfn value(left: u64, right: u64) -> u128 {{ return {expression}; }}");
+            let source = format!("module cast_precedence;\npub fn value(left: u64, right: u64) -> u128 {{ return {expression}; }}");
             let module = parser::parse(&lexer::lex(&source).unwrap()).unwrap();
             let formatted = format_default(&module).unwrap();
             assert!(formatted.contains(expression), "{formatted}");
@@ -1517,14 +1482,14 @@ fn mix(value: u64, mask: u64, count: u64) -> u64 {
         let source = r#"
 module demo;
 
-invariant token_conservation {
+pub invariant token_conservation {
     trigger: type_group;
     scope: group;
     reads: group_input<Token>.amount, group_output<Token>.amount;
     assert_sum(group_output<Token>.amount) == assert_sum(group_input<Token>.amount);
 }
 
-resource Token {
+pub resource Token {
     amount: u128,
 }
 "#;
@@ -1543,12 +1508,12 @@ resource Token {
         let source = r#"
 module demo;
 
-resource Token has store {
+pub resource Token has store {
     amount: u64,
     symbol: [u8; 8],
 }
 
-action mint(witness amount: u64, witness symbol: [u8; 8],  output token: Token) {
+pub action mint(witness amount: u64, witness symbol: [u8; 8],  output token: Token) {
 
         create token = Token { amount: amount, symbol: symbol, }
 }
@@ -1565,7 +1530,7 @@ action mint(witness amount: u64, witness symbol: [u8; 8],  output token: Token) 
         let source = r#"
 module demo;
 
-action choose(witness flag: bool) -> u64 {
+pub action choose(witness flag: bool) -> u64 {
 
         let pair = if flag { (1, 2) } else { (3, 4) };
         return pair.0;
@@ -1588,9 +1553,9 @@ action choose(witness flag: bool) -> u64 {
         let source = r#"
 module demo;
 
-const LIMIT: u64 = 10;
+pub const LIMIT: u64 = 10;
 
-action check(witness x: u64) -> bool {
+pub action check(witness x: u64) -> bool {
 
         require x < LIMIT, "too large";
         require x > 0, "zero";
@@ -1612,7 +1577,7 @@ action check(witness x: u64) -> bool {
         let source = r#"
 module demo;
 
-resource Offer has store {
+pub resource Offer has store {
     seller: u64,
     price: u64,
     state: u8,
@@ -1622,7 +1587,7 @@ flow Offer.state {
     Live -> Filled;
 }
 
-action fill(input input: Offer,  output output: Offer) {
+pub action fill(input input: Offer,  output output: Offer) {
     transition input -> output;
 
         preserve output from input {
@@ -1651,7 +1616,7 @@ action fill(input input: Offer,  output output: Offer) {
         let source = r#"
 module demo;
 
-action settle(input input: Offer, input receipt: Receipt,  output output: Offer, output next_receipt: Receipt) {
+pub action settle(input input: Offer, input receipt: Receipt,  output output: Offer, output next_receipt: Receipt) {
     transition input -> output;
     transition receipt -> next_receipt;
 
@@ -1680,7 +1645,7 @@ action settle(input input: Offer, input receipt: Receipt,  output output: Offer,
         let source = r#"
 module demo;
 
-action check(witness x: u64, witness y: u64) -> u64 {
+pub action check(witness x: u64, witness y: u64) -> u64 {
 
         require x > 0;
         require y > 0;
@@ -1705,7 +1670,7 @@ action check(witness x: u64, witness y: u64) -> u64 {
         let source = r#"
 module demo;
 
-action check(witness x: u64) -> u64 {
+pub action check(witness x: u64) -> u64 {
 
         require x > 0;
         return x;
@@ -1724,12 +1689,12 @@ action check(witness x: u64) -> u64 {
         let source = r#"
 module demo;
 
-resource Coin has store, replace, relock, consume {
+pub resource Coin has store, replace, relock, consume {
     amount: u64,
     nonce: u64,
 }
 
-action transfer_coin(input coin: Coin, witness to: Address,  output next_coin: Coin) {
+pub action transfer_coin(input coin: Coin, witness to: Address,  output next_coin: Coin) {
 
         std::lifecycle::transfer(coin, next_coin, to) {
             amount,
@@ -1763,7 +1728,7 @@ action transfer_coin(input coin: Coin, witness to: Address,  output next_coin: C
 module fmt::identity;
 
 #[type_id("cellscript::fmt::Token:v1")]
-resource Token has store
+pub resource Token has store
 with_default_hash_type(Type)
 with_capacity_floor(6100000000)
 identity(field(token_id))
@@ -1772,20 +1737,20 @@ identity(field(token_id))
     amount: u64,
 }
 
-shared Config has store
+pub resource Config has store contention(shared)
 identity(singleton_type)
 {
     value: u64,
 }
 
-receipt Burn -> Token has store
+pub resource Burn has store claim_to(Token)
 identity(script_args)
 {
     amount: u64,
 }
 
 #[type_id("cellscript::fmt::Snapshot:v1")]
-struct Snapshot
+pub struct Snapshot
 with_default_hash_type(Data2)
 with_capacity_floor(6100000000)
 {
@@ -1816,11 +1781,11 @@ with_capacity_floor(6100000000)
         let source = r#"
 module fmt::views;
 
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
 
         let input = ckb::input::<Token>(0);
         let output = ckb::group_output::<Token>(0);
@@ -1843,11 +1808,11 @@ action inspect() -> u64 {
         let source = r#"
 module fmt::quantifiers;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-invariant positive_outputs {
+pub invariant positive_outputs {
     trigger: type_group;
     scope: group;
     reads: group_outputs<Token>.amount;
@@ -1856,7 +1821,7 @@ invariant positive_outputs {
     }
 }
 
-invariant one_claim {
+pub invariant one_claim {
     trigger: explicit_entry;
     scope: transaction;
     reads: outputs<Token>.amount;
@@ -1877,17 +1842,17 @@ invariant one_claim {
         let source = r#"
 module fmt::bounded_collections;
 
-struct Plan {
+pub struct Plan {
     owner: Address,
     amount: u64,
 }
 
-resource Token has store, create, consume {
+pub resource Token has store, create, consume {
     owner: Address,
     amount: u64,
 }
 
-action batch(input inputs: BoundedCellSet<Token, 16>, witness plans: BoundedList<Plan, 16>) -> u64 {
+pub action batch(input inputs: BoundedCellSet<Token, 16>, witness plans: BoundedList<Plan, 16>) -> u64 {
 
         consume_each token in inputs {
             require token.amount > 0;
@@ -1914,14 +1879,14 @@ action batch(input inputs: BoundedCellSet<Token, 16>, witness plans: BoundedList
         let source = r#"
 module fmt::validity;
 
-resource Token has store, create {
+pub resource Token has store, create {
     amount: u64,
     validity {
         require amount > 0, "amount must be positive";
         require amount > env::block_number(); }
 }
 
-struct Legacy {
+pub struct Legacy {
     validity: u64,
 }
 "#;
@@ -1939,15 +1904,15 @@ struct Legacy {
         let source = r#"
 module fmt::generics;
 
-struct Tagged<phantom Tag, T: copy + fixed + serializable + non_linear> has copy, fixed, serializable, non_linear {
+pub struct Tagged<phantom Tag, T: copy + fixed + serializable + non_linear> has copy, fixed, serializable, non_linear {
     value: T,
 }
 
-fn identity<T: copy + drop>(value: T) -> T {
+pub fn identity<T: copy + drop>(value: T) -> T {
     return value;
 }
 
-action verify() -> u64 {
+pub action verify() -> u64 {
 
         let tagged: Tagged<Hash, u64> = new Tagged<Hash, u64> { value: identity::<u64>(42), };
         return tagged.value;
@@ -1967,20 +1932,20 @@ action verify() -> u64 {
         let source = r#"
 module fmt::fixed_value;
 
-public struct Pair<T: non_linear + serializable + fixed + store + drop + copy>
+pub struct Pair<T: non_linear + serializable + fixed + store + drop + copy>
     has copy, drop, store, fixed, serializable, non_linear {
     left: T,
     right: T,
 }
 
-public fn identity<T: copy + drop + store + fixed + serializable + non_linear>(value: T) -> T {
+pub fn identity<T: copy + drop + store + fixed + serializable + non_linear>(value: T) -> T {
     value
 }
 "#;
         let module = parser::parse(&lexer::lex(source).unwrap()).unwrap();
         let formatted = format_default(&module).unwrap();
-        assert!(formatted.contains("public struct Pair<T: copy + drop + store + fixed + serializable + non_linear> has copy, drop, store, fixed, serializable, non_linear {"), "{formatted}");
-        assert!(formatted.contains("public fn identity<T: copy + drop + store + fixed + serializable + non_linear>"));
+        assert!(formatted.contains("pub struct Pair<T: copy + drop + store + fixed + serializable + non_linear> has copy, drop, store, fixed, serializable, non_linear {"), "{formatted}");
+        assert!(formatted.contains("pub fn identity<T: copy + drop + store + fixed + serializable + non_linear>"));
         assert!(!formatted.contains(": fixed_value"));
         let reparsed = parser::parse(&lexer::lex(&formatted).unwrap()).unwrap();
         assert_eq!(formatted, format_default(&reparsed).unwrap());

@@ -177,7 +177,7 @@ fn observation_cospend_elf_is_independent_of_other_entries() {
     fs::write(&manifest, format!("{section}\n[build]{build_config}")).unwrap();
     let source = package.join("src/main.cell");
     let original = fs::read_to_string(&source).unwrap();
-    let (selected, _) = original.split_once("\npublic action verify_read_only_page(").unwrap();
+    let (selected, _) = original.split_once("\npub action verify_read_only_page(").unwrap();
     fs::write(&source, selected).unwrap();
     let isolated = build();
 

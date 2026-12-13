@@ -173,7 +173,7 @@ mod tests {
         )
         .unwrap();
         let source_path = package.join("src/main.cell");
-        let source = "module fixture; lock authorize() { true }";
+        let source = "module fixture; pub lock authorize() { true }";
         std::fs::write(&source_path, source).unwrap();
         let mut manager = PackageManager::new(&package);
         let manifest = manager.read_manifest().unwrap();

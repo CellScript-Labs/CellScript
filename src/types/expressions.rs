@@ -657,12 +657,12 @@ impl TypeChecker<'_> {
             }
             Expr::Claim(claim) => {
                 let (receipt_ty, name) = self.require_named_linear_cell_operand(env, &claim.receipt, "claim", claim.span)?;
-                if !self.is_receipt_type(&receipt_ty) {
-                    return Err(CompileError::new("claim requires a receipt value", claim.span));
-                }
+                let result = Self::base_type_name(&receipt_ty)
+                    .and_then(|name| self.resolve_resource_policy(name))
+                    .and_then(|policy| policy.claim_output)
+                    .ok_or_else(|| CompileError::new("claim requires a resource with a declared claim_to(T) policy", claim.span))?;
                 env.consume(&name)?;
-                let receipt_name = Self::base_type_name(&receipt_ty).unwrap_or_default();
-                Ok(self.resolve_receipt_claim_output(receipt_name).flatten().unwrap_or(Type::U64))
+                Ok(result)
             }
             Expr::Settle(settle) => {
                 let (settle_ty, name) = self.require_named_linear_cell_operand(env, &settle.expr, "settle", settle.span)?;

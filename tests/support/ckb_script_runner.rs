@@ -24,7 +24,7 @@ const MAX_CYCLES: u64 = 10_000_000;
 pub const VM_HARNESS_PASS_PROGRAM: &str = r#"
 module vm_harness_pass;
 
-action verify_script_hash_syscall() -> u64 {
+pub action verify_script_hash_syscall() -> u64 {
 
         let _hash = ckb::current_script_hash();
         return 0;
@@ -36,7 +36,7 @@ action verify_script_hash_syscall() -> u64 {
 pub const VM_HARNESS_FAIL_PROGRAM: &str = r#"
 module vm_harness_fail;
 
-action verify_always_reject() -> u64 {
+pub action verify_always_reject() -> u64 {
 
         return 1;
 }
@@ -47,7 +47,7 @@ action verify_always_reject() -> u64 {
 const ALWAYS_SUCCESS_PROGRAM: &str = r#"
 module always_success_lock;
 
-action always_success() -> u64 {
+pub action always_success() -> u64 {
 
         return 0;
 }
@@ -67,7 +67,7 @@ pub const VM_HARNESS_FAIL_ACTION: &str = "verify_always_reject";
 pub const VM_HARNESS_DAO_PASS_PROGRAM: &str = r#"
 module vm_harness_dao_pass;
 
-action test_dao_input_accumulated_rate() -> u64 {
+pub action test_dao_input_accumulated_rate() -> u64 {
 
         let rate = dao::input_accumulated_rate(source::input(0));
         return 0;
@@ -83,7 +83,7 @@ pub const VM_HARNESS_DAO_PASS_ACTION: &str = "test_dao_input_accumulated_rate";
 pub const VM_HARNESS_DAO_MISSING_HEADER_DEP_PROGRAM: &str = r#"
 module vm_harness_dao_missing_header_dep;
 
-action test_dao_missing_header_dep() -> u64 {
+pub action test_dao_missing_header_dep() -> u64 {
 
         let rate = dao::accumulated_rate(source::header_dep(0));
         return 0;
@@ -99,7 +99,7 @@ pub const VM_HARNESS_DAO_MISSING_HEADER_DEP_ACTION: &str = "test_dao_missing_hea
 pub const VM_HARNESS_DAO_IS_DEPOSIT_PROGRAM: &str = r#"
 module vm_harness_dao_deposit;
 
-action test_dao_is_deposit() -> u64 {
+pub action test_dao_is_deposit() -> u64 {
 
         let is_dep = dao::is_deposit_data(source::input(0));
         if is_dep {
@@ -116,7 +116,7 @@ pub const VM_HARNESS_DAO_IS_DEPOSIT_ACTION: &str = "test_dao_is_deposit";
 pub const VM_HARNESS_DAO_IS_WITHDRAWAL_PROGRAM: &str = r#"
 module vm_harness_dao_withdrawal;
 
-action test_dao_is_withdrawal() -> u64 {
+pub action test_dao_is_withdrawal() -> u64 {
 
         let is_wd = dao::is_withdrawal_request_data(source::input(0));
         if is_wd {
@@ -133,7 +133,7 @@ pub const VM_HARNESS_DAO_IS_WITHDRAWAL_ACTION: &str = "test_dao_is_withdrawal";
 pub const VM_HARNESS_CELL_CAPACITY_PROGRAM: &str = r#"
 module vm_harness_cell_capacity;
 
-action test_cell_capacity() -> u64 {
+pub action test_cell_capacity() -> u64 {
 
         let cap = ckb::cell_capacity(source::input(0));
         if cap > 0 {
@@ -150,7 +150,7 @@ pub const VM_HARNESS_CELL_CAPACITY_ACTION: &str = "test_cell_capacity";
 pub const VM_HARNESS_DAO_HAS_TYPE_NEG_PROGRAM: &str = r#"
 module vm_harness_dao_has_type_neg;
 
-action test_dao_has_no_type() -> u64 {
+pub action test_dao_has_no_type() -> u64 {
 
         let has_dao = dao::has_dao_type(source::input(0));
         if has_dao {
@@ -168,7 +168,7 @@ pub const VM_HARNESS_DAO_HAS_TYPE_NEG_ACTION: &str = "test_dao_has_no_type";
 pub const VM_HARNESS_OCCUPIED_CAPACITY_PROGRAM: &str = r#"
 module vm_harness_occupied_capacity;
 
-action test_occupied_capacity() -> u64 {
+pub action test_occupied_capacity() -> u64 {
 
         let occupied = ckb::cell_occupied_capacity(source::input(0));
         if occupied > 0 {
@@ -185,7 +185,7 @@ pub const VM_HARNESS_OCCUPIED_CAPACITY_ACTION: &str = "test_occupied_capacity";
 pub const VM_HARNESS_CELL_DATA_SIZE_PROGRAM: &str = r#"
 module vm_harness_cell_data_size;
 
-action test_cell_data_size() -> u64 {
+pub action test_cell_data_size() -> u64 {
 
         let size = ckb::cell_data_size(source::input(0));
         return 0;
@@ -200,7 +200,7 @@ pub const VM_HARNESS_CELL_DATA_SIZE_ACTION: &str = "test_cell_data_size";
 pub const VM_HARNESS_CELL_DEP_DATA_SIZE_PROGRAM: &str = r#"
 module vm_harness_cell_dep_data_size;
 
-action test_cell_dep_data_size() -> u64 {
+pub action test_cell_dep_data_size() -> u64 {
 
         let size = ckb::cell_data_size(source::cell_dep(0));
         if size != 4 {
@@ -223,7 +223,7 @@ pub const VM_HARNESS_CELL_DEP_DATA_SIZE_ACTION: &str = "test_cell_dep_data_size"
 pub const VM_HARNESS_ICKB_DEPOSIT_PROGRAM: &str = r#"
 module vm_harness_ickb_deposit;
 
-action test_ickb_deposit_verification() -> u64 {
+pub action test_ickb_deposit_verification() -> u64 {
 
         let input = source::input(0);
         // Step 1: Verify the input is a DAO deposit cell (8 zero bytes)

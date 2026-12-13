@@ -6,7 +6,9 @@ use crate::cell_selection::machine::{cursor::Cursor, flow};
 use crate::{TypedSemanticConstant, TypedSemanticEntry, TypedSemanticOperation};
 
 pub(super) fn is_coordinate(ty: &str) -> bool {
-    crate::cell_data_view::schema(ty).is_some() || (ty.starts_with("InputView<") || ty.starts_with("OutputView<")) && ty.ends_with('>')
+    ty == "SourceView"
+        || crate::cell_data_view::schema(ty).is_some()
+        || (ty.starts_with("InputView<") || ty.starts_with("OutputView<")) && ty.ends_with('>')
 }
 
 pub(super) struct ValueSite {
@@ -167,7 +169,7 @@ pub(super) fn validate(
                 let operand = &op.operands[0];
                 let mut c = Cursor::new(start, end, &words, &targets);
                 let source = if op.opcode == "move" {
-                    if operand.ty != *ty {
+                    if operand.ty != *ty && !crate::checker::same_nominal_type(&operand.ty, ty, &record.typed_semantics) {
                         return Err(invalid("Cell view alias changes its source family or schema"));
                     }
                     let source = slot(entry, operand.local.ok_or_else(|| invalid("Cell view alias has no local root"))?, frame)?;
@@ -177,7 +179,8 @@ pub(super) fn validate(
                 } else {
                     let call = op.call.as_ref().ok_or_else(|| invalid("Cell view constructor has no call contract"))?;
                     let (tag, prefix) = family(&call.target).ok_or_else(|| invalid("Cell view value has an unproved producer"))?;
-                    if !ty.starts_with(prefix)
+                    let raw_source = ty == "SourceView" && matches!(tag, 1 | 2 | 5 | 6);
+                    if !raw_source && !ty.starts_with(prefix)
                         || operand.ty != "u64"
                         || call.params != ["u64"]
                         || call.return_type != *ty

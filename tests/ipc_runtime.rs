@@ -24,7 +24,7 @@ fn diagnostics() -> [CompilerDiagnostics; 2] {
 fn elf(body: &str, diagnostics: CompilerDiagnostics) -> Bytes {
     let body = body.trim_end();
     let terminator = if body.is_empty() || body.ends_with([';', '}']) { "" } else { ";" };
-    let source = format!("module ipc_runtime;\naction verify() -> u64 {{ \n{body}{terminator}\nreturn 0; }}");
+    let source = format!("module ipc_runtime;\npub action verify() -> u64 {{ \n{body}{terminator}\nreturn 0; }}");
     let compiled = compile(&source, CompileOptions { target: Some("riscv64-elf".into()), diagnostics, ..Default::default() }).unwrap();
     Bytes::copy_from_slice(cellscript::strip_vm_abi_trailer(&compiled.artifact_bytes))
 }

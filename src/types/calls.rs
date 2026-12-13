@@ -86,6 +86,29 @@ impl TypeChecker<'_> {
                             }
                             Type::Hash
                         }
+                        ("bytes", "concat") => {
+                            if arg_types.len() < 2 {
+                                return Err(CompileError::new("bytes::concat expects at least two fixed byte arrays", call.span));
+                            }
+                            let mut width = 0usize;
+                            for (index, ty) in arg_types.iter().enumerate() {
+                                let span = call.arg_spans.get(index).copied().unwrap_or(call.span);
+                                let Type::Array(item, count) = ty else {
+                                    return Err(CompileError::new(
+                                        "bytes::concat expects [u8; N] pieces, use digest.0 for a Hash",
+                                        span,
+                                    ));
+                                };
+                                if **item != Type::U8 {
+                                    return Err(CompileError::new("bytes::concat expects [u8; N] pieces", span));
+                                }
+                                width = width
+                                    .checked_add(*count)
+                                    .filter(|w| *w <= 256)
+                                    .ok_or_else(|| CompileError::new("bytes::concat exceeds 256 bytes", span))?;
+                            }
+                            Type::Array(Box::new(Type::U8), width)
+                        }
                         ("script", "args_empty") => {
                             self.validate_builtin_arity(name, 0, arg_types, call.span)?;
                             Type::Named(CKB_SCRIPT_ARGS_TYPE.to_string())
@@ -242,6 +265,13 @@ impl TypeChecker<'_> {
                                     format!("{name} expects (dep: u64, code_hash: Hash, bytes: Vec<u8>, len0: u64, len1: u64, len2: u64, len3: u64)"),
                                     call.span,
                                 ));
+                            }
+                            Type::Unit
+                        }
+                        ("ckb", "trusted_spawn_wait_cell_dep_no_args") => {
+                            self.validate_builtin_arity(name, 2, arg_types, call.span)?;
+                            if arg_types[0] != Type::U64 || arg_types[1] != Type::Hash {
+                                return Err(CompileError::new(format!("{name} expects (dep: u64, code_hash: Hash)"), call.span));
                             }
                             Type::Unit
                         }

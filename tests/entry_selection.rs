@@ -98,7 +98,7 @@ fn assert_default_selection(source: &str, kind: &str, name: &str, expected: Opti
 fn an_entry_called_as_an_ordinary_action_uses_the_ordinary_wide_parameter_path() {
     let source = r#"
 module called_wide_entry;
-action main(witness left: u128, witness right: u128, witness expected: u128, witness direct: bool) -> u64 {
+pub action main(witness left: u128, witness right: u128, witness expected: u128, witness direct: bool) -> u64 {
     if !direct { return main(left, right, expected, true); }
     require left + right == expected;
     return 0;
@@ -127,12 +127,12 @@ fn named_main_precedes_an_earlier_no_argument_action() {
     assert_default_selection(
         r#"
 module entry_selection;
-action decoy() -> u64 {
+pub action decoy() -> u64 {
 
         require false;
         return 0;
 }
-action main(witness expected: u64) -> u64 {
+pub action main(witness expected: u64) -> u64 {
 
         require expected == 42;
         return 0;
@@ -149,16 +149,16 @@ fn first_no_argument_action_precedes_an_earlier_parameterized_action() {
     assert_default_selection(
         r#"
 module entry_selection;
-action decoy(witness expected: u64) -> u64 {
+pub action decoy(witness expected: u64) -> u64 {
 
         require false;
         return expected;
 }
-action selected() -> u64 {
+pub action selected() -> u64 {
 
         return 0;
 }
-action later() -> u64 {
+pub action later() -> u64 {
 
         require false;
         return 0;
@@ -175,12 +175,12 @@ fn first_parameterized_action_is_the_fallback_without_main_or_no_argument_action
     assert_default_selection(
         r#"
 module entry_selection;
-action selected(witness expected: u64) -> u64 {
+pub action selected(witness expected: u64) -> u64 {
 
         require expected == 42;
         return 0;
 }
-action later(witness other: u64) -> u64 {
+pub action later(witness other: u64) -> u64 {
 
         require false;
         return other;
@@ -197,11 +197,11 @@ fn an_action_precedes_a_lock_even_when_the_lock_is_declared_first() {
     assert_default_selection(
         r#"
 module entry_selection;
-lock decoy() {
+pub lock decoy() {
 
         false
 }
-action selected() -> u64 {
+pub action selected() -> u64 {
 
         return 0;
 }
@@ -217,12 +217,12 @@ fn first_lock_is_selected_when_no_actions_exist() {
     assert_default_selection(
         r#"
 module entry_selection;
-lock selected(witness expected: u64) {
+pub lock selected(witness expected: u64) {
 
         expected == 42
 }
 
-lock later() {
+pub lock later() {
 
         false
 }
@@ -238,8 +238,8 @@ fn selected_lock_captures_values_in_inlined_and_ordinary_private_calls() {
     let source = r#"
 module inline_lock;
 private fn first(a: u64, b: u64) -> u64 { let _ = b; return a; }
-action unrelated() { require false; }
-lock selected_lock(witness value: u64) {
+pub action unrelated() { require false; }
+pub lock selected_lock(witness value: u64) {
     let mut current = value;
     let before = first(a: current, b: { current = 65; 0 });
     require before == 42;
@@ -274,21 +274,21 @@ lock selected_lock(witness value: u64) {
 fn explicit_action_and_lock_scopes_keep_their_resolved_contracts() {
     let source = r#"
 module entry_selection;
-action main() -> u64 {
+pub action main() -> u64 {
 
         require false;
         return 0;
 }
-action selected(witness expected: u64) -> u64 {
+pub action selected(witness expected: u64) -> u64 {
 
         require expected == 42;
         return 0;
 }
-lock first() {
+pub lock first() {
 
         false
 }
-lock selected_lock(witness expected: u64) {
+pub lock selected_lock(witness expected: u64) {
 
         expected == 42
 }
@@ -310,14 +310,14 @@ fn explicit_scope_cannot_be_overridden_by_retained_main_or_no_argument_actions()
         let source = format!(
             r#"
 module entry_selection;
-fn zero(value: u64) -> u64 {{
+pub fn zero(value: u64) -> u64 {{
     return value - value;
 }}
 action {dependency}() -> u64 {{
 
         return zero(1);
 }}
-action selected(witness expected: u64) -> u64 {{
+pub action selected(witness expected: u64) -> u64 {{
 
         require expected == 42;
         return {dependency}();
@@ -341,11 +341,11 @@ action selected(witness expected: u64) -> u64 {{
 fn explicit_entry_keeps_transitive_enum_payload_layouts_without_retaining_unrelated_types() {
     let source = r#"
 module nested_entry_scope;
-enum Inner { Value(u64), Empty, }
-struct Payload { inner: Inner, }
-enum Outer { Wrapped(Payload), Empty, }
-struct Unrelated { ignored: u64, }
-action selected(witness choice: Outer) {  require true; }
+pub enum Inner { Value(u64), Empty, }
+pub struct Payload { inner: Inner, }
+pub enum Outer { Wrapped(Payload), Empty, }
+pub struct Unrelated { ignored: u64, }
+pub action selected(witness choice: Outer) {  require true; }
 "#;
     let directory = tempfile::tempdir().unwrap();
     let input = Utf8Path::from_path(directory.path()).unwrap().join("nested.cell");
@@ -386,9 +386,9 @@ private struct Number has copy, drop, store, fixed, serializable, non_linear { v
 private enum Choice { Value(Number), Empty, }
 private struct Pair<T: fixed_value> { left: T, right: T, }
 private struct Unrelated { ignored: u64, }
-public struct Marker<phantom T> has copy, drop, store, fixed, serializable, non_linear { value: u64, }
-public fn tag<T: fixed_value>() -> u64 { ckb::cell_capacity(source::input(0)) }
-public action selected(witness marker: Marker<(IdentityToken, IdentityToken)>, witness nested: Marker<(Choice, [Pair<u64>; 2])>) {
+pub struct Marker<phantom T> has copy, drop, store, fixed, serializable, non_linear { value: u64, }
+pub fn tag<T: fixed_value>() -> u64 { ckb::cell_capacity(source::input(0)) }
+pub action selected(witness marker: Marker<(IdentityToken, IdentityToken)>, witness nested: Marker<(Choice, [Pair<u64>; 2])>) {
 
     require tag::<Number>() > 0;
 }
@@ -438,8 +438,8 @@ private fn extract(value: u64) -> u64 {
     let pair: Pair<u64> = new Pair<u64> { value: value, };
     pair.value
 }
-public action selected(witness value: u64) { require extract(value) > 0; }
-public action other(witness value: Unrelated) { require value.value > 0; }
+pub action selected(witness value: u64) { require extract(value) > 0; }
+pub action other(witness value: Unrelated) { require value.value > 0; }
 "#;
     let directory = tempfile::tempdir().unwrap();
     let input = Utf8Path::from_path(directory.path()).unwrap().join("main.cell");
@@ -484,15 +484,15 @@ private fn guarded(mode: u64, maximum: u64, turn: bool) -> u64 {
     }
     return classify(mode, turn);
 }
-public action selected(witness mode: u64) -> u64 {
+pub action selected(witness mode: u64) -> u64 {
     if mode > 23 { return 7; }
     return guarded(mode, 23, false) + guarded(mode, 23, false);
 }
-public action mixed(witness mode: u64) -> u64 {
+pub action mixed(witness mode: u64) -> u64 {
     if mode > 23 { return 7; }
     return guarded(mode, 23, false) + guarded(mode, 23, true);
 }
-public lock open(witness mode: u64) {
+pub lock open(witness mode: u64) {
     if mode >= 24 { return false; }
     guarded(mode, 23, false) == 0 && guarded(mode, 23, false) == 0
 }
@@ -520,7 +520,7 @@ fn specialization_marker_is_reserved_by_the_source_generic_kernel() {
         "fn echo__mono__ff(value: u64) -> u64 { value }",
         "fn forged__mono__753634(value: u64) -> u64 { value }",
     ] {
-        let source = format!("module reserved_marker;\n{declaration}\naction main() {{ require true; }}");
+        let source = format!("module reserved_marker;\n{declaration}\npub action main() {{ require true; }}");
         let error = compile(&source, options("riscv64-elf")).unwrap_err();
         assert_eq!(error.code.as_deref(), Some("E2110"));
         assert!(error.message.contains("compiler-reserved monomorphization marker"), "{error}");
@@ -531,15 +531,14 @@ fn specialization_marker_is_reserved_by_the_source_generic_kernel() {
 fn imported_generic_contracts_keep_owner_identity_and_lowered_aliases() {
     let directory = tempfile::tempdir().unwrap();
     let root = Utf8Path::from_path(directory.path()).unwrap();
-    std::fs::write(root.join("other.cell"), "module imported_generic_other;\npublic struct Pair<T: fixed_value> { value: T, }")
-        .unwrap();
+    std::fs::write(root.join("other.cell"), "module imported_generic_other;\npub struct Pair<T: fixed_value> { value: T, }").unwrap();
     std::fs::write(
         root.join("dep.cell"),
         r#"
 module imported_generic_owner;
-public struct Pair<T: fixed_value> { left: T, right: T, }
-public fn first<T: fixed_value>(value: T) -> T { value }
-public fn swap<T: fixed_value>(pair: Pair<T>) -> Pair<T> { new Pair<T> { left: pair.right, right: pair.left, } }
+pub struct Pair<T: fixed_value> { left: T, right: T, }
+pub fn first<T: fixed_value>(value: T) -> T { value }
+pub fn swap<T: fixed_value>(pair: Pair<T>) -> Pair<T> { new Pair<T> { left: pair.right, right: pair.left, } }
 "#,
     )
     .unwrap();
@@ -552,7 +551,7 @@ use imported_generic_owner::Pair as Duo;
 use imported_generic_owner::first as pick;
 use imported_generic_owner::swap as flip;
 use imported_generic_other::Pair as Other;
-public action selected(witness pair: Duo<u64>, witness other: Other<u64>) {
+pub action selected(witness pair: Duo<u64>, witness other: Other<u64>) {
 
     require pick::<u64>(pair.left) == pair.left;
     let swapped: Duo<u64> = flip::<u64>(pair);
@@ -617,7 +616,7 @@ public action selected(witness pair: Duo<u64>, witness other: Other<u64>) {
 
 #[test]
 fn missing_or_ambiguous_explicit_ir_entries_fail_before_codegen() {
-    let source = "module entry_selection;\naction main() -> u64 {  return 0; }";
+    let source = "module entry_selection;\npub action main() -> u64 {  return 0; }";
     let ast = cellscript::frontend::parse(source, CURRENT_EDITION).unwrap();
     let mut ir = cellscript::ir::generate(&ast).unwrap();
     ir.entry_selection = cellscript::ir::IrEntrySelection::Action("missing".to_string());
@@ -639,7 +638,8 @@ fn missing_or_ambiguous_explicit_ir_entries_fail_before_codegen() {
 #[test]
 fn helper_only_modules_have_no_advertised_entry() {
     let metadata =
-        compile_metadata("module entry_selection;\nfn identity(value: u64) -> u64 { return value; }", CURRENT_EDITION, None).unwrap();
+        compile_metadata("module entry_selection;\npub fn identity(value: u64) -> u64 { return value; }", CURRENT_EDITION, None)
+            .unwrap();
     let contract = &metadata.typed_semantics.foundation.entry_contract;
     assert_eq!(contract.exact_entry, "none");
     assert_eq!(contract.script_role, "none");

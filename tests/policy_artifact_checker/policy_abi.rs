@@ -226,7 +226,7 @@ fn typed_policy_counts_payload_identity_and_selector_require_concrete_evidence()
 #[test]
 fn interface_callable_signature_cannot_be_forged_after_outer_hash_rebinding() {
     let source =
-        SOURCE.replace("require amount > 0;", "require echo(amount) > 0;") + "\npublic fn echo(value: u64) -> u64 { value }\n";
+        SOURCE.replace("require amount > 0;", "require echo(amount) > 0;") + "\npub fn echo(value: u64) -> u64 { value }\n";
     let baseline = Fixture::new_source_with(
         &source,
         CellScriptEdition::Edition2027,
@@ -312,11 +312,11 @@ fn fixed_result_fixture(diagnostics: cellscript::CompilerDiagnostics, tagged: bo
 fn fixed_result_fixture_with_extra_call(diagnostics: cellscript::CompilerDiagnostics, tagged: bool, extra: &str) -> Fixture {
     let source = r#"
 module checked_result;
-struct Pair { left: u64, right: u64, }
-fn build(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, value: Pair) -> Pair {
+pub struct Pair { left: u64, right: u64, }
+pub fn build(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, value: Pair) -> Pair {
     new Pair { left: value.right + a + b + c + d, right: value.left + e + f + g + h, }
 }
-action verify(witness value: Pair, witness expected: Pair) {
+pub action verify(witness value: Pair, witness expected: Pair) {
 
     let result = build(1, 2, 3, 4, 5, 6, 7, 8, value);
     require result.left == expected.left;

@@ -22,7 +22,7 @@ fn typed_vec_constructors_compile_and_check_without_heap_semantics() {
             _ => 32,
         };
         let source = format!(
-            "module typed_vec;\nstruct Item {{ number: u64, }}\naction verify() {{ \nlet mut values: Vec<{ty}> = Vec::new();\nrequire values.len() == 0;\nrequire values.capacity() == {capacity};\nvalues.push({value});\nrequire values.len() == 1;\n}}"
+            "module typed_vec;\npub struct Item {{ number: u64, }}\npub action verify() {{ \nlet mut values: Vec<{ty}> = Vec::new();\nrequire values.len() == 0;\nrequire values.capacity() == {capacity};\nvalues.push({value});\nrequire values.len() == 1;\n}}"
         );
         for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
             let compiled = compile_with_executable_surface_policy(
@@ -60,7 +60,7 @@ fn typed_vec_constructors_compile_and_check_without_heap_semantics() {
 fn extend_from_slice_admits_narrow_integer_literals_like_push() {
     for (ty, items) in [("u8", "[5, 7]"), ("u16", "[9, 512]"), ("u32", "[3, 100000]")] {
         let source = format!(
-            "module extend_literals;\naction verify() {{ \nlet mut values: Vec<{ty}> = [];\nvalues.push(2);\nvalues.extend_from_slice({items});\nrequire values.len() == 3;\n}}"
+            "module extend_literals;\npub action verify() {{ \nlet mut values: Vec<{ty}> = [];\nvalues.push(2);\nvalues.extend_from_slice({items});\nrequire values.len() == 3;\n}}"
         );
         for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
             let compiled = compile_with_executable_surface_policy(
@@ -86,7 +86,7 @@ fn extend_from_slice_admits_narrow_integer_literals_like_push() {
     // Literals that do not fit the element width keep rejecting at type checking.
     for (ty, items) in [("u8", "[300]"), ("u8", "[5, 300]"), ("u16", "[70000]")] {
         let source = format!(
-            "module extend_literals;\naction verify() {{ \nlet mut values: Vec<{ty}> = [];\nvalues.extend_from_slice({items})\n}}"
+            "module extend_literals;\npub action verify() {{ \nlet mut values: Vec<{ty}> = [];\nvalues.extend_from_slice({items})\n}}"
         );
         assert!(!diagnostics(&source).is_empty(), "{ty} {items} must reject before lowering");
     }
@@ -100,15 +100,16 @@ fn typed_vec_context_cannot_hide_bad_constructor_or_element_types() {
         ("Vec::with_capacity(100)", "7 as u8", "was removed"),
         ("Vec::new()", "false", "Vec.push type mismatch"),
     ] {
-        let source = format!("module bad_vec;\naction verify() {{ \nlet mut context: Vec<u8> = {initialization};\ncontext.push({use_value});\nrequire context.len() == 1;\n}}");
+        let source = format!("module bad_vec;\npub action verify() {{ \nlet mut context: Vec<u8> = {initialization};\ncontext.push({use_value});\nrequire context.len() == 1;\n}}");
         let errors = diagnostics(&source);
         assert_eq!(errors.len(), 1, "{initialization}: {errors:?}");
         assert!(errors[0].message.contains(message), "{:?}", errors[0]);
         assert!(!errors[0].message.contains("undefined"));
     }
     for ty in ["String", "Vec<u8>", "[u8; 300]"] {
-        let source =
-            format!("module dynamic_vec;\naction verify() {{ \nlet values: Vec<{ty}> = Vec::new();\nrequire values.len() == 0;\n}}");
+        let source = format!(
+            "module dynamic_vec;\npub action verify() {{ \nlet values: Vec<{ty}> = Vec::new();\nrequire values.len() == 0;\n}}"
+        );
         let errors = diagnostics(&source);
         assert_eq!(errors.len(), 1, "{ty}: {errors:?}");
         assert!(errors[0].message.contains("owned fixed-width element"), "{errors:?}");
@@ -117,7 +118,8 @@ fn typed_vec_context_cannot_hide_bad_constructor_or_element_types() {
 
 #[test]
 fn two_address_witness_args_execute_through_entry_abi() {
-    let source = "module vec_debug;\naction verify(witness first: Address, witness second: Address) { \nrequire first != second;\n}";
+    let source =
+        "module vec_debug;\npub action verify(witness first: Address, witness second: Address) { \nrequire first != second;\n}";
     let compiled = compile_with_executable_surface_policy(
         source,
         CompileOptions { target: Some("riscv64-elf".into()), ..Default::default() },
@@ -147,7 +149,7 @@ fn fixed_byte_vec_reads_and_pop_are_owned_snapshots() {
             "let before = values.pop();\nvalues.push(second);\nrequire before == first;",
             "let before = values.remove(0);\nvalues.push(second);\nrequire before == first;",
         ] {
-            let source = format!("module vec_snapshot;\naction verify(witness first: {ty}, witness second: {ty}) {{ \nlet mut values: Vec<{ty}> = Vec::new();\nvalues.push(first);\n{operation}\nrequire values[0] == second;\n}}");
+            let source = format!("module vec_snapshot;\npub action verify(witness first: {ty}, witness second: {ty}) {{ \nlet mut values: Vec<{ty}> = Vec::new();\nvalues.push(first);\n{operation}\nrequire values[0] == second;\n}}");
             {
                 let edition = cellscript::CellScriptEdition::Edition2027;
                 for diagnostics in
@@ -171,8 +173,9 @@ fn fixed_byte_vec_reads_and_pop_are_owned_snapshots() {
         }
     }
     for ty in ["String", "Vec<u8>", "[u8; 300]"] {
-        let source =
-            format!("module vec_snapshot;\naction verify() {{ \nlet values: Vec<{ty}> = Vec::new();\nrequire values.len() == 0;\n}}");
+        let source = format!(
+            "module vec_snapshot;\npub action verify() {{ \nlet values: Vec<{ty}> = Vec::new();\nrequire values.len() == 0;\n}}"
+        );
         {
             let edition = cellscript::CellScriptEdition::Edition2027;
             let error = compile_with_executable_surface_policy(
@@ -188,7 +191,7 @@ fn fixed_byte_vec_reads_and_pop_are_owned_snapshots() {
 
 #[test]
 fn cli_and_lsp_keep_the_primary_constructor_error_without_undefined_binding_cascades() {
-    let source = "module recover_vec;\naction verify() { \nlet mut context: Vec<u8> = Vec::with_capacity(true);\nfor i in 0..36 { context.push(i as u8) }\nrequire context.len() == 36;\n}";
+    let source = "module recover_vec;\npub action verify() { \nlet mut context: Vec<u8> = Vec::with_capacity(true);\nfor i in 0..36 { context.push(i as u8) }\nrequire context.len() == 36;\n}";
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("recover.cell");
     std::fs::write(&path, source).unwrap();

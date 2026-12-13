@@ -226,55 +226,55 @@ mod tests {
     const SOURCE: &str = r#"
 module sample;
 
-invariant supply {
+pub invariant supply {
     trigger: type_group;
     scope: group;
     reads: group_inputs<Asset>.quantity, group_outputs<Asset>.quantity;
     assert_sum(group_outputs<Asset>.quantity) == assert_sum(group_inputs<Asset>.quantity);
 }
 
-resource Asset { quantity: u128, }
+pub resource Asset { quantity: u128, }
 "#;
 
     const SOURCE_WITH_ADDITIONAL_ASSET_RULE: &str = r#"
 module sample;
 
-invariant supply {
+pub invariant supply {
     trigger: type_group;
     scope: group;
     reads: group_inputs<Asset>.quantity, group_outputs<Asset>.quantity;
     assert_sum(group_outputs<Asset>.quantity) == assert_sum(group_inputs<Asset>.quantity);
 }
 
-invariant singleton_output {
+pub invariant singleton_output {
     trigger: type_group;
     scope: group;
     reads: group_outputs<Asset>.quantity;
     assert_singleton(Asset.quantity);
 }
 
-resource Asset { quantity: u128, }
+pub resource Asset { quantity: u128, }
 "#;
 
     const MULTI_ASSET_SOURCE: &str = r#"
 module multi_asset;
 
-invariant usd_supply {
+pub invariant usd_supply {
     trigger: type_group;
     scope: group;
     reads: group_inputs<Usd>.quantity, group_outputs<Usd>.quantity;
     assert_sum(group_outputs<Usd>.quantity) == assert_sum(group_inputs<Usd>.quantity);
 }
 
-invariant eur_supply {
+pub invariant eur_supply {
     trigger: type_group;
     scope: group;
     reads: group_inputs<Eur>.quantity, group_outputs<Eur>.quantity;
     assert_sum(group_outputs<Eur>.quantity) == assert_sum(group_inputs<Eur>.quantity);
 }
 
-resource Usd { quantity: u128, }
-resource Eur { quantity: u128, }
+pub resource Usd { quantity: u128, }
+pub resource Eur { quantity: u128, }
 "#;
 
     #[test]

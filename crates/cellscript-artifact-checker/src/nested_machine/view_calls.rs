@@ -11,7 +11,7 @@ use crate::{TypedSemanticEntry, TypedSemanticOperation};
 pub(super) type Calls = BTreeMap<String, BTreeMap<u64, Vec<i64>>>;
 
 fn is_view(ty: &str) -> bool {
-    ty.starts_with("InputView<") || ty.starts_with("OutputView<")
+    ty == "SourceView" || ty.starts_with("InputView<") || ty.starts_with("OutputView<")
 }
 
 #[cfg(test)]
@@ -266,7 +266,7 @@ pub(super) fn validate(
         }
         for parameter in &helpers[callee] {
             let operand = op.operands.get(parameter.position).ok_or_else(|| invalid("typed view argument missing"))?;
-            if operand.ty != parameter.ty {
+            if operand.ty != parameter.ty && !crate::checker::same_nominal_type(&operand.ty, &parameter.ty, &record.typed_semantics) {
                 return Err(invalid("view call changes source kind or nominal schema"));
             }
             let source = slot(entries[owner], operand.local.ok_or_else(|| invalid("view argument is not a local"))?)?;

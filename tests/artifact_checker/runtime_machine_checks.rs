@@ -3,10 +3,10 @@ fn instance_runtime_checks_and_transitive_dependencies_reject_rehashed_machine_c
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(
         directory.path().join("foreign.cell"),
-        "module foreign::documents;\npublic struct Marker has copy, drop { value: u64, }\n",
+        "module foreign::documents;\npub struct Marker has copy, drop { value: u64, }\n",
     )
     .unwrap();
-    std::fs::write(directory.path().join("main.cell"), "module observer;\nuse foreign::documents::Marker;\nresource Document has store { digest: Hash, }\npublic action verify(witness handle: InstanceScriptHandle<foreign::documents>) {  ckb::require_instance_script_participant_from_args(ckb::cell_dep(0), handle, ckb::input::<Document>(1)) }\n").unwrap();
+    std::fs::write(directory.path().join("main.cell"), "module observer;\nuse foreign::documents::Marker;\npub resource Document has store { digest: Hash, }\npub action verify(witness handle: InstanceScriptHandle<foreign::documents>) {  ckb::require_instance_script_participant_from_args(ckb::cell_dep(0), handle, ckb::input::<Document>(1)) }\n").unwrap();
     let valid = Fixture::from_result(
         cellscript::compile_path_with_executable_surface_policy(
             camino::Utf8PathBuf::from_path_buf(directory.path().join("main.cell")).unwrap(),
@@ -86,7 +86,7 @@ fn exact_zk_machine_mutations_reject_after_hash_rebinding() {
     let hash = |byte: u8| format!("Hash::from_bytes(b\"{}\")", format!("\\x{byte:02x}").repeat(32));
     let source = format!(
         r#"module zk_mutations;
-action update(witness proof: ZkTransitionProof, witness verifier: ExactScriptHandle) -> u64 {{
+pub action update(witness proof: ZkTransitionProof, witness verifier: ExactScriptHandle) -> u64 {{
 
     zk::require_valid("transition", proof, ckb::cell_dep(0), verifier, {}, {}, {}, {});
     return 0;
@@ -186,7 +186,7 @@ fn zk_request_bytes_reject_any_post_initialization_store_into_the_request_window
     let hash = |byte: u8| format!("Hash::from_bytes(b\"{}\")", format!("\\x{byte:02x}").repeat(32));
     let source = format!(
         r#"module zk_request_lifetime;
-action update(witness proof: ZkTransitionProof, witness verifier: ExactScriptHandle) -> u64 {{
+pub action update(witness proof: ZkTransitionProof, witness verifier: ExactScriptHandle) -> u64 {{
     zk::require_valid("transition", proof, ckb::cell_dep(0), verifier, {}, {}, {}, {});
     return 0;
 }}

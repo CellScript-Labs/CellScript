@@ -86,7 +86,6 @@ pub enum DiagnosticCode {
     E2900,
     IO0001,
     LSP0001,
-    W2500,
     W3012,
     Checker(CheckerRejectionCode),
 }
@@ -175,7 +174,6 @@ impl DiagnosticCode {
             Self::E2900 => "E2900",
             Self::IO0001 => "IO0001",
             Self::LSP0001 => "LSP0001",
-            Self::W2500 => "W2500",
             Self::W3012 => "W3012",
             Self::Checker(code) => code.as_str(),
         }
@@ -295,7 +293,6 @@ mod tests {
             DiagnosticCode::E2900,
             DiagnosticCode::IO0001,
             DiagnosticCode::LSP0001,
-            DiagnosticCode::W2500,
             DiagnosticCode::W3012,
             CheckerRejectionCode::V2420TypedMachineBindingInvalid.into(),
         ] {

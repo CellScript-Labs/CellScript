@@ -30,11 +30,8 @@ impl TypeChecker<'_> {
                     machine.target.span,
                 ));
             }
-            if self.resolve_cell_type_kind(&type_name).is_none() {
-                return Err(CompileError::new(
-                    format!("flow target type '{}' must be a resource, shared, or receipt Cell type", type_name),
-                    machine.target.span,
-                ));
+            if self.resolve_resource_policy(&type_name).is_none() {
+                return Err(CompileError::new(format!("flow target type '{}' must be a resource", type_name), machine.target.span));
             }
 
             let fields = self

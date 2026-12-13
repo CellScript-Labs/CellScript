@@ -155,7 +155,7 @@ fn scalar_definitions_reject_rebound_semantics_and_guard_entry() {
 collections Work { limits { bytes: 512, allocations: 4 },
     values: Vec<u64> { items: 4 }
 }
-action inspect(witness a: u64, witness b: u64, witness skip: bool) -> u64 {
+pub action inspect(witness a: u64, witness b: u64, witness skip: bool) -> u64 {
     let mut work = Work::new();
     if skip { return 0; }
     let value = a / b;
@@ -212,7 +212,7 @@ fn scalar_definitions_bind_large_stack_slots() {
 collections Work {{ limits {{ bytes: 512, allocations: 4 }},
     values: Vec<u64> {{ items: 4 }}
 }}
-action inspect(witness a: u64) -> u64 {{
+pub action inspect(witness a: u64) -> u64 {{
     let mut work = Work::new();
     {definitions}
     let first_half = {sum};
@@ -251,13 +251,13 @@ fn scalar_definitions_cannot_be_bypassed_as_a_complete_range() {
 collections Work { limits { bytes: 512, allocations: 4 },
     values: Vec<u64> { items: 4 }
 }
-fn read(owner: &Work, a: u64, b: u64, skip: bool) -> u64 {
+pub fn read(owner: &Work, a: u64, b: u64, skip: bool) -> u64 {
     let initial = owner.values.get(0);
     if skip { return initial; }
     let value = a + b;
     return value;
 }
-action inspect(witness skip: bool) -> u64 {
+pub action inspect(witness skip: bool) -> u64 {
     let mut work = Work::new();
     work.values.push(7);
     return read(&work, 2, 4, skip);
@@ -307,14 +307,14 @@ fn scalar_definitions_cannot_be_bypassed_by_a_forged_returning_syscall() {
 collections Work { limits { bytes: 512, allocations: 4 },
     values: Vec<u64> { items: 4 }
 }
-fn read(owner: &Work, a: u64, b: u64, left: Hash, right: Hash) -> u64 {
+pub fn read(owner: &Work, a: u64, b: u64, left: Hash, right: Hash) -> u64 {
     let initial = owner.values.get(0);
     let equal = (left == right);
     let value = a + b;
     if equal { return value; }
     return initial;
 }
-action inspect(witness left: Hash, witness right: Hash) -> u64 {
+pub action inspect(witness left: Hash, witness right: Hash) -> u64 {
     let mut work = Work::new();
     work.values.push(7);
     return read(&work, 2, 4, left, right);

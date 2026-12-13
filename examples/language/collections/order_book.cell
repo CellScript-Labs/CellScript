@@ -1,19 +1,19 @@
 module cellscript::language::collections::order_book;
 
-struct Order {
+pub struct Order {
     trader: Address,
     price: u64,
     amount: u64,
     nonce: u64,
 }
 
-struct MatchQuote {
+pub struct MatchQuote {
     maker: Address,
     price: u64,
     amount: u64,
 }
 
-action local_book_seed(witness bid: Order, witness ask: Order) -> bool {
+pub action local_book_seed(witness bid: Order, witness ask: Order) -> bool {
     let mut bids = Vec::new();
     let mut asks: Vec<Order> = [];
     bids.push(bid);
@@ -26,7 +26,7 @@ action local_book_seed(witness bid: Order, witness ask: Order) -> bool {
     return false;
 }
 
-action local_bid_priority(witness low: Order, witness high: Order) -> Address {
+pub action local_bid_priority(witness low: Order, witness high: Order) -> Address {
     let mut bids: Vec<Order> = [];
     bids.push(low);
     bids.insert(0, high);
@@ -38,7 +38,7 @@ action local_bid_priority(witness low: Order, witness high: Order) -> Address {
     return low.trader;
 }
 
-action local_cancel_order(witness first: Order, witness second: Order, witness cancel_nonce: u64) -> bool {
+pub action local_cancel_order(witness first: Order, witness second: Order, witness cancel_nonce: u64) -> bool {
     let mut orders = Vec::new();
     orders.push(first);
     orders.push(second);
@@ -50,7 +50,7 @@ action local_cancel_order(witness first: Order, witness second: Order, witness c
     return false;
 }
 
-action local_match_quote(witness bid: Order, witness ask: Order) -> MatchQuote {
+pub action local_match_quote(witness bid: Order, witness ask: Order) -> MatchQuote {
     require (bid.price >= ask.price),
     "book not crossed";
     let mut bids = Vec::new();
@@ -67,7 +67,7 @@ action local_match_quote(witness bid: Order, witness ask: Order) -> MatchQuote {
     };
 }
 
-fn min_u64(left: u64, right: u64) -> u64 {
+pub fn min_u64(left: u64, right: u64) -> u64 {
     if (left < right) {
         return left;
     }

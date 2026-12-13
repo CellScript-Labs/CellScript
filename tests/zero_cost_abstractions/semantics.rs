@@ -1067,7 +1067,7 @@ fn wide_witness_helper_calls_match_handwritten_arithmetic_and_reject_bad_payload
         let direct = compile_case(&case, false, CompilerDiagnostics::default());
         assert!(compiled.artifact_bytes == direct.artifact_bytes, "{name}");
         let asm = compile_with_executable_surface_policy(
-            &format!("module {name};\naction verify({parameters}) {{ {inline} }}"),
+            &format!("module {name};\npub action verify({parameters}) {{ {inline} }}"),
             CompileOptions { target: Some("riscv64-asm".into()), ..Default::default() },
             ExecutableSurfacePolicy::DenyFailClosed,
         )
@@ -1132,7 +1132,7 @@ fn indexed_wide_witness_arrays_use_the_validated_word_span() {
         let elf = compile_case(&case, false, CompilerDiagnostics::default());
         observe(&elf, &case.inputs, name);
         let asm = compile_with_executable_surface_policy(
-            &format!("module {name}; action verify({params}) {{ {body} }}"),
+            &format!("module {name}; pub action verify({params}) {{ {body} }}"),
             CompileOptions { target: Some("riscv64-asm".into()), ..Default::default() },
             ExecutableSurfacePolicy::DenyFailClosed,
         )
@@ -6010,8 +6010,8 @@ fn checked_adjustment_fusion_remaps_the_end_of_a_lexical_loan() {
 #[test]
 fn ordinary_helper_visibility_does_not_add_a_machine_call() {
     for (name, helper) in [
-        ("public_helper", "public fn keep(x: u64) -> u64 { let saved = x; return saved; }"),
-        ("package_helper", "public(package) fn keep(x: u64) -> u64 { let saved = x; return saved; }"),
+        ("public_helper", "pub fn keep(x: u64) -> u64 { let saved = x; return saved; }"),
+        ("package_helper", "pub(package) fn keep(x: u64) -> u64 { let saved = x; return saved; }"),
     ] {
         let case = Case {
             name,
@@ -6983,7 +6983,7 @@ fn inlined_context_reads_keep_their_typed_effect_and_checked_failure() {
         name: "conditional_witness_size",
         declarations: "",
         parameters: "witness inspect: bool, witness index: u64, witness expected: bool",
-        helper: "public fn present(inspect: bool, index: u64) -> bool {
+        helper: "pub fn present(inspect: bool, index: u64) -> bool {
                      if inspect { witness::size(source::input(index)) > 0 } else { false }
                  }",
         inline: "let actual = if inspect { witness::size(source::input(index)) > 0 } else { false };
@@ -7241,14 +7241,14 @@ fn package_resolution_erases_distinct_imported_and_private_helpers() {
         dependency.join("src/main.cell"),
         "module wide_arithmetic;
          private fn increment(value: u128) -> u128 { value + 1 }
-         public fn normalize(value: u128) -> u128 { let next = increment(value); next - 1 }",
+         pub fn normalize(value: u128) -> u128 { let next = increment(value); next - 1 }",
     )
     .unwrap();
     std::fs::write(
         root.join("src/library.cell"),
         "module library;
-         public fn keep(a: u128, b: u64) -> u128 { let _ = b; return a; }
-         public fn identity<T: fixed_value>(value: T) -> T { let saved = value; return saved; }",
+         pub fn keep(a: u128, b: u64) -> u128 { let _ = b; return a; }
+         pub fn identity<T: fixed_value>(value: T) -> T { let saved = value; return saved; }",
     )
     .unwrap();
     std::fs::write(

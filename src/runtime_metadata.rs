@@ -21,7 +21,7 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 pub(super) fn module_fail_closed_runtime_features(
     ir: &ir::IrModule,
     type_layouts: &MetadataTypeLayouts,
-    cell_type_kinds: &HashMap<String, ir::IrTypeKind>,
+    resource_policies: &crate::metadata_layout::ResourcePolicies,
     pure_const_returns: &HashMap<String, ir::IrConst>,
 ) -> Vec<String> {
     let mut features = BTreeSet::new();
@@ -34,7 +34,7 @@ pub(super) fn module_fail_closed_runtime_features(
                     &param_schema_vars,
                     type_layouts,
                     &action.params,
-                    cell_type_kinds,
+                    resource_policies,
                     action.return_type.as_ref(),
                     pure_const_returns,
                 ));
@@ -46,7 +46,7 @@ pub(super) fn module_fail_closed_runtime_features(
                     &param_schema_vars,
                     type_layouts,
                     &function.params,
-                    cell_type_kinds,
+                    resource_policies,
                     function.return_type.as_ref(),
                     pure_const_returns,
                 ));
@@ -58,7 +58,7 @@ pub(super) fn module_fail_closed_runtime_features(
                     &param_schema_vars,
                     type_layouts,
                     &lock.params,
-                    cell_type_kinds,
+                    resource_policies,
                     None,
                     pure_const_returns,
                 ));
@@ -71,7 +71,7 @@ pub(super) fn module_fail_closed_runtime_features(
 
 pub(super) fn module_ckb_runtime_accesses(
     ir: &ir::IrModule,
-    cell_type_kinds: &HashMap<String, ir::IrTypeKind>,
+    resource_policies: &crate::metadata_layout::ResourcePolicies,
     type_layouts: &MetadataTypeLayouts,
 ) -> Vec<CkbRuntimeAccessMetadata> {
     let mut accesses = Vec::new();
@@ -80,16 +80,16 @@ pub(super) fn module_ckb_runtime_accesses(
             ir::IrItem::Action(action) => {
                 accesses.extend(auto_lowered_aggregate_runtime_accesses_for_action(ir, action));
                 accesses.extend(merge_ckb_runtime_accesses(
-                    body_ckb_runtime_accesses(&action.params, &action.body, cell_type_kinds, type_layouts),
+                    body_ckb_runtime_accesses(&action.params, &action.body, resource_policies, type_layouts),
                     &action.params,
                 ));
             }
             ir::IrItem::Function(function) => accesses.extend(merge_ckb_runtime_accesses(
-                body_ckb_runtime_accesses(&function.params, &function.body, cell_type_kinds, type_layouts),
+                body_ckb_runtime_accesses(&function.params, &function.body, resource_policies, type_layouts),
                 &function.params,
             )),
             ir::IrItem::Lock(lock) => accesses.extend(merge_ckb_runtime_accesses(
-                body_ckb_runtime_accesses(&lock.params, &lock.body, cell_type_kinds, type_layouts),
+                body_ckb_runtime_accesses(&lock.params, &lock.body, resource_policies, type_layouts),
                 &lock.params,
             )),
             ir::IrItem::TypeDef(_) | ir::IrItem::Invariant(_) => {}
@@ -535,7 +535,7 @@ fn transaction_view_source_for_constructor(target: &ir::IrCallTarget, ty: &ir::I
 
 pub(super) fn module_ckb_runtime_features(
     ir: &ir::IrModule,
-    cell_type_kinds: &HashMap<String, ir::IrTypeKind>,
+    resource_policies: &crate::metadata_layout::ResourcePolicies,
     type_layouts: &MetadataTypeLayouts,
 ) -> Vec<String> {
     let mut features = BTreeSet::new();
@@ -544,16 +544,16 @@ pub(super) fn module_ckb_runtime_features(
             ir::IrItem::Action(action) => {
                 features.extend(auto_lowered_aggregate_runtime_features_for_action(ir, action));
                 features.extend(merge_ckb_runtime_features(
-                    body_ckb_runtime_features(&action.name, &action.body, cell_type_kinds, type_layouts),
+                    body_ckb_runtime_features(&action.name, &action.body, resource_policies, type_layouts),
                     &action.params,
                 ));
             }
             ir::IrItem::Function(function) => features.extend(merge_ckb_runtime_features(
-                body_ckb_runtime_features(&function.name, &function.body, cell_type_kinds, type_layouts),
+                body_ckb_runtime_features(&function.name, &function.body, resource_policies, type_layouts),
                 &function.params,
             )),
             ir::IrItem::Lock(lock) => features.extend(merge_ckb_runtime_features(
-                body_ckb_runtime_features(&lock.name, &lock.body, cell_type_kinds, type_layouts),
+                body_ckb_runtime_features(&lock.name, &lock.body, resource_policies, type_layouts),
                 &lock.params,
             )),
             ir::IrItem::TypeDef(_) | ir::IrItem::Invariant(_) => {}
@@ -610,7 +610,7 @@ fn auto_lowered_aggregate_runtime_helpers_for_action(ir: &ir::IrModule, action: 
 pub(super) fn body_ckb_runtime_features(
     _name: &str,
     body: &ir::IrBody,
-    _cell_type_kinds: &HashMap<String, ir::IrTypeKind>,
+    _resource_policies: &crate::metadata_layout::ResourcePolicies,
     _type_layouts: &MetadataTypeLayouts,
 ) -> Vec<String> {
     let mut features = BTreeSet::new();

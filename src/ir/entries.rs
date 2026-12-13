@@ -72,7 +72,7 @@ impl IrGenerator<'_> {
                 .scheduler_hint
                 .as_ref()
                 .map(|hint| SchedulerHints {
-                    parallelizable: hint.parallelizable,
+                    parallelizable: hint.parallelizable && touches_shared.is_empty(),
                     touches_shared: touches_shared.clone(),
                     estimated_cycles: hint.estimated_cycles.max(estimated_cycles),
                 })

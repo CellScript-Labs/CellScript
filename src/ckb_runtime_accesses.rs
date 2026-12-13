@@ -270,6 +270,7 @@ fn runtime_access_for_call(
         "__ckb_exec_cell_dep_u8_args"
             | "__ckb_exec_cell_dep_hex4"
             | "__ckb_spawn_wait_cell_dep_hex4"
+            | "__ckb_spawn_wait_cell_dep_no_args"
             | "__ckb_spawn_read_cell_dep_u64"
             | "__ckb_spawn_read_cell_dep_bytes"
     ) {
@@ -323,7 +324,7 @@ fn runtime_access_for_call(
 pub(super) fn body_ckb_runtime_accesses(
     params: &[ir::IrParam],
     body: &ir::IrBody,
-    _cell_type_kinds: &HashMap<String, ir::IrTypeKind>,
+    _resource_policies: &crate::metadata_layout::ResourcePolicies,
     type_layouts: &MetadataTypeLayouts,
 ) -> Vec<CkbRuntimeAccessMetadata> {
     let mut accesses = Vec::new();
@@ -479,13 +480,19 @@ pub(super) fn body_ckb_runtime_accesses(
                 ));
             }
             if let ir::IrInstruction::Call { func, args, .. } = instruction {
-                if func.runtime_helper() == Some(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbSpawnWaitCellDepHex4)
-                {
+                if matches!(
+                    func.runtime_helper(),
+                    Some(RuntimeHelper::CkbSpawnWaitCellDepHex4 | RuntimeHelper::CkbSpawnWaitCellDepNoArgs)
+                ) {
                     accesses.push(runtime_access_metadata(
                         "spawn-child-exit-checked",
                         "WAIT",
                         "Process",
-                        "ckb::spawn_wait_cell_dep_hex4",
+                        if func.runtime_helper() == Some(RuntimeHelper::CkbSpawnWaitCellDepNoArgs) {
+                            "ckb::trusted_spawn_wait_cell_dep_no_args"
+                        } else {
+                            "ckb::spawn_wait_cell_dep_hex4"
+                        },
                         "Process",
                         "external-adapter",
                         None,
@@ -764,6 +771,9 @@ fn ckb_v014_runtime_access(func: &str) -> Option<(&'static str, &'static str, &'
         )),
         "__ckb_exec_cell_dep_u8_args" => Some(("exec-process-replacement", "EXEC", "CellDep", "ckb::exec_cell_dep_u8_args")),
         "__ckb_exec_cell_dep_hex4" => Some(("exec-process-replacement", "EXEC", "CellDep", "ckb::exec_cell_dep_hex4")),
+        "__ckb_spawn_wait_cell_dep_no_args" => {
+            Some(("spawn-wait-checked", "SPAWN", "CellDep", "ckb::trusted_spawn_wait_cell_dep_no_args"))
+        }
         "__ckb_spawn_wait_cell_dep_hex4" => Some(("spawn-wait-checked", "SPAWN", "CellDep", "ckb::spawn_wait_cell_dep_hex4")),
         "__ckb_spawn_read_cell_dep_u64" => Some(("spawn-wait-checked", "SPAWN", "CellDep", "ckb::trusted_spawn_read_cell_dep_u64")),
         "__ckb_spawn_read_cell_dep_bytes" => {

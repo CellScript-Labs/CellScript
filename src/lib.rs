@@ -75,9 +75,9 @@ use metadata_abi_binding::cell_pattern_metadata;
 #[cfg(not(feature = "wasm"))]
 use metadata_abi_binding::{create_pattern_metadata, mutate_pattern_metadata, param_metadata_for_body};
 use metadata_constraints::bind_constraints_metadata;
-use metadata_layout::{metadata_cell_type_kinds, metadata_type_defs_by_name, metadata_type_layouts};
 #[cfg(not(feature = "wasm"))]
 use metadata_layout::{metadata_flow_state_fields, metadata_flow_states, module_validity_path_coverage};
+use metadata_layout::{metadata_resource_policies, metadata_type_defs_by_name, metadata_type_layouts};
 use metadata_validation::target_profile_artifact_policy_violations;
 pub use metadata_validation::validate_compile_metadata;
 #[cfg(not(feature = "wasm"))]
@@ -359,8 +359,6 @@ fn check_primitive_strict_015(module: &ast::Module) -> Result<()> {
     for item in &module.items {
         let (capabilities, type_name, span) = match item {
             ast::Item::Resource(r) => (&r.capabilities, r.name.as_str(), r.span),
-            ast::Item::Shared(s) => (&s.capabilities, s.name.as_str(), s.span),
-            ast::Item::Receipt(r) => (&r.capabilities, r.name.as_str(), r.span),
             _ => continue,
         };
         for cap in capabilities {
@@ -2125,6 +2123,7 @@ pub struct TypeMetadata {
     pub capability_set_version: u32,
     pub capabilities: Vec<String>,
     pub claim_output: Option<String>,
+    pub shared_contention: bool,
     pub flow_states: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flow_state_field: Option<String>,
@@ -2897,7 +2896,7 @@ pub fn compile_metadata_with_diagnostics(
     };
     let target_profile = TargetProfile::Ckb;
 
-    let mut diagnostics = visibility_migration_diagnostics(&ast);
+    let mut diagnostics = Vec::new();
     diagnostics.extend(frontend::legacy_temporal_migration_diagnostics(source));
     diagnostics.extend(types::diagnostics(&ast));
     if diagnostics.iter().any(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error) {
@@ -3111,9 +3110,6 @@ fn project_frontend_diagnostics(project: &LoadedProject, options: &CompileOption
             diagnostics.push(attach_file_if_missing(error, &module.path));
         }
 
-        diagnostics.extend(
-            visibility_migration_diagnostics(&module.ast).into_iter().map(|warning| attach_file_if_missing(warning, &module.path)),
-        );
         diagnostics.extend(
             frontend::legacy_temporal_migration_diagnostics(&module.source)
                 .into_iter()
@@ -3840,82 +3836,15 @@ fn generic_instantiation_metadata(ir: &ir::IrModule) -> Vec<GenericInstantiation
 
 #[cfg(not(feature = "wasm"))]
 fn bind_public_interface(metadata: &mut CompileMetadata, ast: &ast::Module, resolver: Option<&ModuleResolver>) -> Result<()> {
-    for warning in visibility_migration_diagnostics(ast) {
-        if !metadata.constraints.warnings.contains(&warning.message) {
-            metadata.constraints.warnings.push(warning.message.clone());
-        }
-    }
     metadata.public_interface = interface::build_with_resolver(ast, metadata, resolver)?;
     metadata.interface_hash = interface::hash(&metadata.public_interface);
     Ok(())
 }
 
 #[cfg(feature = "wasm")]
-fn bind_public_interface(metadata: &mut CompileMetadata, ast: &ast::Module, resolver: Option<&ModuleResolver>) -> Result<()> {
+fn bind_public_interface(_metadata: &mut CompileMetadata, ast: &ast::Module, resolver: Option<&ModuleResolver>) -> Result<()> {
     effects::infer_module(ast, resolver)?;
-    for warning in visibility_migration_diagnostics(ast) {
-        if !metadata.constraints.warnings.contains(&warning.message) {
-            metadata.constraints.warnings.push(warning.message.clone());
-        }
-    }
     Ok(())
-}
-
-pub fn visibility_migration_diagnostics(module: &ast::Module) -> Vec<CompileError> {
-    let source_items = module.items.iter().chain(module.interface_templates.iter()).filter_map(|item| {
-        let name = item.name()?;
-        if item.is_specialization() {
-            return None;
-        }
-        let span = match item {
-            ast::Item::BoundPolicy(def) => def.span(),
-            ast::Item::DataShape(def) => def.span,
-            ast::Item::Collections(def) => def.span,
-            ast::Item::CellRoles(def) => def.span,
-            ast::Item::Resource(def) => def.span,
-            ast::Item::Shared(def) => def.span,
-            ast::Item::Receipt(def) => def.span,
-            ast::Item::Struct(def) => def.span,
-            ast::Item::Invariant(def) => def.span,
-            ast::Item::Const(def) => def.span,
-            ast::Item::Enum(def) => def.span,
-            ast::Item::Action(def) => def.span,
-            ast::Item::Function(def) => def.span,
-            ast::Item::Lock(def) => def.span,
-            ast::Item::Flow(_) | ast::Item::Use(_) => return None,
-        };
-        Some((name, module.visibility_of(name), span))
-    });
-    let items = source_items.collect::<Vec<_>>();
-    if !items.iter().any(|(_, visibility, _)| *visibility != ast::Visibility::ImplicitPublic) {
-        return Vec::new();
-    }
-    let implicit = items
-        .iter()
-        .filter(|(_, visibility, _)| *visibility == ast::Visibility::ImplicitPublic)
-        .map(|(name, _, _)| (*name).to_string())
-        .collect::<Vec<_>>();
-    if implicit.is_empty() {
-        return Vec::new();
-    }
-    vec![CompileError::warning(
-        format!(
-            "module '{}' mixes explicit visibility with public-by-default declarations; add public, public(package), or private to: {}",
-            module.name,
-            implicit.join(", ")
-        ),
-        items
-            .iter()
-            .find(|(_, visibility, _)| *visibility == ast::Visibility::ImplicitPublic)
-            .map_or(module.span, |(_, _, span)| *span),
-    )
-    .with_code(crate::error::DiagnosticCode::W2500)
-    .with_details(serde_json::json!({
-        "module": module.name,
-        "implicit_visibility": "implicit-public",
-        "items": implicit,
-        "migration": "choose public, public(package), or private explicitly",
-    }))]
 }
 
 #[cfg(not(feature = "wasm"))]

@@ -197,7 +197,7 @@ fn instantiate(batch: &Batch) -> u64 {{ let a = scoped::<u64>(1, batch);\nlet b 
             (SOURCE.replace("element: Vec<u8>", "element: Absent"), "ordinary record"),
             (SOURCE.replace("element: Entry", "element: Batch"), "ordinary record"),
             (SOURCE.replace("payload: Vec<u8>", "payload: Vec<u64>"), "one Vec<u8> payload"),
-            (SOURCE.replace("data_shape Messages", "public data_shape Messages"), "module-local"),
+            (SOURCE.replace("data_shape Messages", "pub data_shape Messages"), "module-local"),
             (SOURCE.replace("data_shape Messages", "data_shape Entry"), "duplicate"),
             (SOURCE.replace("data_shape Messages", "data_shape Vec"), "reserved"),
         ] {
@@ -207,7 +207,7 @@ fn instantiate(batch: &Batch) -> u64 {{ let a = scoped::<u64>(1, batch);\nlet b 
             assert_ne!(error.span, crate::error::Span::default());
         }
         // Unused declarations are still checked at their declaration span.
-        let unused = "module invalid_shape;\ndata_shape Wrong { element: Missing, limits { items: 1, payload_bytes: 8, encoded_bytes: 32 } }\naction inspect() { require true; }";
+        let unused = "module invalid_shape;\ndata_shape Wrong { element: Missing, limits { items: 1, payload_bytes: 8, encoded_bytes: 32 } }\npub action inspect() { require true; }";
         assert!(crate::compile(unused, CompileOptions { edition: CellScriptEdition::Edition2027, ..Default::default() })
             .unwrap_err()
             .message

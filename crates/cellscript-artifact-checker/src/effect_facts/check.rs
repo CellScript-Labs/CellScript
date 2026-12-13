@@ -264,10 +264,7 @@ fn carries(ty: &str, record: &TypedSemanticRecord) -> bool {
                 | "ScriptView"
         )
     ) || parse_witness_bytes_view_type(ty, WitnessViewSyntax::TrimArguments).is_some()
-        || record
-            .types
-            .iter()
-            .any(|definition| definition.name == ty && matches!(definition.kind.as_str(), "resource" | "shared" | "receipt"))
+        || record.types.iter().any(|definition| definition.name == ty && matches!(definition.kind.as_str(), "resource"))
 }
 fn read(facts: &mut EffectFacts, value: &Value, access: Access, strict: bool) -> Result<(), CheckerError> {
     if strict && (value.sources.is_empty() || value.plain) {

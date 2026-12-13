@@ -57,7 +57,6 @@ non-overlapping `E2xxx` range. Typed source-boundary diagnostics use `E1xxx`.
 | `E2601` | `package-instance-conflict` | One selected dependency graph contains incompatible versions, sources, feature roots, or environments for the same package coordinate. | Align every incoming edge on one explicit package instance, then repin the lockfile. |
 | `E2700` | `workspace-graph-invalid` | A workspace member set, dependency edge, authoritative member lock, or build order is invalid. | Fix workspace membership and member locks, then resolve the complete acyclic graph before compiling any member. |
 | `E2900` | `backend-invariant` | An internal backend invariant failed after semantic checking. | Retain the source and compiler version and report a compiler defect. |
-| `W2500` | `implicit-public` | A module mixes explicit visibility with declarations that retain implicit public visibility. | Add `public`, `public(package)`, or `private` to every declaration listed by the warning. |
 | `W3012` | `legacy-raw-temporal-api` | Source uses a retained raw-`u64` CKB temporal API for which the typed domain contract has a total replacement. | Apply the language-server migration action or use the explicit replacement in the warning; the outer raw-`u64` result remains compatible. |
 
 The CLI exposes these codes in human diagnostics and in the `diagnostics[].code`

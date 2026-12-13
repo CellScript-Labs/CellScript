@@ -14,22 +14,22 @@ use finance_deployment::{
 
 use finance_math::mul_div_ceil;
 
-public struct CreditRow has fixed, serializable {
+pub struct CreditRow has fixed, serializable {
     order: Hash,
     output_index: u64,
     amount: u128,
 }
 
-private const EXECUTE: u64 = 0;
+const EXECUTE: u64 = 0;
 
-private const RETURN_TO_AUTHORIZER: u64 = 1;
+const RETURN_TO_AUTHORIZER: u64 = 1;
 
-private const MAX_CREDITS: u64 = 4;
+const MAX_CREDITS: u64 = 4;
 
-private const MAX_AMOUNT: u128 = 1000000000000;
+const MAX_AMOUNT: u128 = 1000000000000;
 // The complete, fixed allocation table is actual input 0. Every participant
 // reads the same Cell, whose full data hash is committed by this Lock's args.
-public resource AllocationData has store {
+pub resource AllocationData has store {
     authorizer: Hash,
     allowed_order_code: Hash,
     network: Hash,
@@ -43,11 +43,11 @@ public resource AllocationData has store {
 }
 // operation 0 executes the committed plan; operation 1 returns every controlled
 // Cell unchanged to the real authorizer after a stale or abandoned plan.
-public lock verify(witness operation: u64, witness auth_index: u64) {
+pub lock verify(witness operation: u64, witness auth_index: u64) {
     check_allocation_lock(operation, auth_index)
 }
 
-private fn check_allocation_lock(operation: u64, auth_index: u64) -> bool {
+fn check_allocation_lock(operation: u64, auth_index: u64) -> bool {
     if (ckb::cell_count(source::input(0)) == 0) {
         return false;
     }
@@ -77,11 +77,11 @@ private fn check_allocation_lock(operation: u64, auth_index: u64) -> bool {
 // This profile pins the actual repo upstream secp256k1-blake160-sighash-all
 // executable used in its all-group VM evidence, data2 and exactly 20 args bytes.
 // It is a code identity, not a claim of public-network deployment.
-private fn authorizer_code_hash() -> Hash {
+fn authorizer_code_hash() -> Hash {
     return Hash::from_bytes(b"\x70\x9f\x3f\xda\x12\xf5\x61\xcf\xac\xf9\x22\x73\xc5\x7a\x98\xfe\xde\x18\x8a\x3f\x1a\x59\xb1\xf8\x88\xd1\x13\xf9\xcc\xe0\x86\x49");
 }
 
-private fn real_authorizer_at(index: u64) -> bool {
+fn real_authorizer_at(index: u64) -> bool {
     let inputs = ckb::cell_count(source::input(0));
     if (index == 0) || (index >= inputs) {
         return false;
@@ -93,7 +93,7 @@ private fn real_authorizer_at(index: u64) -> bool {
     return (ckb::cell_lock_size(auth) == 73);
 }
 
-private fn check_authorizer() -> bool {
+fn check_authorizer() -> bool {
     let descriptor = source::input(0);
     let outputs = ckb::cell_count(source::output(0));
     let table = ckb::input::<AllocationData>(0).data;
@@ -110,7 +110,7 @@ private fn check_authorizer() -> bool {
     return (ckb::cell_capacity(refund) >= ckb::cell_capacity(descriptor));
 }
 
-private fn return_controlled_cells(auth_index: u64) -> bool {
+fn return_controlled_cells(auth_index: u64) -> bool {
     let inputs = ckb::cell_count(source::input(0));
     let outputs = ckb::cell_count(source::output(0));
     if (inputs > 32) || (outputs > 32) || !real_authorizer_at(auth_index) {
@@ -146,7 +146,7 @@ private fn return_controlled_cells(auth_index: u64) -> bool {
     return true;
 }
 
-public fn credited_amount(order: Hash) -> u128 {
+pub fn credited_amount(order: Hash) -> u128 {
     let table = ckb::input::<AllocationData>(0).data;
     let count = table.credit_count;
     if count > MAX_CREDITS {
@@ -168,7 +168,7 @@ public fn credited_amount(order: Hash) -> u128 {
     return total;
 }
 
-private fn input_escrow(index: u64, order: Hash, controller: Hash, asset: Hash, amount: u128) -> bool {
+fn input_escrow(index: u64, order: Hash, controller: Hash, asset: Hash, amount: u128) -> bool {
     let cell = source::input(index);
     if ckb::cell_data_size(cell) != 112 {
         return false;
@@ -192,7 +192,7 @@ private fn input_escrow(index: u64, order: Hash, controller: Hash, asset: Hash, 
     return true;
 }
 
-private fn output_escrow(index: u64, order: Hash, controller: Hash, asset: Hash, amount: u128) -> bool {
+fn output_escrow(index: u64, order: Hash, controller: Hash, asset: Hash, amount: u128) -> bool {
     let cell = source::output(index);
     if ckb::cell_data_size(cell) != 112 {
         return false;
@@ -216,7 +216,7 @@ private fn output_escrow(index: u64, order: Hash, controller: Hash, asset: Hash,
     return true;
 }
 
-private fn participant(index: u64, order: Hash) -> bool {
+fn participant(index: u64, order: Hash) -> bool {
     let inputs = ckb::cell_count(source::input(0));
     let outputs = ckb::cell_count(source::output(0));
     if (index + 1 >= inputs) {
@@ -306,7 +306,7 @@ private fn participant(index: u64, order: Hash) -> bool {
     return (credited <= MAX_AMOUNT) && (credited >= next_entitlement - entitlement);
 }
 
-private fn valid_rows(first: u64, second: u64, first_order: Hash, second_order: Hash, count: u64, credit_count: u64) -> bool {
+fn valid_rows(first: u64, second: u64, first_order: Hash, second_order: Hash, count: u64, credit_count: u64) -> bool {
     let credits = ckb::input::<AllocationData>(0).data.credits;
     let outputs = ckb::cell_count(source::output(0));
     let mut previous_order = 0;
@@ -376,7 +376,7 @@ private fn valid_rows(first: u64, second: u64, first_order: Hash, second_order: 
     return true;
 }
 
-private fn participant_states(expected_order_code: Hash) -> bool {
+fn participant_states(expected_order_code: Hash) -> bool {
     let inputs = ckb::cell_count(source::input(0));
     let mut index = 1;
     while (index < inputs) {
@@ -391,7 +391,7 @@ private fn participant_states(expected_order_code: Hash) -> bool {
     return true;
 }
 
-private fn check_participant_identity(index: u64, expected_order: Hash) -> bool {
+fn check_participant_identity(index: u64, expected_order: Hash) -> bool {
     let state = source::input(index);
     if (ckb::cell_data_size(state) != 320) || !ckb::cell_has_type(state) {
         return false;
@@ -404,7 +404,7 @@ private fn check_participant_identity(index: u64, expected_order: Hash) -> bool 
     return (ckb::cell_type_hash(state) == expected_order) && (ckb::input::<OrderState>(index).data.order == expected_order);
 }
 
-private fn check_participant_set(inputs: u64, expected_order_code: Hash, first_order: Hash, second_order: Hash,
+fn check_participant_set(inputs: u64, expected_order_code: Hash, first_order: Hash, second_order: Hash,
 count: u64, credits: u64) -> bool {
     let mut found = 0;
     let mut first = 0;
@@ -434,7 +434,7 @@ count: u64, credits: u64) -> bool {
 }
 // Used by this allocator and by every participating Order Lock. The caller's
 // actual code hash, not an untrusted name, selects the complete participant set.
-public fn verify_table(expected_order_code: Hash) -> bool {
+pub fn verify_table(expected_order_code: Hash) -> bool {
     let inputs = ckb::cell_count(source::input(0));
     let outputs = ckb::cell_count(source::output(0));
     if (inputs == 0) || (inputs > 32) || (outputs > 32) {

@@ -1,6 +1,6 @@
 use super::verifier_obligations::TransactionResourceObligation;
 use super::{ir, runtime_errors, PoolInvariantMetadata, PoolPrimitiveMetadata, PoolRuntimeInputRequirementMetadata};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 pub(super) fn pool_runtime_required_components(name: &str, operation: &str, checked_protocol_components: &[String]) -> Vec<String> {
     let components = match operation {
@@ -1011,31 +1011,34 @@ pub(super) fn body_assert_invariant_count(body: &ir::IrBody) -> usize {
         .count()
 }
 
-pub(super) fn is_pool_pattern_candidate(type_name: &str, cell_type_kinds: &HashMap<String, ir::IrTypeKind>) -> bool {
-    type_name == "Pool" && cell_type_kinds.get(type_name) == Some(&ir::IrTypeKind::Shared)
+pub(super) fn is_pool_pattern_candidate(type_name: &str, resource_policies: &crate::metadata_layout::ResourcePolicies) -> bool {
+    type_name == "Pool" && resource_policies.get(type_name).is_some_and(|policy| policy.shared_contention)
 }
 
-pub(super) fn pool_pattern_candidate_type_names(ty: &ir::IrType, cell_type_kinds: &HashMap<String, ir::IrTypeKind>) -> Vec<String> {
+pub(super) fn pool_pattern_candidate_type_names(
+    ty: &ir::IrType,
+    resource_policies: &crate::metadata_layout::ResourcePolicies,
+) -> Vec<String> {
     let mut names = BTreeSet::new();
-    collect_pool_pattern_candidate_type_names(ty, cell_type_kinds, &mut names);
+    collect_pool_pattern_candidate_type_names(ty, resource_policies, &mut names);
     names.into_iter().collect()
 }
 
 fn collect_pool_pattern_candidate_type_names(
     ty: &ir::IrType,
-    cell_type_kinds: &HashMap<String, ir::IrTypeKind>,
+    resource_policies: &crate::metadata_layout::ResourcePolicies,
     names: &mut BTreeSet<String>,
 ) {
     match ty {
-        ir::IrType::Named(name) if is_pool_pattern_candidate(name, cell_type_kinds) => {
+        ir::IrType::Named(name) if is_pool_pattern_candidate(name, resource_policies) => {
             names.insert(name.clone());
         }
         ir::IrType::Array(inner, _) | ir::IrType::Ref(inner) | ir::IrType::MutRef(inner) => {
-            collect_pool_pattern_candidate_type_names(inner, cell_type_kinds, names);
+            collect_pool_pattern_candidate_type_names(inner, resource_policies, names);
         }
         ir::IrType::Tuple(items) => {
             for item in items {
-                collect_pool_pattern_candidate_type_names(item, cell_type_kinds, names);
+                collect_pool_pattern_candidate_type_names(item, resource_policies, names);
             }
         }
         _ => {}

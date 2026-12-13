@@ -7,7 +7,7 @@ fn cellc_source_contract_builds_and_plans_keep_separate_cache_entries() {
     std::fs::create_dir(root.join("src")).unwrap();
     std::fs::write(root.join("Cell.toml"), "[package]\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\nname = \"source_contract_cache\"\nversion = \"0.1.0\"\n")
         .unwrap();
-    std::fs::write(root.join("src/main.cell"), "module source_contract_cache;\npublic struct Value has copy, drop, store, fixed, serializable, non_linear { amount: u64, }\npublic fn unused(value: u64) -> u64 { value }\npublic action verify(witness value: Value) {  require value.amount == 1; }\n").unwrap();
+    std::fs::write(root.join("src/main.cell"), "module source_contract_cache;\npub struct Value has copy, drop, store, fixed, serializable, non_linear { amount: u64, }\npub fn unused(value: u64) -> u64 { value }\npub action verify(witness value: Value) {  require value.amount == 1; }\n").unwrap();
     let mut elf = None;
     let mut unit_ids = std::collections::BTreeMap::new();
     let mut cache_keys = std::collections::BTreeMap::new();
@@ -86,7 +86,7 @@ target = "riscv64-elf"
 "#).unwrap();
     std::fs::write(root.join("src/main.cell"), r#"
 module assurance_modes;
-action verify(witness expected: u64) { require expected > 0; }
+pub action verify(witness expected: u64) { require expected > 0; }
 "#).unwrap();
     lock_package(root);
 
@@ -188,7 +188,7 @@ version = "0.1.0"
     .unwrap();
 
     let source = r#"module cache_test;
-action compute() -> u64 {
+pub action compute() -> u64 {
 
         let x: u64 = 123;
         return x;
@@ -232,7 +232,7 @@ version = "0.1.0"
     .unwrap();
 
     let source_v1 = r#"module inval_test;
-action compute() -> u64 {
+pub action compute() -> u64 {
 
         let x: u64 = 1;
         return x;
@@ -246,7 +246,7 @@ action compute() -> u64 {
 
     // Modify source
     let source_v2 = r#"module inval_test;
-action compute() -> u64 {
+pub action compute() -> u64 {
 
         let x: u64 = 2;
         return x;
@@ -280,7 +280,7 @@ version = "0.1.0"
     .unwrap();
 
     let source = r#"module clean_test;
-action compute() -> u64 {
+pub action compute() -> u64 {
 
         let x: u64 = 55;
         return x;
@@ -356,7 +356,7 @@ version = "0.1.0"
     .unwrap();
 
     let source = r#"module entry_bypass;
-action compute() -> u64 {
+pub action compute() -> u64 {
 
         let x: u64 = 10;
         return x;

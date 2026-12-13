@@ -67,16 +67,6 @@ impl LspServer {
                         });
                     }
                 }
-                Item::Shared(s) if !s.fields.is_empty() => {
-                    let range = span_to_range(content, s.span);
-                    ranges.push(FoldingRange {
-                        start_line: range.start.line,
-                        start_character: Some(range.start.character),
-                        end_line: range.end.line,
-                        end_character: Some(range.end.character),
-                        kind: Some(FoldingRangeKind::Region),
-                    });
-                }
                 _ => {}
             }
         }

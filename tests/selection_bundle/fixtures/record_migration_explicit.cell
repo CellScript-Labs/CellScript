@@ -5,10 +5,10 @@
 // are positive, unique and strictly increasing. No creation, burn or merge.
 module cellscript::language::batches::record_migration;
 
-struct Message { revision: u64, payload: Vec<u8>, }
+pub struct Message { revision: u64, payload: Vec<u8>, }
 
-resource Document has store { messages: NestedValues<Message, 8, 256, 2280>, id: u64, revision: u64, }
-resource Registry has store { id: u64, revision: u64, }
+pub resource Document has store { messages: NestedValues<Message, 8, 256, 2280>, id: u64, revision: u64, }
+pub resource Registry has store { id: u64, revision: u64, }
 
 cell_roles Migration {
     limits { input_scan: 32, output_scan: 32, selected_per_side: 9, aggregate_bytes: 32768 },
@@ -26,7 +26,7 @@ cell_roles Migration {
     }
 }
 
-fn same_payload(before: NestedBytesView<256>, after: NestedBytesView<256>) -> bool {
+pub fn same_payload(before: NestedBytesView<256>, after: NestedBytesView<256>) -> bool {
     if (before.len() != after.len()) { return false; }
     for i in 0..before.len() {
         if (before[i] != after[i]) { return false; }
@@ -34,12 +34,12 @@ fn same_payload(before: NestedBytesView<256>, after: NestedBytesView<256>) -> bo
     return true;
 }
 
-fn same_message(before: NestedRecordView<Message, 256>, after: NestedRecordView<Message, 256>) -> bool {
+pub fn same_message(before: NestedRecordView<Message, 256>, after: NestedRecordView<Message, 256>) -> bool {
     if (before.revision != after.revision) { return false; }
     return same_payload(before.payload, after.payload);
 }
 
-fn migrate_document(before: InputView<Document>, after: OutputView<Document>, note: NestedRecordView<Message, 256>, revision: u64) -> bool {
+pub fn migrate_document(before: InputView<Document>, after: OutputView<Document>, note: NestedRecordView<Message, 256>, revision: u64) -> bool {
     if (before.data.id != after.data.id) { return false; }
     if (before.data.revision != revision) { return false; }
     if (after.data.revision != revision + 1) { return false; }
@@ -60,7 +60,7 @@ fn migrate_document(before: InputView<Document>, after: OutputView<Document>, no
     return true;
 }
 
-action migrate(witness release_note: NestedValues<Message, 8, 256, 2280>) -> u64 {
+pub action migrate(witness release_note: NestedValues<Message, 8, 256, 2280>) -> u64 {
 
     require (release_note.len() == 1);
     let selected = ckb::select_cell_roles::<Migration>();

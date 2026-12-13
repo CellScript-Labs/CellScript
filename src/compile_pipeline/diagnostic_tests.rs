@@ -1,18 +1,16 @@
 use super::*;
 
 #[test]
-fn mixed_explicit_and_legacy_visibility_emits_one_migration_warning() {
+fn visibility_defaults_to_private_without_migration_warnings() {
     let report = compile_metadata_with_diagnostics(
-        "module visibility;\npublic fn explicit() -> u64 { return 1; }\nfn implicit() -> u64 { return 2; }\n",
+        "module visibility; pub fn explicit() -> u64 { return 1; } fn hidden() -> u64 { return 2; }",
         CURRENT_EDITION,
         None,
     );
-    assert!(report.metadata.is_some());
-    let warnings = report.diagnostics.iter().filter(|diagnostic| diagnostic.code.as_deref() == Some("W2500")).collect::<Vec<_>>();
-    assert_eq!(warnings.len(), 1);
-    assert_eq!(warnings[0].severity, DiagnosticSeverity::Warning);
-    assert!(warnings[0].message.contains("implicit"));
-    assert!(report.metadata.unwrap().constraints.warnings.iter().any(|warning| warning.contains("public-by-default")));
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+    let interface = report.metadata.unwrap().public_interface;
+    assert_eq!(interface.callables.len(), 1);
+    assert_eq!(interface.callables[0].name, "explicit");
 }
 
 #[test]
@@ -20,12 +18,12 @@ fn compile_metadata_diagnostics_collects_multiple_type_errors() {
     let source = r#"
 module multi_errors;
 
-action bad_one() -> u64 {
+pub action bad_one() -> u64 {
 
         return true;
 }
 
-action bad_two() -> bool {
+pub action bad_two() -> bool {
 
         return 1;
 }
@@ -42,7 +40,7 @@ fn compile_metadata_diagnostics_collects_multiple_parse_errors() {
     let source = r#"
 module multi_parse_errors;
 
-action bad() -> bool {
+pub action bad() -> bool {
 
         let first: u64 true;
         let second: bool 1;
@@ -65,7 +63,7 @@ fn compile_sources_metadata_diagnostics_collects_parse_errors_across_files() {
             source: r#"
 module demo::main;
 
-action bad() -> bool {
+pub action bad() -> bool {
 
         let first: u64 true;
         return true;
@@ -79,7 +77,7 @@ action bad() -> bool {
             source: r#"
 module demo::helper;
 
-action also_bad() -> bool {
+pub action also_bad() -> bool {
 
         let second: bool 1;
         return true;
@@ -100,7 +98,7 @@ fn compile_metadata_diagnostics_collects_multiple_statement_errors() {
     let source = r#"
 module multi_errors;
 
-action bad() -> bool {
+pub action bad() -> bool {
 
         let first: u64 = true;
         let second: bool = 1;
@@ -119,7 +117,7 @@ fn compile_metadata_diagnostics_span_primitive_return_errors() {
     let source = r#"
 module return_span;
 
-action bad() -> bool {
+pub action bad() -> bool {
 
         return 1;
 }
@@ -139,11 +137,11 @@ fn compile_metadata_diagnostics_infers_each_independent_action_effect() {
     let source = r#"
 module multi_ir_errors;
 
-resource Token {
+pub resource Token {
 amount: u64,
 }
 
-action issue_one(witness amount: u64) -> Token {
+pub action issue_one(witness amount: u64) -> Token {
 
     let out = create Token {
         amount: amount,
@@ -151,7 +149,7 @@ action issue_one(witness amount: u64) -> Token {
     return out;
 }
 
-action issue_two(witness amount: u64) -> Token {
+pub action issue_two(witness amount: u64) -> Token {
 
     let out = create Token {
         amount: amount,
@@ -174,13 +172,13 @@ action issue_two(witness amount: u64) -> Token {
 fn compile_metadata_diagnostics_preserves_independent_ir_errors_during_effect_inference() {
     let source = r#"
 module multi_ir_errors;
-resource Token has store { amount: u64, }
-action issue_one(witness handle: ExactScriptHandle, witness expected: Hash) -> u64 {
+pub resource Token has store { amount: u64, }
+pub action issue_one(witness handle: ExactScriptHandle, witness expected: Hash) -> u64 {
     let input = ckb::input::<Token>(0);
     ckb::require_cell_lock_exact_handle(input, handle, expected);
     return 0;
 }
-action issue_two(witness handle: ExactScriptHandle, witness expected: Hash) -> u64 {
+pub action issue_two(witness handle: ExactScriptHandle, witness expected: Hash) -> u64 {
     let input = ckb::input::<Token>(0);
     ckb::require_cell_type_exact_handle(input, handle, expected);
     return 0;

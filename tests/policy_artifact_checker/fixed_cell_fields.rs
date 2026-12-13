@@ -157,7 +157,7 @@ fn fixed_cell_fields_reject_unproved_owner_syscalls_after_native_materialization
 fn fixed_cell_fields_enforce_256_sites_without_raising_variant_or_read_limits() {
     for extra in [false, true] {
         let mut source =
-            "module field_site_bounds;\nresource Token has store, consume { a: u8, b: u16, c: u32, d: u64, e: u8, }\n".to_owned();
+            "module field_site_bounds;\npub resource Token has store, consume { a: u8, b: u16, c: u32, d: u64, e: u8, }\n".to_owned();
         let mut selected = declaration();
         selected.actions.clear();
         selected.common_checks.clear();
@@ -306,7 +306,7 @@ fn fixed_cell_reads_reject_rebound_machine_setup_and_length_mutations() {
 
 #[test]
 fn fixed_cell_reads_reject_missing_source_contracts_and_noncanonical_boolean_layouts() {
-    let source = "module bool_read;\nresource Token has store, consume { amount: bool, }\naction mint(witness recipient: Address) {  create Token { amount: true, } with_lock(recipient) }\n";
+    let source = "module bool_read;\npub resource Token has store, consume { amount: bool, }\npub action mint(witness recipient: Address) {  create Token { amount: true, } with_lock(recipient) }\n";
     let mut selected = declaration();
     selected.actions.retain(|action| action.action == "mint");
     selected.common_checks.clear();
@@ -326,7 +326,7 @@ fn fixed_cell_reads_reject_missing_source_contracts_and_noncanonical_boolean_lay
 #[test]
 fn fixed_cell_reads_have_real_read_count_and_instruction_budget_limits() {
     for count in [64, 65] {
-        let mut source = "module read_count;\nresource Token has store, consume { amount: u64, }\n".to_string();
+        let mut source = "module read_count;\npub resource Token has store, consume { amount: u64, }\n".to_string();
         for index in 0..64 {
             let input = if count == 65 && index == 0 { "input before: Token, " } else { "" };
             let consume = if input.is_empty() { "" } else { "require before.amount == 7;\nconsume before;\n" };

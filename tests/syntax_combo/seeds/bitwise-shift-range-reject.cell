@@ -2,6 +2,6 @@
 // audit: contains=shift amount 8 is out of range for 8-bit u8
 module cellscript::audit::seed_bitwise_shift_range_reject;
 
-fn invalid(value: u8) -> u8 {
+pub fn invalid(value: u8) -> u8 {
     return value << 8;
 }

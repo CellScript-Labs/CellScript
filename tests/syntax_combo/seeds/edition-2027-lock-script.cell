@@ -3,11 +3,11 @@
 
 module cellscript::audit::edition_2027_lock_script;
 
-resource Vault has store {
+pub resource Vault has store {
     owner: Address,
 }
 
-lock unlock(
+pub lock unlock(
     protected vault: Vault,
     lock_args owner: Address,
     witness claimed_owner: Address,

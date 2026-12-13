@@ -34,7 +34,7 @@ pub(crate) fn derive(contract: &Contract, types: &BTreeMap<&str, &TypedSemanticT
     let mut layouts = Vec::new();
     for role in &contract.roles {
         let ty = types.get(role.type_name.as_str()).ok_or("unknown role schema")?;
-        if !matches!(ty.kind.as_str(), "resource" | "shared" | "receipt") {
+        if !matches!(ty.kind.as_str(), "resource") {
             return Err("role requires a Cell schema");
         }
         let key = ty.fields.iter().find(|field| field.name == role.identity_field).ok_or("missing identity field")?;

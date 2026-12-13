@@ -105,11 +105,11 @@ fn protocol_graph_pool_source() -> String {
     r#"
 module test;
 
-resource Pool has store {
+pub resource Pool has store {
     reserve: u64,
 }
 
-action swap(input pool: Pool,  output output: Pool) {
+pub action swap(input pool: Pool,  output output: Pool) {
     transition pool -> output;
 
         require output.reserve == pool.reserve;
@@ -122,12 +122,12 @@ fn protocol_graph_explicit_role_source() -> String {
     r#"
 module test;
 
-enum SwapState {
+pub enum SwapState {
     Pending,
     Claimed,
 }
 
-resource SwapLock has store {
+pub resource SwapLock has store {
     state: SwapState,
     participant: Address,
 }
@@ -138,7 +138,7 @@ flow SwapLock.state {
     Pending -> Claimed;
 }
 
-action claim(input swap: SwapLock, witness participant: Address,  output output: SwapLock) {
+pub action claim(input swap: SwapLock, witness participant: Address,  output output: SwapLock) {
     transition swap.state: Pending -> output.state: Claimed;
 
         require participant == swap.participant;
@@ -151,12 +151,12 @@ fn protocol_graph_conflicting_role_source() -> String {
     r#"
 module test;
 
-enum SwapState {
+pub enum SwapState {
     Pending,
     Refunded,
 }
 
-resource SwapLock has store {
+pub resource SwapLock has store {
     state: SwapState,
     initiator: Address,
     participant: Address,
@@ -168,7 +168,7 @@ flow SwapLock.state {
     Pending -> Refunded;
 }
 
-action refund(input swap: SwapLock, witness initiator: Address,  output output: SwapLock) {
+pub action refund(input swap: SwapLock, witness initiator: Address,  output output: SwapLock) {
     transition swap.state: Pending -> output.state: Refunded;
 
         require initiator == swap.participant;
@@ -181,12 +181,12 @@ fn protocol_graph_weak_field_role_source() -> String {
     r#"
 module test;
 
-resource Vault has store {
+pub resource Vault has store {
     owner: Address,
     amount: u64,
 }
 
-action inspect(input vault: Vault,  output output: Vault) {
+pub action inspect(input vault: Vault,  output output: Vault) {
 
         require output.amount == vault.amount;
 }
@@ -200,7 +200,7 @@ fn cyclic_flow_template_layout_source() -> String {
     r#"
 module demo::cyclic_flow;
 
-resource Pool has store {
+pub resource Pool has store {
     state: u8,
     reserve: u64,
 }
@@ -210,13 +210,13 @@ flow Pool.state {
     Closed -> Open;
 }
 
-action close(input pool_before: Pool,  output pool_after: Pool) {
+pub action close(input pool_before: Pool,  output pool_after: Pool) {
     transition pool_before.state: Open -> pool_after.state: Closed;
 
         require pool_after.reserve == pool_before.reserve;
 }
 
-action reopen(input pool_before: Pool,  output pool_after: Pool) {
+pub action reopen(input pool_before: Pool,  output pool_after: Pool) {
     transition pool_before.state: Closed -> pool_after.state: Open;
 
         require pool_after.reserve == pool_before.reserve;
@@ -231,7 +231,7 @@ fn acyclic_flow_template_layout_source() -> String {
     r#"
 module demo::acyclic_flow;
 
-resource Grant has store {
+pub resource Grant has store {
     state: u8,
     amount: u64,
 }
@@ -241,7 +241,7 @@ flow Grant.state {
     Claimable -> FullyClaimed;
 }
 
-action claim(input grant_before: Grant,  output grant_after: Grant) {
+pub action claim(input grant_before: Grant,  output grant_after: Grant) {
     transition grant_before.state: Claimable -> grant_after.state: FullyClaimed;
 
         require grant_after.amount == grant_before.amount;
@@ -273,7 +273,7 @@ entry = "src/main.cell"
         r#"
 module demo::main;
 
-action identity(witness value: u64) -> u64 {
+pub action identity(witness value: u64) -> u64 {
 
         value
 }
@@ -741,18 +741,18 @@ fn xudt_conserved_source_with_runtime_helper() -> &'static str {
     r#"
 module demo::main;
 
-resource Token has store, create, consume {
+pub resource Token has store, create, consume {
     amount: u128,
 }
 
-invariant xudt_group_transfer_conservation {
+pub invariant xudt_group_transfer_conservation {
     trigger: type_group;
     scope: group;
     reads: group_inputs<Token>.amount, group_outputs<Token>.amount;
     assert_sum(group_outputs<Token>.amount) == assert_sum(group_inputs<Token>.amount);
 }
 
-action transfer(input input: Token,  output output: Token) {
+pub action transfer(input input: Token,  output output: Token) {
 
         xudt::require_group_amount_conserved();
         preserve output from input {
@@ -768,18 +768,18 @@ fn xudt_conserved_source_without_helper_call() -> &'static str {
     r#"
 module demo::main;
 
-resource Token has store, create, consume {
+pub resource Token has store, create, consume {
     amount: u128,
 }
 
-invariant xudt_group_transfer_conservation {
+pub invariant xudt_group_transfer_conservation {
     trigger: type_group;
     scope: group;
     reads: group_inputs<Token>.amount, group_outputs<Token>.amount;
     assert_sum(group_outputs<Token>.amount) == assert_sum(group_inputs<Token>.amount);
 }
 
-action transfer(input input: Token,  output output: Token) {
+pub action transfer(input input: Token,  output output: Token) {
 
         preserve output from input {
             amount,
@@ -811,7 +811,7 @@ fn atomic_swap_inline_source() -> &'static str {
     r#"
 module demo::atomic_swap;
 
-resource SwapLock has store, create, consume, replace, burn, read_ref {
+pub resource SwapLock has store, create, consume, replace, burn, read_ref {
     swap_id: Hash,
     initiator: Address,
     participant: Address,
@@ -822,14 +822,14 @@ resource SwapLock has store, create, consume, replace, burn, read_ref {
     state: u8,
 }
 
-receipt PreimageClaim has create, consume, burn {
+pub resource PreimageClaim has create, consume, burn {
     swap_id: Hash,
     preimage: Hash,
     claimed_by: Address,
     claimed_at: u64,
 }
 
-enum AssetType {
+pub enum AssetType {
     Native,
     Token(Hash),
 }
@@ -842,7 +842,7 @@ flow SwapLock.state {
     Pending -> Refunded;
 }
 
-action initiate_swap(witness swap_id: Hash, witness initiator: Address, witness participant: Address, witness hashlock: Hash, witness timeout_timepoint: u64, witness asset_type: AssetType, witness amount: u64,  output swap_lock: SwapLock) {
+pub action initiate_swap(witness swap_id: Hash, witness initiator: Address, witness participant: Address, witness hashlock: Hash, witness timeout_timepoint: u64, witness asset_type: AssetType, witness amount: u64,  output swap_lock: SwapLock) {
 
         require amount > 0, "zero amount";
         require timeout_timepoint > 0, "zero timeout";
@@ -850,7 +850,7 @@ action initiate_swap(witness swap_id: Hash, witness initiator: Address, witness 
 
 }
 
-action claim_with_preimage(input lock: SwapLock, witness preimage: Hash, witness claimed_by: Address, witness current_timepoint: u64,  output claim: PreimageClaim, output updated_lock: SwapLock) {
+pub action claim_with_preimage(input lock: SwapLock, witness preimage: Hash, witness claimed_by: Address, witness current_timepoint: u64,  output claim: PreimageClaim, output updated_lock: SwapLock) {
     transition lock.state: Pending -> updated_lock.state: Claimed;
 
         require claimed_by == lock.participant, "not the participant";
@@ -862,7 +862,7 @@ action claim_with_preimage(input lock: SwapLock, witness preimage: Hash, witness
 
 }
 
-action refund_after_timeout(input lock: SwapLock, witness refunded_by: Address, witness current_timepoint: u64,  output updated_lock: SwapLock) {
+pub action refund_after_timeout(input lock: SwapLock, witness refunded_by: Address, witness current_timepoint: u64,  output updated_lock: SwapLock) {
     transition lock.state: Pending -> updated_lock.state: Refunded;
 
         require refunded_by == lock.initiator, "not the initiator";
@@ -885,7 +885,8 @@ fn write_workspace_member(root: &std::path::Path, directory: &str, name: &str, d
         manifest.push_str(&format!("\n[dependencies.{alias}]\npath = \"{path}\"\n"));
     }
     std::fs::write(member.join("Cell.toml"), manifest).unwrap();
-    std::fs::write(member.join("src/main.cell"), format!("module {name};\n\naction run() -> u64 {{\n    \n        1\n}}\n")).unwrap();
+    std::fs::write(member.join("src/main.cell"), format!("module {name};\n\npub action run() -> u64 {{\n    \n        1\n}}\n"))
+        .unwrap();
     member
 }
 

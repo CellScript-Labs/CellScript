@@ -451,7 +451,7 @@ mod tests {
             ("cell_data_blake2b_span", "source::input(0), 0, 600", "ckb-exact-span-hash"),
         ] {
             let source = format!(
-                "module browser_reads;\naction verify() -> u64 {{ let value = ckb::{method}({args}); require value == value; return 0; }}"
+                "module browser_reads;\npub action verify() -> u64 {{ let value = ckb::{method}({args}); require value == value; return 0; }}"
             );
             let result: serde_json::Value = serde_json::from_str(&compile_metadata_json(&source, "2027", None)).unwrap();
             assert!(result.get("error").is_none(), "{result}");
@@ -467,14 +467,14 @@ mod tests {
         for method in ["cell_data_hash", "cell_data_hash_at"] {
             let args = if method.ends_with("_at") { "source::input(0), 0" } else { "source::input(0)" };
             let source =
-                format!("module browser_removed;\naction inspect() -> u64 {{ \nlet bytes = ckb::{method}({args}); return 0; }}");
+                format!("module browser_removed;\npub action inspect() -> u64 {{ \nlet bytes = ckb::{method}({args}); return 0; }}");
             let result: serde_json::Value = serde_json::from_str(&compile_metadata_json_diagnostics(&source, "2027", None)).unwrap();
             assert_eq!(result["error_count"], 1);
             assert_eq!(result["diagnostics"][0]["code"], "E1019");
             assert!(result["diagnostics"][0]["message"].as_str().unwrap().contains("removed legacy byte-buffer API"));
         }
         let invalid =
-            "module browser_reads;\naction verify() -> u64 { let value = ckb::cell_data_bytes32(source::input(0), true); return 0; }";
+            "module browser_reads;\npub action verify() -> u64 { let value = ckb::cell_data_bytes32(source::input(0), true); return 0; }";
         let result: serde_json::Value = serde_json::from_str(&compile_metadata_json_diagnostics(invalid, "2027", None)).unwrap();
         assert_eq!(result["error_count"], 1);
         assert!(result["diagnostics"][0]["message"].as_str().unwrap().contains("offset: u64"));
@@ -482,7 +482,7 @@ mod tests {
 
     #[test]
     fn wasm_typed_byte_vec_constructor_compiles_and_preserves_primary_diagnostic() {
-        let source = "module browser_bytes;\naction verify() {\nlet mut context: Vec<u8> = Vec::new();\ncontext.push(7 as u8);\nrequire context.len() == 1;\n}";
+        let source = "module browser_bytes;\npub action verify() {\nlet mut context: Vec<u8> = Vec::new();\ncontext.push(7 as u8);\nrequire context.len() == 1;\n}";
         let result: serde_json::Value = serde_json::from_str(&compile_metadata_json(source, "2027", None)).unwrap();
         assert!(result.get("error").is_none(), "{result}");
         assert_eq!(result["module"], "browser_bytes");
@@ -503,7 +503,7 @@ mod tests {
     fn wasm_zk_metadata_preserves_exact_contract() {
         let hash = |byte: u8| format!("Hash::from_bytes(b\"{}\")", format!("\\x{byte:02x}").repeat(32));
         let source = format!(
-            "module zk_browser;\naction update(witness proof: ZkTransitionProof, witness verifier: ExactScriptHandle) -> u64 {{\n\nzk::require_valid(\"transition\", proof, ckb::cell_dep(0), verifier, {}, {}, {}, {});\nreturn 0;\n}}\n",
+            "module zk_browser;\npub action update(witness proof: ZkTransitionProof, witness verifier: ExactScriptHandle) -> u64 {{\n\nzk::require_valid(\"transition\", proof, ckb::cell_dep(0), verifier, {}, {}, {}, {});\nreturn 0;\n}}\n",
             hash(1), hash(2).replace("Hash::", "VerificationKeyCommitment::"), hash(3), hash(4),
         );
         let result: serde_json::Value = serde_json::from_str(&compile_metadata_json(&source, "2027", None)).unwrap();
@@ -520,7 +520,7 @@ mod tests {
 
     #[test]
     fn wasm_success_returns_bounded_browser_summary() {
-        let source = "module demo;\n\npublic fn answer() -> u64 { return 42; }\n";
+        let source = "module demo;\n\npub fn answer() -> u64 { return 42; }\n";
         let result: serde_json::Value = serde_json::from_str(&compile_metadata_json(source, "2027", None)).unwrap();
         assert_eq!(result["metadata_scope"], "cellscript-browser-summary-v1");
         assert_eq!(result["module"], "demo");
@@ -535,7 +535,7 @@ mod tests {
 
     #[test]
     fn wasm_rejects_unknown_editions_and_unbounded_public_generic_layouts() {
-        let source = "module unknown_edition;\naction verify() -> u64 { return 0; }";
+        let source = "module unknown_edition;\npub action verify() -> u64 { return 0; }";
         let sources = serde_json::json!([{ "path": "main.cell", "source": source }]).to_string();
         for output in [
             compile_metadata_json(source, "2099", None),
@@ -545,7 +545,7 @@ mod tests {
             assert!(output.contains("unsupported CellScript edition '2099'"), "{output}");
             assert!(output.contains("2027"), "{output}");
         }
-        let unsafe_layout = "module layouts;\npublic struct Box<T: copy> has copy { value: T, }\naction verify() -> u64 { let b: Box<u64> = new Box<u64> { value: 7, }; return b.value; }";
+        let unsafe_layout = "module layouts;\npub struct Box<T: copy> has copy { value: T, }\npub action verify() -> u64 { let b: Box<u64> = new Box<u64> { value: 7, }; return b.value; }";
         let strict: serde_json::Value = serde_json::from_str(&compile_metadata_json(unsafe_layout, "2027", None)).unwrap();
         assert!(strict.get("error").is_some(), "{strict}");
     }
@@ -553,7 +553,7 @@ mod tests {
     #[cfg(feature = "language-service")]
     #[test]
     fn language_service_defaults_to_2027_and_rejects_unknown_editions() {
-        let source = "module browser;\naction inspect() -> u64 { return 0; }";
+        let source = "module browser;\npub action inspect() -> u64 { return 0; }";
         let unsupported = language_service_json_for_edition(source, "2099", 0, 0);
         assert!(unsupported.contains("unsupported CellScript edition '2099'"), "{unsupported}");
         let current: serde_json::Value = serde_json::from_str(&language_service_json(source, 0, 0)).unwrap();
@@ -584,9 +584,9 @@ mod tests {
     fn wasm_playground_accepts_the_canonical_public_value_generic_surface() {
         let source = r#"
 module browser_generics;
-public struct Pair<T: fixed_value> { left: T, right: T, }
-public fn first<T: fixed_value>(pair: Pair<T>) -> T { pair.left }
-action verify() -> u64 {
+pub struct Pair<T: fixed_value> { left: T, right: T, }
+pub fn first<T: fixed_value>(pair: Pair<T>) -> T { pair.left }
+pub action verify() -> u64 {
 
         let pair: Pair<u64> = new Pair<u64> { left: 42, right: 0, };
         return first::<u64>(pair);
@@ -891,15 +891,15 @@ action verify() -> u64 {
         let fixtures = [
             (
                 "lock:unlock",
-                "module deferred_digest;\nlock unlock() {  let value = env::sighash_all(source::group_input(0)); return value == value; }\n",
+                "module deferred_digest;\npub lock unlock() {  let value = env::sighash_all(source::group_input(0)); return value == value; }\n",
             ),
             (
                 "fn:digest",
-                "module deferred_digest;\nfn digest() -> Hash { return env::sighash_all(source::group_input(0)); }\n",
+                "module deferred_digest;\npub fn digest() -> Hash { return env::sighash_all(source::group_input(0)); }\n",
             ),
             (
                 "fn:digest",
-                "module deferred_digest;\nfn digest() -> Hash { return env::sighash_all(source::group_input(0)); }\nlock unlock() {  let value = digest(); return value == value; }\n",
+                "module deferred_digest;\npub fn digest() -> Hash { return env::sighash_all(source::group_input(0)); }\npub lock unlock() {  let value = digest(); return value == value; }\n",
             ),
         ];
         {
@@ -949,7 +949,7 @@ action verify() -> u64 {
         let source = r#"
 module browser_sighash;
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
     let digest = env::sighash_all_zero_lock(4, 8, 4, 4096);
     return 0;
 }
@@ -1001,8 +1001,8 @@ entry = "{action}"
     fn wasm_accepts_the_bounded_edition_2027_type_script_surface() {
         let source = r#"
 module demo;
-resource Token has store, replace, relock { owner: Address, amount: u64, }
-action transfer(
+pub resource Token has store, replace, relock { owner: Address, amount: u64, }
+pub action transfer(
         input token: Token,
         witness recipient: Address,
         output next: Token,
@@ -1047,8 +1047,8 @@ action transfer(
     fn wasm_accepts_checked_pool_and_metadata_only_audit_source() {
         let source = r#"
 module demo;
-resource Token has store, create, consume { owner: Address, amount: u64, }
-action merge(
+pub resource Token has store, create, consume { owner: Address, amount: u64, }
+pub action merge(
         input left: Token,
         input right: Token,
         witness recipient: Address,
@@ -1073,7 +1073,7 @@ action merge(
     fn wasm_accepts_the_bounded_edition_2027_lock_script_surface() {
         let legacy_source = r#"
 module demo;
-resource Vault has store { owner: Address, }
+pub resource Vault has store { owner: Address, }
 lock_script unlock(
         protected vault: Vault,
         lock_args owner: Address,
@@ -1124,9 +1124,9 @@ entry = "unlock"
         let source = r#"
 module demo;
 
-resource Token has store { amount: u64, }
+pub resource Token has store { amount: u64, }
 
-action inspect() -> bool {
+pub action inspect() -> bool {
 
         let input = ckb::input::<Token>(0);
         let decoded = ckb::since_decode(input.since);
@@ -1158,7 +1158,7 @@ action inspect() -> bool {
 
     #[test]
     fn wasm_diagnostics_expose_legacy_temporal_migration_warnings() {
-        let source = "module legacy_time;\naction inspect() -> u64 {  return env::current_timepoint(); }\n";
+        let source = "module legacy_time;\npub action inspect() -> u64 {  return env::current_timepoint(); }\n";
         let result: serde_json::Value = serde_json::from_str(&compile_metadata_json_diagnostics(source, "2027", None)).unwrap();
         assert_eq!(result["error_count"], 0);
         assert_eq!(result["warning_count"], 1);
@@ -1171,7 +1171,7 @@ action inspect() -> bool {
 
     #[test]
     fn wasm_bare_spawn_rejects_but_resolved_user_spawn_compiles() {
-        let source = "module spawn_boundary;\naction verify() -> u64 {  return spawn(\"child\"); }";
+        let source = "module spawn_boundary;\npub action verify() -> u64 {  return spawn(\"child\"); }";
         {
             let edition = "2027";
             let result: serde_json::Value = serde_json::from_str(&compile_metadata_json_diagnostics(source, edition, None)).unwrap();
@@ -1181,7 +1181,7 @@ action inspect() -> bool {
             let result: serde_json::Value = serde_json::from_str(&compile_metadata_json(source, edition, None)).unwrap();
             assert!(result["error"].as_str().is_some_and(|message| message.contains("manifest-bound CellDep spawn")));
             let shadow =
-                "module spawn_boundary;\nfn spawn(value: u64) -> u64 { return value; }\naction verify() -> u64 {  return spawn(7); }";
+                "module spawn_boundary;\npub fn spawn(value: u64) -> u64 { return value; }\npub action verify() -> u64 {  return spawn(7); }";
             let result: serde_json::Value = serde_json::from_str(&compile_metadata_json_diagnostics(shadow, edition, None)).unwrap();
             assert_eq!(result["error_count"], 0);
             assert!(result["metadata"].is_object());
@@ -1190,7 +1190,7 @@ action inspect() -> bool {
 
     #[test]
     fn wasm_byte_string_eof_diagnostics_preserve_codes_and_unicode_source_offsets() {
-        let prefix = "// π🙂\nmodule byte_boundary;\naction inspect() -> u64 {  /* π🙂 */ let payload = ";
+        let prefix = "// π🙂\nmodule byte_boundary;\npub action inspect() -> u64 {  /* π🙂 */ let payload = ";
         {
             let edition = "2027";
             for tail in ["b\"unfinished", "b\"unfinished\\"] {
@@ -1236,11 +1236,11 @@ action inspect() -> bool {
 
     #[test]
     fn wasm_instance_handles_preserve_nominal_types_and_reject_old_handle_substitution() {
-        let source = "module consumer;\nuse documents::Document;\npublic action observe(witness handle: InstanceScriptHandle<documents>) {  ckb::require_instance_script_participant_from_args(ckb::cell_dep(0), handle, ckb::input::<Document>(0)) }\n";
+        let source = "module consumer;\nuse documents::Document;\npub action observe(witness handle: InstanceScriptHandle<documents>) {  ckb::require_instance_script_participant_from_args(ckb::cell_dep(0), handle, ckb::input::<Document>(0)) }\n";
         let compile = |source: &str| -> serde_json::Value {
             let sources = serde_json::json!([
                 {"path": "consumer.cell", "source": source},
-                {"path": "documents.cell", "source": "module documents;\npublic resource Document has store { serial: u64, }\n", "role": "library"}
+                {"path": "documents.cell", "source": "module documents;\npub resource Document has store { serial: u64, }\n", "role": "library"}
             ]);
             serde_json::from_str(&compile_metadata_json_sources(&sources.to_string(), "consumer.cell", "2027", None)).unwrap()
         };
@@ -1278,7 +1278,7 @@ action inspect() -> bool {
 
     #[test]
     fn wasm_summary_rejects_native_proof_and_provenance_records() {
-        let source = "module boundary;\naction inspect() -> u64 {  return 0; }";
+        let source = "module boundary;\npub action inspect() -> u64 {  return 0; }";
         let base = cellscript::compile_metadata(source, cellscript::CURRENT_EDITION, None).unwrap();
         assert_eq!(base.runtime.proof_plan_soundness, cellscript::ProofPlanSoundnessReport::default());
         let access = cellscript::CkbRuntimeAccessMetadata {
@@ -1324,7 +1324,7 @@ action inspect() -> bool {
 
     #[test]
     fn wasm_trusted_delegation_still_requires_an_authenticated_manifest() {
-        let source = "module unbound;\naction inspect() -> u64 { \nckb::trusted_exec_cell_dep_u8_args(0, Hash::zero(), 0, 0, 0, 0, 0);\nreturn 0; }";
+        let source = "module unbound;\npub action inspect() -> u64 { \nckb::trusted_exec_cell_dep_u8_args(0, Hash::zero(), 0, 0, 0, 0, 0);\nreturn 0; }";
         {
             let edition = "2027";
             let report: serde_json::Value = serde_json::from_str(&compile_metadata_json_diagnostics(source, edition, None)).unwrap();

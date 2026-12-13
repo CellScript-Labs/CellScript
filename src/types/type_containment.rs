@@ -221,7 +221,7 @@ impl TypeChecker<'_> {
             Type::Array(inner, _) => self.type_contains_cell_backed_value_with_seen(inner, visiting),
             Type::Tuple(items) => items.iter().any(|item| self.type_contains_cell_backed_value_with_seen(item, visiting)),
             Type::Named(name) => {
-                if self.resolve_cell_type_kind(name).is_some() {
+                if self.resolve_resource_policy(name).is_some() {
                     return true;
                 }
                 if !visiting.insert(name.clone()) {

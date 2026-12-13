@@ -46,16 +46,16 @@ fn exit_code_with_deps(compiled: &CompileResult, args: &[EntryWitnessArg], depen
 fn called_unit_action_require_failure_is_fatal_even_when_discarded() {
     let source = r#"
 module verifier_failure;
-action verify(witness value: u64) -> u64 {
+pub action verify(witness value: u64) -> u64 {
 
     outer(value);
     return 0;
 }
-action outer(witness value: u64) {
+pub action outer(witness value: u64) {
 
     inner(value)
 }
-action inner(witness value: u64) {
+pub action inner(witness value: u64) {
 
     require value == 7;
 }
@@ -79,8 +79,8 @@ action inner(witness value: u64) {
 fn discarded_division_helper_failure_is_fatal() {
     let source = r#"
 module verifier_failure;
-fn divide(value: u64) -> u64 { 10 / value }
-action verify(witness value: u64) -> u64 {
+pub fn divide(value: u64) -> u64 { 10 / value }
+pub action verify(witness value: u64) -> u64 {
 
     let ignored = divide(value);
     return 0;
@@ -222,12 +222,12 @@ fn failed_helpers_cannot_supply_error_shaped_values_to_successful_predicates() {
 fn normal_error_shaped_scalars_false_unit_and_wide_values_remain_values() {
     let source = r#"
 module verifier_failure;
-fn scalar(value: u64) -> u64 { value }
-fn no() -> bool { false }
-fn unit() -> () { () }
-fn wide(value: u128) -> u128 { value }
-action number() -> u64 {  return 49; }
-action verify(witness value: u64, witness large: u128) -> u64 {
+pub fn scalar(value: u64) -> u64 { value }
+pub fn no() -> bool { false }
+pub fn unit() -> () { () }
+pub fn wide(value: u128) -> u128 { value }
+pub action number() -> u64 {  return 49; }
+pub action verify(witness value: u64, witness large: u128) -> u64 {
 
     require scalar(value) == value;
     require scalar(5) == 5;
@@ -319,11 +319,11 @@ fn normal_enum_tuple_returns_and_reference_arguments_preserve_their_abi() {
 fn external_schema_reference_arguments_keep_real_lengths_through_aliases() {
     let source = r#"
 module verifier_failure;
-shared Config { value: u64, }
-fn value(config: &Config) -> u64 { config.value }
-fn forward(config: &Config) -> u64 { let alias = config;
+pub resource Config contention(shared) { value: u64, }
+pub fn value(config: &Config) -> u64 { config.value }
+pub fn forward(config: &Config) -> u64 { let alias = config;
 value(alias) }
-action verify(read config: Config, witness expected: u64) -> u64 {
+pub action verify(read config: Config, witness expected: u64) -> u64 {
 
     let alias = config;
     require (forward(alias) == expected);
@@ -362,7 +362,7 @@ fn discarded_schema_reads_cannot_hide_malformed_cell_data() {
         let use_call = result_use.source("outer()");
         let source = format!(
             "module verifier_failure;\n\
-             shared Config {{ value: u64, }}\n\
+             resource Config contention(shared) {{ value: u64, }}\n\
              fn load() -> u64 {{ let config = read_ref::<Config>();\nconfig.value }}\n\
              fn outer() -> u64 {{ load() }}\n\
              fn ignore(value: u64) -> u64 {{ 0 }}\n\
@@ -389,9 +389,9 @@ fn discarded_schema_reads_cannot_hide_malformed_cell_data() {
 fn imported_alias_failures_survive_local_wrappers_and_discarded_results() {
     let helper = r#"
 module verifier_failure::helper;
-fn divide(value: u64) -> u64 { 100 / value }
-action checked(witness value: u64) {  require value == 7; }
-fn checked_value(value: u64) -> u64 { checked(value);
+pub fn divide(value: u64) -> u64 { 100 / value }
+pub action checked(witness value: u64) {  require value == 7; }
+pub fn checked_value(value: u64) -> u64 { checked(value);
 49 }
 "#;
     let mut failures = Vec::new();
@@ -451,8 +451,8 @@ fn declared_close_status_return_is_not_a_verifier_abort() {
     // This is distinct from compiler-generated errors in a checked operation.
     let source = r#"
 module verifier_failure;
-fn status() -> u64 { close(99999) }
-action verify() -> u64 {
+pub fn status() -> u64 { close(99999) }
+pub action verify() -> u64 {
 
     require status() == 1;
     return 0;

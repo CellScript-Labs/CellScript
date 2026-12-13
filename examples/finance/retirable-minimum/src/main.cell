@@ -8,7 +8,7 @@ use finance_layouts::{
 use finance_retirement_authority::retirement_owner;
 // A signed retirement may burn the minimum share Cell after all other shares
 // have been redeemed. The ordinary LP Type reconciles the actual supply delta.
-public lock verify() {
+pub lock verify() {
     let owner = retirement_owner();
     require owner != Hash::zero();
     require ckb::cell_count(source::group_input(0)) == 1;

@@ -1,6 +1,6 @@
 module cellscript::fiber::governed_supply_cap;
 
-invariant stablecoin_conservation {
+pub invariant stablecoin_conservation {
     trigger: type_group;
     scope: group;
     reads: group_inputs < GovernedUsd >.quantity,
@@ -8,17 +8,17 @@ invariant stablecoin_conservation {
     assert_sum(group_outputs < GovernedUsd >.quantity) == assert_sum(group_inputs < GovernedUsd >.quantity);
 }
 
-resource GovernedUsd has store, create, consume, burn {
+pub resource GovernedUsd has store, create, consume, burn {
     quantity: u128,
 }
 
-# [type_id("cellscript::fiber::governed_supply_cap::SupplyPolicy:v1")] resource SupplyPolicy has store,
+# [type_id("cellscript::fiber::governed_supply_cap::SupplyPolicy:v1")] pub resource SupplyPolicy has store,
 create, consume, replace identity(ckb_type_id) {
     cap: u128,
     issued: u128,
 }
 
-action create_policy(witness cap: u128, witness controller: Address,  output policy: SupplyPolicy) {
+pub action create_policy(witness cap: u128, witness controller: Address,  output policy: SupplyPolicy) {
     require cap > 0,
     "cap must be positive";
     fresh policy {
@@ -31,7 +31,7 @@ action create_policy(witness cap: u128, witness controller: Address,  output pol
     }
 }
 
-action issue(input policy_before: SupplyPolicy, witness recipient: Address, witness quantity: u128,  output policy_after: SupplyPolicy,
+pub action issue(input policy_before: SupplyPolicy, witness recipient: Address, witness quantity: u128,  output policy_after: SupplyPolicy,
 output asset: GovernedUsd) {
     transition policy_before -> policy_after;
     require policy_before.issued <= policy_before.cap,
@@ -47,7 +47,7 @@ output asset: GovernedUsd) {
     } with_lock(recipient)
 }
 
-action redeem(input policy_before: SupplyPolicy, input asset: GovernedUsd,  output policy_after: SupplyPolicy) {
+pub action redeem(input policy_before: SupplyPolicy, input asset: GovernedUsd,  output policy_after: SupplyPolicy) {
     transition policy_before -> policy_after;
     require asset.quantity <= policy_before.issued,
     "redeem exceeds issued supply";

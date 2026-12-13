@@ -1,7 +1,7 @@
 module agoraseal::vote;
 // The external adapter binds CKB coordinates only. All voting decisions below
 // are executable CellScript. See the exact declaration in Cell.toml.
-action cast(witness deposit_height: u64, witness proposal_height: u64,) -> u64 {
+pub action cast(witness deposit_height: u64, witness proposal_height: u64,) -> u64 {
     let outputs = ckb::cell_count(source::group_output(0));
     // Input Locks authorize reclamation; the tally interprets its effect.
     if (outputs == 0) {

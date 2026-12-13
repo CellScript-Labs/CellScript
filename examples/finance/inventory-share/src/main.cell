@@ -2,12 +2,12 @@ module finance_inventory_share;
 
 use finance_layouts::ShareData;
 
-public const MINIMUM_SHARES: u64 = 1000;
-public const SHARES_PER_INITIAL_UNIT: u64 = 1000;
-private const MAX_AMOUNT: u64 = 1000000000000;
-private const CONFIG_BYTES: u64 = 128;
+pub const MINIMUM_SHARES: u64 = 1000;
+pub const SHARES_PER_INITIAL_UNIT: u64 = 1000;
+const MAX_AMOUNT: u64 = 1000000000000;
+const CONFIG_BYTES: u64 = 128;
 
-public resource InventoryShareConfig has store {
+pub resource InventoryShareConfig has store {
     asset_a: Hash,
     asset_b: Hash,
     authority: Hash,
@@ -17,7 +17,7 @@ public resource InventoryShareConfig has store {
     total_shares: u64,
 }
 
-public struct InventoryShareQuote {
+pub struct InventoryShareQuote {
     accepted: bool,
     supply: u64,
     stock_b: u64,
@@ -25,11 +25,11 @@ public struct InventoryShareQuote {
     fee_b: u64,
 }
 
-private fn invalid_quote() -> InventoryShareQuote {
+fn invalid_quote() -> InventoryShareQuote {
     return new InventoryShareQuote { accepted: false, supply: 0, stock_b: 0, fee_a: 0, fee_b: 0 };
 }
 
-private fn proportional(balance: u64, shares: u64, supply: u64, add: bool) -> u64 {
+fn proportional(balance: u64, shares: u64, supply: u64, add: bool) -> u64 {
     let product = balance as u128 * shares as u128;
     let rounding = if add { supply - 1 } else { 0 };
     let amount = (product + rounding as u128) / supply as u128;
@@ -39,7 +39,7 @@ private fn proportional(balance: u64, shares: u64, supply: u64, add: bool) -> u6
     return amount as u64;
 }
 
-public fn quote_inventory_shares(stock_b: u64, fee_a: u64, fee_b: u64, supply: u64, shares: u64, add: bool) -> InventoryShareQuote {
+pub fn quote_inventory_shares(stock_b: u64, fee_a: u64, fee_b: u64, supply: u64, shares: u64, add: bool) -> InventoryShareQuote {
     if (stock_b == 0) || (stock_b > MAX_AMOUNT) || (fee_a > MAX_AMOUNT) || (fee_b > MAX_AMOUNT) ||
         (supply < MINIMUM_SHARES) || (supply > MAX_AMOUNT) || (shares == 0) || (shares > MAX_AMOUNT) {
         return invalid_quote();
@@ -57,16 +57,16 @@ public fn quote_inventory_shares(stock_b: u64, fee_a: u64, fee_b: u64, supply: u
     return new InventoryShareQuote { accepted: true, supply: next_supply, stock_b: stock, fee_a: a, fee_b: b };
 }
 
-private struct Scope has fixed, serializable {
+struct Scope has fixed, serializable {
     pool: Hash,
     controller: Hash,
 }
 
-public fn inventory_share_scope(pool: Hash, controller: Hash) -> Hash {
+pub fn inventory_share_scope(pool: Hash, controller: Hash) -> Hash {
     return ckb::hash_data_packed(new Scope { pool, controller });
 }
 
-private fn read_prior_supply(pool: Hash, controller: Hash) -> u64 {
+fn read_prior_supply(pool: Hash, controller: Hash) -> u64 {
     let book = source::input(0);
     ckb::require_cell_type_script_hash_type(book, controller, 4);
     ckb::require_cell_type_hash(book, pool);
@@ -75,7 +75,7 @@ private fn read_prior_supply(pool: Hash, controller: Hash) -> u64 {
     return ckb::input::<InventoryShareConfig>(11).data.total_shares;
 }
 
-private fn read_next_supply(pool: Hash, controller: Hash) -> u64 {
+fn read_next_supply(pool: Hash, controller: Hash) -> u64 {
     let book = source::output(0);
     ckb::require_cell_type_script_hash_type(book, controller, 4);
     ckb::require_cell_type_hash(book, pool);
@@ -84,7 +84,7 @@ private fn read_next_supply(pool: Hash, controller: Hash) -> u64 {
     return ckb::output::<InventoryShareConfig>(11).data.total_shares;
 }
 
-public action verify() -> u64 {
+pub action verify() -> u64 {
     let inputs = ckb::cell_count(source::input(0));
     let outputs = ckb::cell_count(source::output(0));
     require (inputs <= 32) && (outputs <= 32);

@@ -391,9 +391,7 @@ pub(crate) fn normalize_declaration_types(item: &mut Item, scope: &str, resolver
     let fields = |fields: &mut [Field]| -> Result<()> { fields.iter_mut().try_for_each(|field| normalize(&mut field.ty)) };
     let params = |params: &mut [Param]| -> Result<()> { params.iter_mut().try_for_each(|param| normalize(&mut param.ty)) };
     match item {
-        Item::Resource(def) => fields(&mut def.fields)?,
-        Item::Shared(def) => fields(&mut def.fields)?,
-        Item::Receipt(def) => {
+        Item::Resource(def) => {
             fields(&mut def.fields)?;
             if let Some(ty) = &mut def.claim_output {
                 normalize(ty)?;
@@ -486,7 +484,7 @@ mod tests {
     fn named_unsigned_bounds_arrays_preserve_normalized_types_and_executable_bytes() {
         for scalar in ["u8", "u16", "u32", "u64", "u128"] {
             let source = format!(
-                "module bounds; const WIDTH: {scalar} = 4; action inspect(witness value: [u8; WIDTH]) {{ require value[0] == 7; }}"
+                "module bounds; pub const WIDTH: {scalar} = 4; pub action inspect(witness value: [u8; WIDTH]) {{ require value[0] == 7; }}"
             );
             let ast = frontend::parse(&source, EDITION).unwrap();
             let formatted = crate::fmt::format_default(&ast).unwrap();
@@ -573,7 +571,7 @@ mod tests {
         }
         assert_eq!(shapes.fields[0].ty.source_text(), "NestedValues<Vec<u8>, 3, 8, 128>");
         // An ordinary generic declaration's parameter still denotes a type.
-        let nominal = "module nominal; const N: u32 = 4; struct N { value: u64, } action inspect() {}";
+        let nominal = "module nominal; pub const N: u32 = 4; pub struct N { value: u64, } pub action inspect() {}";
         assert!(crate::compile(nominal, options()).is_err(), "same-name declarations must retain symbol checks");
     }
 
@@ -593,12 +591,12 @@ mod tests {
             ("", "MISSING", "accessible constant"),
             ("const N: u128 = 18446744073709551616;", "N", "platform range"),
         ] {
-            let source = format!("module invalid; {declarations} action inspect(witness bytes: [u8; {name}]) {{}} ");
+            let source = format!("module invalid; {declarations} pub action inspect(witness bytes: [u8; {name}]) {{}} ");
             let error = crate::compile(&source, options()).unwrap_err();
             assert!(error.message.contains(expected), "{source}: {error:?}");
         }
         for expression in ["N << 1", "-1", "f()"] {
-            let source = format!("module invalid; const N: u32 = 4; action inspect(witness bytes: [u8; {expression}]) {{}} ");
+            let source = format!("module invalid; pub const N: u32 = 4; pub action inspect(witness bytes: [u8; {expression}]) {{}} ");
             assert!(frontend::parse(&source, EDITION).is_err(), "{source}");
         }
     }
@@ -607,8 +605,8 @@ mod tests {
     fn named_unsigned_bounds_resolve_accessible_aliases_in_the_defining_constant_scope() {
         let mut resolver = ModuleResolver::new();
         for source in [
-            "module library; private const PRIVATE: u32 = 4; public const WIDTH: u32 = PRIVATE;",
-            "module consumer; use library::WIDTH as IMPORTED; const PRIVATE: u32 = 9; action inspect() {}",
+            "module library; private const PRIVATE: u32 = 4; pub const WIDTH: u32 = PRIVATE;",
+            "module consumer; use library::WIDTH as IMPORTED; pub const PRIVATE: u32 = 9; pub action inspect() {}",
         ] {
             resolver.register_module(frontend::parse(source, EDITION).unwrap()).unwrap();
         }
@@ -626,8 +624,8 @@ mod tests {
             (
                 "src/library.cell",
                 "module library; private const WIDTH: u32 = 4;
-                public struct Packet<T: fixed_value> { value: T, bytes: [u8; WIDTH], }
-                public fn size<T: fixed_value>(value: T) -> u64 {
+                pub struct Packet<T: fixed_value> { value: T, bytes: [u8; WIDTH], }
+                pub fn size<T: fixed_value>(value: T) -> u64 {
                     let bytes: [u8; WIDTH] = b\"1234\";
                     return bytes.len();
                 }",
@@ -668,7 +666,7 @@ mod tests {
     fn named_unsigned_bounds_contextual_names_and_reference_depth_share_the_same_rule() {
         for name in ["size", "store", "lock"] {
             let source = format!(
-                "module contextual; const {name}: u32 = 4; action inspect(witness bytes: [u8; {name}]) {{ require bytes[0] == 0; }}"
+                "module contextual; const {name}: u32 = 4; pub action inspect(witness bytes: [u8; {name}]) {{ require bytes[0] == 0; }}"
             );
             let result = crate::compile(&source, options()).unwrap();
             result.validate().unwrap();

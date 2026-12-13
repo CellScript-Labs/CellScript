@@ -1,6 +1,6 @@
 module registry_peer;
-resource Registry has store { id: u64, revision: u64, }
-action verify() -> u64 {
+pub resource Registry has store { id: u64, revision: u64, }
+pub action verify() -> u64 {
 
     let before = ckb::group_input::<Registry>(0);
     let after = ckb::group_output::<Registry>(0);

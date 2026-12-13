@@ -6,7 +6,7 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "lock-script-2027"
 version = "0.1.0"
-source_hash = "b10c7662ecb4f39b97da33030f803731156ca441370510b2dce233e644549d79"
+source_hash = "8f8647fc76d255b939d648115c04a2848f0eddf32af1e3a7fd3d7b363e5053ee"
 compiler_requirement = ">=0.33.0-alpha.2"
 resolver_compiler_version = "0.33.0-alpha.2"
 

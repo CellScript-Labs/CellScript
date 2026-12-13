@@ -2,15 +2,15 @@ module finance_price_observation;
 
 use finance_concentrated_position::PoolState;
 
-private const POOL_BYTES: u64 = 504;
+const POOL_BYTES: u64 = 504;
 
-private const PAGE_BYTES: u64 = 416;
+const PAGE_BYTES: u64 = 416;
 
-private const MAX_U64: u64 = 18446744073709551615;
+const MAX_U64: u64 = 18446744073709551615;
 
-private const Q32: u128 = 4294967296;
+const Q32: u128 = 4294967296;
 
-public struct Observation has fixed, serializable {
+pub struct Observation has fixed, serializable {
     revision: u64,
     block_number: u64,
     timestamp_millis: u64,
@@ -23,7 +23,7 @@ public struct Observation has fixed, serializable {
     active_millis: u64,
 }
 
-public resource Page has store {
+pub resource Page has store {
     pool: Hash,
     state_lock: Hash,
     head_header: Hash,
@@ -31,7 +31,7 @@ public resource Page has store {
     samples: [Observation; 3],
 }
 
-private struct Origin has fixed, serializable {
+struct Origin has fixed, serializable {
     first_since: u64,
     first_tx: Hash,
     first_index: u32,
@@ -39,11 +39,11 @@ private struct Origin has fixed, serializable {
     pool: Hash,
 }
 
-private fn equal_sample(left: Observation, right: Observation) -> bool {
+fn equal_sample(left: Observation, right: Observation) -> bool {
     return ckb::hash_data_packed(left) == ckb::hash_data_packed(right);
 }
 
-private fn with_interval(current: Observation, prior: Observation) -> Observation {
+fn with_interval(current: Observation, prior: Observation) -> Observation {
     let elapsed = current.timestamp_millis - prior.timestamp_millis;
     let active = if prior.active_liquidity > 0 {
         elapsed
@@ -64,7 +64,7 @@ private fn with_interval(current: Observation, prior: Observation) -> Observatio
     };
 }
 
-public action verify_page(witness pool_input: u64, witness pool_output: u64, witness page_input: u64,
+pub action verify_page(witness pool_input: u64, witness pool_output: u64, witness page_input: u64,
 witness page_output: u64, witness header_index: u64) {
     let pool_in_view = source::input(pool_input);
     let pool_out_view = source::output(pool_output);
@@ -153,7 +153,7 @@ witness page_output: u64, witness header_index: u64) {
     }
 }
 
-public action verify_read_only_page(witness pool_dep: u64, witness page_input: u64, witness page_output: u64,
+pub action verify_read_only_page(witness pool_dep: u64, witness page_input: u64, witness page_output: u64,
 witness header_index: u64) {
     let pool_view = ckb::cell_dep(pool_dep);
     let page_out_view = source::output(page_output);

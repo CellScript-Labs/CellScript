@@ -1,12 +1,12 @@
 module cellscript::language::ckb::delegate_verify;
 
-struct Proof {
+pub struct Proof {
     message_hash: Hash,
     pubkey: [u8; 32],
     signature: [u8; 64],
 }
 
-action verify_with_delegate(witness proof: Proof) -> bool {
+pub action verify_with_delegate(witness proof: Proof) -> bool {
     // The explicit ABI binds all proof bytes sent to the verifier selected at
     // CellDep index 0. Message-domain and deployment pinning remain package
     // obligations; there is still no implicit signer identity.

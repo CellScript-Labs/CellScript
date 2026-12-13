@@ -2,14 +2,14 @@
 // audit: payload_enum=Outer
 module cellscript::audit::seed_complete_patterns;
 
-struct Point { x: u64, y: u64, }
-enum Inner { None, Some((u64, u64)), }
-enum Outer { Empty, Wrapped(Inner), }
-enum Switch { Off, On, Unknown, }
+pub struct Point { x: u64, y: u64, }
+pub enum Inner { None, Some((u64, u64)), }
+pub enum Outer { Empty, Wrapped(Inner), }
+pub enum Switch { Off, On, Unknown, }
 
-private fn pair_sum(left: u64, right: u64) -> u64 { left + right }
+fn pair_sum(left: u64, right: u64) -> u64 { left + right }
 
-action verify() -> u64 {
+pub action verify() -> u64 {
 
         let point: Point = new Point { x: 1, y: 2, };
         let point_sum = match point { Point { x, y } => { x + y } };

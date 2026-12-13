@@ -2,20 +2,20 @@ module cellscript::language::batches::cell_merge;
 // Merge two through 128 fragmented Cells into exactly one output. The per-item
 // upper bound makes the u64 accumulator safe, while the single-element output
 // plan binds the aggregate amount to the resulting Cell.
-struct MergePlan {
+pub struct MergePlan {
     owner: Address,
     amount: u64,
 }
 
-resource Fragment has store, consume {
+pub resource Fragment has store, consume {
     amount: u64,
 }
 
-resource MergedCell has store, create with_capacity_floor(10000000000) {
+pub resource MergedCell has store, create with_capacity_floor(10000000000) {
     amount: u64,
 }
 
-action merge_cells(input fragments: BoundedCellSet<Fragment, 128>, witness outputs: BoundedList<MergePlan,
+pub action merge_cells(input fragments: BoundedCellSet<Fragment, 128>, witness outputs: BoundedList<MergePlan,
 1>,) -> u64 {
     let mut merged_amount: u64 = 0;
     let mut fragment_count: u64 = 0;

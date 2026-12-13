@@ -1,6 +1,5 @@
 use super::{
-    expr_span, type_repr, CellTypeKind, LockTargetDomain, TypeChecker, TypeEnv, CKB_SCRIPT_ARGS_TYPE, CKB_SCRIPT_HASH_TYPE,
-    CKB_SCRIPT_VALUE_TYPE,
+    expr_span, type_repr, LockTargetDomain, TypeChecker, TypeEnv, CKB_SCRIPT_ARGS_TYPE, CKB_SCRIPT_HASH_TYPE, CKB_SCRIPT_VALUE_TYPE,
 };
 use crate::ast::{Expr, StdlibCallExpr, Type};
 use crate::error::{CompileError, Result, Span};
@@ -332,14 +331,11 @@ impl TypeChecker<'_> {
 
     fn validate_receipt_claim_pattern(&self, receipt_ty: &Type, output_ty: &Type, span: Span) -> Result<()> {
         let Some(receipt_name) = Self::base_type_name(receipt_ty) else {
-            return Err(CompileError::new("std::receipt::claim requires a receipt cell input", span));
+            return Err(CompileError::new("std::receipt::claim requires a claimable resource input", span));
         };
-        if self.resolve_cell_type_kind(receipt_name) != Some(CellTypeKind::Receipt) {
-            return Err(CompileError::new("std::receipt::claim requires a receipt cell input", span));
-        }
-        let Some(Some(declared_output)) = self.resolve_receipt_claim_output(receipt_name) else {
+        let Some(declared_output) = self.resolve_resource_policy(receipt_name).and_then(|policy| policy.claim_output) else {
             return Err(CompileError::new(
-                format!("std::receipt::claim with an output requires receipt '{}' to declare a claim output type", receipt_name),
+                format!("std::receipt::claim with an output requires resource '{}' to declare claim_to(T)", receipt_name),
                 span,
             ));
         };
@@ -348,7 +344,7 @@ impl TypeChecker<'_> {
         } else {
             Err(CompileError::new(
                 format!(
-                    "std::receipt::claim output type mismatch: receipt '{}' declares {}, got {}",
+                    "std::receipt::claim output type mismatch: resource '{}' declares {}, got {}",
                     receipt_name,
                     type_repr(&declared_output),
                     type_repr(output_ty)

@@ -11,24 +11,24 @@ use finance_concentrated_math::{
     SwapStep,
 };
 
-action tick_price(witness tick: u64, witness expected: u128) {
+pub action tick_price(witness tick: u64, witness expected: u128) {
     let quote = sqrt_price_at_tick(tick);
     require quote.accepted;
     let compact_price = quote.value as u64;
     require (compact_price as u128) == expected;
 }
 
-action inverse_tick(witness price: u128, witness expected: u64) {
+pub action inverse_tick(witness price: u128, witness expected: u64) {
     let quote = tick_at_sqrt_price(price);
     require quote.accepted;
     require quote.index == expected;
 }
 
-action spacing(witness tick: u64, witness spacing: u64, witness expected: bool) {
+pub action spacing(witness tick: u64, witness spacing: u64, witness expected: bool) {
     require tick_is_aligned(tick, spacing) == expected;
 }
 
-action amounts(witness lower: u128, witness upper: u128, witness price: u128, witness liquidity: u128,
+pub action amounts(witness lower: u128, witness upper: u128, witness price: u128, witness liquidity: u128,
 witness round_up: bool, witness expected_a: u128, witness expected_b: u128,) {
     let expected = new RangeAmounts {
         accepted: true,
@@ -38,14 +38,14 @@ witness round_up: bool, witness expected_a: u128, witness expected_b: u128,) {
     require range_amounts(lower, upper, price, liquidity, round_up) == expected;
 }
 
-action liquidity(witness lower: u128, witness upper: u128, witness price: u128, witness max_a: u128,
+pub action liquidity(witness lower: u128, witness upper: u128, witness price: u128, witness max_a: u128,
 witness max_b: u128, witness expected: u128,) {
     let quote = range_liquidity(lower, upper, price, max_a, max_b);
     require quote.accepted;
     require quote.value == expected;
 }
 
-action step(witness current: u128, witness target: u128, witness liquidity: u128, witness amount: u128,
+pub action step(witness current: u128, witness target: u128, witness liquidity: u128, witness amount: u128,
 witness fee_bps: u64, witness a_to_b: bool, witness exact_input: bool, witness expected_price: u128,
 witness expected_in: u128, witness expected_out: u128, witness expected_fee: u128, witness expected_reached: bool,
 ) {

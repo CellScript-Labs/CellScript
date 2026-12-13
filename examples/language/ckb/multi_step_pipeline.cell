@@ -1,6 +1,6 @@
 module cellscript::language::ckb::multi_step_pipeline;
 
-action pipe_cleanup() -> u64 {
+pub action pipe_cleanup() -> u64 {
     // This example demonstrates endpoint ownership, not a child or a data
     // roundtrip. CKB pipe writes block until another process reads them;
     // writing then reading in this same process would deadlock.

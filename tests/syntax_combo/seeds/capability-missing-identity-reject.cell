@@ -3,11 +3,11 @@
 // audit: contains=missing [replace, identity(ckb_type_id)]
 module cellscript::audit::seed_capability_missing_identity_reject;
 
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 
-action rotate(input old: Token) -> Token {
+pub action rotate(input old: Token) -> Token {
 
         replace_unique::<Token>(identity = ckb_type_id) old { amount: old.amount }
 }

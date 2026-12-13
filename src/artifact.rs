@@ -347,7 +347,7 @@ mod tests {
         use fixture_context::{parse, FixtureContext};
         let header = "// test-artifact: {\"entry\":\"inspect\",\"layout\":\"Token\"}";
         let source = format!("{header}\nmodule demo;");
-        assert_eq!(parse("module demo; action inspect() {}"), Ok(None));
+        assert_eq!(parse("module demo; pub action inspect() {}"), Ok(None));
         assert_eq!(parse(&source), Ok(Some(FixtureContext { entry: "inspect".into(), layout: "Token".into() })));
         assert!(parse(&format!("{header}\n{source}")).is_err());
         assert_eq!(parse(&format!("module demo;\n{header}")), Ok(None));

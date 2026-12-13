@@ -27,12 +27,12 @@ fn project(source: &str, diagnostics: cellscript::CompilerDiagnostics) -> Checke
 const BASE: &str = r#"
 module projection;
 private struct Inner has copy, drop, store, fixed, serializable, non_linear { value: u64, }
-public struct Envelope has copy, drop, store, fixed, serializable, non_linear { nested: Inner, count: u64, }
-public struct Box<T: fixed_value> { value: T, }
-public struct Marker<phantom T: copy> { tag: u64, }
-public fn identity<T: fixed_value>(value: T) -> T { value }
-public fn unused(value: u64) -> u64 { value }
-public action verify(witness value: Envelope, witness box: Box<u64>) {
+pub struct Envelope has copy, drop, store, fixed, serializable, non_linear { nested: Inner, count: u64, }
+pub struct Box<T: fixed_value> { value: T, }
+pub struct Marker<phantom T: copy> { tag: u64, }
+pub fn identity<T: fixed_value>(value: T) -> T { value }
+pub fn unused(value: u64) -> u64 { value }
+pub action verify(witness value: Envelope, witness box: Box<u64>) {
 
     require value.count > 0;
     require identity::<u64>(box.value) > 0;
@@ -43,8 +43,8 @@ const PHANTOM_IDENTITIES: &str = r#"
 module identity;
 private struct Marker has copy, drop, store, fixed, serializable, non_linear { tag: u64, }
 private struct Tagged<T: fixed_value, phantom M: copy> has copy, drop, store, fixed, serializable, non_linear { value: T, }
-public struct Envelope has copy, drop, store, fixed, serializable, non_linear { count: u64, }
-public action verify(witness value: Envelope) {
+pub struct Envelope has copy, drop, store, fixed, serializable, non_linear { count: u64, }
+pub action verify(witness value: Envelope) {
 
     let tagged: Tagged<u64, Marker> = new Tagged<u64, Marker> { value: value.count, };
     require tagged.value > 0;
@@ -73,8 +73,8 @@ fn retained_private_instances_project_phantom_identity_dependencies() {
         let added = project(
             &PHANTOM_IDENTITIES
                 .replace(
-                    "public action verify",
-                    "private struct Extra<phantom X: copy> has copy, drop, store, fixed, serializable, non_linear { count: u64 }\npublic action verify",
+                    "pub action verify",
+                    "private struct Extra<phantom X: copy> has copy, drop, store, fixed, serializable, non_linear { count: u64 }\npub action verify",
                 )
                 .replace(
                     "require tagged.value > 0",
@@ -111,7 +111,7 @@ fn directional_projection_preserves_required_contracts_and_allows_candidate_addi
         let candidate = project(
             &BASE
                 .replace("value.count > 0", "value.count > 1")
-                .replace("public fn unused", "public struct Extra { value: u32 }\npublic fn unused"),
+                .replace("pub fn unused", "pub struct Extra { value: u32 }\npub fn unused"),
             opt,
         );
         required.check_required_contracts(&candidate).unwrap();
@@ -142,7 +142,7 @@ fn projection_byte_limits_precede_json_or_elf_parsing() {
 #[test]
 fn coherent_incompatible_sources_reject_after_successful_independent_inspection() {
     let mutations = [
-        ("nested-width", BASE.replace("value: u64, }\npublic struct Envelope", "value: u32, }\npublic struct Envelope")),
+        ("nested-width", BASE.replace("value: u64, }\npub struct Envelope", "value: u32, }\npub struct Envelope")),
         (
             "nested-owner",
             BASE.replace(
@@ -162,7 +162,7 @@ fn coherent_incompatible_sources_reject_after_successful_independent_inspection(
             BASE.replace("witness box: Box<u64>", "witness box: Box<u32>")
                 .replace("identity::<u64>(box.value)", "identity::<u32>(box.value)"),
         ),
-        ("public-omission", BASE.replace("public fn unused", "private fn unused")),
+        ("public-omission", BASE.replace("pub fn unused", "private fn unused")),
         ("module-owner", BASE.replace("module projection;", "module other;")),
     ];
     for opt in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
@@ -216,9 +216,9 @@ fn optimizer_pruned_helpers_keep_declarations_without_inventing_execution() {
 #[test]
 fn inferred_effects_may_only_become_more_restrictive() {
     for opt in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
-        let local = project("module effects;\npublic action verify() {  require true; }", opt);
+        let local = project("module effects;\npub action verify() {  require true; }", opt);
         let read = project(
-            "module effects;\npublic action verify() {  let amount = ckb::cell_capacity(source::input(0)); require amount > 0; }",
+            "module effects;\npub action verify() {  let amount = ckb::cell_capacity(source::input(0)); require amount > 0; }",
             opt,
         );
         let local_wire: serde_json::Value = serde_json::from_slice(&local.canonical_bytes().unwrap()).unwrap();
@@ -269,7 +269,7 @@ fn policy_dispatch_tags_are_required_but_unrelated_candidate_variants_are_allowe
     use cellscript::{compile_path_with_executable_surface_policy, CompileEntryScope};
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("main.cell");
-    let source = "module dispatch;\nresource Token has store, consume { amount: u64, }\naction mint(witness amount: u64, witness recipient: Address) {  require amount > 0; create Token { amount: amount, } with_lock(recipient) }\naction burn(input token: Token) {  consume token; }\naction extra(input token: Token) {  consume token; }";
+    let source = "module dispatch;\npub resource Token has store, consume { amount: u64, }\npub action mint(witness amount: u64, witness recipient: Address) {  require amount > 0; create Token { amount: amount, } with_lock(recipient) }\npub action burn(input token: Token) {  consume token; }\npub action extra(input token: Token) {  consume token; }";
     std::fs::write(&path, source).unwrap();
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         let compile = |actions: Vec<ArtifactAction>| {

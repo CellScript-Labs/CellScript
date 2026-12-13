@@ -36,12 +36,12 @@ fn diagnostics_collect_independent_callable_errors() {
         r#"
 module multi_errors;
 
-action bad_one() -> u64 {
+pub action bad_one() -> u64 {
 
         return true;
 }
 
-action bad_two() -> bool {
+pub action bad_two() -> bool {
 
         return 1;
 }
@@ -59,11 +59,11 @@ fn checked_casts_reject_cell_identity_erasure() {
         r#"
 module checked_casts;
 
-resource Token has store, create, consume {
+pub resource Token has store, create, consume {
     amount: u64,
 }
 
-action erase(input token: Token) -> u64 {
+pub action erase(input token: Token) -> u64 {
 
         let erased = token as u64;
         consume token;
@@ -81,7 +81,7 @@ fn checked_casts_accept_unsigned_numeric_narrowing_for_runtime_guarding() {
         r#"
 module checked_casts;
 
-fn narrow(value: u64) -> u8 {
+pub fn narrow(value: u64) -> u8 {
     return value as u8;
 }
 
@@ -95,9 +95,9 @@ fn contextual_i32_literals_reject_a_magnitude_below_the_signed_minimum() {
     for source in [
         "private const BOUND: i32 = -2147483649;",
         "private fn below() -> i32 { return -2147483649; }",
-        "public action check() { let bound: i32 = -2147483649; }",
-        "public action check() { let bound = (-2147483649) as i32; }",
-        "private fn identity(value: i32) -> i32 { return value; } public action check() { let bound = identity(-2147483649); }",
+        "pub action check() { let bound: i32 = -2147483649; }",
+        "pub action check() { let bound = (-2147483649) as i32; }",
+        "private fn identity(value: i32) -> i32 { return value; } pub action check() { let bound = identity(-2147483649); }",
     ] {
         let program = format!("module literal_range;\n{source}");
         let module = source_module(&program);
@@ -112,7 +112,7 @@ fn diagnostics_collect_independent_statement_errors_in_callable() {
         r#"
 module multi_errors;
 
-action bad() -> bool {
+pub action bad() -> bool {
 
         let first: u64 = true;
         let second: bool = 1;
@@ -132,7 +132,7 @@ fn diagnostics_collect_nested_statement_errors() {
         r#"
 module multi_errors;
 
-action bad() -> bool {
+pub action bad() -> bool {
 
         if true {
             let first: u64 = true;
@@ -182,7 +182,7 @@ fn imported_type_ids_must_not_collide_in_visible_module_scope() {
 module cellscript::left;
 
 #[type_id("cellscript::asset::Token:v1")]
-resource TokenA has store {
+pub resource TokenA has store {
     amount: u64,
 }
 "#,
@@ -192,7 +192,7 @@ resource TokenA has store {
 module cellscript::right;
 
 #[type_id("cellscript::asset::Token:v1")]
-resource TokenB has store {
+pub resource TokenB has store {
     amount: u64,
 }
 "#,
@@ -204,7 +204,7 @@ module app;
 use cellscript::left::TokenA;
 use cellscript::right::TokenB;
 
-action main(input a: TokenA) -> u64 {
+pub action main(input a: TokenA) -> u64 {
 
         return a.amount;
 }
@@ -269,15 +269,15 @@ fn preserve_rejects_mismatched_field_types() {
         r#"
 module test;
 
-resource A has store, replace, relock, consume, burn {
+pub resource A has store, replace, relock, consume, burn {
     amount: u64,
 }
 
-resource B has store, replace, relock, consume, burn {
+pub resource B has store, replace, relock, consume, burn {
     amount: bool,
 }
 
-action bad_preserve(input a: A,  output b: B) {
+pub action bad_preserve(input a: A,  output b: B) {
 
         consume a;
         preserve b from a { amount, }
@@ -296,11 +296,11 @@ fn require_rejects_nested_cell_operation() {
         r#"
 module test;
 
-resource Coin has store, replace, relock, consume, burn {
+pub resource Coin has store, replace, relock, consume, burn {
     amount: u64,
 }
 
-action hidden_consume(input coin: Coin) {
+pub action hidden_consume(input coin: Coin) {
 
         require (destroy coin) == 0;
 }
@@ -317,11 +317,11 @@ fn require_block_rejects_lifecycle_stdlib_call() {
         r#"
 module test;
 
-receipt Voucher has destroy {
+pub resource Voucher has destroy {
     amount: u64,
 }
 
-action hidden_claim(input voucher: Voucher) {
+pub action hidden_claim(input voucher: Voucher) {
 
         require std::receipt::claim(voucher, voucher, voucher.amount);
 }
@@ -338,7 +338,7 @@ fn require_block_rejects_assignment_expression() {
         r#"
 module test;
 
-action hidden_mutation(witness flag: bool) {
+pub action hidden_mutation(witness flag: bool) {
 
         let mut ok = flag;
         require ok = false;
@@ -356,7 +356,7 @@ fn numeric_equality_requires_exact_non_literal_types() {
         r#"
 module test;
 
-action compare(witness left: u8, witness right: u128) -> bool {
+pub action compare(witness left: u8, witness right: u128) -> bool {
 
         return left == right;
 }
@@ -373,9 +373,9 @@ fn typed_integer_literals_keep_declared_numeric_widths() {
         r#"
 module test;
 
-const SMALL: u8 = 2;
+pub const SMALL: u8 = 2;
 
-action literal_widths(witness flag: bool) -> u8 {
+pub action literal_widths(witness flag: bool) -> u8 {
 
         let left: u8 = 1;
         let right: u8 = if flag { SMALL } else { 3 };
@@ -393,19 +393,19 @@ fn explicit_return_integer_literals_use_declared_return_widths() {
         r#"
 module test;
 
-fn as_u8() -> u8 {
+pub fn as_u8() -> u8 {
     return 5;
 }
 
-fn as_u32() -> u32 {
+pub fn as_u32() -> u32 {
     return 5;
 }
 
-fn as_i32() -> i32 {
+pub fn as_i32() -> i32 {
     return 5;
 }
 
-fn as_u128() -> u128 {
+pub fn as_u128() -> u128 {
     return 5;
 }
 "#,
@@ -420,7 +420,7 @@ fn i32_arithmetic_accepts_matching_i32_values() {
         r#"
 module test;
 
-fn add(left: i32, right: i32) -> i32 {
+pub fn add(left: i32, right: i32) -> i32 {
     return left + right;
 }
 "#,
@@ -435,7 +435,7 @@ fn mixed_i32_u32_arithmetic_is_rejected() {
         r#"
 module test;
 
-fn add(left: i32, right: u32) -> i32 {
+pub fn add(left: i32, right: u32) -> i32 {
     return left + right;
 }
 "#,
@@ -451,7 +451,7 @@ fn unsigned_arithmetic_widens_to_declared_result_type() {
         r#"
 module test;
 
-fn add(left: u8, right: u16) -> u16 {
+pub fn add(left: u8, right: u16) -> u16 {
     return left + right;
 }
 "#,
@@ -466,7 +466,7 @@ fn vec_push_integer_literal_uses_item_width() {
         r#"
 module test;
 
-action collect() -> u8 {
+pub action collect() -> u8 {
 
         let mut values: Vec<u8> = [];
         values.push(5);
@@ -484,11 +484,11 @@ fn struct_field_integer_literal_uses_field_width() {
         r#"
 module test;
 
-struct Narrow {
+pub struct Narrow {
     amount: u8,
 }
 
-action make() -> Narrow {
+pub action make() -> Narrow {
 
         return new Narrow { amount: 5, };
 }
@@ -504,7 +504,7 @@ fn unsigned_ordering_comparison_accepts_widening() {
         r#"
 module test;
 
-action compare(witness left: u8, witness right: u16) -> bool {
+pub action compare(witness left: u8, witness right: u16) -> bool {
 
         return left < right;
 }
@@ -520,7 +520,7 @@ fn add_assign_integer_literal_uses_target_width() {
         r#"
 module test;
 
-action increment() -> u8 {
+pub action increment() -> u8 {
 
         let mut value: u8 = 1;
         value += 2;
@@ -538,9 +538,9 @@ fn typed_integer_literals_must_fit_expected_numeric_type() {
         r#"
 module test;
 
-const TOO_BIG: u8 = 256;
+pub const TOO_BIG: u8 = 256;
 
-action bad() -> u8 {
+pub action bad() -> u8 {
 
         return TOO_BIG;
 }
@@ -555,7 +555,7 @@ action bad() -> u8 {
 #[test]
 fn ordering_comparison_retains_literal_range_identity_and_source_span() {
     for comparison in ["value < 256", "256 > value"] {
-        let source = format!("module test;\naction bad(witness value: u8) -> bool {{\n    \n        return {comparison};\n}}\n");
+        let source = format!("module test;\npub action bad(witness value: u8) -> bool {{\n    \n        return {comparison};\n}}\n");
         let err = check(&source_module(&source)).unwrap_err();
         assert_eq!(err.code, Some(crate::error::DiagnosticCode::E1030), "{err}");
         assert_eq!(err.span.line, 4);
@@ -569,7 +569,7 @@ fn byte_string_literal_infers_exact_fixed_array_length() {
         r#"
 module test;
 
-action symbol() -> [u8; 4]
+pub action symbol() -> [u8; 4]
 {
 
         return b"TEST";
@@ -586,12 +586,12 @@ fn match_wildcard_arm_must_be_last() {
         r#"
 module test;
 
-enum Flag {
+pub enum Flag {
     Off,
     On,
 }
 
-action bad(witness flag: Flag) -> u64
+pub action bad(witness flag: Flag) -> u64
 {
 
         return match flag {
@@ -616,11 +616,11 @@ fn stdlib_claim_rejects_non_receipt_input() {
         r#"
 module test;
 
-resource Coin has store, replace, relock, consume, burn {
+pub resource Coin has store, replace, relock, consume, burn {
     amount: u64,
 }
 
-action bad_claim(input coin: Coin, witness to: Address,  output next_coin: Coin) {
+pub action bad_claim(input coin: Coin, witness to: Address,  output next_coin: Coin) {
 
         std::receipt::claim(coin, next_coin, to) { amount, }
 }
@@ -628,7 +628,11 @@ action bad_claim(input coin: Coin, witness to: Address,  output next_coin: Coin)
     );
 
     let err = check(&module).unwrap_err();
-    assert!(err.message.contains("std::receipt::claim requires a receipt cell input"), "unexpected error: {}", err.message);
+    assert!(
+        err.message.contains("std::receipt::claim with an output requires resource 'Coin' to declare claim_to(T)"),
+        "unexpected error: {}",
+        err.message
+    );
 }
 
 #[test]
@@ -637,19 +641,19 @@ fn stdlib_claim_rejects_declared_output_type_mismatch() {
         r#"
 module test;
 
-resource Coin has store, replace, relock, consume, burn {
+pub resource Coin has store, replace, relock, consume, burn {
     amount: u64,
 }
 
-resource Badge has store, replace, relock, consume, burn {
+pub resource Badge has store, replace, relock, consume, burn {
     amount: u64,
 }
 
-receipt Voucher -> Coin has destroy {
+pub resource Voucher has destroy claim_to(Coin) {
     amount: u64,
 }
 
-action bad_claim(input voucher: Voucher, witness to: Address,  output badge: Badge) {
+pub action bad_claim(input voucher: Voucher, witness to: Address,  output badge: Badge) {
 
         std::receipt::claim(voucher, badge, to) { amount, }
 }
@@ -666,15 +670,15 @@ fn stdlib_claim_rejects_extra_arguments() {
         r#"
 module test;
 
-resource Coin has store, replace, relock, consume, burn {
+pub resource Coin has store, replace, relock, consume, burn {
     amount: u64,
 }
 
-receipt Voucher has destroy {
+pub resource Voucher has destroy {
     amount: u64,
 }
 
-action bad_claim(input voucher: Voucher,  output coin: Coin) {
+pub action bad_claim(input voucher: Voucher,  output coin: Coin) {
 
         std::receipt::claim(voucher, coin, coin, coin)
 }
@@ -691,16 +695,16 @@ fn stdlib_claim_output_requires_declared_claim_output_type() {
         r#"
 module test;
 
-resource Coin has store, replace, relock, consume, burn {
+pub resource Coin has store, replace, relock, consume, burn {
     amount: u64,
 }
 
-receipt Voucher has destroy {
+pub resource Voucher has destroy {
     amount: u64,
     owner: Address,
 }
 
-action bad_claim(input voucher: Voucher,  output coin: Coin) {
+pub action bad_claim(input voucher: Voucher,  output coin: Coin) {
 
         std::receipt::claim(voucher, coin, voucher.owner) { amount, }
 }
@@ -709,7 +713,7 @@ action bad_claim(input voucher: Voucher,  output coin: Coin) {
 
     let err = check(&module).unwrap_err();
     assert!(
-        err.message.contains("std::receipt::claim with an output requires receipt 'Voucher' to declare a claim output type"),
+        err.message.contains("std::receipt::claim with an output requires resource 'Voucher' to declare claim_to(T)"),
         "unexpected error: {}",
         err.message
     );
@@ -721,15 +725,15 @@ fn stdlib_claim_requires_explicit_output_and_lock_arguments() {
         r#"
 module test;
 
-resource Coin has store, replace, relock, consume, burn {
+pub resource Coin has store, replace, relock, consume, burn {
     amount: u64,
 }
 
-receipt Voucher -> Coin has destroy {
+pub resource Voucher has destroy claim_to(Coin) {
     amount: u64,
 }
 
-action bad_claim(input voucher: Voucher,  output coin: Coin) {
+pub action bad_claim(input voucher: Voucher,  output coin: Coin) {
 
         std::receipt::claim(voucher, coin) { amount, }
 }
@@ -746,11 +750,11 @@ fn stdlib_settle_requires_explicit_output_and_lock_arguments() {
         r#"
 module test;
 
-resource Coin has store, replace, relock, consume, burn {
+pub resource Coin has store, replace, relock, consume, burn {
     amount: u64,
 }
 
-action bad_settle(input coin: Coin,  output next_coin: Coin) {
+pub action bad_settle(input coin: Coin,  output next_coin: Coin) {
 
         std::lifecycle::settle(coin, next_coin) { amount, }
 }
@@ -767,12 +771,12 @@ fn stdlib_transfer_output_requires_complete_field_coverage() {
         r#"
 module test;
 
-resource Coin has store, replace, relock, consume, burn {
+pub resource Coin has store, replace, relock, consume, burn {
     amount: u64,
     owner: Address,
 }
 
-action bad_transfer(input coin: Coin, witness to: Address,  output next_coin: Coin) {
+pub action bad_transfer(input coin: Coin, witness to: Address,  output next_coin: Coin) {
 
         std::lifecycle::transfer(coin, next_coin, to) { amount, }
 }
@@ -793,17 +797,17 @@ fn stdlib_claim_output_requires_complete_field_coverage() {
         r#"
 module test;
 
-resource Coin has store, replace, relock, consume, burn {
+pub resource Coin has store, replace, relock, consume, burn {
     amount: u64,
     owner: Address,
 }
 
-receipt Voucher -> Coin has destroy {
+pub resource Voucher has destroy claim_to(Coin) {
     amount: u64,
     owner: Address,
 }
 
-action bad_claim(input voucher: Voucher,  output coin: Coin) {
+pub action bad_claim(input voucher: Voucher,  output coin: Coin) {
 
         std::receipt::claim(voucher, coin, voucher.owner) { amount, }
 }
@@ -824,11 +828,11 @@ fn stdlib_transfer_rejects_extra_arguments() {
         r#"
 module test;
 
-resource Coin has store, replace, relock, consume, burn {
+pub resource Coin has store, replace, relock, consume, burn {
     amount: u64,
 }
 
-action bad_transfer(input coin: Coin, witness to: Address,  output next_coin: Coin) {
+pub action bad_transfer(input coin: Coin, witness to: Address,  output next_coin: Coin) {
 
         std::lifecycle::transfer(coin, next_coin, to, to) { amount, }
 }
@@ -845,11 +849,11 @@ fn typed_transaction_views_are_source_specific_read_only_handles() {
         r#"
 module test;
 
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
 
         let input = ckb::input::<Token>(0);
         let output = ckb::output::<Token>(0);
@@ -874,9 +878,9 @@ fn script_view_hash_domains_are_not_interchangeable() {
         r#"
 module test;
 
-resource Token has store { amount: u64, }
+pub resource Token has store { amount: u64, }
 
-action inspect() -> bool {
+pub action inspect() -> bool {
 
         let input = ckb::input::<Token>(0);
         let script = input.lock;
@@ -893,9 +897,9 @@ action inspect() -> bool {
         r#"
 module test;
 
-resource Token has store { amount: u64, }
+pub resource Token has store { amount: u64, }
 
-action inspect() -> ScriptHash {
+pub action inspect() -> ScriptHash {
 
         return ckb::input::<Token>(0).lock.code_hash;
 }
@@ -911,9 +915,9 @@ fn ckb_temporal_domains_require_explicit_raw_conversion() {
         r#"
 module test;
 
-resource Token has store { amount: u64, }
+pub resource Token has store { amount: u64, }
 
-action inspect() -> bool {
+pub action inspect() -> bool {
 
         let header = ckb::header_dep(0);
         let absolute = ckb::since_absolute_epoch(42, 3, 10);
@@ -963,7 +967,7 @@ action inspect() -> bool {
         ("ckb::header_dep(0).timestamp == ckb::header_dep(0).block_number", "comparison requires matching types"),
     ] {
         let invalid = source_module(&format!(
-            "module test;\nresource Token has store {{ amount: u64, }}\naction inspect() -> bool {{  return {expression}; }}"
+            "module test;\npub resource Token has store {{ amount: u64, }}\npub action inspect() -> bool {{  return {expression}; }}"
         ));
         let err = check(&invalid).unwrap_err();
         assert!(err.message.contains(expected), "unexpected error for {expression}: {}", err.message);
@@ -976,7 +980,7 @@ fn typed_transaction_view_requires_a_cell_backed_type_argument() {
         r#"
 module test;
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
 
         let input = ckb::input::<u64>(0);
         return input.capacity;
@@ -994,11 +998,11 @@ fn typed_transaction_view_rejects_source_mismatch() {
         r#"
 module test;
 
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
 
         return dao::accumulated_rate(ckb::input::<Token>(0));
 }
@@ -1015,11 +1019,11 @@ fn typed_transaction_view_cannot_enter_linear_lifecycle_operations() {
         r#"
 module test;
 
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
 
         let input = ckb::input::<Token>(0);
         consume input;
@@ -1039,7 +1043,7 @@ fn bounded_cell_dep_scan_requires_a_small_literal_bound() {
             r#"
 module test;
 
-action inspect(witness expected_hash: Hash, witness max_deps: u64) -> bool {{
+pub action inspect(witness expected_hash: Hash, witness max_deps: u64) -> bool {{
 
         ckb::require_bounded_cell_dep_data_hash({bound}, expected_hash);
         true
@@ -1058,7 +1062,7 @@ fn bounded_sha256d_merkle_requires_a_small_literal_depth() {
             r#"
 module test;
 
-action inspect(
+pub action inspect(
     witness leaf: Hash,
     witness siblings: [Hash; 16],
     witness runtime_depth: u64,
@@ -1092,7 +1096,7 @@ module test;
 private const LIMIT: u64 = 63;
 private const OUTSIDE: u64 = 64;
 
-action inspect(
+pub action inspect(
     witness runtime_index: u64,
     witness message_hash: Hash,
     witness xonly_pubkey: [u8; 32],
@@ -1124,11 +1128,11 @@ fn bounded_quantifiers_type_check_finite_cell_sources() {
         r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-invariant positive_outputs {
+pub invariant positive_outputs {
     trigger: type_group;
     scope: group;
     reads: group_outputs<Token>.amount;
@@ -1137,7 +1141,7 @@ invariant positive_outputs {
     }
 }
 
-invariant one_claim {
+pub invariant one_claim {
     trigger: explicit_entry;
     scope: transaction;
     reads: outputs<Token>.amount;
@@ -1155,11 +1159,11 @@ fn bounded_quantifier_requires_declared_read_coverage() {
         r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-invariant bad {
+pub invariant bad {
     trigger: type_group;
     scope: group;
     reads: group_inputs<Token>.amount;
@@ -1180,11 +1184,11 @@ fn bounded_quantifier_predicate_rejects_lifecycle_operations() {
         r#"
 module test;
 
-resource Token has consume {
+pub resource Token has consume {
     amount: u64,
 }
 
-invariant bad {
+pub invariant bad {
     trigger: type_group;
     scope: group;
     reads: group_outputs<Token>.amount;
@@ -1205,15 +1209,15 @@ fn bounded_quantifier_predicate_rejects_non_pure_helper_effect() {
         r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-fn positive(amount: u64) -> bool {
+pub fn positive(amount: u64) -> bool {
     return amount > ckb::cell_capacity(source::input(0));
 }
 
-invariant bad {
+pub invariant bad {
     trigger: type_group;
     scope: group;
     reads: group_outputs<Token>.amount;
@@ -1238,9 +1242,9 @@ fn bounded_lifecycle_bodies_only_admit_outer_numeric_add_assign_accumulators() {
         r#"
 module test;
 
-resource Token has store, consume { amount: u64, }
+pub resource Token has store, consume { amount: u64, }
 
-action batch(input inputs: BoundedCellSet<Token, 4>) -> u64 {
+pub action batch(input inputs: BoundedCellSet<Token, 4>) -> u64 {
 
         let mut total: u64 = 0;
         consume_each token in inputs {
@@ -1258,9 +1262,9 @@ action batch(input inputs: BoundedCellSet<Token, 4>) -> u64 {
         r#"
 module test;
 
-resource Token has store, consume { amount: u64, }
+pub resource Token has store, consume { amount: u64, }
 
-action batch(input inputs: BoundedCellSet<Token, 4>) -> u64 {
+pub action batch(input inputs: BoundedCellSet<Token, 4>) -> u64 {
 
         let mut total: u64 = 0;
         consume_each token in inputs {
@@ -1281,13 +1285,13 @@ action batch(input inputs: BoundedCellSet<Token, 4>) -> u64 {
         r#"
 module test;
 
-resource Token has store, consume { amount: u64, }
+pub resource Token has store, consume { amount: u64, }
 
-fn observed_amount(amount: u64) -> u64 {
+pub fn observed_amount(amount: u64) -> u64 {
     return amount + ckb::cell_capacity(source::input(0));
 }
 
-action batch(input inputs: BoundedCellSet<Token, 4>) -> u64 {
+pub action batch(input inputs: BoundedCellSet<Token, 4>) -> u64 {
 
         let mut total: u64 = 0;
         consume_each token in inputs {
@@ -1311,12 +1315,12 @@ fn typed_opening_is_explicit_one_shot_and_type_matched() {
         r#"
 module committed;
 
-struct State {
+pub struct State {
     counter: u64,
     owner: Address,
 }
 
-lock reveal(witness expected: Commitment<State>, witness opening: Opening<State>) {
+pub lock reveal(witness expected: Commitment<State>, witness opening: Opening<State>) {
 
         let state = commitment::open(expected, opening);
         return state.counter > 0;
@@ -1328,8 +1332,8 @@ lock reveal(witness expected: Commitment<State>, witness opening: Opening<State>
     let implicit = source_module(
         r#"
 module committed;
-struct State { counter: u64, }
-lock reveal(witness expected: Commitment<State>, opening: Opening<State>) {
+pub struct State { counter: u64, }
+pub lock reveal(witness expected: Commitment<State>, opening: Opening<State>) {
 
         let state = commitment::open(expected, opening);
         return state.counter > 0;
@@ -1342,8 +1346,8 @@ lock reveal(witness expected: Commitment<State>, opening: Opening<State>) {
     let escaped = source_module(
         r#"
 module committed;
-struct State { counter: u64, }
-lock reveal(witness expected: Commitment<State>, witness opening: Opening<State>) {
+pub struct State { counter: u64, }
+pub lock reveal(witness expected: Commitment<State>, witness opening: Opening<State>) {
 
         let alias = opening;
         let state = commitment::open(expected, alias);
@@ -1357,9 +1361,9 @@ lock reveal(witness expected: Commitment<State>, witness opening: Opening<State>
     let mismatched = source_module(
         r#"
 module committed;
-struct State { counter: u64, }
-struct Other { counter: u64, }
-lock reveal(witness expected: Commitment<State>, witness opening: Opening<Other>) {
+pub struct State { counter: u64, }
+pub struct Other { counter: u64, }
+pub lock reveal(witness expected: Commitment<State>, witness opening: Opening<Other>) {
 
         let state = commitment::open(expected, opening);
         return state.counter > 0;
@@ -1372,8 +1376,8 @@ lock reveal(witness expected: Commitment<State>, witness opening: Opening<Other>
     let unused = source_module(
         r#"
 module committed;
-struct State { counter: u64, }
-lock reveal(witness expected: Commitment<State>, witness opening: Opening<State>) {
+pub struct State { counter: u64, }
+pub lock reveal(witness expected: Commitment<State>, witness opening: Opening<State>) {
 
         return true;
 }
@@ -1385,8 +1389,8 @@ lock reveal(witness expected: Commitment<State>, witness opening: Opening<State>
     let reused = source_module(
         r#"
 module committed;
-struct State { counter: u64, }
-lock reveal(witness expected: Commitment<State>, witness opening: Opening<State>) {
+pub struct State { counter: u64, }
+pub lock reveal(witness expected: Commitment<State>, witness opening: Opening<State>) {
 
         let first = commitment::open(expected, opening);
         let second = commitment::open(expected, opening);
@@ -1400,9 +1404,9 @@ lock reveal(witness expected: Commitment<State>, witness opening: Opening<State>
     let nested_commitment = source_module(
         r#"
 module committed;
-struct Inner { counter: u64, }
-struct Outer { inner: Commitment<Inner>, }
-lock reject(witness outer: Outer) {
+pub struct Inner { counter: u64, }
+pub struct Outer { inner: Commitment<Inner>, }
+pub lock reject(witness outer: Outer) {
 
         let nested = commitment::commit(outer);
         return nested == nested;
@@ -1415,9 +1419,9 @@ lock reject(witness outer: Outer) {
     let stored_opening = source_module(
         r#"
 module committed;
-struct State { counter: u64, }
-resource Vault has store { opening: Opening<State>, }
-lock reject() {
+pub struct State { counter: u64, }
+pub resource Vault has store { opening: Opening<State>, }
+pub lock reject() {
 
         return true;
 }

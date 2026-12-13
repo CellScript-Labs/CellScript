@@ -15,7 +15,7 @@ pub enum TokenKind {
     Action,       // action
     Fn,           // fn
     Lock,         // lock
-    Public,       // public
+    Public,       // pub
     Private,      // private
     Transition,   // transition
     Verification, // verification
@@ -125,7 +125,7 @@ impl fmt::Display for TokenKind {
             TokenKind::Action => write!(f, "'action'"),
             TokenKind::Fn => write!(f, "'fn'"),
             TokenKind::Lock => write!(f, "'lock'"),
-            TokenKind::Public => write!(f, "'public'"),
+            TokenKind::Public => write!(f, "'pub'"),
             TokenKind::Private => write!(f, "'private'"),
             TokenKind::Transition => write!(f, "'transition'"),
             TokenKind::Verification => write!(f, "'verification'"),
@@ -249,7 +249,7 @@ pub fn keyword_or_identifier(text: &str) -> TokenKind {
         "action" => TokenKind::Action,
         "fn" => TokenKind::Fn,
         "lock" => TokenKind::Lock,
-        "public" => TokenKind::Public,
+        "pub" => TokenKind::Public,
         "private" => TokenKind::Private,
         "transition" => TokenKind::Transition,
         "verification" => TokenKind::Verification,

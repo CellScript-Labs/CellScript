@@ -2,15 +2,15 @@
 // audit: contains=cannot be hidden in ordinary generic layout
 module cellscript::audit::seed_payload_enum_generic_reject;
 
-resource Token has consume {
+pub resource Token has consume {
     amount: u64,
 }
 
-private enum Boxed<T> {
+enum Boxed<T> {
     Empty,
     Some(T),
 }
 
-fn hide(input: Token) -> Boxed<Token> {
+pub fn hide(input: Token) -> Boxed<Token> {
     Boxed::Some::<Token>(input)
 }

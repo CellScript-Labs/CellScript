@@ -104,7 +104,7 @@ mod tests {
         for (field, expected) in [("u64", Type::U64), ("u8", Type::U8)] {
             let mut resolver = ModuleResolver::new();
             resolver
-                .register_module(module(&format!("module library;\npublic struct Entry {{ key: {field}, payload: Vec<u8>, }}")))
+                .register_module(module(&format!("module library;\npub struct Entry {{ key: {field}, payload: Vec<u8>, }}")))
                 .unwrap();
             let consumer = module(source);
             resolver.register_module(consumer.clone()).unwrap();

@@ -164,7 +164,7 @@ struct Measurement {
 fn compile_case(case: &Case<'_>, abstracted: bool, diagnostics: CompilerDiagnostics) -> CompileResult {
     let (helper, body) = if abstracted { (case.helper, case.abstraction) } else { ("", case.inline) };
     let source =
-        format!("module {};\n{}\n{}\naction verify({}) {{ {} }}", case.name, case.declarations, helper, case.parameters, body);
+        format!("module {};\n{}\n{}\npub action verify({}) {{ {} }}", case.name, case.declarations, helper, case.parameters, body);
     let result = compile_with_executable_surface_policy(
         &source,
         CompileOptions { target: Some("riscv64-elf".into()), source_contracts: true, diagnostics, ..Default::default() },

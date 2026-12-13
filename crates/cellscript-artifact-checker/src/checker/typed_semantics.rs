@@ -113,7 +113,8 @@ pub(super) fn validate_typed_semantics(
         validate_typed_type(ty)?;
         if let Some(result) = &ty.claim_output
             && !typed.types.iter().any(|target| {
-                matches!(target.kind.as_str(), "resource" | "shared")
+                target.kind == "resource"
+                    && target.claim_output.is_none()
                     && (target.name == *result || same_nominal_type(result, &target.name, typed))
             })
         {
@@ -444,6 +445,13 @@ pub(super) fn validate_trusted_external_verifiers(
                 "__ckb_exec_cell_dep_u8_args" => ("exec", "u8-args-v1"),
                 "__ckb_exec_cell_dep_hex4" => ("exec", "hex4-v1"),
                 "__ckb_spawn_wait_cell_dep_hex4" => ("spawn-wait", "hex4-v1"),
+                "__ckb_spawn_wait_cell_dep_no_args"
+                    if delegate_operation.operands.len() == 1
+                        && delegate_operation.destinations.is_empty()
+                        && delegate_call.params == ["u64"] =>
+                {
+                    ("spawn-wait", "no-args-v1")
+                }
                 _ => return None,
             };
             let hash = match hash_operation.operands.get(1)?.constant.as_ref()? {
@@ -524,8 +532,10 @@ pub(super) fn validate_trusted_external_verifiers(
         for block in &entry.blocks {
             for (index, operation) in block.operations.iter().enumerate() {
                 let Some(call) = operation.call.as_ref() else { continue };
-                let child_result =
-                    matches!(call.target.as_str(), "__ckb_spawn_read_cell_dep_u64" | crate::child_result_machine::BYTES_SYMBOL);
+                let child_result = matches!(
+                    call.target.as_str(),
+                    "__ckb_spawn_wait_cell_dep_no_args" | "__ckb_spawn_read_cell_dep_u64" | crate::child_result_machine::BYTES_SYMBOL
+                );
                 if call.contract != "versioned-runtime-helper"
                     || (!child_result
                         && (declared.is_empty()
@@ -1232,7 +1242,7 @@ pub(super) fn bounded_collection_element(ty: &str) -> Option<&str> {
 }
 
 pub(super) fn validate_typed_type(ty: &TypedSemanticType) -> Result<(), CheckerError> {
-    let nested_cell = matches!(ty.kind.as_str(), "resource" | "shared" | "receipt")
+    let nested_cell = matches!(ty.kind.as_str(), "resource")
         && ty.fields.iter().any(|field| nested_source_parts(&field.ty, "NestedValues", 4).is_some());
     let order = ty.fields.iter().filter_map(|field| field.molecule_field_index).collect::<BTreeSet<_>>();
     if (nested_cell && (order.len() != ty.fields.len() || order.iter().copied().ne(0..ty.fields.len() as u32)))
@@ -1242,9 +1252,9 @@ pub(super) fn validate_typed_type(ty: &TypedSemanticType) -> Result<(), CheckerE
     }
     if ty.name.is_empty()
         || ty.layout_hash.is_empty()
-        || !matches!(ty.kind.as_str(), "resource" | "shared" | "receipt" | "struct" | "enum")
+        || !matches!(ty.kind.as_str(), "resource" | "struct" | "enum")
         || ty.identity_policy.is_empty()
-        || ty.kind != "receipt" && ty.claim_output.is_some()
+        || ty.kind != "resource" && (ty.claim_output.is_some() || ty.shared_contention)
         || ty.claim_output.as_ref().is_some_and(|ty| ty.is_empty())
     {
         return typed_error(format!("typed type '{}' has an invalid kind or layout identity", ty.name));
@@ -1680,9 +1690,7 @@ pub(super) fn validate_typed_operation(
                 || operation.call.is_some()
                 || (selection.catalog.is_some() && selection.selected != Some(*role))
                 || (read.indexed() && operand_type(1) != Some("u64"))
-                || roles.iter().any(|role| {
-                    !types.get(role.as_str()).is_some_and(|ty| matches!(ty.kind.as_str(), "resource" | "shared" | "receipt"))
-                })
+                || roles.iter().any(|role| !types.get(role.as_str()).is_some_and(|ty| matches!(ty.kind.as_str(), "resource")))
             {
                 return fail();
             }
@@ -2133,9 +2141,9 @@ pub(super) fn validate_typed_operation(
             }
             let receipt = operand_type(0).map(strip_reference).and_then(|name| types.get(name));
             if receipt.is_none_or(|receipt| {
-                receipt.kind != "receipt"
+                receipt.kind != "resource"
                     || destination_type(0).is_none_or(|actual| {
-                        let declared = receipt.claim_output.as_deref().unwrap_or("u64");
+                        let Some(declared) = receipt.claim_output.as_deref() else { return true };
                         canonical_abi_type(declared) != canonical_abi_type(actual) && !same_nominal_type(declared, actual, record)
                     })
             }) {
@@ -2225,9 +2233,7 @@ pub(super) fn validate_create_operation(
         return typed_error(format!("typed operation '{}' creates unknown type '{}'", operation.opcode, pattern.ty));
     };
     if let Some(identity) = identity
-        && (identity == "none"
-            || identity != layout.identity_policy
-            || !matches!(layout.kind.as_str(), "resource" | "shared" | "receipt"))
+        && (identity == "none" || identity != layout.identity_policy || !matches!(layout.kind.as_str(), "resource"))
     {
         return typed_error(format!("typed unique operation '{}' does not match its declared Cell identity", operation.opcode));
     }

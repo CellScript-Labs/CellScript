@@ -69,11 +69,11 @@ fn execute(source: &str, arguments: &[EntryWitnessArg]) {
 fn schema_vector_fields_preserve_length_and_elements_across_receipt_replacement() {
     let source = r#"
 module vector_receipts;
-receipt Approval has create, consume, replace {
+pub resource Approval has create, consume, replace {
     approvers: Vec<Address>,
     state: u8,
 }
-action verify(input before: Approval, witness added: Address,  output after: Approval) {
+pub action verify(input before: Approval, witness added: Address,  output after: Approval) {
 
     for existing in &before.approvers {
         require (*existing != added);
@@ -155,12 +155,12 @@ action verify(input before: Approval, witness added: Address,  output after: App
 fn schema_vector_fixed_record_and_scalar_elements_keep_their_wire_widths() {
     let source = r#"
 module vector_field_widths;
-receipt Votes has consume, burn {
+pub resource Votes has consume, burn {
     approvals: Vec<Approval>,
     flags: Vec<u16>,
 }
-struct Approval { approver: Address, nonce: u16, }
-action verify(input votes: Votes, witness expected: Address) -> u64 {
+pub struct Approval { approver: Address, nonce: u16, }
+pub action verify(input votes: Votes, witness expected: Address) -> u64 {
 
     require votes.approvals.len() == 2;
     let approval = votes.approvals[1];
@@ -262,7 +262,7 @@ fn structured_vec_scalar_inference_and_annotations_execute_all_stack_operations(
     execute(
         r#"
 module vector_scalars;
-action verify() -> u64 {
+pub action verify() -> u64 {
 
     let mut values = Vec::new();
     require values.is_empty();
@@ -308,7 +308,7 @@ fn structured_vec_narrow_literals_reach_metadata_checker_and_vm() {
         let source = format!(
             r#"
 module narrow_vector;
-action verify() -> u64 {{
+pub action verify() -> u64 {{
 
     let mut values: Vec<{ty}> = [];
     values.push(5);
@@ -344,7 +344,7 @@ fn structured_vec_mutations_preserve_typed_aggregate_elements() {
     execute(
         r#"
 module narrow_vector_aggregates;
-action verify() -> u64 {
+pub action verify() -> u64 {
 
     let mut pairs: Vec<(u8, u16)> = [];
     pairs.push((255 as u8, 65535 as u16));
@@ -382,7 +382,7 @@ fn structured_vec_insert_shifts_packed_fixed_bytes_without_native_store_widths()
             &format!(
                 r#"
 module packed_vector_shift;
-action verify() -> u64 {{
+pub action verify() -> u64 {{
 
     let mut values: Vec<[u8; {width}]> = [b"{original}"];
     values.insert(0, b"{inserted}");
@@ -442,8 +442,8 @@ fn structured_vec_fixed_bytes_and_records_preserve_element_layouts() {
     execute(
         r#"
 module vector_records;
-struct Snapshot { owner: Address, amount: u64, }
-action verify(witness owner: Address) -> u64 {
+pub struct Snapshot { owner: Address, amount: u64, }
+pub action verify(witness owner: Address) -> u64 {
 
     let hash = ckb::current_script_hash();
     let mut hashes: Vec<Hash> = [];
@@ -484,8 +484,8 @@ fn declared_record_array_extensions_copy_retained_items_at_packed_and_maximum_wi
             &format!(
                 r#"
 module record_array_extension;
-struct Record {{ bytes: [u8; {width}] }}
-action verify() -> u64 {{
+pub struct Record {{ bytes: [u8; {width}] }}
+pub action verify() -> u64 {{
     let first = new Record {{ bytes: b"{first}" }};
     let second = new Record {{ bytes: b"{second}" }};
     let extra: [Record; 2] = [first, second];
@@ -515,18 +515,18 @@ fn structured_vec_function_parameters_keep_span_transport() {
     execute(
         r#"
 module vector_parameters;
-fn sum(values: Vec<u64>) -> u64 { return values[0] + values[1]; }
-fn forwarded(values: Vec<u64>) -> u64 { return sum(values); }
-fn duplicated(left: Vec<u64>, right: Vec<u64>) -> u64 { return left[0] + right[1]; }
-fn spilled(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64,
+pub fn sum(values: Vec<u64>) -> u64 { return values[0] + values[1]; }
+pub fn forwarded(values: Vec<u64>) -> u64 { return sum(values); }
+pub fn duplicated(left: Vec<u64>, right: Vec<u64>) -> u64 { return left[0] + right[1]; }
+pub fn spilled(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64,
            h: u64, values: Vec<u64>, tail: u64) -> u64 {
     return a + b + c + d + e + f + g + h + sum(values) + tail;
 }
-fn empty(values: Vec<u64>) -> bool { return values.is_empty(); }
-fn five(a: Vec<u64>, b: Vec<u64>, c: Vec<u64>, d: Vec<u64>, e: Vec<u64>) -> u64 {
+pub fn empty(values: Vec<u64>) -> bool { return values.is_empty(); }
+pub fn five(a: Vec<u64>, b: Vec<u64>, c: Vec<u64>, d: Vec<u64>, e: Vec<u64>) -> u64 {
     return a[0] + b[0] + c[0] + d[0] + e[0];
 }
-action verify() -> u64 {
+pub action verify() -> u64 {
 
     let mut values: Vec<u64> = [7, 9];
     require sum(values) == 16;
@@ -556,7 +556,7 @@ fn structured_vec_gather_helpers_use_structural_byte_and_offset_elements() {
     execute(
         r#"
 module vector_gather;
-action verify(witness expected: Hash) -> u64 {
+pub action verify(witness expected: Hash) -> u64 {
 
     let offsets: Vec<u64> = [];
     let lengths: Vec<u64> = [];
@@ -587,7 +587,7 @@ fn structured_vec_rejects_wrong_argument_roles_and_unowned_elements() {
         ("", "Vec<Unknown>"),
         ("struct Vec { amount: u64 }", "Vec<u64>"),
     ] {
-        let source = format!("module invalid_vector;\n{declaration}\naction verify(value: {ty}) -> u64 {{  return 0; }}");
+        let source = format!("module invalid_vector;\n{declaration}\npub action verify(value: {ty}) -> u64 {{  return 0; }}");
         {
             let edition = CellScriptEdition::Edition2027;
             for target in [None, Some("riscv64-elf".to_owned())] {
@@ -607,8 +607,8 @@ fn structured_vec_ckb_domains_keep_their_intrinsic_widths() {
     execute(
         r#"
 module vector_domains;
-fn first_block(values: Vec<BlockNumber>) -> BlockNumber { return values[0]; }
-action verify(witness hash: ScriptHash, witness block: BlockNumber) -> u64 {
+pub fn first_block(values: Vec<BlockNumber>) -> BlockNumber { return values[0]; }
+pub action verify(witness hash: ScriptHash, witness block: BlockNumber) -> u64 {
 
     let mut hashes: Vec<ScriptHash> = [];
     hashes.push(hash);
@@ -626,7 +626,7 @@ fn personalized_source(personal: &[u8], prefix: &[u8], suffix: &[u8], offsets: &
     format!(
         r#"
 module native_message;
-action verify(witness expected: Hash) -> u64 {{
+pub action verify(witness expected: Hash) -> u64 {{
     let offsets: Vec<u64> = {offsets:?};
     let sizes: Vec<u64> = {lengths:?};
     let prefix: Vec<u8> = {prefix:?};
@@ -644,7 +644,7 @@ action verify(witness expected: Hash) -> u64 {{
 fn personalized_transaction_accepts_loop_built_prefix_and_span_vectors() {
     let source = r#"
 module dynamic_prefix;
-public action verify(witness expected: Hash) {
+pub action verify(witness expected: Hash) {
     let mut prefix: Vec<u8> = Vec::new();
     for i in 0..256 { prefix.push(i as u8); }
     let mut offsets: Vec<u64> = Vec::new();
@@ -871,7 +871,7 @@ fn personalized_fixed_bytes_match_the_host_hash_and_keep_the_default_domain() {
     for domain in ["cs-cpc-auth-v1", "ckb-default-hash", ""] {
         let source = format!(
             r#"module fixed_bytes;
-action verify(witness identity: Hash, witness expected: Hash) {{
+pub action verify(witness identity: Hash, witness expected: Hash) {{
     let spans: Vec<u64> = [];
     let digest = ckb::transaction_blake2b_personalized(spans, spans, identity.0, b"\x00end", b"{domain}");
     require digest == expected;
@@ -887,7 +887,7 @@ action verify(witness identity: Hash, witness expected: Hash) {{
 #[test]
 fn integer_patterns_dispatch_by_width_and_preserve_the_fallback() {
     let source = r#"module integer_switch;
-action verify(witness mode: u8, witness expected: u64) {
+pub action verify(witness mode: u8, witness expected: u64) {
     let result: u64 = match mode { 0 => 11, 1 | 0xff => 12, _ => 13, };
     require result == expected;
 }"#;
@@ -900,5 +900,68 @@ action verify(witness mode: u8, witness expected: u64) {
         let bad = source.replace("0 => 11, 1 | 0xff => 12, _ => 13,", cases);
         let error = cellscript::compile(&bad, CompileOptions::default()).unwrap_err();
         assert!(error.message.contains(diagnostic), "{error:?}");
+    }
+}
+
+#[test]
+fn fixed_byte_concat_has_the_same_checked_elf_as_explicit_indices() {
+    let source = r#"module joined;
+pub action verify(witness digest: Hash, witness expected: [u8; 36]) {
+    let raw = digest.0;
+    let payload: [u8; 36] = bytes::concat(raw, b"", b"\x00\x00\x00\x80");
+    require payload == expected;
+}"#;
+    let indices = (0..32).map(|i| format!("raw[{i}], ")).collect::<String>();
+    let control = source.replace(r#"bytes::concat(raw, b"", b"\x00\x00\x00\x80")"#, &format!("[{indices}0, 0, 0, 128]"));
+    for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+        let build = |text| {
+            let product = cellscript::compile_with_executable_surface_policy(
+                text,
+                CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() },
+                ExecutableSurfacePolicy::DenyFailClosed,
+            )
+            .unwrap();
+            product.validate().unwrap();
+            product.artifact_bytes
+        };
+        assert!(build(source) == build(&control), "concat emitted different instructions for {diagnostics:?}");
+    }
+    let id = std::array::from_fn(|i| i as u8);
+    let mut expected = id.to_vec();
+    expected.extend_from_slice(&[0, 0, 0, 128]);
+    execute(source, &[EntryWitnessArg::Hash(id), EntryWitnessArg::Bytes(expected)]);
+}
+
+#[test]
+fn fixed_byte_concat_enforces_piece_types_widths_and_snapshot_order() {
+    let source = r#"module join_bytes;
+const END: [u8; 1] = b"!";
+pub action verify() {
+    let mut raw: [u8; 2] = [65, 66];
+    let before = bytes::concat(raw, END);
+    raw[0] = 33 as u8;
+    require before == b"AB!";
+    require bytes::concat(raw, END) == b"!B!";
+    require bytes::concat(b"", b"") == b"";
+}"#;
+    execute(source, &[]);
+    let exact = format!(
+        r#"module width;
+pub action verify() {{
+    let large: [u8; 256] = bytes::concat(b"{}", b"z");
+    require large[255] == 122 as u8;
+}}"#,
+        "a".repeat(255)
+    );
+    execute(&exact, &[]);
+    for (bad, reason) in [
+        (exact.replace("b\"z\"", "b\"zz\""), "exceeds 256"),
+        (source.replace("raw, END", "raw, 0"), "[u8; N]"),
+        (source.replace("raw, END", "raw"), "at least two"),
+        (source.replace("raw, END", "raw, [1, 2]"), "[u8; N]"),
+        (source.replace("raw, END", "raw, Hash::from_bytes(b\"0123456789abcdef0123456789abcdef\")"), "digest.0"),
+    ] {
+        let error = cellscript::compile(&bad, CompileOptions::default()).unwrap_err();
+        assert!(error.message.contains(reason), "{error:?}");
     }
 }

@@ -652,7 +652,7 @@ fn checker_binds_the_complete_header_hash_read_and_digest() {
         compile(
             r#"
 module header_hash_machine;
-action inspect(witness index: u64, witness expected: Hash) -> u64 {
+pub action inspect(witness index: u64, witness expected: Hash) -> u64 {
     require ckb::header_dep(index).hash == expected;
     return 0;
 }
@@ -699,8 +699,8 @@ fn checker_binds_cell_creation_header_sources_and_exact_hash_extent() {
         compile(
             r#"
 module creation_header_hash_machine;
-resource Token has store { amount: u64, }
-action inspect(witness input_index: u64, witness dep_index: u64, witness header_index: u64) -> u64 {
+pub resource Token has store { amount: u64, }
+pub action inspect(witness input_index: u64, witness dep_index: u64, witness header_index: u64) -> u64 {
     let input = ckb::input::<Token>(input_index);
     let dep = ckb::cell_dep(dep_index);
     let header = ckb::header_dep(header_index);
@@ -755,8 +755,8 @@ fn checker_binds_fixed_cell_dep_view_source_and_extent() {
         compile(
             r#"
 module fixed_cell_dep_data;
-resource Snapshot has store { revision: u64, owner: Hash, }
-action inspect(witness index: u64) -> u64 {
+pub resource Snapshot has store { revision: u64, owner: Hash, }
+pub action inspect(witness index: u64) -> u64 {
     let data = ckb::cell_dep_data::<Snapshot>(index);
     require data.revision == 9;
     return 0;

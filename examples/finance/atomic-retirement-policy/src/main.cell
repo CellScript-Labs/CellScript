@@ -12,10 +12,10 @@ use finance_reserve::check_reserve;
 
 use finance_retirement_authority::retirement_owner;
 
-private const MINIMUM_LP: u128 = 1000;
+const MINIMUM_LP: u128 = 1000;
 // An absent successor is valid only in a co-spend with the same authentic
 // controller and pool instance. The controller verifies the entire payout.
-public lock verify_reserve() {
+pub lock verify_reserve() {
     if (ckb::cell_count(source::output(0)) != 2) || (ckb::cell_count(source::group_input(0)) != 1) {
         return check_reserve();
     }
@@ -59,7 +59,7 @@ public lock verify_reserve() {
     return data.asset == prior.asset_b;
 }
 
-public action verify_lp() -> u64 {
+pub action verify_lp() -> u64 {
     if is_atomic_lp_burn() {
         require check_minimum();
     } else {
@@ -68,17 +68,17 @@ public action verify_lp() -> u64 {
     return 0;
 }
 
-public lock verify_minimum() {
+pub lock verify_minimum() {
     return is_minimum_burn() && check_minimum();
 }
 
-private fn contains_pool_successor(pool: Hash) -> bool {
+fn contains_pool_successor(pool: Hash) -> bool {
     let first = source::output(0);
     let second = source::output(1);
     return (ckb::cell_has_type(first) && (ckb::cell_type_hash(first) == pool)) || (ckb::cell_has_type(second) && (ckb::cell_type_hash(second) == pool));
 }
 
-private fn retiring_pool(pool: Hash) -> bool {
+fn retiring_pool(pool: Hash) -> bool {
     let state = source::input(0);
     if (ckb::cell_count(source::input(0)) < 5) || (ckb::cell_count(source::input(0)) > 8) || (ckb::cell_data_size(state) != 264) || contains_pool_successor(pool) {
         return false;
@@ -91,7 +91,7 @@ private fn retiring_pool(pool: Hash) -> bool {
     return (prior.pool == pool) && (prior.asset_a == Hash::zero()) && (prior.asset_b != Hash::zero()) && (prior.total_lp == MINIMUM_LP) && (prior.reserve_a > 0) && (prior.reserve_b > 0);
 }
 
-private fn is_minimum_burn() -> bool {
+fn is_minimum_burn() -> bool {
     if (ckb::cell_count(source::output(0)) != 2) || (ckb::cell_count(source::group_input(0)) != 1) || (ckb::cell_data_size(source::group_input(0)) != 80) {
         return false;
     }
@@ -99,7 +99,7 @@ private fn is_minimum_burn() -> bool {
     return shares.amount == MINIMUM_LP;
 }
 
-private fn is_atomic_lp_burn() -> bool {
+fn is_atomic_lp_burn() -> bool {
     if (ckb::cell_count(source::group_output(0)) != 0) || !is_minimum_burn() {
         return false;
     }
@@ -107,7 +107,7 @@ private fn is_atomic_lp_burn() -> bool {
     return !contains_pool_successor(shares.pool);
 }
 
-private fn check_minimum() -> bool {
+fn check_minimum() -> bool {
     let owner = retirement_owner();
     let current = source::group_input(0);
     let shares = ckb::group_input::<ShareData>(0).data;

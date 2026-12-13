@@ -79,7 +79,7 @@ fn canonical_script_hash_max_args() -> ResourceMetrics {
         r#"
 module resource_budget::script_hash;
 
-action verify(witness expected: ScriptHash) -> u64 {{
+pub action verify(witness expected: ScriptHash) -> u64 {{
     let script = script::new(
         Hash::from_bytes({code_hash}),
         script::hash_type_data2(),
@@ -111,7 +111,7 @@ fn bounded_witness_blake2b_max_bytes() -> ResourceMetrics {
         r#"
 module resource_budget::bounded_witness;
 
-action verify() -> u64 {{
+pub action verify() -> u64 {{
     let bytes = witness::bounded_lock(witness::args(0), 65536);
     require bytes.size == 65536;
     require witness::byte(bytes, 0) == {first};
@@ -167,7 +167,7 @@ fn sha256d_merkle_max_depth() -> ResourceMetrics {
         r#"
 module resource_budget::sha_merkle;
 
-action verify(
+pub action verify(
     witness leaf: Hash,
     witness other: Hash,
     witness siblings: [Hash; 16],
@@ -218,7 +218,7 @@ fn zero_lock_sighash_max_shape() -> ResourceMetrics {
     let source = r#"
 module resource_budget::sighash;
 
-action verify() -> u64 {
+pub action verify() -> u64 {
     let digest = env::sighash_all_zero_lock(64, 256, 64, 65536);
     require Hash::from_sighash_all(digest).0 == witness::lock_exact32(witness::args(0));
     return 0;
@@ -267,7 +267,7 @@ fn exact_script_handle_fixed_receipt() -> ResourceMetrics {
         r#"
 module resource_budget::exact_handle;
 
-action verify(witness handle: ExactScriptHandle) -> u64 {{
+pub action verify(witness handle: ExactScriptHandle) -> u64 {{
     ckb::require_cell_dep_exact_verifier_handle(
         ckb::cell_dep(0),
         handle,
@@ -297,7 +297,7 @@ fn trusted_external_fixed_exec() -> ResourceMetrics {
         r#"
 module resource_budget::trusted_exec;
 
-action verify() -> u64 {{
+pub action verify() -> u64 {{
     ckb::trusted_exec_cell_dep_u8_args(
         0,
         Hash::from_bytes({hash}),

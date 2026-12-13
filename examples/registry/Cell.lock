@@ -6,7 +6,7 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "registry"
 version = "0.1.0"
-source_hash = "f5955921106c0cebbb5d0c0ceaa7506dc700865359cecdeacad81ac99f068667"
+source_hash = "b315635a34099d2bec9843c770f81e2825c25dfc0183c2112864f8b12a8b5f3f"
 compiler_requirement = ">=0.33.0-alpha.2"
 resolver_compiler_version = "0.33.0-alpha.2"
 

@@ -302,7 +302,7 @@ fn developer_and_architect_execute_the_same_canonical_command() {
     let (_snapshot, developer, architect) = compile_fixture(
         "module migration_command_fixture;
          use finance_concentrated_position_migration::{PositionMigrationOrder, valid_order};
-         public action verify(witness order: PositionMigrationOrder) { require valid_order(order); }
+         pub action verify(witness order: PositionMigrationOrder) { require valid_order(order); }
 ",
     );
     let metadata: CompileMetadata = serde_json::from_slice(architect.bundle()[1]).unwrap();
@@ -420,7 +420,7 @@ fn both_assurance_modes_resolve_the_immutable_type_id_permit() {
     let (_snapshot, developer, architect) = compile_fixture(&format!(
         "module migration_command_fixture;\n\
          use finance_concentrated_position_migration::{{PositionMigrationOrder, valid_permit}};\n\
-         public action verify(witness order: PositionMigrationOrder) {{\n\
+         pub action verify(witness order: PositionMigrationOrder) {{\n\
              require valid_permit(order, Hash::from_bytes(b\"{}\"), Hash::from_bytes(b\"{}\"), Hash::from_bytes(b\"{}\"));\n\
          }}\n",
         literal(&NETWORK),

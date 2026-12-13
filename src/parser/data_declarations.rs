@@ -1,8 +1,7 @@
 use super::{normalize_hash_type_decl, Parser, TypePolicyDecls};
 use crate::ast::{
     Capability, CapacityFloorDecl, ConstDef, DefinitionOrigin, EnumDef, EnumVariant, Field, FlowDef, HashTypeDecl, IdentityPolicy,
-    ReceiptDef, ResourceDef, SharedDef, StateFieldPath, StateTransition, StructDef, TypeIdentity, TypeParam, UseImport, UseStmt,
-    ValidityBlock, ValueAbility,
+    ResourceDef, StateFieldPath, StateTransition, StructDef, TypeIdentity, TypeParam, UseImport, UseStmt, ValidityBlock, ValueAbility,
 };
 use crate::error::{CompileError, Result, Span};
 use crate::lexer::token::TokenKind;
@@ -77,7 +76,7 @@ impl Parser<'_> {
         if self.check(&TokenKind::Lt) {
             Err(CompileError::new(
                 format!(
-                    "Cell-backed type '{}' cannot declare generic parameters; use concrete resource/shared/receipt schemas and generic non-Cell value types",
+                    "Cell-backed type '{}' cannot declare generic parameters; use concrete resource schemas and generic non-Cell value types",
                     type_name
                 ),
                 self.current().span,
@@ -204,6 +203,33 @@ impl Parser<'_> {
         self.reject_generic_type_params(&name)?;
 
         let capabilities = self.parse_capabilities()?;
+        let mut claim_output = None;
+        let mut shared_contention = false;
+        loop {
+            self.skip_newlines();
+            let span = self.current().span;
+            match self.current().text.as_str() {
+                "claim_to" => {
+                    if claim_output.is_some() {
+                        return Err(CompileError::new("duplicate claim_to policy", span));
+                    }
+                    self.advance();
+                    self.expect(TokenKind::LParen)?;
+                    claim_output = Some(self.parse_type()?);
+                }
+                "contention" => {
+                    if shared_contention {
+                        return Err(CompileError::new("duplicate contention policy", span));
+                    }
+                    self.advance();
+                    self.expect(TokenKind::LParen)?;
+                    self.expect(TokenKind::Shared)?;
+                    shared_contention = true;
+                }
+                _ => break,
+            }
+            self.expect(TokenKind::RParen)?;
+        }
         self.skip_newlines();
         let type_policy = self.parse_type_policy_decls()?;
         self.skip_newlines();
@@ -212,72 +238,13 @@ impl Parser<'_> {
 
         let end_span = self.current().span;
         Ok(ResourceDef {
-            name,
-            type_id,
-            identity: type_policy.identity.unwrap_or_default(),
-            default_hash_type: type_policy.default_hash_type,
-            capacity_floor: type_policy.capacity_floor,
-            capabilities,
-            fields,
-            validity,
-            span: Span::new(start_span.start, end_span.end, start_span.line, start_span.column),
-        })
-    }
-
-    pub(super) fn parse_shared(&mut self, type_id: Option<TypeIdentity>) -> Result<SharedDef> {
-        let start_span = self.current().span;
-        self.expect(TokenKind::Shared)?;
-
-        let name = self.parse_name()?;
-        self.reject_generic_type_params(&name)?;
-
-        let capabilities = self.parse_capabilities()?;
-        self.skip_newlines();
-        let type_policy = self.parse_type_policy_decls()?;
-        self.skip_newlines();
-        let (fields, validity) = self.parse_fields_and_validity()?;
-
-        let end_span = self.current().span;
-        Ok(SharedDef {
-            name,
-            type_id,
-            identity: type_policy.identity.unwrap_or_default(),
-            default_hash_type: type_policy.default_hash_type,
-            capacity_floor: type_policy.capacity_floor,
-            capabilities,
-            fields,
-            validity,
-            span: Span::new(start_span.start, end_span.end, start_span.line, start_span.column),
-        })
-    }
-
-    pub(super) fn parse_receipt(&mut self, type_id: Option<TypeIdentity>) -> Result<ReceiptDef> {
-        let start_span = self.current().span;
-        self.expect(TokenKind::Receipt)?;
-
-        let name = self.parse_name()?;
-        self.reject_generic_type_params(&name)?;
-        let claim_output = if self.check(&TokenKind::Arrow) {
-            self.advance();
-            Some(self.parse_type()?)
-        } else {
-            None
-        };
-
-        let capabilities = self.parse_capabilities()?;
-        self.skip_newlines();
-        let type_policy = self.parse_type_policy_decls()?;
-        self.skip_newlines();
-        let (fields, validity) = self.parse_fields_and_validity()?;
-
-        let end_span = self.current().span;
-        Ok(ReceiptDef {
-            name,
-            type_id,
-            identity: type_policy.identity.unwrap_or_default(),
-            default_hash_type: type_policy.default_hash_type,
-            capacity_floor: type_policy.capacity_floor,
             claim_output,
+            shared_contention,
+            name,
+            type_id,
+            identity: type_policy.identity.unwrap_or_default(),
+            default_hash_type: type_policy.default_hash_type,
+            capacity_floor: type_policy.capacity_floor,
             capabilities,
             fields,
             validity,

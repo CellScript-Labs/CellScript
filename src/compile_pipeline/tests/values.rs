@@ -132,19 +132,19 @@
         let source = r#"
 module test;
 
-resource Token has destroy {
+pub resource Token has destroy {
     amount: u64,
 }
 
-fn amount_is(token: &Token, expected: u64) -> bool {
+pub fn amount_is(token: &Token, expected: u64) -> bool {
     return (token.amount == expected);
 }
 
-fn positive(token: &Token) -> bool {
+pub fn positive(token: &Token) -> bool {
     return (token.amount > 0);
 }
 
-action inspect(input token: Token, witness expected: u64) -> u64 {
+pub action inspect(input token: Token, witness expected: u64) -> u64 {
 
         borrow token as view {
             require amount_is(view, expected);
@@ -179,9 +179,9 @@ action inspect(input token: Token, witness expected: u64) -> u64 {
         let source = r#"
 module test;
 
-resource Token has destroy { amount: u64, }
+pub resource Token has destroy { amount: u64, }
 
-action inspect(input token: Token) -> u64 {
+pub action inspect(input token: Token) -> u64 {
 
         borrow token.amount as amount_view {
             borrow amount_view as again {
@@ -206,8 +206,8 @@ action inspect(input token: Token) -> u64 {
 
         let invalid = r#"
 module test;
-resource Token has destroy { amount: u64, }
-action bad(input token: Token) {
+pub resource Token has destroy { amount: u64, }
+pub action bad(input token: Token) {
 
         borrow token.amount as amount_view {
             borrow amount_view as again {
@@ -226,13 +226,13 @@ action bad(input token: Token) {
         let source = r#"
 module test;
 
-resource Token has destroy { amount: u64, }
+pub resource Token has destroy { amount: u64, }
 
-fn visible<T: cell>(value: &T) -> bool {
+pub fn visible<T: cell>(value: &T) -> bool {
     return true;
 }
 
-action inspect(input token: Token) -> u64 {
+pub action inspect(input token: Token) -> u64 {
 
         borrow token as view {
             require visible::<Token>(view);
@@ -253,8 +253,8 @@ action inspect(input token: Token) -> u64 {
     fn compile_rejects_borrow_regions_that_cross_root_lifecycle_operations() {
         let direct = r#"
 module test;
-resource Token has destroy { amount: u64, }
-action bad(input token: Token) {
+pub resource Token has destroy { amount: u64, }
+pub action bad(input token: Token) {
 
         borrow token as view {
             require view.amount > 0;
@@ -271,8 +271,8 @@ action bad(input token: Token) {
 
         let branch = r#"
 module test;
-resource Token has destroy { amount: u64, }
-action bad(input token: Token, witness flag: bool) {
+pub resource Token has destroy { amount: u64, }
+pub action bad(input token: Token, witness flag: bool) {
 
         borrow token as view {
             if flag {
@@ -296,8 +296,8 @@ action bad(input token: Token, witness flag: bool) {
     fn compile_rejects_borrow_escape_through_storage_and_return() {
         let stored = r#"
 module test;
-resource Token has destroy { amount: u64, }
-action bad(input token: Token) {
+pub resource Token has destroy { amount: u64, }
+pub action bad(input token: Token) {
 
         borrow token as view {
             let escaped = (view, 1);
@@ -314,8 +314,8 @@ action bad(input token: Token) {
 
         let returned = r#"
 module test;
-resource Token has destroy { amount: u64, }
-action bad(input token: Token) -> u64 {
+pub resource Token has destroy { amount: u64, }
+pub action bad(input token: Token) -> u64 {
 
         borrow token as view {
             return view;
@@ -334,15 +334,15 @@ action bad(input token: Token) -> u64 {
     fn compile_checks_callee_effects_for_borrowed_views() {
         let source = r#"
 module test;
-resource Token has create, destroy { amount: u64, }
-action change() {  let value = create Token { amount: 1, }; destroy value; }
+pub resource Token has create, destroy { amount: u64, }
+pub action change() {  let value = create Token { amount: 1, }; destroy value; }
 
-fn incompatible(token: &Token) -> bool {
+pub fn incompatible(token: &Token) -> bool {
     change();
     return (token.amount > 0);
 }
 
-action bad(input token: Token) {
+pub action bad(input token: Token) {
 
         borrow token as view {
             require incompatible(view);
@@ -788,7 +788,7 @@ action bad(input token: Token) {
                 r#"
 module test;
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         let value = 7;
         return value.len();
@@ -800,7 +800,7 @@ action bad() -> u64 {
                 r#"
 module test;
 
-action bad() -> bool {
+pub action bad() -> bool {
 
         let value = 7;
         return value.is_empty();
@@ -812,7 +812,7 @@ action bad() -> bool {
                 r#"
 module test;
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         let value = 7;
         value.extend_from_slice([1, 2]);
@@ -825,7 +825,7 @@ action bad() -> u64 {
                 r#"
 module test;
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         let mut values: Vec<u64> = [];
         values.extend_from_slice([true]);
@@ -838,11 +838,11 @@ action bad() -> u64 {
                 r#"
 module test;
 
-struct Point {
+pub struct Point {
     x: u64,
 }
 
-action bad(witness point: Point) -> u64 {
+pub action bad(witness point: Point) -> u64 {
 
         let mut points = Vec::new();
         points.extend_from_slice([&point]);
@@ -855,7 +855,7 @@ action bad(witness point: Point) -> u64 {
                 r#"
 module test;
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         let values = Vec::new();
         return values.capacity();
@@ -867,7 +867,7 @@ action bad() -> u64 {
                 r#"
 module test;
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         let values = Vec::new();
         return values.remove(0);
@@ -879,7 +879,7 @@ action bad() -> u64 {
                 r#"
 module test;
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         let values = Vec::new();
         return values.first();
@@ -891,7 +891,7 @@ action bad() -> u64 {
                 r#"
 module test;
 
-action bad(witness owner: Address) -> bool {
+pub action bad(witness owner: Address) -> bool {
 
         let mut values = Vec::new();
         values.push(1);
@@ -904,7 +904,7 @@ action bad(witness owner: Address) -> bool {
                 r#"
 module test;
 
-action bad(witness owner: Address) -> u64 {
+pub action bad(witness owner: Address) -> u64 {
 
         let mut values = Vec::new();
         values.push(1);
@@ -918,7 +918,7 @@ action bad(witness owner: Address) -> u64 {
                 r#"
 module test;
 
-action bad(witness owner: Address) -> u64 {
+pub action bad(witness owner: Address) -> u64 {
 
         let mut values = Vec::new();
         values.push(1);
@@ -932,11 +932,11 @@ action bad(witness owner: Address) -> u64 {
                 r#"
 module test;
 
-struct Point {
+pub struct Point {
     x: u64,
 }
 
-action bad(witness point: Point) -> u64 {
+pub action bad(witness point: Point) -> u64 {
 
         let mut points = Vec::new();
         points.insert(0, &point);
@@ -949,11 +949,11 @@ action bad(witness point: Point) -> u64 {
                 r#"
 module test;
 
-struct Point {
+pub struct Point {
     x: u64,
 }
 
-action bad(witness point: Point) -> u64 {
+pub action bad(witness point: Point) -> u64 {
 
         let mut points = Vec::new();
         points.set(0, &point);
@@ -1143,7 +1143,7 @@ action bad(witness point: Point) -> u64 {
             r#"
 module test;
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         let values: Vec<Address> = [1];
         return values.len();
@@ -2088,12 +2088,12 @@ action bad() -> u64 {
         let source = r#"
 module dynamic_len_transition;
 
-resource Collection {
+pub resource Collection {
     total_supply: u64,
     name: Vec<u8>,
 }
 
-action batch(input collection_before: Collection, witness recipients: Vec<Address>,  output collection_after: Collection) {
+pub action batch(input collection_before: Collection, witness recipients: Vec<Address>,  output collection_after: Collection) {
 
         require collection_after.name == collection_before.name;
         require collection_after.total_supply == collection_before.total_supply + recipients.len() as u64;
@@ -2198,7 +2198,7 @@ action batch(input collection_before: Collection, witness recipients: Vec<Addres
         let source = r#"
 module test;
 
-fn too_narrow() -> u64 {
+pub fn too_narrow() -> u64 {
     return 18446744073709551616;
 }
 "#;
@@ -2215,12 +2215,12 @@ fn too_narrow() -> u64 {
         let program = r#"
 module vm::u64_literals;
 
-action high_bit() -> u64 {
+pub action high_bit() -> u64 {
 
         return 9223372036854775808;
 
 }
-action max_value() -> u64 {
+pub action max_value() -> u64 {
 
         return 18446744073709551615;
 }
@@ -2238,12 +2238,12 @@ action max_value() -> u64 {
         let source = r#"
 module test;
 
-enum OfferState {
+pub enum OfferState {
     Created,
     Live(u64),
 }
 
-resource Offer has store {
+pub resource Offer has store {
     state: OfferState,
     amount: u64,
 }
@@ -2261,16 +2261,16 @@ flow Offer.state {
         let source = r#"
 module scoped_vec_dependency;
 
-struct Signature {
+pub struct Signature {
     signer: Address,
 }
 
-receipt Proposal {
+pub resource Proposal {
     signatures: Vec<Signature>,
     expires_at: u64,
 }
 
-lock not_expired(protected proposal: Proposal, witness now: u64) {
+pub lock not_expired(protected proposal: Proposal, witness now: u64) {
 
         now < proposal.expires_at
 }
@@ -2300,12 +2300,12 @@ lock not_expired(protected proposal: Proposal, witness now: u64) {
         let source = r#"
 module dynamic_vec_len;
 
-receipt Emergency {
+pub resource Emergency {
     lock_hash: Hash,
     approvers: Vec<Address>,
 }
 
-lock enough(protected emergency: Emergency, witness required: u8) {
+pub lock enough(protected emergency: Emergency, witness required: u8) {
 
         emergency.approvers.len() >= required as usize
 }
@@ -2341,12 +2341,12 @@ lock enough(protected emergency: Emergency, witness required: u8) {
         let source = r#"
 module dynamic_vec_iter;
 
-resource Wallet {
+pub resource Wallet {
     signers: Vec<Address>,
     threshold: u8,
 }
 
-fn is_signer(wallet: &Wallet, addr: Address) -> bool {
+pub fn is_signer(wallet: &Wallet, addr: Address) -> bool {
     for signer in &wallet.signers {
         if (*signer == addr) {
             return true;
@@ -2355,7 +2355,7 @@ fn is_signer(wallet: &Wallet, addr: Address) -> bool {
     false
 }
 
-lock signer(protected wallet: Wallet, witness addr: Address) {
+pub lock signer(protected wallet: Wallet, witness addr: Address) {
 
         is_signer(wallet, addr)
 }
@@ -2392,15 +2392,15 @@ lock signer(protected wallet: Wallet, witness addr: Address) {
         let program = r#"
 module vm::nested_stack_abi;
 
-fn leaf(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64) -> u64 {
+pub fn leaf(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64) -> u64 {
     return a + i;
 }
 
-fn middle(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64) -> u64 {
+pub fn middle(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64) -> u64 {
     return leaf(a, b, c, d, e, f, g, h, i);
 }
 
-action nested(witness a: u64, witness b: u64, witness c: u64, witness d: u64, witness e: u64, witness f: u64, witness g: u64, witness h: u64, witness i: u64) -> u64 {
+pub action nested(witness a: u64, witness b: u64, witness c: u64, witness d: u64, witness e: u64, witness f: u64, witness g: u64, witness h: u64, witness i: u64) -> u64 {
 
         return middle(a, b, c, d, e, f, g, h, i);
 }
@@ -2434,17 +2434,17 @@ action nested(witness a: u64, witness b: u64, witness c: u64, witness d: u64, wi
         let source = r#"
 module bounded::collections;
 
-struct Plan {
+pub struct Plan {
     owner: Address,
     amount: u64,
 }
 
-resource Token has store, create, consume {
+pub resource Token has store, create, consume {
     owner: Address,
     amount: u64,
 }
 
-action batch(input inputs: BoundedCellSet<Token, 16>, witness plans: BoundedList<Plan, 16>) -> u64 {
+pub action batch(input inputs: BoundedCellSet<Token, 16>, witness plans: BoundedList<Plan, 16>) -> u64 {
 
         consume_each token in inputs {
             require token.amount > 0;
@@ -2537,14 +2537,14 @@ action batch(input inputs: BoundedCellSet<Token, 16>, witness plans: BoundedList
         let source = r#"
 module bounded::fail_closed;
 
-struct Plan { amount: u64, }
-resource DynamicToken has store, consume {
+pub struct Plan { amount: u64, }
+pub resource DynamicToken has store, consume {
     amount: u64,
     memo: String,
 }
-resource Token has store, create { amount: u64, }
+pub resource Token has store, create { amount: u64, }
 
-action batch(input inputs: BoundedCellSet<DynamicToken, 2>, witness plans: BoundedList<Plan, 2>) -> u64 {
+pub action batch(input inputs: BoundedCellSet<DynamicToken, 2>, witness plans: BoundedList<Plan, 2>) -> u64 {
 
         consume_each token in inputs {
             require false;
@@ -2602,8 +2602,8 @@ action batch(input inputs: BoundedCellSet<DynamicToken, 2>, witness plans: Bound
             (
                 r#"
 module bad;
-resource Token has store, consume { amount: u64, }
-action run(inputs: BoundedCellSet<Token, 16>) -> u64 {
+pub resource Token has store, consume { amount: u64, }
+pub action run(inputs: BoundedCellSet<Token, 16>) -> u64 {
 
         consume_each token in inputs { require token.amount > 0; }
         return 0;
@@ -2614,8 +2614,8 @@ action run(inputs: BoundedCellSet<Token, 16>) -> u64 {
             (
                 r#"
 module bad;
-resource Token has store, consume { amount: u64, }
-action run(input inputs: Vec<Token>) -> u64 {
+pub resource Token has store, consume { amount: u64, }
+pub action run(input inputs: Vec<Token>) -> u64 {
 
         return 0;
 }
@@ -2625,8 +2625,8 @@ action run(input inputs: Vec<Token>) -> u64 {
             (
                 r#"
 module bad;
-resource Token has store, consume { amount: u64, }
-action run(input inputs: BoundedCellSet<Token, 0>) -> u64 {
+pub resource Token has store, consume { amount: u64, }
+pub action run(input inputs: BoundedCellSet<Token, 0>) -> u64 {
 
         consume_each token in inputs { require token.amount > 0; }
         return 0;
@@ -2637,8 +2637,8 @@ action run(input inputs: BoundedCellSet<Token, 0>) -> u64 {
             (
                 r#"
 module bad;
-resource Token has store, consume { amount: u64, }
-action run(input inputs: BoundedCellSet<Token>) -> u64 {
+pub resource Token has store, consume { amount: u64, }
+pub action run(input inputs: BoundedCellSet<Token>) -> u64 {
 
         return 0;
 }
@@ -2648,8 +2648,8 @@ action run(input inputs: BoundedCellSet<Token>) -> u64 {
             (
                 r#"
 module bad;
-struct Plan { amount: u64, }
-action run(witness plans: BoundedList<Plan, 2>) -> u64 {
+pub struct Plan { amount: u64, }
+pub action run(witness plans: BoundedList<Plan, 2>) -> u64 {
 
         consume_each plan in plans { require plan.amount > 0; }
         return 0;
@@ -2660,9 +2660,9 @@ action run(witness plans: BoundedList<Plan, 2>) -> u64 {
             (
                 r#"
 module bad;
-struct Plan { amount: u64, }
-resource Token has store, create { amount: u64, }
-action run(witness plans: BoundedList<Plan, 2>) -> u64 {
+pub struct Plan { amount: u64, }
+pub resource Token has store, create { amount: u64, }
+pub action run(witness plans: BoundedList<Plan, 2>) -> u64 {
 
         create_each plan in plans { require plan.amount > 0; }
         return 0;
@@ -2673,8 +2673,8 @@ action run(witness plans: BoundedList<Plan, 2>) -> u64 {
             (
                 r#"
 module bad;
-resource Token has store, consume { amount: u64, }
-action run(input inputs: BoundedCellSet<Token, 2>) -> u64 {
+pub resource Token has store, consume { amount: u64, }
+pub action run(input inputs: BoundedCellSet<Token, 2>) -> u64 {
 
         consume_each token in inputs { require token.amount > 0; }
         consume_each token in inputs { require token.amount > 0; }
@@ -2686,8 +2686,8 @@ action run(input inputs: BoundedCellSet<Token, 2>) -> u64 {
             (
                 r#"
 module bad;
-struct Plan { memo: String, }
-action run(witness plans: BoundedList<Plan, 2>) -> u64 {
+pub struct Plan { memo: String, }
+pub action run(witness plans: BoundedList<Plan, 2>) -> u64 {
 
         return 0;
 }
@@ -2697,8 +2697,8 @@ action run(witness plans: BoundedList<Plan, 2>) -> u64 {
             (
                 r#"
 module bad;
-shared Config has store { value: u64, }
-action run(input configs: BoundedCellSet<Config, 2>) -> u64 {
+pub resource Config has store contention(shared) { value: u64, }
+pub action run(input configs: BoundedCellSet<Config, 2>) -> u64 {
 
         return 0;
 }
@@ -2708,9 +2708,9 @@ action run(input configs: BoundedCellSet<Config, 2>) -> u64 {
             (
                 r#"
 module bad;
-struct Plan { amount: u64, }
-resource Token has store, create { amount: u64, }
-action run(witness plans: BoundedList<Plan, 2>) -> u64 {
+pub struct Plan { amount: u64, }
+pub resource Token has store, create { amount: u64, }
+pub action run(witness plans: BoundedList<Plan, 2>) -> u64 {
 
         create_each plan in plans {
             create Token { amount: plan.amount, }
@@ -2733,12 +2733,12 @@ action run(witness plans: BoundedList<Plan, 2>) -> u64 {
         let source = r#"
 module payload::limit;
 
-enum Limit {
+pub enum Limit {
     None,
     Some(u64),
 }
 
-fn get_limit(enabled: bool) -> Limit {
+pub fn get_limit(enabled: bool) -> Limit {
     if enabled {
         Limit::Some(100)
     } else {
@@ -2746,7 +2746,7 @@ fn get_limit(enabled: bool) -> Limit {
     }
 }
 
-action spend(witness amount: u64, witness enabled: bool) {
+pub action spend(witness amount: u64, witness enabled: bool) {
 
         match get_limit(enabled) {
             Limit::Some(value) => { require amount <= value; true },
@@ -2786,16 +2786,16 @@ action spend(witness amount: u64, witness enabled: bool) {
         let source = r#"
 module payload::state;
 
-enum State {
+pub enum State {
     Open,
     Closed,
 }
 
-resource Item has store, consume {
+pub resource Item has store, consume {
     state: State,
 }
 
-action close(input item: Item) {
+pub action close(input item: Item) {
 
         require item.state != State::Closed;
         consume item;
@@ -2816,8 +2816,8 @@ action close(input item: Item) {
             (
                 r#"
 module payload::nonexhaustive;
-enum Limit { None, Some(u64), }
-action spend(witness limit: Limit) {
+pub enum Limit { None, Some(u64), }
+pub action spend(witness limit: Limit) {
 
         match limit { Limit::Some(value) => { require value > 0; true } }
 }
@@ -2827,25 +2827,25 @@ action spend(witness limit: Limit) {
             (
                 r#"
 module payload::dynamic;
-enum Bytes { None, Some(Vec<u8>), }
+pub enum Bytes { None, Some(Vec<u8>), }
 "#,
                 "variable-width or recursive",
             ),
             (
                 r#"
 module payload::generic;
-resource Token has consume { amount: u64, }
+pub resource Token has consume { amount: u64, }
 private enum Boxed<T> { Empty, Some(T), }
-fn hide(input: Token) -> Boxed<Token> { Boxed::Some::<Token>(input) }
+pub fn hide(input: Token) -> Boxed<Token> { Boxed::Some::<Token>(input) }
 "#,
                 "cannot be hidden in ordinary generic layout",
             ),
             (
                 r#"
 module payload::linear_drop;
-resource Token has consume { amount: u64, }
-enum MaybeToken { None, Some(Token), }
-action discard(input input: Token) {
+pub resource Token has consume { amount: u64, }
+pub enum MaybeToken { None, Some(Token), }
+pub action discard(input input: Token) {
 
         let wrapped = MaybeToken::Some(input);
         match wrapped {
@@ -2867,8 +2867,8 @@ action discard(input input: Token) {
     fn compile_result_validation_rejects_tampered_payload_enum_layout() {
         let source = r#"
 module payload::tamper;
-enum Limit { None, Some(u64), }
-fn limit() -> Limit { Limit::Some(7) }
+pub enum Limit { None, Some(u64), }
+pub fn limit() -> Limit { Limit::Some(7) }
 "#;
         let mut result = compile(source, CompileOptions::default()).unwrap();
         result.metadata.enum_layouts[0].variants[1].fields[0].offset_bytes = 2;
@@ -2881,18 +2881,18 @@ fn limit() -> Limit { Limit::Some(7) }
         let source = r#"
 module generics::pair;
 
-struct Pair<T: copy + drop + store + fixed + serializable + non_linear>
+pub struct Pair<T: copy + drop + store + fixed + serializable + non_linear>
     has copy, drop, store, fixed, serializable, non_linear
 {
     left: T,
     right: T,
 }
 
-fn choose_first<T: copy + drop + store + fixed + serializable + non_linear>(left: T, right: T) -> T {
+pub fn choose_first<T: copy + drop + store + fixed + serializable + non_linear>(left: T, right: T) -> T {
     return left;
 }
 
-action verify() -> u64 {
+pub action verify() -> u64 {
 
         let pair: Pair<u64> = new Pair<u64> { left: 42, right: 7, };
         return choose_first(pair.left, pair.right);
@@ -2926,21 +2926,21 @@ action verify() -> u64 {
         let source = r#"
 module generics::option;
 
-enum Maybe<T: copy + drop + store + fixed + serializable + non_linear>
+pub enum Maybe<T: copy + drop + store + fixed + serializable + non_linear>
     has copy, drop, store, fixed, serializable, non_linear
 {
     None,
     Some(T),
 }
 
-fn unwrap_or<T: copy + drop + store + fixed + serializable + non_linear>(value: Maybe<T>, fallback: T) -> T {
+pub fn unwrap_or<T: copy + drop + store + fixed + serializable + non_linear>(value: Maybe<T>, fallback: T) -> T {
     return match value {
         Maybe::Some(inner) => { inner },
         Maybe::None => { fallback }
     };
 }
 
-action verify() -> u64 {
+pub action verify() -> u64 {
 
         let value: Maybe<u64> = Maybe::Some::<u64>(42);
         return unwrap_or::<u64>(value, 0);
@@ -2960,20 +2960,20 @@ action verify() -> u64 {
         let source = r#"
 module generics::nested;
 
-struct Pair<T: copy + drop + store + fixed + serializable + non_linear>
+pub struct Pair<T: copy + drop + store + fixed + serializable + non_linear>
     has copy, drop, store, fixed, serializable, non_linear
 {
     left: T,
     right: T,
 }
 
-struct Envelope<T: copy + drop + store + fixed + serializable + non_linear>
+pub struct Envelope<T: copy + drop + store + fixed + serializable + non_linear>
     has copy, drop, store, fixed, serializable, non_linear
 {
     value: T,
 }
 
-action verify() -> u64 {
+pub action verify() -> u64 {
 
         let pair: Pair<u64> = new Pair<u64> { left: 20, right: 22, };
         let envelope: Envelope<Pair<u64>> = new Envelope<Pair<u64>> { value: pair, };
@@ -2989,12 +2989,12 @@ action verify() -> u64 {
         let source = r#"
 module patterns::complete;
 
-struct Point { x: u64, y: u64, }
-enum Inner { None, Some((u64, u64)), }
-enum Outer { Empty, Wrapped(Inner), }
-enum Switch { Off, On, Unknown, }
+pub struct Point { x: u64, y: u64, }
+pub enum Inner { None, Some((u64, u64)), }
+pub enum Outer { Empty, Wrapped(Inner), }
+pub enum Switch { Off, On, Unknown, }
 
-action verify() -> u64 {
+pub action verify() -> u64 {
 
         let point: Point = new Point { x: 1, y: 2, };
         let point_sum = match point {
@@ -3025,10 +3025,10 @@ action verify() -> u64 {
             r#"
 module patterns::nested_arms;
 
-enum Inner { None, Some((u64, u64)), }
-enum Outer { Empty, Wrapped(Inner), }
+pub enum Inner { None, Some((u64, u64)), }
+pub enum Outer { Empty, Wrapped(Inner), }
 
-action verify() -> u64 {
+pub action verify() -> u64 {
 
         let outer: Outer = Outer::Wrapped(Inner::Some((20, 22)));
         return match outer {
@@ -3041,10 +3041,10 @@ action verify() -> u64 {
             r#"
 module patterns::payload_or;
 
-enum Inner { None, Some((u64, u64)), }
-enum Outer { Empty, Wrapped(Inner), }
+pub enum Inner { None, Some((u64, u64)), }
+pub enum Outer { Empty, Wrapped(Inner), }
 
-action verify() -> u64 {
+pub action verify() -> u64 {
 
         let outer: Outer = Outer::Wrapped(Inner::None);
         return match outer {
@@ -3066,11 +3066,11 @@ action verify() -> u64 {
         let source = r#"
 module generics::prelude;
 
-fn duplicate<T: copy + drop + store + fixed + serializable + non_linear>(value: T) -> [T; 2] {
+pub fn duplicate<T: copy + drop + store + fixed + serializable + non_linear>(value: T) -> [T; 2] {
     return [value, value];
 }
 
-action verify() -> u64 {
+pub action verify() -> u64 {
 
         let values: [u64; 2] = duplicate::<u64>(21);
         let optional: Option<u64> = Option::Some::<u64>(values[1]);
@@ -3097,14 +3097,14 @@ action verify() -> u64 {
         let source = r#"
 module generics::phantom;
 
-resource AssetA has consume { amount: u64, }
-resource AssetB has consume { amount: u64, }
+pub resource AssetA has consume { amount: u64, }
+pub resource AssetB has consume { amount: u64, }
 
-struct Tagged<phantom T> has copy, drop, store, fixed, serializable, non_linear {
+pub struct Tagged<phantom T> has copy, drop, store, fixed, serializable, non_linear {
     value: u64,
 }
 
-action verify() -> u64 {
+pub action verify() -> u64 {
 
         let left: Tagged<AssetA> = new Tagged<AssetA> { value: 20, };
         let right: Tagged<AssetB> = new Tagged<AssetB> { value: 22, };
@@ -3127,7 +3127,7 @@ action verify() -> u64 {
         let unsafe_public = compile(
             r#"
 module generics::unsafe_public;
-public struct Box<T: copy + drop> { value: T, }
+pub struct Box<T: copy + drop> { value: T, }
 "#,
             CompileOptions { edition: crate::CURRENT_EDITION, ..Default::default() },
         )
@@ -3138,7 +3138,7 @@ public struct Box<T: copy + drop> { value: T, }
         let phantom = compile(
             r#"
 module generics::bad_phantom;
-struct Bad<phantom T> { value: T, }
+pub struct Bad<phantom T> { value: T, }
 "#,
             CompileOptions::default(),
         )
@@ -3149,9 +3149,9 @@ struct Bad<phantom T> { value: T, }
         let hidden = compile(
             r#"
 module generics::hidden_cell;
-resource Token has consume { amount: u64, }
+pub resource Token has consume { amount: u64, }
 private struct Box<T> { value: T, }
-fn hide(value: Token) -> Box<Token> { new Box<Token> { value, } }
+pub fn hide(value: Token) -> Box<Token> { new Box<Token> { value, } }
 "#,
             CompileOptions::default(),
         )
@@ -3162,14 +3162,14 @@ fn hide(value: Token) -> Box<Token> { new Box<Token> { value, } }
         let transitively_hidden = compile(
             r#"
 module generics::transitively_hidden_cell;
-resource Token has store, consume { amount: u64, }
-struct Wrapper has fixed, serializable { token: Token, }
-struct Box<T: fixed + serializable + non_linear>
+pub resource Token has store, consume { amount: u64, }
+pub struct Wrapper has fixed, serializable { token: Token, }
+pub struct Box<T: fixed + serializable + non_linear>
     has fixed, serializable, non_linear
 {
     value: T,
 }
-action launder(input token: Token) {
+pub action launder(input token: Token) {
 
         let wrapper: Wrapper = new Wrapper { token, };
         consume token;
@@ -3185,7 +3185,7 @@ action launder(input token: Token) {
         let reserved = compile(
             r#"
 module generics::reserved;
-enum Option<T> { None, Some(T), }
+pub enum Option<T> { None, Some(T), }
 "#,
             CompileOptions::default(),
         )

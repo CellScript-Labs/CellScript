@@ -7,7 +7,7 @@ collections Scratch {
     totals: OrderedMap<Hash, u64> { items: 64 }
 }
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
     let scratch = Scratch::new();
     return 0;
 }

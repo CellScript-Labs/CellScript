@@ -4,7 +4,7 @@ use super::*;
 fn nested_witness_bytes_remain_bound_across_checked_ipc() {
     let source = r#"
 module nested_ipc;
-action verify(
+pub action verify(
     witness values: NestedValues<Vec<u8>, 2, 3, 32>,
     witness verifier_data_hash: Hash,
     witness message: Hash,
@@ -41,7 +41,7 @@ fn fixture(diagnostics: cellscript::CompilerDiagnostics, explicit: bool) -> Fixt
     } else {
         "verifier::btc::bip340::require_signature(message, pubkey, signature)"
     };
-    let source = format!("module spawn_binding;\npublic action verify(witness verifier_data_hash: Hash, witness message: Hash, witness pubkey: [u8; 32], witness signature: [u8; 64]) -> bool {{  let verifier_dep = source::cell_dep(3); ckb::require_cell_data_hash(verifier_dep, verifier_data_hash); {invocation}; true }}");
+    let source = format!("module spawn_binding;\npub action verify(witness verifier_data_hash: Hash, witness message: Hash, witness pubkey: [u8; 32], witness signature: [u8; 64]) -> bool {{  let verifier_dep = source::cell_dep(3); ckb::require_cell_data_hash(verifier_dep, verifier_data_hash); {invocation}; true }}");
     Fixture::from_result(
         compile(&source, CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() }).unwrap(),
     )
@@ -60,7 +60,7 @@ fn named_bip340_cell_dep_preserves_the_checked_machine_operand() {
     let source = r#"
 module named_spawn;
 private const VERIFIER_DEP: u64 = 3;
-public action verify(witness key: [u8; 32], witness message: Hash, witness signature: [u8; 64], witness verifier_hash: Hash) {
+pub action verify(witness key: [u8; 32], witness message: Hash, witness signature: [u8; 64], witness verifier_hash: Hash) {
     ckb::require_cell_data_hash(source::cell_dep(VERIFIER_DEP), verifier_hash);
     verifier::btc::bip340::require_signature_from_cell_dep(VERIFIER_DEP, message, key, signature);
 }
@@ -144,7 +144,7 @@ fn spawn_private_buffers_child_id_and_status_reject_rebound_machine_changes() {
 #[test]
 fn every_spawn_call_requires_its_own_guard() {
     let invocation = "verifier::btc::bip340::require_signature_from_cell_dep(3, message, pubkey, signature)";
-    let source = format!("module repeated_spawn;\npublic action verify(witness verifier_data_hash: Hash, witness message: Hash, witness pubkey: [u8; 32], witness signature: [u8; 64]) -> bool {{  let verifier_dep = source::cell_dep(3); ckb::require_cell_data_hash(verifier_dep, verifier_data_hash); {invocation}; {invocation}; true }}");
+    let source = format!("module repeated_spawn;\npub action verify(witness verifier_data_hash: Hash, witness message: Hash, witness pubkey: [u8; 32], witness signature: [u8; 64]) -> bool {{  let verifier_dep = source::cell_dep(3); ckb::require_cell_data_hash(verifier_dep, verifier_data_hash); {invocation}; {invocation}; true }}");
     let valid =
         Fixture::from_result(compile(&source, CompileOptions { target: Some("riscv64-elf".into()), ..Default::default() }).unwrap());
     let elf = parse_elf(&valid.artifact, CheckerBudgets::default().instructions).unwrap();
@@ -165,9 +165,9 @@ fn every_spawn_call_requires_its_own_guard() {
 fn detached_signature_and_typed_cell_reads_keep_wait_storage_private() {
     let source = r#"
 module ipc_with_cell_values;
-resource SigningState has store { key: Hash, marker: u64 }
+pub resource SigningState has store { key: Hash, marker: u64 }
 
-public action verify(witness verifier_hash: Hash, witness message: Hash, witness signature: [u8; 64]) -> bool {
+pub action verify(witness verifier_hash: Hash, witness message: Hash, witness signature: [u8; 64]) -> bool {
     let state = ckb::input::<SigningState>(0).data;
     ckb::require_cell_data_hash(source::cell_dep(3), verifier_hash);
     verifier::btc::bip340::require_signature_from_cell_dep(3, message, state.key.0, signature);
@@ -207,7 +207,7 @@ fn exact_zk_spawn_calls_bind_each_profile_and_reject_guard_bypasses() {
     let hash = |byte: u8| format!("Hash::from_bytes(b\"{}\")", format!("\\x{byte:02x}").repeat(32));
     let source = format!(
         r#"module zk_spawn_binding;
-action update(witness proof: ZkTransitionProof, witness verifier: ExactScriptHandle) -> u64 {{
+pub action update(witness proof: ZkTransitionProof, witness verifier: ExactScriptHandle) -> u64 {{
 
     zk::require_valid("transition", proof, ckb::cell_dep(0), verifier, {}, {}, {}, {});
     return 0;
@@ -265,7 +265,7 @@ fn mixed_bip340_and_zk_spawn_calls_keep_distinct_failure_guards() {
     for bip_first in [true, false] {
         let body = if bip_first { format!("{bip};\n{zk};") } else { format!("{zk};\n{bip};") };
         let source = format!(
-            "module mixed_spawn_binding;\naction update(witness proof: ZkTransitionProof, witness verifier: ExactScriptHandle, witness verifier_data_hash: Hash, witness message: Hash, witness pubkey: [u8; 32], witness signature: [u8; 64]) -> u64 {{ \n{body}\nreturn 0; }}"
+            "module mixed_spawn_binding;\npub action update(witness proof: ZkTransitionProof, witness verifier: ExactScriptHandle, witness verifier_data_hash: Hash, witness message: Hash, witness pubkey: [u8; 32], witness signature: [u8; 64]) -> u64 {{ \n{body}\nreturn 0; }}"
         );
         let valid = Fixture::from_result(
             compile(

@@ -2,7 +2,7 @@ const DAO_THREE_INPUT_WITNESS_SHAPE_CELLSCRIPT_ACTION: &str = "test_dao_three_in
 const DAO_THREE_INPUT_WITNESS_SHAPE_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_dao_three_input_witness_shape;
 
-action test_dao_three_input_witness_shape() -> u64 {
+pub action test_dao_three_input_witness_shape() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input0 = source::group_input(0);
@@ -61,7 +61,7 @@ const DAO_THREE_INPUT_WITNESS_INDEX_CELLSCRIPT_ACTION: &str = "test_dao_three_in
 const DAO_THREE_INPUT_WITNESS_INDEX_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_dao_three_input_witness_index;
 
-action test_dao_three_input_witness_index() -> u64 {
+pub action test_dao_three_input_witness_index() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input0 = source::group_input(0);
@@ -117,7 +117,7 @@ const DAO_TWO_INPUT_WITNESS_SHAPE_CELLSCRIPT_ACTION: &str = "test_dao_two_input_
 const DAO_TWO_INPUT_WITNESS_SHAPE_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_dao_two_input_witness_shape;
 
-action test_dao_two_input_witness_shape() -> u64 {
+pub action test_dao_two_input_witness_shape() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input0 = source::group_input(0);
@@ -161,7 +161,7 @@ const DAO_TWO_INPUT_WITNESS_INDEX_CELLSCRIPT_ACTION: &str = "test_dao_two_input_
 const DAO_TWO_INPUT_WITNESS_INDEX_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_dao_two_input_witness_index;
 
-action test_dao_two_input_witness_index() -> u64 {
+pub action test_dao_two_input_witness_index() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input0 = source::group_input(0);
@@ -202,7 +202,7 @@ const DAO_TWO_INPUT_MIXED_DEPOSIT_RATE_CELLSCRIPT_ACTION: &str = "test_dao_two_i
 const DAO_TWO_INPUT_MIXED_DEPOSIT_RATE_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_dao_two_input_mixed_deposit_rate;
 
-action test_dao_two_input_mixed_deposit_rate() -> u64 {
+pub action test_dao_two_input_mixed_deposit_rate() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input0 = source::group_input(0);
@@ -261,7 +261,7 @@ const DAO_TWO_INPUT_MIXED_WITHDRAW_RATE_CELLSCRIPT_ACTION: &str = "test_dao_two_
 const DAO_TWO_INPUT_MIXED_WITHDRAW_RATE_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_dao_two_input_mixed_withdraw_rate;
 
-action test_dao_two_input_mixed_withdraw_rate() -> u64 {
+pub action test_dao_two_input_mixed_withdraw_rate() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input0 = source::group_input(0);
@@ -316,7 +316,7 @@ const DAO_TWO_INPUT_MIXED_BOTH_RATE_CELLSCRIPT_ACTION: &str = "test_dao_two_inpu
 const DAO_TWO_INPUT_MIXED_BOTH_RATE_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_dao_two_input_mixed_both_rate;
 
-action test_dao_two_input_mixed_both_rate() -> u64 {
+pub action test_dao_two_input_mixed_both_rate() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input0 = source::group_input(0);
@@ -375,7 +375,7 @@ const DAO_WITHDRAWAL_HEADER_LINEAGE_CELLSCRIPT_ACTION: &str = "test_dao_withdraw
 const DAO_WITHDRAWAL_HEADER_LINEAGE_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_dao_withdrawal_header_lineage;
 
-action test_dao_withdrawal_header_lineage() -> u64 {
+pub action test_dao_withdrawal_header_lineage() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input = source::group_input(0);
@@ -395,7 +395,7 @@ const DAO_WITHDRAWAL_DEPOSIT_HEADER_WITNESS_CELLSCRIPT_ACTION: &str = "test_dao_
 const DAO_WITHDRAWAL_DEPOSIT_HEADER_WITNESS_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_dao_withdrawal_deposit_header_witness;
 
-action test_dao_withdrawal_deposit_header_witness() -> u64 {
+pub action test_dao_withdrawal_deposit_header_witness() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input = source::group_input(0);
@@ -416,7 +416,7 @@ const DAO_WITHDRAWAL_WITNESS_INPUT_TYPE_CELLSCRIPT_ACTION: &str = "test_dao_with
 const DAO_WITHDRAWAL_WITNESS_INPUT_TYPE_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_dao_withdrawal_witness_input_type;
 
-action test_dao_withdrawal_witness_input_type() -> u64 {
+pub action test_dao_withdrawal_witness_input_type() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input = source::group_input(0);
@@ -441,7 +441,7 @@ const DAO_WITHDRAWAL_WITNESS_INPUT_TYPE_WIDTH_CELLSCRIPT_ACTION: &str = "test_da
 const DAO_WITHDRAWAL_WITNESS_INPUT_TYPE_WIDTH_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_dao_withdrawal_witness_input_type_width;
 
-action test_dao_withdrawal_witness_input_type_width() -> u64 {
+pub action test_dao_withdrawal_witness_input_type_width() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input = source::group_input(0);
@@ -470,7 +470,7 @@ const DAO_WITHDRAWAL_DEPOSIT_HEADER_CELLSCRIPT_ACTION: &str = "test_dao_withdraw
 const DAO_WITHDRAWAL_DEPOSIT_HEADER_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_dao_withdrawal_deposit_header;
 
-action test_dao_withdrawal_deposit_header() -> u64 {
+pub action test_dao_withdrawal_deposit_header() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input = source::group_input(0);
@@ -495,7 +495,7 @@ const DAO_WITHDRAWAL_DEPOSIT_HEADER_OOB_CELLSCRIPT_ACTION: &str = "test_dao_with
 const DAO_WITHDRAWAL_DEPOSIT_HEADER_OOB_CELLSCRIPT_PROGRAM: &str = r#"
 module differential_dao_withdrawal_deposit_header_oob;
 
-action test_dao_withdrawal_deposit_header_oob() -> u64 {
+pub action test_dao_withdrawal_deposit_header_oob() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input = source::group_input(0);
@@ -515,7 +515,7 @@ action test_dao_withdrawal_deposit_header_oob() -> u64 {
 const IMMATURE_REDEEM_CELLSCRIPT_PROGRAM: &str = r#"
 module ckb_vm_immature_redeem;
 
-action test_immature_redeem_since() -> u64 {
+pub action test_immature_redeem_since() -> u64 {
 
         ckb::require_current_script_args_empty();
         let input = source::group_input(0);

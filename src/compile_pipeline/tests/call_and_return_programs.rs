@@ -1,11 +1,11 @@
 const READ_ONLY_EFFECT_PROGRAM: &str = r#"
 module test;
 
-shared Config {
+pub resource Config contention(shared) {
     threshold: u64,
 }
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
 
         let cfg = read_ref::<Config>();
         return cfg.threshold;
@@ -15,11 +15,11 @@ action inspect() -> u64 {
 const CREATION_EFFECT_PROGRAM: &str = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action issue(witness amount: u64) -> Token {
+pub action issue(witness amount: u64) -> Token {
 
         let out = create Token {
             amount: amount,
@@ -31,11 +31,11 @@ action issue(witness amount: u64) -> Token {
 const IMPURE_FN_PROGRAM: &str = r#"
 module test;
 
-shared Config {
+pub resource Config contention(shared) {
     threshold: u64,
 }
 
-fn helper() -> u64 {
+pub fn helper() -> u64 {
     let cfg = read_ref::<Config>();
     return cfg.threshold;
 }
@@ -44,11 +44,11 @@ fn helper() -> u64 {
 const INDIRECT_IMPURE_FN_PROGRAM: &str = r#"
 module test;
 
-resource Token has destroy {
+pub resource Token has destroy {
     amount: u64,
 }
 
-action issue(witness amount: u64) -> u64 {
+pub action issue(witness amount: u64) -> u64 {
 
         let out = create Token {
             amount: amount,
@@ -57,7 +57,7 @@ action issue(witness amount: u64) -> u64 {
         return amount;
 
 }
-fn helper(amount: u64) -> u64 {
+pub fn helper(amount: u64) -> u64 {
     return issue(amount);
 }
 "#;
@@ -65,7 +65,7 @@ fn helper(amount: u64) -> u64 {
 const FN_ENV_RUNTIME_PROGRAM: &str = r#"
 module test;
 
-fn helper() -> u64 {
+pub fn helper() -> u64 {
     return env::current_timepoint();
 }
 "#;
@@ -73,7 +73,7 @@ fn helper() -> u64 {
 const FN_CKB_HEADER_RUNTIME_PROGRAM: &str = r#"
 module test;
 
-fn helper() -> u64 {
+pub fn helper() -> u64 {
     return ckb::header_epoch_number();
 }
 "#;
@@ -81,11 +81,11 @@ fn helper() -> u64 {
 const FN_TYPE_HASH_RUNTIME_PROGRAM: &str = r#"
 module test;
 
-struct Plain {
+pub struct Plain {
     value: u64,
 }
 
-fn helper(plain: Plain) -> Hash {
+pub fn helper(plain: Plain) -> Hash {
     return plain.type_hash();
 }
 "#;
@@ -93,11 +93,11 @@ fn helper(plain: Plain) -> Hash {
 const ACTION_CALLS_FN_PROGRAM: &str = r#"
 module test;
 
-fn add_one(x: u64) -> u64 {
+pub fn add_one(x: u64) -> u64 {
     return x + 1;
 }
 
-action run(witness x: u64) -> u64 {
+pub action run(witness x: u64) -> u64 {
 
         return add_one(x);
 }
@@ -106,11 +106,11 @@ action run(witness x: u64) -> u64 {
 const CALL_MISSING_ARGUMENT_PROGRAM: &str = r#"
 module test;
 
-fn add(a: u64, b: u64) -> u64 {
+pub fn add(a: u64, b: u64) -> u64 {
     return a + b;
 }
 
-action run(witness x: u64) -> u64 {
+pub action run(witness x: u64) -> u64 {
 
         return add(x);
 }
@@ -119,11 +119,11 @@ action run(witness x: u64) -> u64 {
 const CALL_TYPE_MISMATCH_PROGRAM: &str = r#"
 module test;
 
-fn add(a: u64, b: u64) -> u64 {
+pub fn add(a: u64, b: u64) -> u64 {
     return a + b;
 }
 
-action run(witness x: u64) -> u64 {
+pub action run(witness x: u64) -> u64 {
 
         return add(x, false);
 }
@@ -132,11 +132,11 @@ action run(witness x: u64) -> u64 {
 const QUALIFIED_ACTION_CALLS_FN_PROGRAM: &str = r#"
 module test;
 
-fn add_one(x: u64) -> u64 {
+pub fn add_one(x: u64) -> u64 {
     return x + 1;
 }
 
-action run(witness x: u64) -> u64 {
+pub action run(witness x: u64) -> u64 {
 
         return test::add_one(x);
 }
@@ -145,11 +145,11 @@ action run(witness x: u64) -> u64 {
 const QUALIFIED_CALL_EXTRA_ARGUMENT_PROGRAM: &str = r#"
 module test;
 
-fn add_one(x: u64) -> u64 {
+pub fn add_one(x: u64) -> u64 {
     return x + 1;
 }
 
-action run(witness x: u64) -> u64 {
+pub action run(witness x: u64) -> u64 {
 
         return test::add_one(x, 2);
 }
@@ -158,11 +158,11 @@ action run(witness x: u64) -> u64 {
 const BOOL_FN_CALL_PROGRAM: &str = r#"
 module test;
 
-fn ready() -> bool {
+pub fn ready() -> bool {
     return true;
 }
 
-action run() -> bool {
+pub action run() -> bool {
 
         return test::ready();
 }
@@ -171,7 +171,7 @@ action run() -> bool {
 const DUPLICATE_ACTION_PARAM_PROGRAM: &str = r#"
 module test;
 
-action bad(witness x: u64, witness x: u64) -> u64 {
+pub action bad(witness x: u64, witness x: u64) -> u64 {
 
         return x;
 }
@@ -180,7 +180,7 @@ action bad(witness x: u64, witness x: u64) -> u64 {
 const WILDCARD_ACTION_PARAM_PROGRAM: &str = r#"
 module test;
 
-action bad(witness _: u64) -> u64 {
+pub action bad(witness _: u64) -> u64 {
 
         return 1;
 }
@@ -189,11 +189,11 @@ action bad(witness _: u64) -> u64 {
 const DUPLICATE_FN_PARAM_PROGRAM: &str = r#"
 module test;
 
-fn bad(x: u64, x: u64) -> u64 {
+pub fn bad(x: u64, x: u64) -> u64 {
     return x;
 }
 
-action run() -> u64 {
+pub action run() -> u64 {
 
         return 1;
 }
@@ -202,7 +202,7 @@ action run() -> u64 {
 const WILDCARD_LOCK_PARAM_PROGRAM: &str = r#"
 module test;
 
-lock owned(witness _: Address) {
+pub lock owned(witness _: Address) {
 
         return true;
 }
@@ -211,7 +211,7 @@ lock owned(witness _: Address) {
 const LOCAL_BINDING_REUSE_PROGRAM: &str = r#"
 module test;
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         let x = 1;
         let x = 2;
@@ -222,7 +222,7 @@ action bad() -> u64 {
 const TUPLE_BINDING_REUSE_PROGRAM: &str = r#"
 module test;
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         let (x, x) = (1, 2);
         return x;
@@ -232,7 +232,7 @@ action bad() -> u64 {
 const BLOCK_BINDING_SHADOW_PROGRAM: &str = r#"
 module test;
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         let x = 1;
         let y = {
@@ -246,11 +246,11 @@ action bad() -> u64 {
 const UNIT_FN_CALL_PROGRAM: &str = r#"
 module test;
 
-fn note(x: u64) {
+pub fn note(x: u64) {
     let y = x + 1;
 }
 
-action run(witness x: u64) -> u64 {
+pub action run(witness x: u64) -> u64 {
 
         note(x);
         return x;
@@ -260,11 +260,11 @@ action run(witness x: u64) -> u64 {
 const BIND_UNIT_FN_CALL_PROGRAM: &str = r#"
 module test;
 
-fn note(x: u64) {
+pub fn note(x: u64) {
     let y = x + 1;
 }
 
-action bad(witness x: u64) -> u64 {
+pub action bad(witness x: u64) -> u64 {
 
         let y = note(x);
         return x;
@@ -274,11 +274,11 @@ action bad(witness x: u64) -> u64 {
 const RETURN_UNIT_FN_CALL_PROGRAM: &str = r#"
 module test;
 
-fn note(x: u64) {
+pub fn note(x: u64) {
     let y = x + 1;
 }
 
-action bad(witness x: u64) -> u64 {
+pub action bad(witness x: u64) -> u64 {
 
         return note(x);
 }
@@ -287,7 +287,7 @@ action bad(witness x: u64) -> u64 {
 const RETURN_VALUE_FROM_UNIT_ACTION_PROGRAM: &str = r#"
 module test;
 
-action bad() {
+pub action bad() {
 
         return 1;
 }
@@ -296,7 +296,7 @@ action bad() {
 const BARE_RETURN_FROM_VALUE_ACTION_PROGRAM: &str = r#"
 module test;
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         return;
 }
@@ -305,7 +305,7 @@ action bad() -> u64 {
 const MISSING_ACTION_RETURN_PROGRAM: &str = r#"
 module test;
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         let x = 1;
 }
@@ -314,11 +314,11 @@ action bad() -> u64 {
 const MISSING_FUNCTION_RETURN_PROGRAM: &str = r#"
 module test;
 
-fn bad() -> u64 {
+pub fn bad() -> u64 {
     let x = 1;
 }
 
-action run() -> u64 {
+pub action run() -> u64 {
 
         return 1;
 }
@@ -327,7 +327,7 @@ action run() -> u64 {
 const TAIL_EXPR_ACTION_RETURN_PROGRAM: &str = r#"
 module test;
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
         1
 }
@@ -336,7 +336,7 @@ action bad() -> u64 {
 const BRANCH_COMPLETE_RETURN_PROGRAM: &str = r#"
 module test;
 
-action choose(witness flag: bool) -> u64 {
+pub action choose(witness flag: bool) -> u64 {
 
         if flag {
             return 1;

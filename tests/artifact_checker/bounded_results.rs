@@ -14,14 +14,14 @@ collections Work {{ limits {{ bytes: 512, allocations: 4 }},
     values: Vec<{ty}> {{ items: 4 }},
     lookup: OrderedMap<u64, {ty}> {{ items: 4 }}
 }}
-fn read(owner: &Work) -> {ty} {{ return owner.values.get(0); }}
-fn lookup(owner: &Work, key: u64, fallback: {ty}) -> {ty} {{ return owner.lookup.get_or(key, fallback); }}
-fn owned() -> {ty} {{
+pub fn read(owner: &Work) -> {ty} {{ return owner.values.get(0); }}
+pub fn lookup(owner: &Work, key: u64, fallback: {ty}) -> {ty} {{ return owner.lookup.get_or(key, fallback); }}
+pub fn owned() -> {ty} {{
     let mut work = Work::new();
     work.values.push({value});
     return work.values.pop();
 }}
-action inspect() -> u64 {{
+pub action inspect() -> u64 {{
     let mut work = Work::new();
     work.values.push({value});
     work.lookup.insert(7, {value});
@@ -102,13 +102,13 @@ fn bounded_helpers_must_return_their_typed_scalar_value() {
 collections Work { limits { bytes: 512, allocations: 4 },
     values: Vec<u64> { items: 4 }
 }
-fn read(owner: &Work) -> u64 {
+pub fn read(owner: &Work) -> u64 {
     let value = owner.values.len();
     let capacity = owner.values.capacity();
     if (capacity < value) { return 0; }
     return value;
 }
-action inspect() -> u64 {
+pub action inspect() -> u64 {
     let mut work = Work::new();
     work.values.push(7);
     work.values.push(9);
@@ -180,14 +180,14 @@ action inspect() -> u64 {
 #[test]
 fn scalar_only_wrappers_preserve_bounded_call_argument_and_result_slots() {
     let source = r#"module scalar_wrapper_slots;
-resource Token has store { amount: u64, }
-fn read(index: u64) -> u64 { return ckb::input::<Token>(index).data.amount; }
-fn twice(index: u64, delta: u64) -> u64 {
+pub resource Token has store { amount: u64, }
+pub fn read(index: u64) -> u64 { return ckb::input::<Token>(index).data.amount; }
+pub fn twice(index: u64, delta: u64) -> u64 {
     let first = read(index);
     let second = read(index);
     return first + second + delta;
 }
-action inspect(witness index: u64, witness delta: u64) -> u64 {
+pub action inspect(witness index: u64, witness delta: u64) -> u64 {
 
     require twice(index, delta) == 9;
     return 0;
@@ -269,14 +269,14 @@ fn bounded_scalar_results_bind_call_continuation_and_destination() {
             let args = "0, ".repeat(padding);
             let source = format!(
                 r#"module bounded_result_binding;
-resource Token has store {{ amount: u64, }}
+pub resource Token has store {{ amount: u64, }}
 data_shape Messages {{ element: Vec<u8>, limits {{ items: 2, payload_bytes: 8, encoded_bytes: 32 }} }}
 collections Work {{ limits {{ bytes: 512, allocations: 4 }},
     values: Vec<u64> {{ items: 4 }}
 }}
-fn read({params}view: {ty}) -> u64 {{ return {read}; }}
-fn barrier() -> u64 {{ return ckb::input::<Token>(0).data.amount; }}
-action inspect(witness skip: bool, witness messages: Messages) -> u64 {{
+pub fn read({params}view: {ty}) -> u64 {{ return {read}; }}
+pub fn barrier() -> u64 {{ return ckb::input::<Token>(0).data.amount; }}
+pub action inspect(witness skip: bool, witness messages: Messages) -> u64 {{
     let mut work = Work::new();
     work.values.push(3);
     if skip {{ return 0; }}

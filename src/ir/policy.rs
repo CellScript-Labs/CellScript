@@ -249,7 +249,7 @@ fn policy_error(message: impl Into<String>) -> CompileError {
 }
 
 fn cell_backed_kind(kind: IrTypeKind) -> bool {
-    matches!(kind, IrTypeKind::Resource | IrTypeKind::Shared | IrTypeKind::Receipt)
+    matches!(kind, IrTypeKind::Resource)
 }
 
 fn named_schema(ty: &IrType) -> Option<&str> {
@@ -866,34 +866,34 @@ mod tests {
     fn module() -> IrModule {
         let source = r#"
 module policy_binding;
-resource Token { amount: u64, }
-resource Config { limit: u64, }
-action main() {  }
-action auxiliary() {  }
-fn safe(value: u64) -> bool { return (value > 0); }
-fn checked(value: u64) -> u64 { return value + 1; }
-fn divide(value: u64) -> u64 { return 8 / value; }
-fn narrow(value: u64) -> u8 { return value as u8; }
-fn shift(value: u64) -> u64 { return 1 << value; }
-fn fields(value: &Token) -> u64 { return value.amount; }
-fn view(value: &Token) -> &Token { return value; }
-fn view_scalar(value: &Token) -> u64 { return 7; }
-fn wide(value: Hash) -> Hash { return value; }
-fn wide_number(value: u128) -> u128 { return value + 1; }
-fn empty(value: ()) -> bool { return true; }
-fn unit() -> () { return (); }
-action checked_action(witness value: u64) {
+pub resource Token { amount: u64, }
+pub resource Config { limit: u64, }
+pub action main() {  }
+pub action auxiliary() {  }
+pub fn safe(value: u64) -> bool { return (value > 0); }
+pub fn checked(value: u64) -> u64 { return value + 1; }
+pub fn divide(value: u64) -> u64 { return 8 / value; }
+pub fn narrow(value: u64) -> u8 { return value as u8; }
+pub fn shift(value: u64) -> u64 { return 1 << value; }
+pub fn fields(value: &Token) -> u64 { return value.amount; }
+pub fn view(value: &Token) -> &Token { return value; }
+pub fn view_scalar(value: &Token) -> u64 { return 7; }
+pub fn wide(value: Hash) -> Hash { return value; }
+pub fn wide_number(value: u128) -> u128 { return value + 1; }
+pub fn empty(value: ()) -> bool { return true; }
+pub fn unit() -> () { return (); }
+pub action checked_action(witness value: u64) {
 
     require (value > 0);
     let _ = divide(value);
     let _ = narrow(value);
 }
-action scalar_action(witness value: u64) -> u64 {
+pub action scalar_action(witness value: u64) -> u64 {
 
     require (value > 0);
     return checked(value);
 }
-action common_graph() {
+pub action common_graph() {
 
     checked_action(1);
     let _ = scalar_action(1);
@@ -1259,7 +1259,7 @@ action common_graph() {
         // validator. Closing its unsupported return ABI loses no public
         // current language feature and does not ban immutable view parameters.
         let source =
-            "module reference_boundary;\nresource Token { amount: u64, }\nfn view(value: &Token) -> &Token { return value; }\n";
+            "module reference_boundary;\npub resource Token { amount: u64, }\npub fn view(value: &Token) -> &Token { return value; }\n";
         {
             let edition = crate::CellScriptEdition::Edition2027;
             let module = crate::frontend::parse(source, edition).unwrap();

@@ -7,18 +7,18 @@ const XUDT_COMPATIBLE_WITNESS: [u8; 16] = [16, 0, 0, 0, 16, 0, 0, 0, 16, 0, 0, 0
 const FUNGIBLE_SOURCE: &str = r#"
 module fiber_fungible;
 
-invariant quantity_conservation {
+pub invariant quantity_conservation {
     trigger: type_group;
     scope: group;
     reads: group_inputs<ChannelAsset>.quantity, group_outputs<ChannelAsset>.quantity;
     assert_sum(group_outputs<ChannelAsset>.quantity) == assert_sum(group_inputs<ChannelAsset>.quantity);
 }
 
-resource ChannelAsset {
+pub resource ChannelAsset {
     quantity: u128,
 }
 
-action application_only(input asset: ChannelAsset, witness to: Address,  output next: ChannelAsset) {
+pub action application_only(input asset: ChannelAsset, witness to: Address,  output next: ChannelAsset) {
 
     consume asset;
     create next = ChannelAsset { quantity: asset.quantity, } with_lock(to)
@@ -28,7 +28,7 @@ action application_only(input asset: ChannelAsset, witness to: Address,  output 
 const ALWAYS_SUCCESS_SOURCE: &str = r#"
 module fiber_always_success;
 
-action always_success() -> u64 {
+pub action always_success() -> u64 {
 
     return 0;
 }

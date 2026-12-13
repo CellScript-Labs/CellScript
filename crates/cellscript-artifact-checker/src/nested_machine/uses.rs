@@ -403,7 +403,7 @@ fn cell_field<'a>(
     let source = canonical_abi_type(&operation.operands.first()?.ty);
     let source = source.strip_prefix("&mut").or_else(|| source.strip_prefix('&')).unwrap_or(&source);
     let ty = record.typed_semantics.types.iter().find(|ty| canonical_abi_type(&ty.name) == source)?;
-    if !matches!(ty.kind.as_str(), "resource" | "shared" | "receipt") {
+    if !matches!(ty.kind.as_str(), "resource") {
         return None;
     }
     let field = ty.fields.iter().find(|field| &field.name == name)?;

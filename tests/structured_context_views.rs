@@ -9,14 +9,14 @@ mod ckb_script_runner;
 
 const CELLS: &str = r#"
 module context_cells;
-resource Token has store { amount: u64, }
-fn inspect(input: InputView<Token>, output: OutputView<Token>) -> u64 {
+pub resource Token has store { amount: u64, }
+pub fn inspect(input: InputView<Token>, output: OutputView<Token>) -> u64 {
     return input.data.amount + output.data.amount;
 }
-fn shape(input: InputView<Token>, output: OutputView<Token>) -> bool {
+pub fn shape(input: InputView<Token>, output: OutputView<Token>) -> bool {
     return (input.capacity > 0) && (output.output_index == 0) && input.lock.args_empty && (output.type_script.hash == output.type_hash);
 }
-action verify() -> u64 {
+pub action verify() -> u64 {
 
     let input = ckb::group_input::<Token>(0);
     let output = ckb::group_output::<Token>(0);
@@ -28,14 +28,14 @@ action verify() -> u64 {
 
 const FORWARD: &str = r#"
 module context_forward;
-resource Token has store { amount: u64, }
-fn capacity(input: InputView<Token>) -> u64 { return ckb::cell_capacity(input); }
-fn delegated(input: InputView<Token>) -> u64 { return capacity(input); }
-fn select_capacity(group: bool) -> u64 {
+pub resource Token has store { amount: u64, }
+pub fn capacity(input: InputView<Token>) -> u64 { return ckb::cell_capacity(input); }
+pub fn delegated(input: InputView<Token>) -> u64 { return capacity(input); }
+pub fn select_capacity(group: bool) -> u64 {
     if group { return delegated(ckb::group_input::<Token>(0)); }
     return delegated(ckb::input::<Token>(0));
 }
-action verify() -> u64 {
+pub action verify() -> u64 {
 
     require select_capacity(true) > 0;
     require select_capacity(false) > 0;
@@ -45,9 +45,9 @@ action verify() -> u64 {
 
 const SOURCES: &str = r#"
 module context_sources;
-fn dep_size(dep: CellDepView) -> u64 { return dep.data_size; }
-fn witness_size(args: WitnessArgsView) -> u64 { return args.size; }
-action verify() -> u64 {
+pub fn dep_size(dep: CellDepView) -> u64 { return dep.data_size; }
+pub fn witness_size(args: WitnessArgsView) -> u64 { return args.size; }
+pub action verify() -> u64 {
 
     require dep_size(ckb::cell_dep(0)) > 0;
     require witness_size(witness::args(0)) > 0;
@@ -166,7 +166,7 @@ fn context_type_arguments_require_a_real_cell_schema_and_exact_arity() {
         "fn wrong(value: InputView<Token>) -> InputView<Token> { return value; }",
         "fn wrong(value: CellDataView<Token>) -> CellDataView<Token> { return value; }",
     ] {
-        let source = format!("module wrong_view;\nstruct Plain {{ amount: u64 }}\nresource Token has store {{ amount: u64 }}\n{declaration}\naction verify() -> u64 {{  return 0; }}");
+        let source = format!("module wrong_view;\npub struct Plain {{ amount: u64 }}\npub resource Token has store {{ amount: u64 }}\n{declaration}\npub action verify() -> u64 {{  return 0; }}");
         {
             let edition = CellScriptEdition::Edition2027;
             for target in [None, Some("riscv64-elf".into())] {
@@ -175,11 +175,11 @@ fn context_type_arguments_require_a_real_cell_schema_and_exact_arity() {
         }
     }
     for shadow in ["InputView", "CellDepView", "WitnessArgsView", "ScriptView"] {
-        let source = format!("module shadowed_view;\nstruct {shadow} {{ amount: u64, }}\nresource Token has store {{ amount: u64, }}\naction verify(value: {shadow}{}) -> u64 {{  return 0; }}", if shadow == "InputView" { "<Token>" } else { "" });
+        let source = format!("module shadowed_view;\nstruct {shadow} {{ amount: u64, }}\npub resource Token has store {{ amount: u64, }}\npub action verify(value: {shadow}{}) -> u64 {{  return 0; }}", if shadow == "InputView" { "<Token>" } else { "" });
         assert!(cellscript::compile(&source, CompileOptions::default()).is_err(), "{source}");
     }
     for expression in ["ckb::lock_script(ckb::input::<Token>(0))", "ckb::input::<Token>(0).lock"] {
-        let source = format!("module shadowed_script;\nstruct ScriptView {{ amount: u64, }}\nresource Token has store {{ amount: u64, }}\naction verify() -> u64 {{  let script = {expression}; return 0; }}");
+        let source = format!("module shadowed_script;\npub struct ScriptView {{ amount: u64, }}\npub resource Token has store {{ amount: u64, }}\npub action verify() -> u64 {{  let script = {expression}; return 0; }}");
         {
             let edition = CellScriptEdition::Edition2027;
             for target in [None, Some("riscv64-elf".into())] {

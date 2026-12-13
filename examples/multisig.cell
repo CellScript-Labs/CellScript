@@ -6,20 +6,20 @@ module cellscript::multisig;
 // need cryptographic custody can call the explicit BIP340 CellDep verifier ABI.
 // This example deliberately stops at an approval record and does not transfer
 // assets or mutate signer configuration by itself.
-const MIN_SIGNERS: u8 = 2;
+pub const MIN_SIGNERS: u8 = 2;
 
-const MAX_SIGNERS: u8 = 10;
+pub const MAX_SIGNERS: u8 = 10;
 
-const DEFAULT_TIMEOUT: u64 = 1440;
+pub const DEFAULT_TIMEOUT: u64 = 1440;
 
-enum ProposalStatus {
+pub enum ProposalStatus {
     Pending,
     Executed,
     Cancelled,
     Expired,
 }
 
-enum OperationType {
+pub enum OperationType {
     Transfer,
     AddSigner,
     RemoveSigner,
@@ -27,7 +27,7 @@ enum OperationType {
     Custom,
 }
 
-resource MultisigWallet has store, create, replace, read_ref {
+pub resource MultisigWallet has store, create, replace, read_ref {
     wallet_id: Hash,
     signers: Vec<Address>,
     threshold: u8,
@@ -35,7 +35,7 @@ resource MultisigWallet has store, create, replace, read_ref {
     created_at: u64,
 }
 
-receipt Proposal has create, consume, replace, burn {
+pub resource Proposal has create, consume, replace, burn {
     wallet_id: Hash,
     proposal_id: u64,
     proposer: Address,
@@ -50,24 +50,24 @@ receipt Proposal has create, consume, replace, burn {
     state: ProposalStatus,
 }
 
-struct Approval {
+pub struct Approval {
     approver: Address,
 }
 
-receipt ApprovalConfirmation has create {
+pub resource ApprovalConfirmation has create {
     proposal_id: u64,
     approver: Address,
     reported_at: u64,
 }
 
-receipt ExecutionRecord has create {
+pub resource ExecutionRecord has create {
     proposal_id: u64,
     executor: Address,
     executed_at: u64,
     success: bool,
 }
 
-action create_wallet(witness wallet_id: Hash, witness signers: Vec<Address>, witness threshold: u8, witness reported_time: u64,  output wallet: MultisigWallet) {
+pub action create_wallet(witness wallet_id: Hash, witness signers: Vec<Address>, witness threshold: u8, witness reported_time: u64,  output wallet: MultisigWallet) {
     require (reported_time == current_epoch_raw()),
     "Reported time does not match HeaderDep epoch";
     require (signers.len() >= MIN_SIGNERS as usize),
@@ -91,7 +91,7 @@ action create_wallet(witness wallet_id: Hash, witness signers: Vec<Address>, wit
     }
 }
 
-action propose_transfer(input wallet_before: MultisigWallet, witness proposer: Address, witness target: Address, witness amount: u64,
+pub action propose_transfer(input wallet_before: MultisigWallet, witness proposer: Address, witness target: Address, witness amount: u64,
 witness reported_time: u64,  output wallet_after: MultisigWallet, output proposal: Proposal) {
     require (reported_time == current_epoch_raw()),
     "Reported time does not match HeaderDep epoch";
@@ -123,7 +123,7 @@ witness reported_time: u64,  output wallet_after: MultisigWallet, output proposa
     }
 }
 
-action record_approval(input proposal_before: Proposal, read wallet: MultisigWallet, witness approver: Address, witness reported_time: u64,  output proposal_after: Proposal,
+pub action record_approval(input proposal_before: Proposal, read wallet: MultisigWallet, witness approver: Address, witness reported_time: u64,  output proposal_after: Proposal,
 output confirmation: ApprovalConfirmation) {
     require (reported_time == current_epoch_raw()),
     "Reported time does not match HeaderDep epoch";
@@ -157,7 +157,7 @@ output confirmation: ApprovalConfirmation) {
     }
 }
 
-action execute_proposal(read wallet: MultisigWallet, input proposal: Proposal, witness executor: Address, witness reported_time: u64,  output record: ExecutionRecord) {
+pub action execute_proposal(read wallet: MultisigWallet, input proposal: Proposal, witness executor: Address, witness reported_time: u64,  output record: ExecutionRecord) {
     require (reported_time == current_epoch_raw()),
     "Reported time does not match HeaderDep epoch";
     require is_signer(wallet, executor),
@@ -177,7 +177,7 @@ action execute_proposal(read wallet: MultisigWallet, input proposal: Proposal, w
     }
 }
 
-action cancel_proposal(read wallet: MultisigWallet, input proposal: Proposal, witness canceller: Address) {
+pub action cancel_proposal(read wallet: MultisigWallet, input proposal: Proposal, witness canceller: Address) {
     require (proposal.proposer == canceller),
     "Only proposer can cancel";
     require (proposal.wallet_id == wallet.wallet_id),
@@ -185,7 +185,7 @@ action cancel_proposal(read wallet: MultisigWallet, input proposal: Proposal, wi
     destroy proposal;
 }
 
-action propose_add_signer(input wallet_before: MultisigWallet, witness proposer: Address, witness new_signer: Address, witness reported_time: u64,  output wallet_after: MultisigWallet,
+pub action propose_add_signer(input wallet_before: MultisigWallet, witness proposer: Address, witness new_signer: Address, witness reported_time: u64,  output wallet_after: MultisigWallet,
 output proposal: Proposal) {
     require (reported_time == current_epoch_raw()),
     "Reported time does not match HeaderDep epoch";
@@ -219,7 +219,7 @@ output proposal: Proposal) {
     }
 }
 
-action propose_remove_signer(input wallet_before: MultisigWallet, witness proposer: Address, witness signer_to_remove: Address,
+pub action propose_remove_signer(input wallet_before: MultisigWallet, witness proposer: Address, witness signer_to_remove: Address,
 witness reported_time: u64,  output wallet_after: MultisigWallet, output proposal: Proposal) {
     require (reported_time == current_epoch_raw()),
     "Reported time does not match HeaderDep epoch";
@@ -251,7 +251,7 @@ witness reported_time: u64,  output wallet_after: MultisigWallet, output proposa
     }
 }
 
-action propose_change_threshold(input wallet_before: MultisigWallet, witness proposer: Address, witness new_threshold: u8,
+pub action propose_change_threshold(input wallet_before: MultisigWallet, witness proposer: Address, witness new_threshold: u8,
 witness reported_time: u64,  output wallet_after: MultisigWallet, output proposal: Proposal) {
     require (reported_time == current_epoch_raw()),
     "Reported time does not match HeaderDep epoch";
@@ -283,15 +283,15 @@ witness reported_time: u64,  output wallet_after: MultisigWallet, output proposa
     }
 }
 
-fn current_epoch() -> EpochNumber {
+pub fn current_epoch() -> EpochNumber {
     return ckb::header_dep(0).epoch_number;
 }
 
-fn current_epoch_raw() -> u64 {
+pub fn current_epoch_raw() -> u64 {
     return ckb::epoch_number_to_u64(current_epoch());
 }
 
-fn is_signer(wallet: & MultisigWallet, addr: Address) -> bool {
+pub fn is_signer(wallet: & MultisigWallet, addr: Address) -> bool {
     for signer in &wallet.signers {
         if (*signer == addr) {
             return true;
@@ -300,7 +300,7 @@ fn is_signer(wallet: & MultisigWallet, addr: Address) -> bool {
     false
 }
 
-fn has_approved(proposal: & Proposal, addr: Address) -> bool {
+pub fn has_approved(proposal: & Proposal, addr: Address) -> bool {
     for approval in &proposal.approvals {
         if (approval.approver == addr) {
             return true;
@@ -309,29 +309,29 @@ fn has_approved(proposal: & Proposal, addr: Address) -> bool {
     false
 }
 
-lock is_signer_lock(protected wallet: MultisigWallet, witness addr: Address) {
+pub lock is_signer_lock(protected wallet: MultisigWallet, witness addr: Address) {
     require is_signer(wallet, addr);
     true
 }
 
-lock can_execute(protected proposal: Proposal, witness reported_time: u64) {
+pub lock can_execute(protected proposal: Proposal, witness reported_time: u64) {
     require (reported_time == current_epoch_raw()),
     "Reported time does not match HeaderDep epoch";
     require (proposal.approvals.len() >= proposal.required_approvals as usize) && (reported_time < proposal.expires_at);
     true
 }
 
-lock can_cancel(protected proposal: Proposal, witness caller: Address) {
+pub lock can_cancel(protected proposal: Proposal, witness caller: Address) {
     require (proposal.proposer == caller);
     true
 }
 
-lock has_enough_approvals(protected proposal: Proposal) {
+pub lock has_enough_approvals(protected proposal: Proposal) {
     require (proposal.approvals.len() >= proposal.required_approvals as usize);
     true
 }
 
-lock not_expired(protected proposal: Proposal, witness reported_time: u64) {
+pub lock not_expired(protected proposal: Proposal, witness reported_time: u64) {
     require (reported_time == current_epoch_raw()),
     "Reported time does not match HeaderDep epoch";
     require (reported_time < proposal.expires_at);

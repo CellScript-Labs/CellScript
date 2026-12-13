@@ -1,7 +1,7 @@
 #[test]
 fn instantiated_interface_templates_reject_rebound_layout_and_signature_substitution() {
     let source = format!(
-        "{SOURCE}\npublic struct Pair<T: fixed_value> {{ left: T, right: T }}\npublic enum Choice<T: fixed_value> {{ First(Pair<T>), Second([T; 2]) }}\npublic fn first<T: fixed_value>(value: T) -> T {{ value }}"
+        "{SOURCE}\npub struct Pair<T: fixed_value> {{ left: T, right: T }}\npub enum Choice<T: fixed_value> {{ First(Pair<T>), Second([T; 2]) }}\npub fn first<T: fixed_value>(value: T) -> T {{ value }}"
     )
     .replace("witness recipient: Address)", "witness recipient: Address, witness choice: Choice<Hash>, witness pair: Pair<u64>)")
     .replace("require amount > 0", "require amount > 0;\nrequire first::<u64>(pair.left) == pair.left");
@@ -134,7 +134,7 @@ fn interface_cell_capabilities_cannot_be_forged_by_rebinding_outer_hashes() {
 
 #[test]
 fn interface_variant_cardinality_cannot_be_forged_by_rebinding_layout_hashes() {
-    let source = format!("{SOURCE}\npublic enum Choice {{ First(u64), Second(Hash) }}")
+    let source = format!("{SOURCE}\npub enum Choice {{ First(u64), Second(Hash) }}")
         .replace("witness recipient: Address)", "witness recipient: Address, witness choice: Choice)");
     let baseline = Fixture::new_source_with(
         &source,
@@ -186,7 +186,7 @@ fn interface_variant_cardinality_cannot_be_forged_by_rebinding_layout_hashes() {
 #[test]
 fn interface_nested_type_arguments_cannot_be_forged_by_rebinding_layout_hashes() {
     let source = format!(
-        "{SOURCE}\npublic struct Pair<T: fixed_value> {{ left: T, right: T }}\npublic struct Envelope {{ pairs: [Pair<Hash>; 2] }}\npublic enum Choice {{ Nested(Envelope), Direct(Pair<Address>) }}"
+        "{SOURCE}\npub struct Pair<T: fixed_value> {{ left: T, right: T }}\npub struct Envelope {{ pairs: [Pair<Hash>; 2] }}\npub enum Choice {{ Nested(Envelope), Direct(Pair<Address>) }}"
     )
     .replace("witness recipient: Address)", "witness recipient: Address, witness choice: Choice)");
     let baseline = Fixture::new_source_with(
@@ -466,7 +466,7 @@ fn lock_and_type_requires_a_role_independent_status_entry_after_rebinding() {
         assert!(err.to_string().contains("lock-and-type"), "{err}");
     }
     let mut fixture = Fixture::new_source_with(
-        "module shared_checker;\npublic action verify() -> u64 { return 0; }",
+        "module shared_checker;\npub action verify() -> u64 { return 0; }",
         CellScriptEdition::Edition2027,
         cellscript::CompilerDiagnostics::default(),
         ArtifactDeclaration { context: ArtifactContext::LockAndType {}, ..declaration },

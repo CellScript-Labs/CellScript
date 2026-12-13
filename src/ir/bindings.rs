@@ -74,9 +74,7 @@ fn schema_name(ty: &IrType) -> Option<&str> {
 }
 
 fn is_cell_param(param: &IrParam, types: &HashMap<String, IrTypeKind>) -> bool {
-    schema_name(&param.ty).is_some_and(|ty| {
-        param.is_ref || matches!(types.get(ty), Some(IrTypeKind::Resource | IrTypeKind::Shared | IrTypeKind::Receipt))
-    })
+    schema_name(&param.ty).is_some_and(|ty| param.is_ref || matches!(types.get(ty), Some(IrTypeKind::Resource)))
 }
 
 fn action_input_ordinals<'a>(

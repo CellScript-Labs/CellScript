@@ -11,7 +11,7 @@ pub fn child_bytes_adapter_width(adapter: &str) -> Option<u64> {
 }
 
 pub fn valid_trusted_external_adapter(operation: &str, adapter: &str) -> bool {
-    matches!((operation, adapter), ("exec", "u8-args-v1" | "hex4-v1") | ("spawn-wait", "hex4-v1" | "u64-output-v1"))
+    matches!((operation, adapter), ("exec", "u8-args-v1" | "hex4-v1") | ("spawn-wait", "no-args-v1" | "hex4-v1" | "u64-output-v1"))
         || (operation == "spawn-wait" && child_bytes_adapter_width(adapter).is_some())
 }
 
@@ -198,6 +198,7 @@ helpers! {
         CkbTransactionBlake2bGather => ("__ckb_transaction_blake2b_gather", "CKB hash over ordered transaction spans with local prefix/suffix", BufferStatusA0, RuntimeAvailability::Implemented),
         CkbTransactionBlake2bPersonalized => ("__ckb_transaction_blake2b_personalized", "BLAKE2b-256 over ordered transaction spans with explicit personalization", BufferStatusA0, RuntimeAvailability::Implemented),
         CkbWitnessBlake2bSelectChunks => ("__ckb_witness_blake2b_select_chunks", "CKB hash over selected fixed-width witness chunks with local prefix/suffix", BufferStatusA0, RuntimeAvailability::Implemented),
+        CkbSpawnWaitCellDepNoArgs => ("__ckb_spawn_wait_cell_dep_no_args", "checked status-only SPAWN and WAIT with zero arguments", StatusA0, RuntimeAvailability::Implemented),
         CkbSpawnWaitCellDepHex4 => ("__ckb_spawn_wait_cell_dep_hex4", "checked returning SPAWN and WAIT with four hexadecimal arguments", StatusA0, RuntimeAvailability::Implemented),
         CkbSpawnReadCellDepU64 => ("__ckb_spawn_read_cell_dep_u64", "read exactly one u64 from a CellDep child before checking its exit", ScalarOrAbort, RuntimeAvailability::Implemented),
         CkbSpawnReadCellDepBytes => ("__ckb_spawn_read_cell_dep_bytes", "read an exact bounded byte result from a CellDep child before checking its exit", BufferStatusA0, RuntimeAvailability::Implemented),
@@ -506,7 +507,7 @@ mod coverage_tests {
             );
             assert_eq!(document.matches(&row).count(), 1, "helper coverage index drift: {row}");
         }
-        assert_eq!(RuntimeHelper::ALL.len(), 229, "review coverage when helper inventory changes");
+        assert_eq!(RuntimeHelper::ALL.len(), 230, "review coverage when helper inventory changes");
         assert_eq!(RuntimeHelper::ALL.iter().filter(|helper| !helper.has_standalone_symbol()).count(), 8);
     }
 }

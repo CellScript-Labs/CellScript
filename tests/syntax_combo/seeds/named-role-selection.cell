@@ -2,7 +2,7 @@
 // audit:phase=accept
 
 module named_selection;
-resource Order has store { id: u64, amount: u64, }
+pub resource Order has store { id: u64, amount: u64, }
 cell_roles Settlement {
     limits {
         input_scan: 64,
@@ -29,7 +29,7 @@ cell_roles Settlement {
         outputs: 0..=16,
     }
 }
-action inspect() -> u64 {
+pub action inspect() -> u64 {
     let selected = ckb::select_cell_roles::<Settlement>();
     let orders = selected.orders;
     let alias = orders;

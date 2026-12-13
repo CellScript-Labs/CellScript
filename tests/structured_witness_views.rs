@@ -61,7 +61,7 @@ fn witness_bound_constants_resolve_in_their_defining_module() {
     let root = tempfile::tempdir().unwrap();
     let library = root.path().join("library.cell");
     let entry = root.path().join("main.cell");
-    let library_source = "module library; private const WIDTH: u64 = 64; public const LIMIT: u64 = WIDTH;";
+    let library_source = "module library; private const WIDTH: u64 = 64; pub const LIMIT: u64 = WIDTH;";
     std::fs::write(&library, library_source).unwrap();
     let entry_source = |bound: &str| {
         format!(
@@ -147,7 +147,7 @@ fn bounded_witness_joins_match_handwritten_cost_and_failures() {
             let source = format!(
                 "module witness_coordinate_join;
                  {declaration}
-                 public action inspect(witness left_branch: bool, witness offset: u64, witness expected: u64) {{
+                 pub action inspect(witness left_branch: bool, witness offset: u64, witness expected: u64) {{
                      let left = witness::bounded_output_type(source::input(0), 64);
                      let right = witness::bounded_output_type({right_source}, 64);
                      {read}
@@ -264,7 +264,7 @@ fn source_helpers_bind_every_reached_edge_and_reject_plain_numbers() {
     let source = "module selectors;
 private fn read(loc: u64) -> u64 { return ckb::cell_data_u8(loc, 0); }
 private fn pass(loc: u64) -> u64 { return read(loc); }
-public action verify() { require pass(source::group_input(0)) == pass(source::group_output(0)); }";
+pub action verify() { require pass(source::group_input(0)) == pass(source::group_output(0)); }";
     for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
         let options = CompileOptions { target: Some("riscv64-elf".into()), diagnostics, ..Default::default() };
         let result = cellscript::compile(source, options.clone()).unwrap();
@@ -281,7 +281,7 @@ public action verify() { require pass(source::group_input(0)) == pass(source::gr
             let error = cellscript::compile(&source.replace("source::group_output(0)", bad), options.clone()).unwrap_err();
             assert!(error.message.contains("source evidence") && error.span.line > 0, "{error:?}");
         }
-        let forged = "module bad; action verify(witness loc: SourceView) { require ckb::cell_data_size(loc) == 1; }";
+        let forged = "module bad; pub action verify(witness loc: SourceView) { require ckb::cell_data_size(loc) == 1; }";
         assert!(cellscript::compile(forged, options).unwrap_err().message.contains("SourceView"));
     }
 }
@@ -296,7 +296,7 @@ fn checked_fields_distinguish_presence_length_and_malformed_neighbors() {
         r#"module inspect;
 error Layout { Missing = 11, Empty = 12, Length = 13, Encoding = 14, Mismatch = 15, }
 use cellscript::checked_bytes::{ByteStatus, CheckedWord, lock_at, data_word, type_args_equal};
-action verify() {
+pub action verify() {
     let status = lock_at(0, 2);
     require status != ByteStatus::Absent else Layout::Missing;
     require status != ByteStatus::Empty else Layout::Empty;

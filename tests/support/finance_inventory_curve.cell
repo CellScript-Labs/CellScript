@@ -9,7 +9,7 @@ use finance_inventory_curve::{
     quote_inventory,
 };
 
-action check_quote(witness inventory: u64, witness first_price: u64, witness increment: u64, witness units_sold: u64,
+pub action check_quote(witness inventory: u64, witness first_price: u64, witness increment: u64, witness units_sold: u64,
 witness reserve_a: u64, witness inventory_b: u64, witness mode: u64, witness specified: u64, witness limit: u64,
 witness rate_bps: u64, witness protocol_share_bps: u64, witness charge: u64, witness rebate: u64, witness accepted: bool,
 witness next_sold: u64, witness next_reserve_a: u64, witness next_inventory_b: u64, witness curve_input: u64,

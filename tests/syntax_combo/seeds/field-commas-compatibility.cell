@@ -1,12 +1,12 @@
 // audit: phase=accept
 module cellscript::audit::seed_field_commas_compatibility;
 
-struct CompatibilityFields {
+pub struct CompatibilityFields {
     amount: u64,
     enabled: bool,
 }
 
-action inspect(witness value: CompatibilityFields) -> bool {
+pub action inspect(witness value: CompatibilityFields) -> bool {
 
         return value.enabled;
 }

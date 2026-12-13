@@ -24,7 +24,7 @@ fn owned_collections_resolve_record_fields_even_in_unused_declarations() {
         ("struct Pair<T: fixed_value> { left: T, right: T, }", "Vec<Pair<u128>>"),
         ("struct Pair<T: fixed_value> { left: T, right: T, }\nstruct Value { pair: Pair<u64>, }", "Vec<Value>"),
     ] {
-        let source = format!("module records;\ncollections Work {{ limits {{ bytes: 2048, allocations: 8 }},\nvalues: {member} {{ items: 4 }} }}\n{record}\naction inspect() -> u64 {{ let work = Work::new();\nreturn 0; }}");
+        let source = format!("module records;\ncollections Work {{ limits {{ bytes: 2048, allocations: 8 }},\nvalues: {member} {{ items: 4 }} }}\n{record}\npub action inspect() -> u64 {{ let work = Work::new();\nreturn 0; }}");
         cellscript::compile(&source, options.clone()).unwrap_or_else(|error| panic!("{error}\n{source}"));
     }
     for (record, member) in [
@@ -48,10 +48,10 @@ fn owned_collections_resolve_record_fields_even_in_unused_declarations() {
         ),
         ("", "Vec<Unknown>"),
     ] {
-        let source = format!("module records;\n{record}\ncollections Work {{ limits {{ bytes: 2048, allocations: 8 }}\nvalues: {member} {{ items: 4 }} }}\naction inspect() -> u64 {{ return 0; }}");
+        let source = format!("module records;\n{record}\ncollections Work {{ limits {{ bytes: 2048, allocations: 8 }}\nvalues: {member} {{ items: 4 }} }}\npub action inspect() -> u64 {{ return 0; }}");
         assert!(cellscript::compile(&source, options.clone()).is_err(), "accepted unused {source}");
     }
-    let source = "module budget;\nstruct Value { bytes: [u8; 64], }\ncollections Work { limits { bytes: 64, allocations: 1 },\nvalues: Vec<Value> { items: 1 } }\naction inspect() -> u64 { return 0; }";
+    let source = "module budget;\npub struct Value { bytes: [u8; 64], }\ncollections Work { limits { bytes: 64, allocations: 1 },\nvalues: Vec<Value> { items: 1 } }\npub action inspect() -> u64 { return 0; }";
     let error = cellscript::compile(source, options).unwrap_err();
     assert!(error.to_string().contains("arena byte budget"), "{error}");
 }
@@ -236,7 +236,7 @@ fn owned_collections_sorted_batches_reject_invalid_inputs_and_borrow_mutation() 
     ] {
         assert!(typed(&action(body)).is_err(), "accepted {body}");
     }
-    let records = "module sorted_records;\nstruct Value { amount: u64, }\ncollections Work { limits { bytes: 128, allocations: 2 },\ntotals: OrderedMap<u64, Value> { items: 4 } }\naction inspect() -> u64 { let mut work = Work::new();\nwork.totals.load_sorted([(1, new Value { amount: 7, })]);\nreturn 0; }";
+    let records = "module sorted_records;\npub struct Value { amount: u64, }\ncollections Work { limits { bytes: 128, allocations: 2 },\ntotals: OrderedMap<u64, Value> { items: 4 } }\npub action inspect() -> u64 { let mut work = Work::new();\nwork.totals.load_sorted([(1, new Value { amount: 7, })]);\nreturn 0; }";
     let error = typed(records).unwrap_err();
     assert!(error.to_string().contains("record-valued sorted batches are deferred"), "{error}");
     let entries = vec!["1"; 1025].join(",");

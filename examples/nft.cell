@@ -2,20 +2,20 @@ module cellscript::nft;
 
 use cellscript::fungible_token::Token;
 
-const U64_MAX: u64 = 18446744073709551615;
+pub const U64_MAX: u64 = 18446744073709551615;
 
-const MAX_SUPPLY: u64 = 10000;
+pub const MAX_SUPPLY: u64 = 10000;
 
-const ROYALTY_BASIS_POINTS: u16 = 250;
+pub const ROYALTY_BASIS_POINTS: u16 = 250;
 
-struct Metadata {
+pub struct Metadata {
     name: String,
     description: String,
     image_uri: String,
     attributes: Vec<(String, String)>,
 }
 
-resource NFT has store, create, consume, replace, burn, relock, read_ref {
+pub resource NFT has store, create, consume, replace, burn, relock, read_ref {
     collection_id: Hash,
     token_id: u64,
     owner: Address,
@@ -24,7 +24,7 @@ resource NFT has store, create, consume, replace, burn, relock, read_ref {
     royalty_bps: u16,
 }
 
-resource Collection has store, create, replace {
+pub resource Collection has store, create, replace {
     name: String,
     symbol: String,
     creator: Address,
@@ -33,7 +33,7 @@ resource Collection has store, create, replace {
     base_uri: String,
 }
 
-receipt Listing has create, consume, burn {
+pub resource Listing has create, consume, burn {
     collection_id: Hash,
     token_id: u64,
     seller: Address,
@@ -42,7 +42,7 @@ receipt Listing has create, consume, burn {
     state: u8,
 }
 
-receipt Offer has create, consume, burn {
+pub resource Offer has create, consume, burn {
     collection_id: Hash,
     token_id: u64,
     buyer: Address,
@@ -52,7 +52,7 @@ receipt Offer has create, consume, burn {
     state: u8,
 }
 
-action create_collection(witness creator: Address, witness max_supply: u64, witness name: String, witness symbol: String, witness base_uri: String,  output collection: Collection) {
+pub action create_collection(witness creator: Address, witness max_supply: u64, witness name: String, witness symbol: String, witness base_uri: String,  output collection: Collection) {
     require (max_supply > 0),
     "Max supply must be positive";
     require (max_supply <= MAX_SUPPLY),
@@ -67,7 +67,7 @@ action create_collection(witness creator: Address, witness max_supply: u64, witn
     } with_lock(creator)
 }
 
-action mint(input collection_before: Collection, witness to: Address, witness metadata_hash: Hash,  output collection_after: Collection,
+pub action mint(input collection_before: Collection, witness to: Address, witness metadata_hash: Hash,  output collection_after: Collection,
 output nft: NFT) {
     transition collection_before -> collection_after;
     require (collection_before.total_supply < collection_before.max_supply),
@@ -89,7 +89,7 @@ output nft: NFT) {
     }
 }
 
-action transfer(input nft_before: NFT, witness to: Address,  output nft_after: NFT) {
+pub action transfer(input nft_before: NFT, witness to: Address,  output nft_after: NFT) {
     transition nft_before -> nft_after;
     require (nft_before.owner != to),
     "Cannot transfer to self";
@@ -101,7 +101,7 @@ action transfer(input nft_before: NFT, witness to: Address,  output nft_after: N
     require (nft_after.owner == to);
 }
 
-action create_listing(read nft: NFT, witness price: u64,  output listing: Listing) {
+pub action create_listing(read nft: NFT, witness price: u64,  output listing: Listing) {
     let now = ckb::epoch_number_to_u64(ckb::header_dep(0).epoch_number);
     require (price > 0),
     "Price must be positive";
@@ -115,11 +115,11 @@ action create_listing(read nft: NFT, witness price: u64,  output listing: Listin
     } with_lock(nft.owner)
 }
 
-action cancel_listing(input listing: Listing) {
+pub action cancel_listing(input listing: Listing) {
     destroy listing;
 }
 
-action buy_from_listing(input nft_before: NFT, input royalty_payment: Token, witness buyer: Address, input seller_payment: Token, input listing: Listing,  output nft_after: NFT,
+pub action buy_from_listing(input nft_before: NFT, input royalty_payment: Token, witness buyer: Address, input seller_payment: Token, input listing: Listing,  output nft_after: NFT,
 output royalty_payout: Token, output seller_payout: Token) {
     transition nft_before -> nft_after;
     require (listing.collection_id == nft_before.collection_id),
@@ -167,7 +167,7 @@ output royalty_payout: Token, output seller_payout: Token) {
     } with_lock(nft_before.owner)
 }
 
-action create_offer(witness collection_id: Hash, witness token_id: u64, witness buyer: Address, witness price: u64, witness payment_symbol: [u8; 8],
+pub action create_offer(witness collection_id: Hash, witness token_id: u64, witness buyer: Address, witness price: u64, witness payment_symbol: [u8; 8],
 witness expires_at: u64,  output offer: Offer) {
     let current_epoch = ckb::header_dep(0).epoch_number;
     let now = ckb::epoch_number_to_u64(current_epoch);
@@ -188,7 +188,7 @@ witness expires_at: u64,  output offer: Offer) {
     } with_lock(buyer)
 }
 
-action accept_offer(input nft_before: NFT, input royalty_payment: Token, input seller_payment: Token, input offer: Offer,  output nft_after: NFT,
+pub action accept_offer(input nft_before: NFT, input royalty_payment: Token, input seller_payment: Token, input offer: Offer,  output nft_after: NFT,
 output royalty_payout: Token, output seller_payout: Token) {
     transition nft_before -> nft_after;
     let now = ckb::epoch_number_to_u64(ckb::header_dep(0).epoch_number);
@@ -239,11 +239,11 @@ output royalty_payout: Token, output seller_payout: Token) {
     } with_lock(nft_before.owner)
 }
 
-action burn(input nft: NFT) {
+pub action burn(input nft: NFT) {
     destroy nft;
 }
 
-action batch_mint(input collection_before: Collection, witness recipients: [Address; 4], witness metadata_hashes: [Hash; 4],  output collection_after: Collection,
+pub action batch_mint(input collection_before: Collection, witness recipients: [Address; 4], witness metadata_hashes: [Hash; 4],  output collection_after: Collection,
 output nft0: NFT, output nft1: NFT, output nft2: NFT, output nft3: NFT) {
     transition collection_before -> collection_after;
     require (collection_before.total_supply + 4 <= collection_before.max_supply),
@@ -289,27 +289,27 @@ output nft0: NFT, output nft1: NFT, output nft2: NFT, output nft3: NFT) {
     }
 }
 
-lock nft_ownership(protected nft: NFT, witness claimed_owner: Address) {
+pub lock nft_ownership(protected nft: NFT, witness claimed_owner: Address) {
     require (nft.owner == claimed_owner);
     true
 }
 
-lock listing_seller(protected listing: Listing, witness claimed_seller: Address) {
+pub lock listing_seller(protected listing: Listing, witness claimed_seller: Address) {
     require (listing.seller == claimed_seller);
     true
 }
 
-lock offer_buyer(protected offer: Offer, witness claimed_buyer: Address) {
+pub lock offer_buyer(protected offer: Offer, witness claimed_buyer: Address) {
     require (offer.buyer == claimed_buyer);
     true
 }
 
-lock valid_royalty(protected nft: NFT) {
+pub lock valid_royalty(protected nft: NFT) {
     require (nft.royalty_bps <= 1000);
     true
 }
 
-lock collection_creator(protected collection: Collection, witness claimed_creator: Address) {
+pub lock collection_creator(protected collection: Collection, witness claimed_creator: Address) {
     require (collection.creator == claimed_creator);
     true
 }

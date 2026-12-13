@@ -1,10 +1,10 @@
 module corpus::nft_lock;
 
-resource Nft has store {
+pub resource Nft has store {
     owner: Address,
 }
 
-lock owner_guard(protected cell: Nft, witness claimed: Address) {
+pub lock owner_guard(protected cell: Nft, witness claimed: Address) {
 
         require claimed == cell.owner;
         true

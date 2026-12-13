@@ -1,7 +1,7 @@
 // audit: phase=accept
 module cellscript::audit::seed_cell_data_hash_and_slice;
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
 
         let view = source::input(0);
         let digest = ckb::cell_data_hash_field(view);

@@ -5,12 +5,12 @@
 // audit: protocol_role_conflict=false
 module cellscript::audit::seed_protocolgraph_role_weak;
 
-resource Vault has store {
+pub resource Vault has store {
     owner: Address,
     amount: u64,
 }
 
-action inspect(input vault: Vault,  output output: Vault) {
+pub action inspect(input vault: Vault,  output output: Vault) {
 
         require output.amount == vault.amount;
 }

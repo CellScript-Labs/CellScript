@@ -71,7 +71,7 @@ fn small_record_rows_are_values_after_the_array_is_reassigned() {
 module tiny_rows;
 private struct Row has fixed, serializable { value: u8, }
 private resource Table has store { rows: [Row; 2], }
-action inspect() -> u64 {
+pub action inspect() -> u64 {
     let mut rows = ckb::input::<Table>(0).data.rows;
     let saved = rows[0];
     rows = ckb::output::<Table>(0).data.rows;
@@ -117,13 +117,13 @@ fn imported_cell_record_arrays_keep_the_declaring_row_type() {
     }
     std::fs::write(
         layouts.join("src/main.cell"),
-        "module layout_defs; public struct Row has fixed, serializable { actual: u64, } public resource Table has store { rows: [Row; 2], }",
+        "module layout_defs; pub struct Row has fixed, serializable { actual: u64, } pub resource Table has store { rows: [Row; 2], }",
     )
     .unwrap();
     std::fs::write(
         reader.join("src/main.cell"),
         "module array_reader; use layout_defs::Table as Ledger; private struct Row { decoy: Hash, }
-         public action inspect() -> u64 { require ckb::input::<Ledger>(0).data.rows[1].actual == 21; return 0; }",
+         pub action inspect() -> u64 { require ckb::input::<Ledger>(0).data.rows[1].actual == 21; return 0; }",
     )
     .unwrap();
     let locked =
@@ -380,7 +380,7 @@ fn data_predicates_compose_through_typed_read_only_helpers() {
 fn exact_byte_comparison_stays_fused_when_the_helper_frame_is_erased() {
     let source = r#"
 module fused_cell_comparison;
-resource Bytes has store { value: u64, }
+pub resource Bytes has store { value: u64, }
 
 private fn same_data(a: InputView<Bytes>, b: OutputView<Bytes>) -> bool {
     let length = ckb::cell_data_size(a);
@@ -393,7 +393,7 @@ private fn same_data(a: InputView<Bytes>, b: OutputView<Bytes>) -> bool {
     return true;
 }
 
-action verify() {
+pub action verify() {
     require same_data(ckb::input::<Bytes>(0), ckb::output::<Bytes>(0));
 }
 "#;
@@ -528,10 +528,10 @@ fn data_views_reject_mutation_escape_and_unsupported_layouts() {
 fn maximum_cell_data_reads_copy_full_arrays_and_check_little_endian_scalars() {
     let source = r#"
 module data_view::maximum;
-resource Full has store {
+pub resource Full has store {
     prefix: [u8; 256], padding: [u8; 218], short: u16, word: u32, owner: Hash,
 }
-action inspect() -> u64 {
+pub action inspect() -> u64 {
 
     let input = ckb::input::<Full>(0).data;
     let output = ckb::output::<Full>(0).data;

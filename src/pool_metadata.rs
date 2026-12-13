@@ -23,7 +23,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 pub(super) fn module_pool_primitive_metadata(
     ir: &ir::IrModule,
     type_layouts: &MetadataTypeLayouts,
-    cell_type_kinds: &HashMap<String, ir::IrTypeKind>,
+    resource_policies: &crate::metadata_layout::ResourcePolicies,
     pure_const_returns: &HashMap<String, ir::IrConst>,
 ) -> Vec<PoolPrimitiveMetadata> {
     let mut pool_primitives = Vec::new();
@@ -36,7 +36,7 @@ pub(super) fn module_pool_primitive_metadata(
                     &action.body,
                     &action.params,
                     type_layouts,
-                    cell_type_kinds,
+                    resource_policies,
                     pure_const_returns,
                 ));
             }
@@ -47,7 +47,7 @@ pub(super) fn module_pool_primitive_metadata(
                     &function.body,
                     &function.params,
                     type_layouts,
-                    cell_type_kinds,
+                    resource_policies,
                     pure_const_returns,
                 ));
             }
@@ -58,7 +58,7 @@ pub(super) fn module_pool_primitive_metadata(
                     &lock.body,
                     &lock.params,
                     type_layouts,
-                    cell_type_kinds,
+                    resource_policies,
                     pure_const_returns,
                 ));
             }
@@ -74,7 +74,7 @@ pub(super) fn body_pool_primitive_metadata(
     body: &ir::IrBody,
     params: &[ir::IrParam],
     type_layouts: &MetadataTypeLayouts,
-    cell_type_kinds: &HashMap<String, ir::IrTypeKind>,
+    resource_policies: &crate::metadata_layout::ResourcePolicies,
     pure_const_returns: &HashMap<String, ir::IrConst>,
 ) -> Vec<PoolPrimitiveMetadata> {
     let scope = format!("{}:{}", scope_kind, name);
@@ -86,7 +86,7 @@ pub(super) fn body_pool_primitive_metadata(
 
     for (output_index, pattern) in body.create_set.iter().enumerate() {
         if pattern.operation != "create"
-            || !is_pool_pattern_candidate(&pattern.ty, cell_type_kinds)
+            || !is_pool_pattern_candidate(&pattern.ty, resource_policies)
             || !seen.insert(("create", pattern.ty.clone(), pattern.binding.clone()))
         {
             continue;
@@ -170,7 +170,7 @@ pub(super) fn body_pool_primitive_metadata(
     }
 
     for pattern in &body.mutate_set {
-        if !is_pool_pattern_candidate(&pattern.ty, cell_type_kinds)
+        if !is_pool_pattern_candidate(&pattern.ty, resource_policies)
             || !seen.insert(("mutation-invariants", pattern.ty.clone(), pattern.binding.clone()))
         {
             continue;
@@ -266,7 +266,7 @@ pub(super) fn body_pool_primitive_metadata(
             let ir::IrInstruction::Call { dest: Some(dest), func: ir::IrCallTarget::Function(func), args } = instruction else {
                 continue;
             };
-            for type_name in pool_pattern_candidate_type_names(&dest.ty, cell_type_kinds) {
+            for type_name in pool_pattern_candidate_type_names(&dest.ty, resource_policies) {
                 if !seen.insert(("composition", type_name.clone(), func.as_str().to_owned())) {
                     continue;
                 }

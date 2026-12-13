@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+Edition 2027 now uses [authoring-v15](docs/CELLSCRIPT_AUTHORING_GRAMMAR.md).
+Declarations default to private. Export with `pub` or `pub(package)`.
+Cell declarations use `resource`, with explicit `contention(shared)` and
+`claim_to(T)` where required. The [offline migration](tools/authoring-migration/README.md)
+uses the previous compiler to recover the original exports. Rebuild all
+packages, builders and sidecars for package interface v8, typed semantics
+v17 and cache generation v369.
+
+Use `bytes::concat` to join fixed byte arrays up to 256 bytes without
+framing. The compiler uses the same operations as explicit array elements.
+
+Checked source parameters preserve their coordinates through helpers.
+Public read-only view helpers bind the defining package schema. The
+[external verifier contract](docs/CELLSCRIPT_TRUSTED_EXTERNAL_VERIFIERS.md)
+includes a status adapter for children that read the transaction directly.
+
 The compiler folds a private, immediately preceding `ckb-default-hash`
 literal into the existing transaction gather. [Signing sites](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md)
 distinguish fixed and local domains across the compiler, independent

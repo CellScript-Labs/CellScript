@@ -5,25 +5,25 @@ use finance_layouts::{
     PoolState
 };
 
-private const EXACT_INPUT: u64 = 0;
+const EXACT_INPUT: u64 = 0;
 
-private const EXACT_OUTPUT: u64 = 1;
+const EXACT_OUTPUT: u64 = 1;
 
-private const RETURN_TO_AUTHORIZER: u64 = 2;
+const RETURN_TO_AUTHORIZER: u64 = 2;
 
-private const FIRST_POOL_STATE: u64 = 0;
+const FIRST_POOL_STATE: u64 = 0;
 
-private const SECOND_POOL_STATE: u64 = 3;
+const SECOND_POOL_STATE: u64 = 3;
 
-private const FIRST_POOL_Y_RESERVE: u64 = 2;
+const FIRST_POOL_Y_RESERVE: u64 = 2;
 
-private const SECOND_POOL_Y_RESERVE: u64 = 4;
+const SECOND_POOL_Y_RESERVE: u64 = 4;
 
-private const ROUTE_INTENT_INPUT: u64 = 8;
+const ROUTE_INTENT_INPUT: u64 = 8;
 
-private const ROUTE_AUTHORIZER_INPUT: u64 = 9;
+const ROUTE_AUTHORIZER_INPUT: u64 = 9;
 // A finite application intent, independent of orders and allocation tables.
-public resource RouteIntent has store {
+pub resource RouteIntent has store {
     pool_a: Hash,
     controller_a: Hash,
     pool_b: Hash,
@@ -41,11 +41,11 @@ public resource RouteIntent has store {
 }
 // 0 exact input; 1 exact output; 2 authorizer unwrap. The pool Scripts
 // independently check pricing; this Lock binds actual final flows and limits.
-public lock verify(witness mode: u64, witness intent_index: u64, witness authorizer_index: u64) {
+pub lock verify(witness mode: u64, witness intent_index: u64, witness authorizer_index: u64) {
     check_route(mode, intent_index, authorizer_index)
 }
 
-private fn ceiling(numerator: u128, denominator: u128) -> u128 {
+fn ceiling(numerator: u128, denominator: u128) -> u128 {
     let quotient = numerator / denominator;
     if (numerator % denominator == 0) {
         return quotient;
@@ -53,7 +53,7 @@ private fn ceiling(numerator: u128, denominator: u128) -> u128 {
     return quotient + 1;
 }
 
-private fn input_capacity(owner: Hash) -> u128 {
+fn input_capacity(owner: Hash) -> u128 {
     let mut total: u128 = 0;
     let mut index = 0;
     while index < ckb::cell_count(source::input(0)) {
@@ -66,7 +66,7 @@ private fn input_capacity(owner: Hash) -> u128 {
     return total;
 }
 
-private fn input_assets(owner: Hash, asset: Hash) -> u128 {
+fn input_assets(owner: Hash, asset: Hash) -> u128 {
     let mut total: u128 = 0;
     let mut index = 0;
     while index < ckb::cell_count(source::input(0)) {
@@ -88,7 +88,7 @@ private fn input_assets(owner: Hash, asset: Hash) -> u128 {
     return total;
 }
 
-private fn output_capacity(owner: Hash) -> u128 {
+fn output_capacity(owner: Hash) -> u128 {
     let mut total: u128 = 0;
     let mut index = 0;
     while index < ckb::cell_count(source::output(0)) {
@@ -101,7 +101,7 @@ private fn output_capacity(owner: Hash) -> u128 {
     return total;
 }
 
-private fn output_assets(owner: Hash, asset: Hash) -> u128 {
+fn output_assets(owner: Hash, asset: Hash) -> u128 {
     let mut total: u128 = 0;
     let mut index = 0;
     while index < ckb::cell_count(source::output(0)) {
@@ -123,7 +123,7 @@ private fn output_assets(owner: Hash, asset: Hash) -> u128 {
     return total;
 }
 
-private fn check_route_pool(index: u64, identity: Hash, controller: Hash, first: Hash, second: Hash) -> bool {
+fn check_route_pool(index: u64, identity: Hash, controller: Hash, first: Hash, second: Hash) -> bool {
     let old = source::input(index);
     let next = source::output(index);
     if (ckb::cell_data_size(old) != 264) || (ckb::cell_data_size(next) != 264) {
@@ -169,7 +169,7 @@ private fn check_route_pool(index: u64, identity: Hash, controller: Hash, first:
     return (before == 1) && (after == 1);
 }
 
-public fn check_route(mode: u64, intent_index: u64, authorizer_index: u64) -> bool {
+pub fn check_route(mode: u64, intent_index: u64, authorizer_index: u64) -> bool {
     let inputs = ckb::cell_count(source::input(0));
     let outputs = ckb::cell_count(source::output(0));
     if (mode > RETURN_TO_AUTHORIZER) || (inputs > 32) || (outputs > 32) || (intent_index >= inputs) || (authorizer_index >= inputs) {

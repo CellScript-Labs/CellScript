@@ -107,7 +107,7 @@ pub(super) fn body_fail_closed_runtime_features(
     param_schema_vars: &BTreeSet<usize>,
     type_layouts: &MetadataTypeLayouts,
     params: &[ir::IrParam],
-    cell_type_kinds: &HashMap<String, ir::IrTypeKind>,
+    resource_policies: &crate::metadata_layout::ResourcePolicies,
     return_type: Option<&ir::IrType>,
     pure_const_returns: &HashMap<String, ir::IrConst>,
 ) -> Vec<String> {
@@ -258,7 +258,7 @@ pub(super) fn body_fail_closed_runtime_features(
                     if !metadata_stack_collection_capacity_is_runtime_supported(collection, &prelude_availability, type_layouts) {
                         features.insert(COLLECTION_FAIL_CLOSED_FEATURE_CAPACITY.to_string());
                     }
-                    if ir_operand_is_cell_backed_collection(collection, cell_type_kinds) {
+                    if ir_operand_is_cell_backed_collection(collection, resource_policies) {
                         features.insert(CELL_BACKED_COLLECTION_FAIL_CLOSED_FEATURE_CAPACITY.to_string());
                     }
                 }
@@ -275,7 +275,7 @@ pub(super) fn body_fail_closed_runtime_features(
                     {
                         features.insert(COLLECTION_FAIL_CLOSED_FEATURE_PUSH.to_string());
                     }
-                    if ir_operand_contains_cell_backed_value(value, cell_type_kinds) {
+                    if ir_operand_contains_cell_backed_value(value, resource_policies) {
                         features.insert(CELL_BACKED_COLLECTION_FAIL_CLOSED_FEATURE_PUSH.to_string());
                     }
                 }
@@ -294,7 +294,7 @@ pub(super) fn body_fail_closed_runtime_features(
                     ) {
                         features.insert(COLLECTION_FAIL_CLOSED_FEATURE_EXTEND.to_string());
                     }
-                    if ir_operand_is_cell_backed_collection(slice, cell_type_kinds) {
+                    if ir_operand_is_cell_backed_collection(slice, resource_policies) {
                         features.insert(CELL_BACKED_COLLECTION_FAIL_CLOSED_FEATURE_EXTEND.to_string());
                     }
                 }
@@ -302,7 +302,7 @@ pub(super) fn body_fail_closed_runtime_features(
                     if !metadata_stack_collection_clear_is_runtime_supported(collection, &prelude_availability) {
                         features.insert(COLLECTION_FAIL_CLOSED_FEATURE_CLEAR.to_string());
                     }
-                    if ir_operand_is_cell_backed_collection(collection, cell_type_kinds) {
+                    if ir_operand_is_cell_backed_collection(collection, resource_policies) {
                         features.insert(CELL_BACKED_COLLECTION_FAIL_CLOSED_FEATURE_CLEAR.to_string());
                     }
                 }
@@ -310,7 +310,7 @@ pub(super) fn body_fail_closed_runtime_features(
                     if !metadata_stack_collection_reverse_is_runtime_supported(collection, &prelude_availability, type_layouts) {
                         features.insert(COLLECTION_FAIL_CLOSED_FEATURE_REVERSE.to_string());
                     }
-                    if ir_operand_is_cell_backed_collection(collection, cell_type_kinds) {
+                    if ir_operand_is_cell_backed_collection(collection, resource_policies) {
                         features.insert(CELL_BACKED_COLLECTION_FAIL_CLOSED_FEATURE_REVERSE.to_string());
                     }
                 }
@@ -318,7 +318,7 @@ pub(super) fn body_fail_closed_runtime_features(
                     if !metadata_stack_collection_truncate_is_runtime_supported(collection, len, &prelude_availability) {
                         features.insert(COLLECTION_FAIL_CLOSED_FEATURE_TRUNCATE.to_string());
                     }
-                    if ir_operand_is_cell_backed_collection(collection, cell_type_kinds) {
+                    if ir_operand_is_cell_backed_collection(collection, resource_policies) {
                         features.insert(CELL_BACKED_COLLECTION_FAIL_CLOSED_FEATURE_TRUNCATE.to_string());
                     }
                 }
@@ -332,7 +332,7 @@ pub(super) fn body_fail_closed_runtime_features(
                     ) {
                         features.insert(COLLECTION_FAIL_CLOSED_FEATURE_SWAP.to_string());
                     }
-                    if ir_operand_is_cell_backed_collection(collection, cell_type_kinds) {
+                    if ir_operand_is_cell_backed_collection(collection, resource_policies) {
                         features.insert(CELL_BACKED_COLLECTION_FAIL_CLOSED_FEATURE_SWAP.to_string());
                     }
                 }
@@ -341,8 +341,8 @@ pub(super) fn body_fail_closed_runtime_features(
                     {
                         features.insert(COLLECTION_FAIL_CLOSED_FEATURE_CONTAINS.to_string());
                     }
-                    if ir_operand_is_cell_backed_collection(collection, cell_type_kinds)
-                        || ir_operand_contains_cell_backed_value(value, cell_type_kinds)
+                    if ir_operand_is_cell_backed_collection(collection, resource_policies)
+                        || ir_operand_contains_cell_backed_value(value, resource_policies)
                     {
                         features.insert(CELL_BACKED_COLLECTION_FAIL_CLOSED_FEATURE_CONTAINS.to_string());
                     }
@@ -357,7 +357,7 @@ pub(super) fn body_fail_closed_runtime_features(
                     ) {
                         features.insert(COLLECTION_FAIL_CLOSED_FEATURE_REMOVE.to_string());
                     }
-                    if ir_operand_is_cell_backed_collection(collection, cell_type_kinds) {
+                    if ir_operand_is_cell_backed_collection(collection, resource_policies) {
                         features.insert(CELL_BACKED_COLLECTION_FAIL_CLOSED_FEATURE_REMOVE.to_string());
                     }
                 }
@@ -371,8 +371,8 @@ pub(super) fn body_fail_closed_runtime_features(
                     ) {
                         features.insert(COLLECTION_FAIL_CLOSED_FEATURE_INSERT.to_string());
                     }
-                    if ir_operand_is_cell_backed_collection(collection, cell_type_kinds)
-                        || ir_operand_contains_cell_backed_value(value, cell_type_kinds)
+                    if ir_operand_is_cell_backed_collection(collection, resource_policies)
+                        || ir_operand_contains_cell_backed_value(value, resource_policies)
                     {
                         features.insert(CELL_BACKED_COLLECTION_FAIL_CLOSED_FEATURE_INSERT.to_string());
                     }
@@ -387,8 +387,8 @@ pub(super) fn body_fail_closed_runtime_features(
                     ) {
                         features.insert(COLLECTION_FAIL_CLOSED_FEATURE_SET.to_string());
                     }
-                    if ir_operand_is_cell_backed_collection(collection, cell_type_kinds)
-                        || ir_operand_contains_cell_backed_value(value, cell_type_kinds)
+                    if ir_operand_is_cell_backed_collection(collection, resource_policies)
+                        || ir_operand_contains_cell_backed_value(value, resource_policies)
                     {
                         features.insert(CELL_BACKED_COLLECTION_FAIL_CLOSED_FEATURE_SET.to_string());
                     }
@@ -397,7 +397,7 @@ pub(super) fn body_fail_closed_runtime_features(
                     if !metadata_stack_collection_pop_is_runtime_supported(dest, collection, &prelude_availability, type_layouts) {
                         features.insert(COLLECTION_FAIL_CLOSED_FEATURE_POP.to_string());
                     }
-                    if ir_operand_is_cell_backed_collection(collection, cell_type_kinds) {
+                    if ir_operand_is_cell_backed_collection(collection, resource_policies) {
                         features.insert(CELL_BACKED_COLLECTION_FAIL_CLOSED_FEATURE_POP.to_string());
                     }
                 }
@@ -451,7 +451,7 @@ pub(super) fn body_fail_closed_runtime_features(
             }
         }
         if matches!(block.terminator, ir::IrTerminator::Return(Some(_)))
-            && return_type.is_some_and(|ty| ir_type_is_cell_backed_collection(ty, cell_type_kinds))
+            && return_type.is_some_and(|ty| ir_type_is_cell_backed_collection(ty, resource_policies))
         {
             features.insert(CELL_BACKED_COLLECTION_FAIL_CLOSED_FEATURE_RETURN.to_string());
         }

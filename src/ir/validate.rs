@@ -7,7 +7,7 @@ fn invalid(detail: impl std::fmt::Display) -> CompileError {
     CompileError::without_span(format!("invalid executable IR: {detail}")).with_code(DiagnosticCode::E2105)
 }
 
-// Each artifact emits one implementation of the hex4 transport. Mixing
+// Each artifact emits one implementation of the status-only transport. Mixing
 // policies would silently change the meaning of another call to the same
 // helper. A future per-call ABI could relax this restriction.
 pub(crate) fn spawn_rejection(module: &IrModule) -> Result<Option<&crate::ast::ProtocolFailure>> {
@@ -45,7 +45,7 @@ pub(crate) fn spawn_rejection(module: &IrModule) -> Result<Option<&crate::ast::P
                 .instructions
                 .iter()
                 .filter(|op| {
-                    matches!(op, IrInstruction::Call { func, .. } if func.runtime_helper() == Some(RuntimeHelper::CkbSpawnWaitCellDepHex4))
+                    matches!(op, IrInstruction::Call { func, .. } if matches!(func.runtime_helper(),Some(RuntimeHelper::CkbSpawnWaitCellDepHex4 | RuntimeHelper::CkbSpawnWaitCellDepNoArgs)))
                 })
                 .count();
         }
@@ -53,22 +53,22 @@ pub(crate) fn spawn_rejection(module: &IrModule) -> Result<Option<&crate::ast::P
         for call in &body.trusted_external_calls {
             let Some(rejection) = &call.child_rejection else { continue };
             if has_mapping {
-                return Err(invalid("expected one mapped hex4 invocation per callable"));
+                return Err(invalid("expected one mapped status-only invocation per callable"));
             }
             has_mapping = true;
             register(rejection)?;
             if call.operation != "spawn-wait"
-                || call.adapter != "hex4-v1"
+                || !matches!(call.adapter.as_str(), "hex4-v1" | "no-args-v1")
                 || rejection.code() == CellScriptRuntimeError::SyscallFailed.code()
                 || policy.replace(rejection).is_some_and(|prior| prior != rejection)
             {
-                return Err(invalid("child rejection requires one uniform nonzero hex4 mapping distinct from syscall failure"));
+                return Err(invalid("child rejection requires one uniform nonzero status-only mapping distinct from syscall failure"));
             }
             mapped += 1;
         }
     }
     if mapped != 0 && sites != mapped {
-        return Err(invalid("all hex4 SPAWN/WAIT calls must use the same explicit child mapping"));
+        return Err(invalid("all status-only SPAWN/WAIT calls must use the same explicit child mapping"));
     }
     Ok(policy)
 }

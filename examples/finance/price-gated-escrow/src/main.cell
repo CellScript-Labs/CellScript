@@ -4,7 +4,7 @@ use finance_concentrated_position::PoolState;
 
 use finance_price_observation::Page;
 
-public struct Terms has fixed, serializable {
+pub struct Terms has fixed, serializable {
     version: u64,
     page_type: Hash,
     pool_type: Hash,
@@ -21,7 +21,7 @@ public struct Terms has fixed, serializable {
     refund_height: u64,
 }
 
-public struct Quote has fixed, serializable {
+pub struct Quote has fixed, serializable {
     start_revision: u64,
     end_revision: u64,
     start_millis: u64,
@@ -31,7 +31,7 @@ public struct Quote has fixed, serializable {
     mean_liquidity: u64,
 }
 
-public action verify(witness position: u64, witness operation: u64, witness page_index: u64, witness pool_index: u64,
+pub action verify(witness position: u64, witness operation: u64, witness page_index: u64, witness pool_index: u64,
 witness head_header_index: u64, witness pool_header_index: u64, witness terms: Terms, witness quote: Quote) {
     let outputs = ckb::cell_count(source::group_output(0));
     let inputs = ckb::cell_count(source::group_input(0));

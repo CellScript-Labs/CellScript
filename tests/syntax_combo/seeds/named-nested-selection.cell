@@ -3,7 +3,7 @@
 
 module named_nested_selection;
 
-struct Entry { tag: u8, payload: Vec<u8>, }
+pub struct Entry { tag: u8, payload: Vec<u8>, }
 data_shape Messages {
     element: Vec<u8>,
     limits { items: 32, payload_bytes: 256, encoded_bytes: 4096 }
@@ -12,8 +12,8 @@ data_shape Entries {
     element: Entry,
     limits { items: 32, payload_bytes: 256, encoded_bytes: 4096 }
 }
-resource Order has store { messages: Messages, id: u64, entries: Entries, }
-resource Refund has store { id: u64, amount: u64, }
+pub resource Order has store { messages: Messages, id: u64, entries: Entries, }
+pub resource Refund has store { id: u64, amount: u64, }
 cell_roles Settlement {
     limits { input_scan: 64, output_scan: 64, selected_per_side: 32, aggregate_bytes: 32768 },
     orders: Order {
@@ -38,7 +38,7 @@ cell_roles Refunds {
         inputs: 0..=16, outputs: 0..=16,
     }
 }
-action inspect() -> u64 {
+pub action inspect() -> u64 {
     let selected = ckb::select_cell_roles::<Settlement>();
     let orders = selected.orders;
     let other = ckb::select_cell_roles::<Refunds>();

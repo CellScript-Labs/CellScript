@@ -78,12 +78,12 @@ fn collection_copies_reject_intervening_buffer_and_pointer_writes() {
 #[test]
 fn collection_copy_protection_preserves_mutable_records_and_owner_drop() {
     let source = r#"module mutable_collection_copy;
-struct Pair { left: u64, right: u64, }
+pub struct Pair { left: u64, right: u64, }
 collections Work { limits { bytes: 512, allocations: 4 },
     values: Vec<Pair> { items: 2 }
 }
-fn copied(view: &Work) -> Pair { return view.values.get(0); }
-action inspect() -> u64 {
+pub fn copied(view: &Work) -> Pair { return view.values.get(0); }
+pub action inspect() -> u64 {
     let mut work = Work::new();
     work.values.push(new Pair { left: 1, right: 7, });
     let mut current = work.values.get(0);

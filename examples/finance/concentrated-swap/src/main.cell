@@ -36,47 +36,47 @@ use finance_concentrated_tick_index::{
 
 use finance_layouts::AssetData;
 
-private const Q64: u128 = 18446744073709551616;
+const Q64: u128 = 18446744073709551616;
 
-private const MAX_AMOUNT: u128 = 1000000000000;
+const MAX_AMOUNT: u128 = 1000000000000;
 
-private const MIN_PRICE: u128 = 2851554886;
+const MIN_PRICE: u128 = 2851554886;
 
-private const MAX_PRICE: u128 = 6469012454;
+const MAX_PRICE: u128 = 6469012454;
 
-private const MAX_TICK: u64 = 8192;
+const MAX_TICK: u64 = 8192;
 
-private const NO_TICK: u64 = 8193;
+const NO_TICK: u64 = 8193;
 
-private const STEP_BYTES: u64 = 1066;
+const STEP_BYTES: u64 = 1066;
 
-private const PAIR_HEADER_BYTES: u64 = 88;
+const PAIR_HEADER_BYTES: u64 = 88;
 
-private const TWO_OWNER_PAIR_HEADER_BYTES: u64 = 120;
+const TWO_OWNER_PAIR_HEADER_BYTES: u64 = 120;
 
-private const DELEGATED_PAIR_HEADER_BYTES: u64 = 128;
+const DELEGATED_PAIR_HEADER_BYTES: u64 = 128;
 
-private const DONATING_PAIR_HEADER_BYTES: u64 = 136;
+const DONATING_PAIR_HEADER_BYTES: u64 = 136;
 
-private const FORFEIT_PAIR_HEADER_BYTES: u64 = 144;
+const FORFEIT_PAIR_HEADER_BYTES: u64 = 144;
 
-private const GOVERNED_HEADER_BYTES: u64 = 16;
-private const TREASURY_HEADER_BYTES: u64 = 24;
+const GOVERNED_HEADER_BYTES: u64 = 16;
+const TREASURY_HEADER_BYTES: u64 = 24;
 
-private const FORFEIT_TERMS_VERSION: u64 = 1;
+const FORFEIT_TERMS_VERSION: u64 = 1;
 
-private const MAX_TAPE_BYTES: u64 = 17200;
+const MAX_TAPE_BYTES: u64 = 17200;
 
-private const RANGE_HEADER_BYTES: u64 = 184;
+const RANGE_HEADER_BYTES: u64 = 184;
 
-private const RANGE_RECORD_BYTES: u64 = 1364;
+const RANGE_RECORD_BYTES: u64 = 1364;
 
-private const ORDERED_BATCH_MODE: u64 = 72;
-private const ORDERED_BATCH_MAGIC: u64 = 0x3148435441425343;
-private const ORDERED_BATCH_OPERATION_BYTES: u64 = 96;
-private const ORDERED_BATCH_TAPE_BYTES: u64 = 17960;
+const ORDERED_BATCH_MODE: u64 = 72;
+const ORDERED_BATCH_MAGIC: u64 = 0x3148435441425343;
+const ORDERED_BATCH_OPERATION_BYTES: u64 = 96;
+const ORDERED_BATCH_TAPE_BYTES: u64 = 17960;
 
-public resource SwapReceipt has store {
+pub resource SwapReceipt has store {
     pool: Hash,
     owner: Hash,
     mode: u64,
@@ -85,7 +85,7 @@ public resource SwapReceipt has store {
     price_limit: u128,
 }
 
-public resource RangeSwapReceipt has store {
+pub resource RangeSwapReceipt has store {
     pool: Hash,
     owner: Hash,
     mode: u64,
@@ -93,34 +93,34 @@ public resource RangeSwapReceipt has store {
     swap_code: Hash,
 }
 
-public resource RangeFundingReceipt has store {
+pub resource RangeFundingReceipt has store {
     pool: Hash,
     owner: Hash,
     mode: u64,
     deployment_base: Hash,
 }
 
-private struct ReceiptOrigin has fixed, serializable {
+struct ReceiptOrigin has fixed, serializable {
     pool: Hash,
     previous_tx: Hash,
     previous_index: u32,
 }
 
-private struct DonationAccount has fixed {
+struct DonationAccount has fixed {
     accepted: bool,
     wallet: u128,
     fees: u128,
     growth: u128,
 }
 
-private struct FundingRecord has fixed {
+struct FundingRecord has fixed {
     principal_a: u128,
     principal_b: u128,
     active: u128,
     root: Hash,
 }
 
-public action verify(witness input_index: u64, witness output_index: u64) {
+pub action verify(witness input_index: u64, witness output_index: u64) {
     let inputs = ckb::cell_count(source::group_input(0));
     let outputs = ckb::cell_count(source::group_output(0));
     if (inputs == 0) {
@@ -136,7 +136,7 @@ public action verify(witness input_index: u64, witness output_index: u64) {
 }
 
 // This entry runs both mixed-settlement checks under one receipt Type.
-public action verify_unified(witness input_index: u64, witness output_index: u64) {
+pub action verify_unified(witness input_index: u64, witness output_index: u64) {
     let inputs = ckb::cell_count(source::group_input(0));
     let outputs = ckb::cell_count(source::group_output(0));
     if (inputs == 0) {
@@ -155,7 +155,7 @@ public action verify_unified(witness input_index: u64, witness output_index: u64
     }
 }
 
-public action verify_delegated(witness input_index: u64, witness output_index: u64) {
+pub action verify_delegated(witness input_index: u64, witness output_index: u64) {
     let inputs = ckb::cell_count(source::group_input(0));
     let outputs = ckb::cell_count(source::group_output(0));
     if inputs == 0 {
@@ -169,7 +169,7 @@ public action verify_delegated(witness input_index: u64, witness output_index: u
     }
 }
 
-public action verify_forfeiture(witness input_index: u64, witness output_index: u64) {
+pub action verify_forfeiture(witness input_index: u64, witness output_index: u64) {
     let inputs = ckb::cell_count(source::group_input(0));
     let outputs = ckb::cell_count(source::group_output(0));
     if (inputs == 0) {
@@ -183,7 +183,7 @@ public action verify_forfeiture(witness input_index: u64, witness output_index: 
     }
 }
 
-public action verify_claim_funding(witness input_index: u64, witness output_index: u64) {
+pub action verify_claim_funding(witness input_index: u64, witness output_index: u64) {
     let inputs = ckb::cell_count(source::group_input(0));
     let outputs = ckb::cell_count(source::group_output(0));
     if (inputs == 0) {
@@ -197,7 +197,7 @@ public action verify_claim_funding(witness input_index: u64, witness output_inde
     }
 }
 
-public action verify_governed(witness input_index: u64, witness output_index: u64) {
+pub action verify_governed(witness input_index: u64, witness output_index: u64) {
     let inputs = ckb::cell_count(source::group_input(0));
     let outputs = ckb::cell_count(source::group_output(0));
     if inputs == 0 {
@@ -210,7 +210,7 @@ public action verify_governed(witness input_index: u64, witness output_index: u6
     }
 }
 
-public action verify_treasury(witness input_index: u64, witness output_index: u64) {
+pub action verify_treasury(witness input_index: u64, witness output_index: u64) {
     let inputs = ckb::cell_count(source::group_input(0));
     let outputs = ckb::cell_count(source::group_output(0));
     if inputs == 0 {
@@ -223,7 +223,7 @@ public action verify_treasury(witness input_index: u64, witness output_index: u6
     }
 }
 
-public action verify_treasury_claims(witness input_index: u64, witness output_index: u64) {
+pub action verify_treasury_claims(witness input_index: u64, witness output_index: u64) {
     let inputs = ckb::cell_count(source::group_input(0));
     let outputs = ckb::cell_count(source::group_output(0));
     if inputs == 0 {
@@ -241,7 +241,7 @@ public action verify_treasury_claims(witness input_index: u64, witness output_in
     }
 }
 
-public action verify_treasury_extension(witness input_index: u64, witness output_index: u64) {
+pub action verify_treasury_extension(witness input_index: u64, witness output_index: u64) {
     let inputs = ckb::cell_count(source::group_input(0));
     let outputs = ckb::cell_count(source::group_output(0));
     if inputs == 0 {
@@ -254,7 +254,7 @@ public action verify_treasury_extension(witness input_index: u64, witness output
     }
 }
 
-public action verify_claim_extension(witness input_index: u64, witness output_index: u64) {
+pub action verify_claim_extension(witness input_index: u64, witness output_index: u64) {
     let inputs = ckb::cell_count(source::group_input(0));
     let outputs = ckb::cell_count(source::group_output(0));
     if inputs == 0 {
@@ -267,7 +267,7 @@ public action verify_claim_extension(witness input_index: u64, witness output_in
     }
 }
 
-public action verify_extension_pair(witness input_index: u64, witness output_index: u64) {
+pub action verify_extension_pair(witness input_index: u64, witness output_index: u64) {
     let inputs = ckb::cell_count(source::group_input(0));
     let outputs = ckb::cell_count(source::group_output(0));
     if inputs == 0 {
@@ -280,7 +280,7 @@ public action verify_extension_pair(witness input_index: u64, witness output_ind
     }
 }
 
-public action verify_mixed_extension_pair(witness input_index: u64, witness output_index: u64) {
+pub action verify_mixed_extension_pair(witness input_index: u64, witness output_index: u64) {
     let inputs = ckb::cell_count(source::group_input(0));
     let outputs = ckb::cell_count(source::group_output(0));
     if inputs == 0 {
@@ -298,7 +298,7 @@ public action verify_mixed_extension_pair(witness input_index: u64, witness outp
     }
 }
 
-public action verify_ordered_batch(witness input_index: u64, witness output_index: u64) {
+pub action verify_ordered_batch(witness input_index: u64, witness output_index: u64) {
     let inputs = ckb::cell_count(source::group_input(0));
     let outputs = ckb::cell_count(source::group_output(0));
     if inputs == 0 {
@@ -310,7 +310,7 @@ public action verify_ordered_batch(witness input_index: u64, witness output_inde
     }
 }
 
-public action verify_multi_batch() {
+pub action verify_multi_batch() {
     if ckb::cell_count(source::group_input(0)) == 0 {
         require (ckb::cell_count(source::group_output(0)) == 1) && valid_multi_batch(false, MULTI_BATCH_MODE);
     } else {
@@ -318,7 +318,7 @@ public action verify_multi_batch() {
     }
 }
 
-public action verify_multi_batch_replay() {
+pub action verify_multi_batch_replay() {
     if ckb::cell_count(source::group_input(0)) == 0 {
         require (ckb::cell_count(source::group_output(0)) == 1) && valid_multi_batch(true, MULTI_BATCH_MODE);
     } else {
@@ -326,7 +326,7 @@ public action verify_multi_batch_replay() {
     }
 }
 
-public action verify_multi_claim_batch() {
+pub action verify_multi_claim_batch() {
     if ckb::cell_count(source::group_input(0)) == 0 {
         require (ckb::cell_count(source::group_output(0)) == 1) && valid_multi_batch(false, CLAIM_BATCH_MODE);
     } else {
@@ -334,7 +334,7 @@ public action verify_multi_claim_batch() {
     }
 }
 
-public action verify_multi_claim_batch_replay() {
+pub action verify_multi_claim_batch_replay() {
     if ckb::cell_count(source::group_input(0)) == 0 {
         require (ckb::cell_count(source::group_output(0)) == 1) && valid_multi_batch(true, CLAIM_BATCH_MODE);
     } else {
@@ -342,7 +342,7 @@ public action verify_multi_claim_batch_replay() {
     }
 }
 
-public action verify_multi_position_batch() {
+pub action verify_multi_position_batch() {
     if ckb::cell_count(source::group_input(0)) == 0 {
         require (ckb::cell_count(source::group_output(0)) == 1) && valid_multi_batch(false, POSITION_BATCH_MODE);
     } else {
@@ -350,7 +350,7 @@ public action verify_multi_position_batch() {
     }
 }
 
-public action verify_multi_position_batch_replay() {
+pub action verify_multi_position_batch_replay() {
     if ckb::cell_count(source::group_input(0)) == 0 {
         require (ckb::cell_count(source::group_output(0)) == 1) && valid_multi_batch(true, POSITION_BATCH_MODE);
     } else {
@@ -358,7 +358,7 @@ public action verify_multi_position_batch_replay() {
     }
 }
 
-private fn refund_multi_batch() -> bool {
+fn refund_multi_batch() -> bool {
     if (ckb::cell_count(source::group_input(0)) != 1) || (ckb::cell_count(source::group_output(0)) != 0) {
         return false;
     }
@@ -376,7 +376,7 @@ private fn refund_multi_batch() -> bool {
     return false;
 }
 
-private fn valid_mixed_pair_collection(input_index: u64, output_index: u64) -> bool {
+fn valid_mixed_pair_collection(input_index: u64, output_index: u64) -> bool {
     if ((input_index > 27) || (output_index > 26)) {
         return false;
     }
@@ -394,7 +394,7 @@ private fn valid_mixed_pair_collection(input_index: u64, output_index: u64) -> b
     return valid_protocol_collection(input_index, output_index, receipt.owner);
 }
 
-public action verify_external_treasury(witness input_index: u64, witness output_index: u64) {
+pub action verify_external_treasury(witness input_index: u64, witness output_index: u64) {
     let inputs = ckb::cell_count(source::group_input(0));
     let outputs = ckb::cell_count(source::group_output(0));
     if inputs == 0 {
@@ -407,7 +407,7 @@ public action verify_external_treasury(witness input_index: u64, witness output_
     }
 }
 
-public action verify_funding(witness input_index: u64, witness output_index: u64) {
+pub action verify_funding(witness input_index: u64, witness output_index: u64) {
     let inputs = ckb::cell_count(source::group_input(0));
     let outputs = ckb::cell_count(source::group_output(0));
     if (inputs == 0) {
@@ -419,7 +419,7 @@ public action verify_funding(witness input_index: u64, witness output_index: u64
     }
 }
 
-private fn valid_refund(input_index: u64, output_index: u64) -> bool {
+fn valid_refund(input_index: u64, output_index: u64) -> bool {
     if (input_index != output_index) {
         return false;
     }
@@ -436,7 +436,7 @@ private fn valid_refund(input_index: u64, output_index: u64) -> bool {
     return ckb::cell_capacity(input) == ckb::cell_capacity(output);
 }
 
-private fn valid_swap(input_index: u64, output_index: u64, mixed: bool, unified: bool, maximum_mode: u64) -> bool {
+fn valid_swap(input_index: u64, output_index: u64, mixed: bool, unified: bool, maximum_mode: u64) -> bool {
     if ((input_index > 28) || (output_index > 26)) {
         return false;
     }
@@ -479,12 +479,12 @@ private fn valid_swap(input_index: u64, output_index: u64, mixed: bool, unified:
     return check_execution(input_index, output_index, receipt_index, pool, owner, mode, mixed, unified);
 }
 
-private fn bind_swap_receipt(input_index: u64, output_index: u64, receipt_index: u64, pool: Hash, owner: Hash) -> Hash {
+fn bind_swap_receipt(input_index: u64, output_index: u64, receipt_index: u64, pool: Hash, owner: Hash) -> Hash {
     ckb::require_cell_type_hash(source::output(receipt_index), ckb::current_script_hash());
     return bind_batch_receipt(input_index, output_index, receipt_index, pool, owner);
 }
 
-private fn bind_batch_receipt(input_index: u64, output_index: u64, receipt_index: u64, pool: Hash, owner: Hash) -> Hash {
+fn bind_batch_receipt(input_index: u64, output_index: u64, receipt_index: u64, pool: Hash, owner: Hash) -> Hash {
     let before = source::input(input_index);
     let after = source::output(output_index);
     let receipt = source::output(receipt_index);
@@ -500,16 +500,16 @@ private fn bind_batch_receipt(input_index: u64, output_index: u64, receipt_index
     return identity;
 }
 
-private fn range_swap_mode(mode: u64) -> bool {
+fn range_swap_mode(mode: u64) -> bool {
     return ((mode >= 12) && (mode <= 15)) || ((mode >= 20) && (mode <= 23));
 }
 
-private fn read_u128(index: u64, offset: u64) -> u128 {
+fn read_u128(index: u64, offset: u64) -> u128 {
     let view = source::input(index);
     return (witness::u64_le(view, offset) as u128) + (witness::u64_le(view, offset + 8) as u128) * Q64;
 }
 
-private fn read_tick(index: u64, offset: u64) -> Tick {
+fn read_tick(index: u64, offset: u64) -> Tick {
     return new Tick {
         gross: read_u128(index, offset),
         net: read_u128(index, offset + 16),
@@ -519,7 +519,7 @@ private fn read_tick(index: u64, offset: u64) -> Tick {
     };
 }
 
-private fn price_in_tick(price: u128, tick: u64) -> bool {
+fn price_in_tick(price: u128, tick: u64) -> bool {
     let lower = sqrt_price_at_tick(tick);
     if ((!lower.accepted) || (price < lower.value)) {
         return false;
@@ -531,7 +531,7 @@ private fn price_in_tick(price: u128, tick: u64) -> bool {
     return upper.accepted && (price < upper.value);
 }
 
-private fn can_move_left(price: u128, liquidity: u128, remaining: u128, fee_bps: u64, exact_input: bool) -> bool {
+fn can_move_left(price: u128, liquidity: u128, remaining: u128, fee_bps: u64, exact_input: bool) -> bool {
     if ((liquidity == 0) || (remaining == 0)) {
         return false;
     }
@@ -539,7 +539,7 @@ private fn can_move_left(price: u128, liquidity: u128, remaining: u128, fee_bps:
     return movement.accepted && (movement.price < price);
 }
 // Every order begins at the verified end of the preceding order.
-private fn valid_order(price: u128, price_limit: u128, specified: u128, limit: u128, a_to_b: bool) -> bool {
+fn valid_order(price: u128, price_limit: u128, specified: u128, limit: u128, a_to_b: bool) -> bool {
     return and {
         specified != 0,
         specified <= MAX_AMOUNT,
@@ -550,7 +550,7 @@ private fn valid_order(price: u128, price_limit: u128, specified: u128, limit: u
     };
 }
 
-private fn donate(active: u128, root: Hash, amount: u128, wallet: u128, fees: u128, growth: u128) -> DonationAccount {
+fn donate(active: u128, root: Hash, amount: u128, wallet: u128, fees: u128, growth: u128) -> DonationAccount {
     if (amount == 0) {
         return new DonationAccount { accepted: true, wallet: wallet, fees: fees, growth: growth };
     }
@@ -565,7 +565,7 @@ private fn donate(active: u128, root: Hash, amount: u128, wallet: u128, fees: u1
     };
 }
 
-private fn read_funding(index: u64, offset: u64) -> FundingRecord {
+fn read_funding(index: u64, offset: u64) -> FundingRecord {
     let view = source::input(index);
     return new FundingRecord {
         principal_a: read_u128(index, offset),
@@ -575,7 +575,7 @@ private fn read_funding(index: u64, offset: u64) -> FundingRecord {
     };
 }
 
-private fn read_funding_balance(index: u64, offset: u64) -> PositionBalance {
+fn read_funding_balance(index: u64, offset: u64) -> PositionBalance {
     let view = source::input(index);
     return new PositionBalance {
         liquidity: read_u128(index, offset + 80),
@@ -588,7 +588,7 @@ private fn read_funding_balance(index: u64, offset: u64) -> PositionBalance {
     };
 }
 
-private fn valid_transcript_funding(index: u64, beginning: u64, pool_input: u64, pool: Hash, price: u128,
+fn valid_transcript_funding(index: u64, beginning: u64, pool_input: u64, pool: Hash, price: u128,
 tick: u64, active: u128, root: Hash, growth_a: u128, growth_b: u128) -> bool {
     let view = source::input(index);
     let removed = witness::u64_le(view, beginning + 64) as u128;
@@ -659,12 +659,12 @@ tick: u64, active: u128, root: Hash, growth_a: u128, growth_b: u128) -> bool {
     return true;
 }
 
-private struct FundingCodes has fixed, serializable {
+struct FundingCodes has fixed, serializable {
     base: Hash,
     funding: Hash,
 }
 
-private fn funding_receipt(index: u64, swap_index: u64, pool: Hash, owner: Hash, identity: Hash) -> bool {
+fn funding_receipt(index: u64, swap_index: u64, pool: Hash, owner: Hash, identity: Hash) -> bool {
     let peer = source::output(index);
     let swap = source::output(swap_index);
     if ((ckb::cell_data_size(peer) != 104) || (!ckb::cell_has_type(peer)) || (ckb::cell_type_hash_type(peer) != 4)) {
@@ -681,12 +681,12 @@ private fn funding_receipt(index: u64, swap_index: u64, pool: Hash, owner: Hash,
         (ckb::hash_data_packed(codes) == Hash::from_bytes(ckb::cell_data_bytes32(swap, 72)));
 }
 
-private struct SwapCodes has fixed, serializable {
+struct SwapCodes has fixed, serializable {
     base: Hash,
     swap: Hash,
 }
 
-private fn valid_funding_receipt(input_index: u64, output_index: u64) -> bool {
+fn valid_funding_receipt(input_index: u64, output_index: u64) -> bool {
     let input_count = ckb::cell_count(source::input(0));
     let output_count = ckb::cell_count(source::output(0));
     if ((input_index > 26) || (output_index > 24) || (input_index + 3 >= input_count) || (output_index + 5 >= output_count)) {
@@ -742,12 +742,12 @@ private fn valid_funding_receipt(input_index: u64, output_index: u64) -> bool {
     return check_funding_transcript(input_index, output_index, receipt.pool);
 }
 
-private fn migration_coordinates(input_index: u64, output_index: u64, inputs: u64, outputs: u64, unified: bool) -> bool {
+fn migration_coordinates(input_index: u64, output_index: u64, inputs: u64, outputs: u64, unified: bool) -> bool {
     return (input_index == 4) && (output_index == 4) && (inputs == 9) &&
         (outputs == (if unified { 12 } else { 13 }));
 }
 
-private fn migration_proceeds(asset_a: Hash, asset_b: Hash, amount_a: u128, amount_b: u128) -> bool {
+fn migration_proceeds(asset_a: Hash, asset_b: Hash, amount_a: u128, amount_b: u128) -> bool {
     if (ckb::cell_data_size(source::input(0)) != 504) || (ckb::cell_data_size(source::output(0)) != 504) {
         return false;
     }
@@ -758,7 +758,7 @@ private fn migration_proceeds(asset_a: Hash, asset_b: Hash, amount_a: u128, amou
         (before.principal_a - after.principal_a == amount_a) && (before.principal_b - after.principal_b == amount_b);
 }
 
-private fn check_funding_transcript(input_index: u64, output_index: u64, pool: Hash) -> bool {
+fn check_funding_transcript(input_index: u64, output_index: u64, pool: Hash) -> bool {
     let input_count = ckb::cell_count(source::input(0));
     let output_count = ckb::cell_count(source::output(0));
     let cell_witnesses = if input_count > output_count { input_count } else { output_count };
@@ -785,7 +785,7 @@ private fn check_funding_transcript(input_index: u64, output_index: u64, pool: H
     return valid_transcript_funding(proof_index, beginning, input_index, pool, price, tick, active, root, growth_a, growth_b);
 }
 
-private struct CurveState has fixed {
+struct CurveState has fixed {
     price: u128,
     tick: u64,
     liquidity: u128,
@@ -794,7 +794,7 @@ private struct CurveState has fixed {
     growth_b: u128,
 }
 
-private struct CurveOrder has fixed {
+struct CurveOrder has fixed {
     a_to_b: bool,
     exact_input: bool,
     specified: u128,
@@ -805,7 +805,7 @@ private struct CurveOrder has fixed {
     closing_tick: u64,
 }
 
-private struct CurveExecution has fixed {
+struct CurveExecution has fixed {
     accepted: bool,
     price: u128,
     tick: u64,
@@ -819,7 +819,7 @@ private struct CurveExecution has fixed {
     protocol: u128,
 }
 
-private fn verify_curve_order(pool: Hash, initial: CurveState, order: CurveOrder, proof_index: u64,
+fn verify_curve_order(pool: Hash, initial: CurveState, order: CurveOrder, proof_index: u64,
 offset_start: u64, steps: u64) -> CurveExecution {
     let rejected = new CurveExecution {
         accepted: false,
@@ -989,7 +989,7 @@ offset_start: u64, steps: u64) -> CurveExecution {
     };
 }
 
-private fn check_execution(input_index: u64, output_index: u64, receipt_index: u64, pool: Hash, owner: Hash,
+fn check_execution(input_index: u64, output_index: u64, receipt_index: u64, pool: Hash, owner: Hash,
 mode: u64, mixed: bool, unified: bool) -> bool {
     let delegated = (mode >= 24) && (mode <= 27);
     let forfeiting = (mode >= 28) && (mode <= 31);
@@ -1488,7 +1488,7 @@ mode: u64, mixed: bool, unified: bool) -> bool {
     return false;
 }
 
-private fn valid_mixed_extension_pair() -> bool {
+fn valid_mixed_extension_pair() -> bool {
     if !extension_mixed_pair_shape() ||
         (ckb::cell_data_size(source::input(3)) != 504) ||
         (ckb::cell_data_size(source::output(4)) != 504) ||
@@ -1604,12 +1604,12 @@ private fn valid_mixed_extension_pair() -> bool {
         (successor.protocol_fees_a == protocol_a) && (successor.protocol_fees_b == protocol_b);
 }
 
-private struct BatchWallet has fixed {
+struct BatchWallet has fixed {
     a: u128,
     b: u128,
 }
 
-private fn valid_ordered_batch() -> bool {
+fn valid_ordered_batch() -> bool {
     if (ckb::cell_data_size(source::input(0)) != 504) || (ckb::cell_data_size(source::output(0)) != 504) ||
         (ckb::cell_data_size(source::output(3)) != 104) {
         return false;
@@ -1844,7 +1844,7 @@ private fn valid_ordered_batch() -> bool {
         (successor.idle_surplus_a == surplus_a) && (successor.idle_surplus_b == surplus_b);
 }
 
-private fn valid_multi_batch(replay_all: bool, mode: u64) -> bool {
+fn valid_multi_batch(replay_all: bool, mode: u64) -> bool {
     let current = source::group_output(0);
     if ckb::cell_data_size(current) != 104 {
         return false;
@@ -1892,7 +1892,7 @@ private fn valid_multi_batch(replay_all: bool, mode: u64) -> bool {
     return true;
 }
 
-private fn authenticate_ordered_positions(batch: MultiBatch, own: u64) -> bool {
+fn authenticate_ordered_positions(batch: MultiBatch, own: u64) -> bool {
     let authority = batch_authority(batch, ckb::cell_type_code_hash(source::group_output(0)));
     let prior = ckb::input::<PoolState>(3 * own).data;
     if prior.deployment != authority.deployment {
@@ -1909,7 +1909,7 @@ private fn authenticate_ordered_positions(batch: MultiBatch, own: u64) -> bool {
     return true;
 }
 
-private fn authenticate_multi_receipts(batch: MultiBatch, own: u64, sponsor: Hash) -> bool {
+fn authenticate_multi_receipts(batch: MultiBatch, own: u64, sponsor: Hash) -> bool {
     let owner = source::input(3 * own);
     let code = ckb::cell_type_code_hash(owner);
     let receipt_code = ckb::cell_type_code_hash(source::group_output(0));
@@ -1972,13 +1972,13 @@ private fn authenticate_multi_receipts(batch: MultiBatch, own: u64, sponsor: Has
     return true;
 }
 
-private struct OrderedFunding has fixed {
+struct OrderedFunding has fixed {
     accepted: bool,
     state: FundingRecord,
     position: PositionBalance,
 }
 
-private fn ordered_funding(batch: MultiBatch, operation: BatchOperation, offset: u64, curve: CurveState,
+fn ordered_funding(batch: MultiBatch, operation: BatchOperation, offset: u64, curve: CurveState,
 spacing: u64, pool: Hash, before: PositionBalance) -> OrderedFunding {
     let state = read_funding(batch.proof_index, offset);
     let position = read_funding_balance(batch.proof_index, offset);
@@ -1996,7 +1996,7 @@ spacing: u64, pool: Hash, before: PositionBalance) -> OrderedFunding {
     return new OrderedFunding { accepted: accepted, state: state, position: position };
 }
 
-private fn opening_position_balance(input: u64) -> PositionBalance {
+fn opening_position_balance(input: u64) -> PositionBalance {
     let state = ckb::input::<PositionState>(input).data;
     return new PositionBalance {
         liquidity: state.liquidity, checkpoint_a: state.checkpoint_a, checkpoint_b: state.checkpoint_b,
@@ -2004,14 +2004,14 @@ private fn opening_position_balance(input: u64) -> PositionBalance {
     };
 }
 
-private fn checks_position_balance(output: u64, balance: PositionBalance) -> bool {
+fn checks_position_balance(output: u64, balance: PositionBalance) -> bool {
     let state = ckb::output::<PositionState>(output).data;
     return (state.liquidity == balance.liquidity) && (state.checkpoint_a == balance.checkpoint_a) &&
         (state.checkpoint_b == balance.checkpoint_b) && (state.owed_a == balance.owed_a) &&
         (state.owed_b == balance.owed_b) && (state.fraction_a == balance.fraction_a) && (state.fraction_b == balance.fraction_b);
 }
 
-private fn check_multi_pool(batch: MultiBatch, index: u64) -> bool {
+fn check_multi_pool(batch: MultiBatch, index: u64) -> bool {
     let input = 3 * index;
     let output = 4 * index;
     let pool = ckb::cell_type_hash(source::input(input));
@@ -2147,7 +2147,7 @@ private fn check_multi_pool(batch: MultiBatch, index: u64) -> bool {
         (successor.idle_surplus_a == surplus_a) && (successor.idle_surplus_b == surplus_b);
 }
 
-private fn mixed_extension_payment(second: bool, claim: bool, a_to_b: bool, claim_owner: Hash, wallet_owner: Hash,
+fn mixed_extension_payment(second: bool, claim: bool, a_to_b: bool, claim_owner: Hash, wallet_owner: Hash,
 asset_a: Hash, asset_b: Hash, gross: u128, payout: u128) -> bool {
     let terms = extension_mixed_pair_order(second);
     let (upfront, rebate) = extension_debits(terms);
@@ -2184,7 +2184,7 @@ asset_a: Hash, asset_b: Hash, gross: u128, payout: u128) -> bool {
         pair_output(bought_slot, wallet_owner, bought, received);
 }
 
-private fn authenticate_pair_vault(pool: Hash, input_index: u64, output_index: u64) -> bool {
+fn authenticate_pair_vault(pool: Hash, input_index: u64, output_index: u64) -> bool {
     let vault = source::input(input_index);
     let code = extension_vault_code_hash();
     if code == Hash::zero() {
@@ -2196,7 +2196,7 @@ private fn authenticate_pair_vault(pool: Hash, input_index: u64, output_index: u
     return true;
 }
 
-private fn check_successor(index: u64, price: u128, tick: u64, liquidity: u128, root: Hash, growth_a: u128, growth_b: u128) -> bool {
+fn check_successor(index: u64, price: u128, tick: u64, liquidity: u128, root: Hash, growth_a: u128, growth_b: u128) -> bool {
     let successor = ckb::output::<PoolState>(index).data;
     return and {
         successor.sqrt_price == price,
@@ -2208,7 +2208,7 @@ private fn check_successor(index: u64, price: u128, tick: u64, liquidity: u128, 
     };
 }
 
-private fn same_accounting_scope(input_index: u64, output_index: u64, forfeiting: bool, treasury: bool) -> bool {
+fn same_accounting_scope(input_index: u64, output_index: u64, forfeiting: bool, treasury: bool) -> bool {
     let before = source::input(input_index);
     let after = source::output(output_index);
     return and {
@@ -2219,7 +2219,7 @@ private fn same_accounting_scope(input_index: u64, output_index: u64, forfeiting
     };
 }
 
-private fn pair_input(index: u64, owner: Hash, asset: Hash, amount: u128) -> bool {
+fn pair_input(index: u64, owner: Hash, asset: Hash, amount: u128) -> bool {
     let input = source::input(index);
     ckb::require_cell_lock_hash(input, owner);
     if (amount == 0) {
@@ -2232,7 +2232,7 @@ private fn pair_input(index: u64, owner: Hash, asset: Hash, amount: u128) -> boo
     return ckb::input::<AssetData>(index).data.amount == amount;
 }
 
-private fn pair_output(index: u64, owner: Hash, asset: Hash, amount: u128) -> bool {
+fn pair_output(index: u64, owner: Hash, asset: Hash, amount: u128) -> bool {
     if (amount == 0) {
         let output = source::output(index);
         ckb::require_cell_lock_hash(output, owner);
@@ -2241,7 +2241,7 @@ private fn pair_output(index: u64, owner: Hash, asset: Hash, amount: u128) -> bo
     return (amount <= MAX_AMOUNT) && wallet_output(index, owner, asset, amount);
 }
 
-private fn check_accounting(input_index: u64, output_index: u64, owner: Hash, a_to_b: bool, net: u128,
+fn check_accounting(input_index: u64, output_index: u64, owner: Hash, a_to_b: bool, net: u128,
 gross: u128, payout: u128, claim_funded: bool, protocol: u128, external_treasury: bool, extension: bool) -> bool {
     let previous = ckb::input::<PoolState>(input_index).data;
     let successor = ckb::output::<PoolState>(output_index).data;
@@ -2306,7 +2306,7 @@ gross: u128, payout: u128, claim_funded: bool, protocol: u128, external_treasury
 
 // The exact extension Type checks the signed adjustment, the real
 // sold-asset refund and the separately backed reserve movement.
-private fn extension_wallet(owner: Hash, sold: Hash, bought: Hash, gross: u128, payout: u128) -> bool {
+fn extension_wallet(owner: Hash, sold: Hash, bought: Hash, gross: u128, payout: u128) -> bool {
     let code = extension_vault_code_hash();
     let vault = source::input(5);
     let pool = ckb::cell_type_hash(source::input(0));
@@ -2329,7 +2329,7 @@ private fn extension_wallet(owner: Hash, sold: Hash, bought: Hash, gross: u128, 
     return wallet_output(4, owner, bought, payout);
 }
 
-private fn extension_claim(sold: Hash, bought: Hash, owner: Hash, gross: u128, payout: u128) -> bool {
+fn extension_claim(sold: Hash, bought: Hash, owner: Hash, gross: u128, payout: u128) -> bool {
     let code = extension_vault_code_hash();
     let vault = source::input(6);
     let order = extension_order(true);
@@ -2344,7 +2344,7 @@ private fn extension_claim(sold: Hash, bought: Hash, owner: Hash, gross: u128, p
     return (upfront <= MAX_AMOUNT) && check_claim_payment(3, 4, owner, sold, bought, upfront, payout);
 }
 
-private fn valid_protocol_claim_collection() -> bool {
+fn valid_protocol_claim_collection() -> bool {
     let before = source::input(0);
     let after = source::output(0);
     let receipt = source::output(3);
@@ -2372,7 +2372,7 @@ private fn valid_protocol_claim_collection() -> bool {
     );
 }
 
-private fn valid_protocol_collection(input_index: u64, output_index: u64, owner: Hash) -> bool {
+fn valid_protocol_collection(input_index: u64, output_index: u64, owner: Hash) -> bool {
     if !authorized_protocol_collection(input_index, output_index, owner) {
         return false;
     }
@@ -2382,7 +2382,7 @@ private fn valid_protocol_collection(input_index: u64, output_index: u64, owner:
         pair_output(output_index + 5, owner, previous.asset_b, command.limit as u128);
 }
 
-private fn authorized_protocol_collection(input_index: u64, output_index: u64, owner: Hash) -> bool {
+fn authorized_protocol_collection(input_index: u64, output_index: u64, owner: Hash) -> bool {
     if (input_index + 3 >= ckb::cell_count(source::input(0))) ||
         (output_index + 5 >= ckb::cell_count(source::output(0))) {
         return false;
@@ -2414,7 +2414,7 @@ private fn authorized_protocol_collection(input_index: u64, output_index: u64, o
     return !ckb::cell_has_type(signer) && (ckb::cell_data_size(signer) == 0);
 }
 
-private fn check_claim_payment(input_index: u64, output_index: u64, owner: Hash, input_asset: Hash,
+fn check_claim_payment(input_index: u64, output_index: u64, owner: Hash, input_asset: Hash,
 output_asset: Hash, gross: u128, payout: u128) -> bool {
     let code = range_claim_code_hash();
     if (code == Hash::zero()) || (input_index < 3) || (output_index < 4) {
@@ -2442,7 +2442,7 @@ output_asset: Hash, gross: u128, payout: u128) -> bool {
         && wallet_output(output_index - 2, owner, output_asset, payout);
 }
 
-private fn wallet_output(index: u64, owner: Hash, asset: Hash, amount: u128) -> bool {
+fn wallet_output(index: u64, owner: Hash, asset: Hash, amount: u128) -> bool {
     let out = source::output(index);
     if (ckb::cell_data_size(out) != 16) {
         return false;

@@ -169,7 +169,7 @@ fn generated_builder_witness_requirement_matches_the_entry_payload_contract() {
             false,
         ),
         (
-            "shared Config { value: u64 }\n\
+            "resource Config contention(shared) { value: u64 }\n\
                  action main(read config: Config) -> u64 {  require config.value > 0; return 0; }",
             false,
         ),
@@ -179,7 +179,7 @@ fn generated_builder_witness_requirement_matches_the_entry_payload_contract() {
             false,
         ),
         (
-            "shared Config { value: u64 }\n\
+            "resource Config contention(shared) { value: u64 }\n\
                  action main(read config: Config, witness expected: u64) -> u64 {\n\
                       require config.value == expected; return 0;\n\
                  }",
@@ -208,8 +208,8 @@ fn generated_builder_witness_requirement_matches_the_entry_payload_contract() {
 fn generated_builder_preserves_typed_commitment_and_opening_abi() {
     let source = r#"
 module generated_builder_committed_state;
-struct State { counter: u64, }
-action reveal(witness expected: Commitment<State>, witness opening: Opening<State>) -> u64 {
+pub struct State { counter: u64, }
+pub action reveal(witness expected: Commitment<State>, witness opening: Opening<State>) -> u64 {
 
         let state = commitment::open(expected, opening);
         return state.counter;
@@ -239,11 +239,11 @@ fn run_outcome_uses_the_resolved_entry_contract() {
     let metadata = crate::compile_metadata(
         r#"
 module selected_entry;
-lock decoy() {
+pub lock decoy() {
 
         false
 }
-action selected(witness value: u64) -> u64 {
+pub action selected(witness value: u64) -> u64 {
 
         return value;
 }

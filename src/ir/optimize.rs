@@ -771,7 +771,7 @@ mod tests {
     use crate::{frontend, generics, CellScriptEdition};
 
     fn lower(source: &str) -> IrModule {
-        let source = source.replace("module test;", "module test;\nresource Bytes has store { value: u64, }");
+        let source = source.replace("module test;", "module test;\npub resource Bytes has store { value: u64, }");
         let ast = frontend::parse(&source, CellScriptEdition::Edition2027).unwrap();
         let ast = generics::monomorphize(&ast).unwrap();
         crate::ir::generate(&ast).unwrap()
@@ -781,7 +781,7 @@ mod tests {
         format!(
             r#"
             module test;
-                        fn same_data(a: InputView<Bytes>, b: OutputView<Bytes>) -> bool {{
+                        pub fn same_data(a: InputView<Bytes>, b: OutputView<Bytes>) -> bool {{
                 let length = ckb::cell_data_size(a);
                 if length != ckb::cell_data_size(b) {{ return false; }}
                 let mut index = 0;
@@ -831,7 +831,7 @@ mod tests {
         ] {
             let lower_checked = |prefix: &str| {
                 let source = format!(
-                    "module test;\nresource Bytes has store {{ value: u64, }}\nfn same(a: InputView<Bytes>, b: OutputView<Bytes>, bytes: [u8; 32]) -> bool {{\nlet mut index: u64 = 0;\nwhile index < 20 {{\n{prefix}\nif {comparison} {{ return false; }}\nindex += 1;\n}}\nreturn true;\n}}"
+                    "module test;\npub resource Bytes has store {{ value: u64, }}\npub fn same(a: InputView<Bytes>, b: OutputView<Bytes>, bytes: [u8; 32]) -> bool {{\nlet mut index: u64 = 0;\nwhile index < 20 {{\n{prefix}\nif {comparison} {{ return false; }}\nindex += 1;\n}}\nreturn true;\n}}"
                 );
                 let ast = frontend::parse(&source, CellScriptEdition::Edition2027).unwrap();
                 let ast = generics::monomorphize(&ast).unwrap();
@@ -868,7 +868,7 @@ mod tests {
         let mut module = lower(
             r#"
             module test;
-                        fn same(a: InputView<Bytes>, start: u64, b: OutputView<Bytes>, length: u64) -> bool {
+                        pub fn same(a: InputView<Bytes>, start: u64, b: OutputView<Bytes>, length: u64) -> bool {
                 let mut index: u64 = 0;
                 while index < length {
                     if witness::byte(a, start + 4 + index) != ckb::cell_lock_u8(b, index) { return false; }
@@ -895,7 +895,7 @@ mod tests {
         let mut module = lower(
             r#"
             module test;
-                        fn same(a: InputView<Bytes>, start: u64, b: OutputView<Bytes>, length: u64) -> bool {
+                        pub fn same(a: InputView<Bytes>, start: u64, b: OutputView<Bytes>, length: u64) -> bool {
                 let mut index: u64 = 0;
                 while index < length {
                     let base = start * 4;
@@ -935,7 +935,7 @@ mod tests {
             let mut module = lower(&format!(
                 r#"
                 module test;
-                                fn same(a: InputView<Bytes>, start: u64, b: OutputView<Bytes>, length: u64, amount: u64, wide: u128) -> bool {{
+                                pub fn same(a: InputView<Bytes>, start: u64, b: OutputView<Bytes>, length: u64, amount: u64, wide: u128) -> bool {{
                     let mut index: u64 = 0;
                     while index < length {{
                         let dead = {expression};
@@ -973,7 +973,7 @@ mod tests {
                 ["start / amount", "start % amount", "start << amount", "start >> amount", "wide + wide", "wide - wide", "wide * wide"]
             {
                 let mut module = lower(&format!(
-                    "module test;\nfn inspect(a: InputView<Bytes>, start: u64, amount: u64, wide: u128, value: Hash) -> bool {{\nlet bytes = value.0;\nlet mut index: u64 = 0;\nwhile index < 20 {{\nlet dead = {expression};\nif {comparison} {{ return false; }}\nindex += 1;\n}}\nreturn true;\n}}"
+                    "module test;\npub fn inspect(a: InputView<Bytes>, start: u64, amount: u64, wide: u128, value: Hash) -> bool {{\nlet bytes = value.0;\nlet mut index: u64 = 0;\nwhile index < 20 {{\nlet dead = {expression};\nif {comparison} {{ return false; }}\nindex += 1;\n}}\nreturn true;\n}}"
                 ));
                 let before = format!("{module:?}");
                 optimize_source_byte_equality(&mut module);
@@ -987,7 +987,7 @@ mod tests {
         let mut module = lower(
             r#"
             module test;
-                        fn same(a: InputView<Bytes>, b: OutputView<Bytes>, length: u64) -> bool {
+                        pub fn same(a: InputView<Bytes>, b: OutputView<Bytes>, length: u64) -> bool {
                 let mut index: u64 = 0;
                 while index < length {
                     if witness::byte(a, 0) != ckb::cell_lock_u8(b, index) { return false; }
@@ -1010,7 +1010,7 @@ mod tests {
         let mut module = lower(
             r#"
             module test;
-                        fn same(a: InputView<Bytes>, start: u64, value: Hash) -> bool {
+                        pub fn same(a: InputView<Bytes>, start: u64, value: Hash) -> bool {
                 let bytes = value.0;
                 let mut index: u64 = 0;
                 while index < 20 {
@@ -1036,7 +1036,7 @@ mod tests {
         let mut module = lower(
             r#"
             module test;
-                        fn same(a: InputView<Bytes>, start: u64, value: Hash) -> bool {
+                        pub fn same(a: InputView<Bytes>, start: u64, value: Hash) -> bool {
                 let mut index: u64 = 0;
                 while index < 20 {
                     let bytes = value.0;
@@ -1067,7 +1067,7 @@ mod tests {
         let mut module = lower(
             r#"
             module test;
-                        fn zero(a: InputView<Bytes>, start: u64) -> bool {
+                        pub fn zero(a: InputView<Bytes>, start: u64) -> bool {
                 let mut index: u64 = 0;
                 while index < 36 {
                     if witness::byte(a, start + index) != 0 { return false; }

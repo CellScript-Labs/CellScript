@@ -2,8 +2,8 @@
 // audit: contains=interface parameter
 module cellscript::audit::seed_instance_handle_nominal_reject;
 
-public struct Marker { tag: u64, }
-public action verify(witness handle: InstanceScriptHandle<Marker>) {
+pub struct Marker { tag: u64, }
+pub action verify(witness handle: InstanceScriptHandle<Marker>) {
 
     require true;
 }

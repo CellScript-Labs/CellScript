@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 pub(super) fn param_metadata_for_body(
     params: &[ir::IrParam],
     body: &ir::IrBody,
-    cell_type_kinds: &HashMap<String, ir::IrTypeKind>,
+    resource_policies: &crate::metadata_layout::ResourcePolicies,
     enum_layouts: &HashMap<String, ir::IrEnumLayout>,
 ) -> Vec<ParamMetadata> {
     let type_hash_param_ids = param_type_hash_param_ids(body);
@@ -28,7 +28,7 @@ pub(super) fn param_metadata_for_body(
                 .iter()
                 .find(|operation| operation.collection_binding == param.name)
                 .and_then(|operation| operation.runtime_contract.clone());
-            let mut metadata = param_metadata(param, &type_hash_param_ids, cell_type_kinds, enum_layouts, bounded_runtime_contract);
+            let mut metadata = param_metadata(param, &type_hash_param_ids, resource_policies, enum_layouts, bounded_runtime_contract);
             // Physical binding is authoritative even for read-only plain
             // structs, which are not Cell-backed by their declaration kind.
             metadata.cell_bound_abi |= body.cell_binding_for_local(param.binding.id).is_some();
@@ -54,7 +54,7 @@ fn param_type_hash_param_ids(body: &ir::IrBody) -> BTreeSet<usize> {
 fn param_metadata(
     param: &ir::IrParam,
     type_hash_param_ids: &BTreeSet<usize>,
-    cell_type_kinds: &HashMap<String, ir::IrTypeKind>,
+    resource_policies: &crate::metadata_layout::ResourcePolicies,
     enum_layouts: &HashMap<String, ir::IrEnumLayout>,
     bounded_runtime_contract: Option<String>,
 ) -> ParamMetadata {
@@ -78,10 +78,7 @@ fn param_metadata(
     let type_hash_abi = schema_pointer_abi && type_hash_param_ids.contains(&param.binding.id);
     let cell_bound_abi = param.is_ref
         || bounded_runtime_contract.as_deref() == Some(ir::BOUNDED_TYPE_GROUP_INPUTS_V1)
-        || matches!(
-            named_type_name(&param.ty).and_then(|name| cell_type_kinds.get(name)),
-            Some(ir::IrTypeKind::Resource | ir::IrTypeKind::Shared | ir::IrTypeKind::Receipt)
-        );
+        || named_type_name(&param.ty).and_then(|name| resource_policies.get(name)).is_some();
     ParamMetadata {
         name: param.name.clone(),
         ty: ir_type_to_string(&param.ty),

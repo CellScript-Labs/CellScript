@@ -135,7 +135,7 @@ pub(crate) fn nominal_catalog(
                 if item.is_specialization() {
                     continue;
                 }
-                if matches!(item, Item::Resource(_) | Item::Shared(_) | Item::Receipt(_) | Item::Struct(_) | Item::Enum(_)) {
+                if matches!(item, Item::Resource(_) | Item::Struct(_) | Item::Enum(_)) {
                     bindings.insert(
                         name.to_string(),
                         NominalDeclarationBinding {
@@ -289,12 +289,6 @@ fn nominal(module: &Module, item: &Item) -> Option<NominalDeclarationContract> {
         Item::Resource(def) => {
             (&def.name, "resource", &def.fields, &[][..], &def.capabilities[..], Some(&def.identity), def.type_id.as_ref())
         }
-        Item::Shared(def) => {
-            (&def.name, "shared", &def.fields, &[][..], &def.capabilities[..], Some(&def.identity), def.type_id.as_ref())
-        }
-        Item::Receipt(def) => {
-            (&def.name, "receipt", &def.fields, &[][..], &def.capabilities[..], Some(&def.identity), def.type_id.as_ref())
-        }
         Item::Struct(def) if def.type_params.is_empty() => {
             (&def.name, "struct", &def.fields, &def.abilities[..], &[][..], None, def.type_id.as_ref())
         }
@@ -324,7 +318,8 @@ fn nominal(module: &Module, item: &Item) -> Option<NominalDeclarationContract> {
         _ => return None,
     };
     let mut declaration = structural(module, name, kind, fields, abilities, capabilities, identity, type_identity);
-    if let Item::Receipt(definition) = item {
+    if let Item::Resource(definition) = item {
+        declaration.shared_contention = definition.shared_contention;
         declaration.claim_output =
             definition.claim_output.as_ref().map(|ty| crate::generics::render_source_type(ty, &module.specializations));
     }
@@ -359,6 +354,7 @@ fn structural(
         capabilities: capabilities.iter().map(|capability| capability.as_str().into()).collect(),
         identity_policy: identity.unwrap_or(&IdentityPolicy::None).semantic_label(),
         claim_output: None,
+        shared_contention: false,
         type_identity: type_identity.map(|identity| identity.value.clone()),
     }
 }
@@ -530,7 +526,7 @@ mod tests {
     #[test]
     fn ambiguous_origin_cannot_disable_required_native_owner_evidence() {
         let result = crate::compile(
-            "module required_owner;\nstruct Value { amount: u64, }\naction verify(witness value: Value) -> u64 {  require value.amount > 0; return 0; }",
+            "module required_owner;\npub struct Value { amount: u64, }\npub action verify(witness value: Value) -> u64 {  require value.amount > 0; return 0; }",
             crate::CompileOptions::default(),
         ).unwrap();
         let mut ir = crate::ir::generate(&result.ast).unwrap();

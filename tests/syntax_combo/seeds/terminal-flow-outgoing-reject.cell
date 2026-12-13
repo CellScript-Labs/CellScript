@@ -2,12 +2,12 @@
 // audit: contains=terminal state 'Done' cannot have an outgoing transition
 module cellscript::audit::seed_terminal_flow_outgoing_reject;
 
-enum State {
+pub enum State {
     Start,
     Done,
 }
 
-resource Ticket {
+pub resource Ticket {
     state: State,
 }
 

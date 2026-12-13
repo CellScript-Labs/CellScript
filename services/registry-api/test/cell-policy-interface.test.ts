@@ -18,8 +18,8 @@ function changed(name: string, update: (item: Record<string, unknown>) => void):
 }
 
 describe("current declaration-owned Cell policies", () => {
-  it("admits the actual native v7 interface for value/resource/shared/receipt declarations", () => {
-    expect(native["schema"]).toBe("cellscript-package-interface-v7");
+  it("admits the native v8 resource policies and value types", () => {
+    expect(native["schema"]).toBe("cellscript-package-interface-v8");
     expect(() => validateInterfaceUpgrade(native, native)).not.toThrow();
   });
 
@@ -35,6 +35,11 @@ describe("current declaration-owned Cell policies", () => {
     expect(() => validateInterfaceUpgrade(result, result)).not.toThrow();
     const field = changed("Unique", (item) => { item["identity_policy"] = `field:id.${"界".repeat(169)}ab`; });
     expect(() => validateInterfaceUpgrade(field, field)).not.toThrow();
+  });
+
+  it("checks contention independently of layout and identity", () => {
+    const candidate = changed("B", (item) => { item["shared_contention"] = false; });
+    expect(() => validateInterfaceUpgrade(native, candidate)).toThrow(/changed incompatibly/);
   });
 
   it("rejects an identity-policy change even when all layouts and capabilities agree", () => {
@@ -60,7 +65,10 @@ describe("current declaration-owned Cell policies", () => {
     ["undeclared identity field", "Unique", (item) => { item["identity_policy"] = "field:missing"; }],
     ["non-string identity", "Unique", (item) => { item["identity_policy"] = 1; }],
     ["identity on a value", "Value", (item) => { item["identity_policy"] = "none"; }],
-    ["claim result on a resource", "A", (item) => { item["claim_output"] = "B"; }],
+    ["retired declaration", "A", (item) => { item["kind"] = "shared"; }],
+    ["missing scheduling policy", "A", (item) => { delete item["shared_contention"]; }],
+    ["contention on a value", "Value", (item) => { item["shared_contention"] = true; }],
+    ["claim result on a value", "Value", (item) => { item["claim_output"] = "B"; }],
     ["empty receipt result", "Voucher", (item) => { item["claim_output"] = ""; }],
     ["non-string receipt result", "Voucher", (item) => { item["claim_output"] = []; }],
     ["UTF-8 result budget", "Voucher", (item) => { item["claim_output"] = "界".repeat(171); }],

@@ -26,33 +26,82 @@ impl IrGenerator<'_> {
             return lowered_idx;
         };
 
-        if let IrOperand::Var(arr_var) = &lowered_arr.operand
+        self.project_index(lowered_arr.operand, lowered_idx.operand, index.span, active, blocks)
+    }
+
+    fn project_index(
+        &mut self,
+        array: IrOperand,
+        offset: IrOperand,
+        span: Span,
+        active: BlockId,
+        blocks: &mut [IrBlock],
+    ) -> LoweredExpr {
+        if let IrOperand::Var(arr_var) = &array
             && !self.is_mutable_value_aggregate(arr_var)
             && let Some(elements) = self.aggregate_elements.get(&arr_var.id)
-            && let Some(index_value) = const_usize_operand(&lowered_idx.operand)
+            && let Some(index_value) = const_usize_operand(&offset)
         {
             let Some(element_var) = elements.get(index_value).cloned() else {
                 self.record_error(
                     format!("array index {} is out of bounds for local fixed array of length {}", index_value, elements.len()),
-                    index.span,
+                    span,
                 );
                 return LoweredExpr { operand: IrOperand::Const(IrConst::U64(0)), current: Some(active) };
             };
             return LoweredExpr { operand: IrOperand::Var(element_var), current: Some(active) };
         }
 
-        let Some(result_ty) = self.index_result_type(&lowered_arr.operand) else {
-            self.record_error("index expression has no lowered element type", index.span);
+        let Some(result_ty) = self.index_result_type(&array) else {
+            self.record_error("index expression has no lowered element type", span);
             return LoweredExpr { operand: IrOperand::Const(IrConst::U64(0)), current: Some(active) };
         };
 
         let dest = self.new_var("index_tmp", result_ty);
-        self.block_mut(blocks, active).instructions.push(IrInstruction::Index {
-            dest: dest.clone(),
-            arr: lowered_arr.operand,
-            idx: lowered_idx.operand,
-        });
+        self.block_mut(blocks, active).instructions.push(IrInstruction::Index { dest: dest.clone(), arr: array, idx: offset });
         LoweredExpr { operand: IrOperand::Var(dest), current: Some(active) }
+    }
+
+    /// Snapshot every piece once, in argument order. Reuse the ordinary array
+    /// projection and construction path so the checker sees no new operation.
+    pub(super) fn lower_byte_concat(
+        &mut self,
+        args: &[Expr],
+        current: BlockId,
+        blocks: &mut Vec<IrBlock>,
+        vars: &mut HashMap<String, IrVar>,
+        span: Span,
+    ) -> LoweredExpr {
+        let mut active = current;
+        let mut elements = Vec::new();
+        let mut literals = Vec::new();
+        for arg in args {
+            let piece = self.lower_expr(arg, active, blocks, vars);
+            let Some(next) = piece.current else { return piece };
+            active = next;
+            if let IrOperand::Const(IrConst::Array(bytes)) = piece.operand {
+                literals.extend(bytes);
+                continue;
+            }
+            let IrType::Array(_, count) = self.operand_type(&piece.operand) else {
+                self.record_error("bytes::concat requires a fixed byte array", span);
+                return piece;
+            };
+            for byte in literals.drain(..) {
+                self.push_array_element(&mut elements, IrType::U8, IrOperand::Const(byte), active, blocks);
+            }
+            for i in 0..count {
+                let byte = self.project_index(piece.operand.clone(), IrOperand::Const(IrConst::U64(i as u64)), span, active, blocks);
+                self.push_array_element(&mut elements, IrType::U8, byte.operand, active, blocks);
+            }
+        }
+        if elements.is_empty() {
+            return LoweredExpr { operand: IrOperand::Const(IrConst::Array(literals)), current: Some(active) };
+        }
+        for byte in literals {
+            self.push_array_element(&mut elements, IrType::U8, IrOperand::Const(byte), active, blocks);
+        }
+        self.finish_array(IrType::Array(Box::new(IrType::U8), elements.len()), elements, active, blocks)
     }
 
     pub(super) fn lower_array_expr(
@@ -71,7 +120,7 @@ impl IrGenerator<'_> {
         let mut elements = Vec::with_capacity(items.len());
         let mut element_ty = None;
 
-        for (index, item) in items.iter().enumerate() {
+        for item in items {
             let lowered = self.lower_expr(item, active, blocks, vars);
             let Some(next) = lowered.current else {
                 return lowered;
@@ -83,12 +132,7 @@ impl IrGenerator<'_> {
                 IrOperand::Const(value) => self.const_type(value),
             };
             element_ty.get_or_insert_with(|| ty.clone());
-            let element_var = self.new_var(format!("array_elem_{}", index), ty);
-            self.block_mut(blocks, active)
-                .instructions
-                .push(IrInstruction::Move { dest: element_var.clone(), src: lowered.operand.clone() });
-            self.copy_aggregate_metadata(&lowered.operand, element_var.id);
-            elements.push(element_var);
+            self.push_array_element(&mut elements, ty, lowered.operand, active, blocks);
         }
 
         let Some(element_ty) = element_ty else {
@@ -96,6 +140,24 @@ impl IrGenerator<'_> {
             return LoweredExpr { operand: IrOperand::Const(IrConst::U64(0)), current: Some(active) };
         };
         let array_ty = IrType::Array(Box::new(element_ty), items.len());
+        self.finish_array(array_ty, elements, active, blocks)
+    }
+
+    fn push_array_element(
+        &mut self,
+        elements: &mut Vec<IrVar>,
+        ty: IrType,
+        value: IrOperand,
+        active: BlockId,
+        blocks: &mut [IrBlock],
+    ) {
+        let dest = self.new_var(format!("array_elem_{}", elements.len()), ty);
+        self.copy_aggregate_metadata(&value, dest.id);
+        self.block_mut(blocks, active).instructions.push(IrInstruction::Move { dest: dest.clone(), src: value });
+        elements.push(dest);
+    }
+
+    fn finish_array(&mut self, array_ty: IrType, elements: Vec<IrVar>, active: BlockId, blocks: &mut [IrBlock]) -> LoweredExpr {
         let aggregate = self.new_var("array_tmp", array_ty);
         self.block_mut(blocks, active)
             .instructions
@@ -203,7 +265,7 @@ impl IrGenerator<'_> {
 
         let mut active = current;
         let mut elements = Vec::with_capacity(items.len());
-        for (index, item) in items.iter().enumerate() {
+        for item in items {
             let lowered = self.lower_expr_with_expected_type(item, item_ty, active, blocks, vars);
             let Some(next) = lowered.current else {
                 return lowered;
@@ -216,20 +278,10 @@ impl IrGenerator<'_> {
                     Span::default(),
                 );
             }
-            let element_var = self.new_var(format!("array_elem_{}", index), (**item_ty).clone());
-            self.block_mut(blocks, active)
-                .instructions
-                .push(IrInstruction::Move { dest: element_var.clone(), src: lowered.operand.clone() });
-            self.copy_aggregate_metadata(&lowered.operand, element_var.id);
-            elements.push(element_var);
+            self.push_array_element(&mut elements, (**item_ty).clone(), lowered.operand, active, blocks);
         }
 
-        let aggregate = self.new_var("array_tmp", expected_ty);
-        self.block_mut(blocks, active)
-            .instructions
-            .push(IrInstruction::Tuple { dest: aggregate.clone(), fields: elements.iter().cloned().map(IrOperand::Var).collect() });
-        self.aggregate_elements.insert(aggregate.id, elements);
-        LoweredExpr { operand: IrOperand::Var(aggregate), current: Some(active) }
+        self.finish_array(expected_ty, elements, active, blocks)
     }
 
     fn lower_binary_expr_with_expected_type(

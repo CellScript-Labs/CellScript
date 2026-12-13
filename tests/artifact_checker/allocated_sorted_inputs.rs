@@ -16,7 +16,7 @@ collections Work {{ limits {{ bytes: {bytes}, allocations: 4 }},
     values: {member} {{ items: {items} }},
     spare: {member} {{ items: {items} }}
 }}
-action inspect({params}witness query: {key}, witness skip: bool) -> u64 {{
+pub action inspect({params}witness query: {key}, witness skip: bool) -> u64 {{
     let mut work = Work::new();
     if skip {{ return 0; }}
     work.values.load_sorted({input});
@@ -203,8 +203,8 @@ fn sorted_inputs_bind_short_tuple_field_representation() {
 collections Work { limits { bytes: 512, allocations: 2 },
     keys: OrderedSet<u8> { items: 8 }
 }
-fn make(input: [u8; 8]) -> ([u8; 8], u64) { return (input, 7); }
-action inspect(witness input: [u8; 8]) -> u64 {
+pub fn make(input: [u8; 8]) -> ([u8; 8], u64) { return (input, 7); }
+pub action inspect(witness input: [u8; 8]) -> u64 {
     HOLDER
     let mut work = Work::new();
     work.keys.load_sorted(holder.0);

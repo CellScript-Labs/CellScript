@@ -26,7 +26,7 @@ fn cellc_source_snippet_uses_terminal_width_for_unicode_prefixes() {
     let temp = tempfile::tempdir().unwrap();
     let input = temp.path().join("unicode.cell");
     let bad_line = "        let 数量: u64 true";
-    std::fs::write(&input, format!("module unicode_error;\n\naction bad() -> bool {{\n    \n{bad_line};\n        return true;\n}}\n"))
+    std::fs::write(&input, format!("module unicode_error;\n\npub action bad() -> bool {{\n    \n{bad_line};\n        return true;\n}}\n"))
         .unwrap();
 
     let output = Command::new(env!("CARGO_BIN_EXE_cellc")).arg(&input).arg("--parse").output().unwrap();
@@ -47,7 +47,7 @@ fn cellc_parse_reports_multiple_recovered_syntax_errors() {
         &input,
         r#"module multi_parse_errors;
 
-action bad() -> bool {
+pub action bad() -> bool {
 
         let first: u64 true
         let second: bool 1
@@ -76,7 +76,7 @@ fn cellc_direct_compile_reports_multiple_recovered_syntax_errors() {
         &input,
         r#"module multi_parse_errors;
 
-action bad() -> bool {
+pub action bad() -> bool {
 
         let first: u64 true
         let second: bool 1
@@ -105,7 +105,7 @@ fn cellc_direct_json_reports_recovered_syntax_errors_on_stdout() {
         &input,
         r#"module multi_parse_errors;
 
-action bad() -> bool {
+pub action bad() -> bool {
 
         let first: u64 true
         let second: bool 1
@@ -136,7 +136,7 @@ action bad() -> bool {
 fn cellc_direct_json_success_is_a_single_stdout_document() {
     let temp = tempfile::tempdir().unwrap();
     let input = temp.path().join("ok.cell");
-    std::fs::write(&input, "module demo::ok;\naction main() -> u64 {\n    \n        0\n}\n").unwrap();
+    std::fs::write(&input, "module demo::ok;\npub action main() -> u64 {\n    \n        0\n}\n").unwrap();
 
     let output = Command::new(env!("CARGO_BIN_EXE_cellc")).args(["--json", "--lex"]).arg(&input).output().unwrap();
     assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
@@ -156,7 +156,7 @@ fn cellc_direct_color_control_overrides_ansi_output() {
         &input,
         r#"module demo::bad;
 
-resource Token {
+pub resource Token {
     amount:
 }
 "#,
@@ -198,12 +198,12 @@ entry = "src/main.cell"
         temp.path().join("src/main.cell"),
         r#"module multi_errors;
 
-action bad_one() -> u64 {
+pub action bad_one() -> u64 {
 
         return true;
 }
 
-action bad_two() -> bool {
+pub action bad_two() -> bool {
 
         return 1;
 }
@@ -304,7 +304,7 @@ fn cellc_writes_requested_output_file() {
     let source = r#"
 module test;
 
-action add(witness x: u64, witness y: u64) -> u64 {
+pub action add(witness x: u64, witness y: u64) -> u64 {
 
         let z = x + y;
         return z;
@@ -354,7 +354,7 @@ fn cellc_direct_elf_build_writes_and_reports_verified_sidecars() {
         r#"
 module test;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -522,11 +522,11 @@ fn cellc_top_level_accepts_primitive_strict_for_kernel_effect_capabilities() {
         r#"
 module test;
 
-resource Token has store, consume, burn {
+pub resource Token has store, consume, burn {
     amount: u64,
 }
 
-action burn(input token: Token) {
+pub action burn(input token: Token) {
 
         destroy token;
 }
@@ -556,11 +556,11 @@ fn cellc_top_level_primitive_strict_rejects_legacy_capabilities() {
         r#"
 module test;
 
-resource Token has store, destroy {
+pub resource Token has store, destroy {
     amount: u64,
 }
 
-action burn(input token: Token) {
+pub action burn(input token: Token) {
 
         destroy token;
 }
@@ -632,7 +632,7 @@ version = "0.1.0"
         r#"
 module dep::token;
 
-resource Token has store, replace, relock, consume, burn {
+pub resource Token has store, replace, relock, consume, burn {
     amount: u64,
 }
 "#,
@@ -662,7 +662,7 @@ module app::main;
 
 use dep::token::Token;
 
-action pass_through(input token: Token) -> Token {
+pub action pass_through(input token: Token) -> Token {
 
         token
 }
@@ -707,7 +707,7 @@ remote = "1.2.3"
         r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -766,11 +766,11 @@ version = "0.1.0"
         r#"
 module dep::token;
 
-resource Token {
+pub resource Token {
     amount: u64,
 }
 
-action issue(witness amount: u64) -> Token {
+pub action issue(witness amount: u64) -> Token {
 
         let out = create Token {
             amount: amount,
@@ -803,7 +803,7 @@ module app::main;
 use dep::token::Token;
 use dep::token::issue;
 
-action wrapper(witness amount: u64) -> Token {
+pub action wrapper(witness amount: u64) -> Token {
 
         return issue(amount);
 }
@@ -836,7 +836,7 @@ module app::main;
 
 use dep::token::Token;
 
-action wrapper(witness amount: u64) -> Token {
+pub action wrapper(witness amount: u64) -> Token {
 
         return dep::token::issue(amount);
 }
@@ -963,7 +963,7 @@ version = "0.1.0"
         r#"
 module dep::math;
 
-fn add_one(x: u64) -> u64 {
+pub fn add_one(x: u64) -> u64 {
     return x + 1;
 }
 "#,
@@ -989,7 +989,7 @@ dep_pkg = { path = "../dep_pkg" }
         r#"
 module app::main;
 
-action run(witness x: u64, witness expected: u64) {
+pub action run(witness x: u64, witness expected: u64) {
     require dep::math::add_one(x) == expected;
 }
 "#,
@@ -1024,11 +1024,11 @@ version = "0.1.0"
         r#"
 module dep::math;
 
-public(package) fn package_secret(x: u64) -> u64 {
+pub(package) fn package_secret(x: u64) -> u64 {
     return x + 1;
 }
 
-public fn exported(x: u64) -> u64 {
+pub fn exported(x: u64) -> u64 {
     return x + 2;
 }
 "#,
@@ -1057,7 +1057,7 @@ module app::main;
 
 use dep::math::package_secret as hidden;
 
-action run(witness x: u64) -> u64 {
+pub action run(witness x: u64) -> u64 {
 
         return hidden(x);
 }
@@ -1075,7 +1075,7 @@ action run(witness x: u64) -> u64 {
         r#"
 module app::main;
 
-action run(witness x: u64) -> u64 {
+pub action run(witness x: u64) -> u64 {
 
         return dep::math::package_secret(x);
 }
@@ -1091,7 +1091,7 @@ action run(witness x: u64) -> u64 {
         r#"
 module app::internal;
 
-public(package) fn same_package(x: u64) -> u64 {
+pub(package) fn same_package(x: u64) -> u64 {
     return x + 3;
 }
 "#,
@@ -1105,7 +1105,7 @@ module app::main;
 use app::internal::same_package;
 use dep::math::exported;
 
-action run(witness x: u64) -> u64 {
+pub action run(witness x: u64) -> u64 {
 
         return same_package(x) + exported(x);
 }
@@ -1143,7 +1143,7 @@ version = "0.1.0"
         r#"
 module dep::math;
 
-fn add_one(x: u64) -> u64 {
+pub fn add_one(x: u64) -> u64 {
     return x + 1;
 }
 "#,
@@ -1172,7 +1172,7 @@ module app::main;
 use dep::math::add_one as plus_one;
 use dep::math::add_one as inc;
 
-action run(witness x: u64, witness expected: u64) {
+pub action run(witness x: u64, witness expected: u64) {
     require plus_one(x) + inc(x) == expected;
 }
 "#,
@@ -1216,7 +1216,7 @@ version = "0.1.0"
                 r#"
 module {module};
 
-fn add_one(x: u64) -> u64 {{
+pub fn add_one(x: u64) -> u64 {{
     return x + {delta};
 }}
 "#
@@ -1245,7 +1245,7 @@ dep_b_pkg = { path = "../dep_b_pkg" }
         r#"
 module app::main;
 
-action run(witness x: u64, witness expected: u64) {
+pub action run(witness x: u64, witness expected: u64) {
     let left = dep_a::math::add_one(x);
     let right = dep_b::math::add_one(x);
     require left * 10 + right == expected;
@@ -1287,11 +1287,11 @@ version = "0.1.0"
         r#"
 module dep::math;
 
-fn add_one(x: u64) -> u64 {
+pub fn add_one(x: u64) -> u64 {
     return x + 1;
 }
 
-fn add_two(x: u64) -> u64 {
+pub fn add_two(x: u64) -> u64 {
     return add_one(x) + 1;
 }
 "#,
@@ -1317,7 +1317,7 @@ dep_pkg = { path = "../dep_pkg" }
         r#"
 module app::main;
 
-action run(witness x: u64, witness expected: u64) {
+pub action run(witness x: u64, witness expected: u64) {
     require dep::math::add_two(x) == expected;
 }
 "#,
@@ -1359,7 +1359,7 @@ out_dir = "artifacts"
         r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -1403,7 +1403,7 @@ out_dir = "artifacts"
         r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -1447,7 +1447,7 @@ out_dir = "artifacts"
         r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -1487,7 +1487,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -1697,7 +1697,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-action bad() -> bool {
+pub action bad() -> bool {
 
         let first: u64 = true;
         let second: bool = 1;
@@ -1744,7 +1744,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-action bad() -> bool {
+pub action bad() -> bool {
 
         let first: u64 true
         let second: bool 1
@@ -1790,7 +1790,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-action bad() -> bool {
+pub action bad() -> bool {
 
         let first: u64 true
         let second: bool 1
@@ -1860,15 +1860,15 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-resource Token has store { amount: u64, }
+pub resource Token has store { amount: u64, }
 
-action issue_one(witness handle: ExactScriptHandle, witness expected: Hash) -> u64 {
+pub action issue_one(witness handle: ExactScriptHandle, witness expected: Hash) -> u64 {
     let input = ckb::input::<Token>(0);
     ckb::require_cell_lock_exact_handle(input, handle, expected);
     return 0;
 }
 
-action issue_two(witness handle: ExactScriptHandle, witness expected: Hash) -> u64 {
+pub action issue_two(witness handle: ExactScriptHandle, witness expected: Hash) -> u64 {
     let input = ckb::input::<Token>(0);
     ckb::require_cell_type_exact_handle(input, handle, expected);
     return 0;
@@ -1915,7 +1915,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-action add(witness x: u64, witness y: u64) -> u64 {
+pub action add(witness x: u64, witness y: u64) -> u64 {
 
         return x + y;
 }
@@ -1964,7 +1964,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-action now() -> u64 {
+pub action now() -> u64 {
 
         return env::current_timepoint();
 }
@@ -2001,15 +2001,15 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-resource Fingerprint {
+pub resource Fingerprint {
     digest: Vec<u64>,
 }
 
-fn pass_digest(digest: Vec<u64>) -> Vec<u64> {
+pub fn pass_digest(digest: Vec<u64>) -> Vec<u64> {
     return digest;
 }
 
-action issue(witness digest: Vec<u64>) -> Fingerprint {
+pub action issue(witness digest: Vec<u64>) -> Fingerprint {
 
         let dynamic_digest = pass_digest(digest);
         let token = create Fingerprint {
@@ -2053,14 +2053,14 @@ version = "0.1.0"
         r#"
 module bounded::gap;
 
-struct Plan { amount: u64, }
-resource DynamicToken has store, consume {
+pub struct Plan { amount: u64, }
+pub resource DynamicToken has store, consume {
     amount: u64,
     memo: String,
 }
-resource Token has store, create { amount: u64, }
+pub resource Token has store, create { amount: u64, }
 
-action batch(input inputs: BoundedCellSet<DynamicToken, 2>, witness plans: BoundedList<Plan, 2>) -> u64 {
+pub action batch(input inputs: BoundedCellSet<DynamicToken, 2>, witness plans: BoundedList<Plan, 2>) -> u64 {
 
         consume_each token in inputs {
             require false;
@@ -2119,7 +2119,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-action append_schema_vec(witness items: Vec<Address>, witness owner: Address) -> u64 {
+pub action append_schema_vec(witness items: Vec<Address>, witness owner: Address) -> u64 {
 
         let mut values = items;
         values.push(owner);
@@ -2162,15 +2162,15 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-resource Fingerprint {
+pub resource Fingerprint {
     digest: Vec<u64>,
 }
 
-fn pass_digest(digest: Vec<u64>) -> Vec<u64> {
+pub fn pass_digest(digest: Vec<u64>) -> Vec<u64> {
     return digest;
 }
 
-action issue(witness digest: Vec<u64>) -> Fingerprint {
+pub action issue(witness digest: Vec<u64>) -> Fingerprint {
 
         let dynamic_digest = pass_digest(digest);
         let token = create Fingerprint {
@@ -2235,12 +2235,12 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-resource Token has store {
+pub resource Token has store {
     amount: u64,
     owner: Address,
 }
 
-receipt VestingGrant has store {
+pub resource VestingGrant has store {
     state: u8,
     beneficiary: Address,
     total_amount: u64,
@@ -2255,7 +2255,7 @@ flow VestingGrant.state {
     Claimable -> FullyClaimed;
 }
 
-action claim_vested(input grant: VestingGrant,  output tokens: Token, output updated_grant: VestingGrant) {
+pub action claim_vested(input grant: VestingGrant,  output tokens: Token, output updated_grant: VestingGrant) {
     transition grant.state: Claimable -> updated_grant.state: FullyClaimed;
 
         let now = env::current_timepoint();
@@ -2394,11 +2394,11 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 
-action withdraw(input token: Token, witness fee: u64) -> Token {
+pub action withdraw(input token: Token, witness fee: u64) -> Token {
 
         let amount = token.amount;
         let remaining = amount - fee;
@@ -2466,12 +2466,12 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-shared Ledger has store {
+pub resource Ledger has store contention(shared) {
     balance: u128,
     owner: Address,
 }
 
-action credit(input ledger_before: Ledger, witness delta: u128,  output ledger_after: Ledger) {
+pub action credit(input ledger_before: Ledger, witness delta: u128,  output ledger_after: Ledger) {
 
         require ledger_after.owner == ledger_before.owner;
         require ledger_after.balance == ledger_before.balance + delta;
@@ -2525,15 +2525,15 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-resource Fingerprint {
+pub resource Fingerprint {
     digest: Vec<u64>,
 }
 
-fn pass_digest(digest: Vec<u64>) -> Vec<u64> {
+pub fn pass_digest(digest: Vec<u64>) -> Vec<u64> {
     return digest;
 }
 
-action issue(witness digest: Vec<u64>) -> Fingerprint {
+pub action issue(witness digest: Vec<u64>) -> Fingerprint {
 
         let dynamic_digest = pass_digest(digest);
         let token = create Fingerprint {
@@ -2598,12 +2598,12 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-resource NFT {
+pub resource NFT {
     token_id: u64,
     owner: Address,
 }
 
-action batch_mint(witness owner: Address) -> Vec<NFT> {
+pub action batch_mint(witness owner: Address) -> Vec<NFT> {
 
         let mut nfts = Vec::new();
         let nft = create NFT {
@@ -2657,12 +2657,12 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-shared Ledger has store {
+pub resource Ledger has store contention(shared) {
     balance: u128,
     owner: Address,
 }
 
-action credit(input ledger_before: Ledger, witness delta: u64,  output ledger_after: Ledger) {
+pub action credit(input ledger_before: Ledger, witness delta: u64,  output ledger_after: Ledger) {
 
         require ledger_after.owner == ledger_before.owner;
         require ledger_after.balance == ledger_before.balance + delta;
@@ -2714,7 +2714,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-resource Offer has store {
+pub resource Offer has store {
     state: u8,
     amount: u64,
 }
@@ -2725,7 +2725,7 @@ flow Offer.state {
     Cancelled -> Filled;
 }
 
-action cancel(input input: Offer,  output output: Offer) {
+pub action cancel(input input: Offer,  output output: Offer) {
     transition input.state: Live -> output.state: Cancelled;
 
         require input.amount == output.amount;
@@ -2767,7 +2767,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-resource Pool has store {
+pub resource Pool has store {
     state: u8,
     reserve: u64,
 }
@@ -2777,13 +2777,13 @@ flow Pool.state {
     Closed -> Open;
 }
 
-action close(input pool_before: Pool,  output pool_after: Pool) {
+pub action close(input pool_before: Pool,  output pool_after: Pool) {
     transition pool_before.state: Open -> pool_after.state: Closed;
 
         require pool_after.reserve == pool_before.reserve;
 }
 
-action reopen(input pool_before: Pool,  output pool_after: Pool) {
+pub action reopen(input pool_before: Pool,  output pool_after: Pool) {
     transition pool_before.state: Closed -> pool_after.state: Open;
 
         require pool_after.reserve == pool_before.reserve;
@@ -2820,7 +2820,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-resource Offer has store {
+pub resource Offer has store {
     state: u8,
     amount: u64,
 }
@@ -2831,7 +2831,7 @@ flow Offer.state {
     Cancelled -> Filled;
 }
 
-action fill(input input: Offer,  output output: Offer) {
+pub action fill(input input: Offer,  output output: Offer) {
     transition input.state: Live -> output.state: Filled;
 
         require input.amount == output.amount;
@@ -2866,7 +2866,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-resource Offer has store, create {
+pub resource Offer has store, create {
     state: u8,
     amount: u64,
 }
@@ -2875,7 +2875,7 @@ flow Offer.state {
     Live -> Filled;
 }
 
-action seed(witness recipient: Address,  output output: Offer) {
+pub action seed(witness recipient: Address,  output output: Offer) {
 
         create output = Offer { amount: 0, } with_lock(recipient)
 }
@@ -2913,7 +2913,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-resource Offer has store, create {
+pub resource Offer has store, create {
     state: u8,
     amount: u64,
 }
@@ -2922,7 +2922,7 @@ flow Offer.state {
     Live -> Filled;
 }
 
-action seed(witness dynamic_state: u8, witness recipient: Address,  output output: Offer) {
+pub action seed(witness dynamic_state: u8, witness recipient: Address,  output output: Offer) {
 
         create output = Offer { state: dynamic_state, amount: 0, } with_lock(recipient)
 }
@@ -2963,7 +2963,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-resource Offer has store, create {
+pub resource Offer has store, create {
     state: u8,
     amount: u64,
 }
@@ -2972,7 +2972,7 @@ flow Offer.state {
     Live -> Filled;
 }
 
-action seed(witness recipient: Address,  output output: Offer) {
+pub action seed(witness recipient: Address,  output output: Offer) {
 
         create output = Offer { state: 99, amount: 0, } with_lock(recipient)
 }
@@ -3010,7 +3010,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-resource Offer has store {
+pub resource Offer has store {
     state: u8,
     amount: u64,
 }
@@ -3021,7 +3021,7 @@ flow Offer.state {
     Filled -> Cancelled;
 }
 
-action fill(input input: Offer,  output output: Offer) {
+pub action fill(input input: Offer,  output output: Offer) {
     transition input.state: Live -> output.state: Filled;
 
         require input.amount == output.amount;
@@ -3061,12 +3061,12 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-resource Offer has store {
+pub resource Offer has store {
     state: u8,
     amount: u64,
 }
 
-action fill(input input: Offer,  output output: Offer) {
+pub action fill(input input: Offer,  output output: Offer) {
     transition input.state: Live -> output.state: Filled;
 
         require input.amount == output.amount;
@@ -3109,18 +3109,18 @@ target_profile = "ckb"
         r#"
 module demo::main;
 
-resource Token has store, create, consume {
+pub resource Token has store, create, consume {
     amount: u128,
 }
 
-invariant wrong_scope_conservation {
+pub invariant wrong_scope_conservation {
     trigger: type_group;
     scope: transaction;
     reads: group_inputs<Token>.amount, group_outputs<Token>.amount;
     assert_sum(group_outputs<Token>.amount) == assert_sum(group_inputs<Token>.amount);
 }
 
-action transfer(input input: Token,  output output: Token) {
+pub action transfer(input input: Token,  output output: Token) {
 
         xudt::require_group_amount_conserved();
         preserve output from input {
@@ -3162,17 +3162,17 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 
-resource VestingReceipt has store {
+pub resource VestingReceipt has store {
     amount: u64,
     beneficiary: Address,
     cliff_timepoint: u64,
 }
 
-action redeem_after_cliff(input receipt: VestingReceipt) -> Token {
+pub action redeem_after_cliff(input receipt: VestingReceipt) -> Token {
 
         let now = env::current_timepoint();
         require now >= receipt.cliff_timepoint, "cliff not reached";
@@ -3243,18 +3243,18 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-resource Token has store {
+pub resource Token has store {
     symbol: [u8; 8],
     amount: u64,
 }
 
-receipt LPReceipt has store {
+pub resource LPReceipt has store {
     pool_id: Hash,
     lp_amount: u64,
     provider: Address,
 }
 
-shared Pool has store {
+pub resource Pool has store contention(shared) {
     token_a_symbol: [u8; 8],
     token_b_symbol: [u8; 8],
     reserve_a: u64,
@@ -3263,7 +3263,7 @@ shared Pool has store {
     fee_rate_bps: u16,
 }
 
-action seed_pool(input token_a: Token, input token_b: Token, witness fee_rate_bps: u16, witness provider: Address) -> (Pool, LPReceipt) {
+pub action seed_pool(input token_a: Token, input token_b: Token, witness fee_rate_bps: u16, witness provider: Address) -> (Pool, LPReceipt) {
 
         require (token_a.symbol != token_b.symbol), "same token";
         require (token_a.amount > 0) && (token_b.amount > 0), "zero liquidity";
@@ -3402,15 +3402,15 @@ production = true
         r#"
 module demo::main;
 
-resource Fingerprint {
+pub resource Fingerprint {
     digest: Vec<u64>,
 }
 
-fn pass_digest(digest: Vec<u64>) -> Vec<u64> {
+pub fn pass_digest(digest: Vec<u64>) -> Vec<u64> {
     return digest;
 }
 
-action issue(witness digest: Vec<u64>) -> Fingerprint {
+pub action issue(witness digest: Vec<u64>) -> Fingerprint {
 
         let dynamic_digest = pass_digest(digest);
         let token = create Fingerprint {
@@ -3453,11 +3453,11 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-fn mod128(left: u128, right: u128) -> u128 {
+pub fn mod128(left: u128, right: u128) -> u128 {
     return left % right;
 }
 
-action remainder(witness left: u128, witness right: u128) -> u128 {
+pub action remainder(witness left: u128, witness right: u128) -> u128 {
 
         return mod128(left, right);
 }
@@ -3497,7 +3497,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-action ping() -> u64 {
+pub action ping() -> u64 {
 
         1
 }
@@ -3618,14 +3618,14 @@ fn cellc_interface_defaults_to_compact_human_output_and_keeps_complete_json() {
     let source = temp.path().join("api.cell");
     std::fs::write(
         &source,
-        "module api;\npublic struct Pair<T: fixed_value> { left: T, right: T, }\npublic fn first<T: fixed_value>(pair: Pair<T>) -> T { pair.left }\n",
+        "module api;\npub struct Pair<T: fixed_value> { left: T, right: T, }\npub fn first<T: fixed_value>(pair: Pair<T>) -> T { pair.left }\n",
     )
     .unwrap();
 
     let human = cellc_command().args(["interface", source.to_str().unwrap()]).output().unwrap();
     assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
     let human = String::from_utf8(human.stdout).unwrap();
-    assert!(human.contains("public struct Pair<T: fixed_value>"), "{human}");
+    assert!(human.contains("pub struct Pair<T: fixed_value>"), "{human}");
     assert!(human.contains("public function first<T: fixed_value>"), "{human}");
     assert!(!human.trim_start().starts_with('{'), "{human}");
 
@@ -3812,7 +3812,7 @@ version = "^1.2.0"
         r#"
 module demo::main;
 
-action ping(witness value: u64) -> u64 {
+pub action ping(witness value: u64) -> u64 {
 
         value
 }
@@ -3899,7 +3899,7 @@ cellscript_version = ">=0.20, >=0.33.0-alpha.1"
 "#,
     )
     .unwrap();
-    std::fs::write(root.join("src/main.cell"), "module legacy_lock;\n\naction ping() -> u64 {\n    \n        1\n}\n").unwrap();
+    std::fs::write(root.join("src/main.cell"), "module legacy_lock;\n\npub action ping() -> u64 {\n    \n        1\n}\n").unwrap();
     std::fs::write(
         root.join("Cell.lock"),
         r#"version = 3
@@ -3952,7 +3952,7 @@ cellscript_version = ">=0.20, >=0.33.0-alpha.1"
 "#,
     )
     .unwrap();
-    std::fs::write(root.join("src/main.cell"), "module v4_lock;\n\naction ping() -> u64 {\n    \n        1\n}\n").unwrap();
+    std::fs::write(root.join("src/main.cell"), "module v4_lock;\n\npub action ping() -> u64 {\n    \n        1\n}\n").unwrap();
     std::fs::write(
         root.join("Cell.lock"),
         format!(
@@ -4016,7 +4016,7 @@ version = "0.1.0"
         r#"
 module semantic_preview;
 
-action main(witness value: u64) -> u64 {
+pub action main(witness value: u64) -> u64 {
 
         return value;
 }
@@ -4036,7 +4036,7 @@ action main(witness value: u64) -> u64 {
         r#"
 module semantic_preview;
 
-action main(witness value: u64) -> u64 {
+pub action main(witness value: u64) -> u64 {
     return value;
 }
 "#,
@@ -4096,12 +4096,12 @@ entry = "transfer"
         r#"
 module native_semantic_preview;
 
-resource Token has store, replace, relock {
+pub resource Token has store, replace, relock {
     owner: Address,
     amount: u64,
 }
 
-action transfer(
+pub action transfer(
         input token: Token,
         witness recipient: Address,
         output next: Token,
@@ -4216,11 +4216,11 @@ entry = "unlock"
         r#"
 module native_lock_preview;
 
-resource Vault has store {
+pub resource Vault has store {
     owner: Address,
 }
 
-lock unlock(
+pub lock unlock(
         protected vault: Vault,
         lock_args owner: Address,
         witness claimed_owner: Address,
@@ -4283,7 +4283,7 @@ version = "0.1.0"
         r#"
 module demo::dao_bad;
 
-receipt Proposal has store, create, consume {
+pub resource Proposal has store, create, consume {
     proposal_id: Hash,
     state: u8,
     proposer: Address,
@@ -4295,7 +4295,7 @@ flow Proposal.state {
     Active -> Defeated;
 }
 
-action fast_track(input proposal_before: Proposal,  output proposal_after: Proposal) {
+pub action fast_track(input proposal_before: Proposal,  output proposal_after: Proposal) {
     transition proposal_before.state: Draft -> proposal_after.state: Executed;
 
         require proposal_after.proposer == proposal_before.proposer;
@@ -4388,21 +4388,21 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-shared Ledger has store {
+pub resource Ledger has store contention(shared) {
     balance: u64,
 }
 
-action credit(input ledger_before: Ledger, witness delta: u64,  output ledger_after: Ledger) {
+pub action credit(input ledger_before: Ledger, witness delta: u64,  output ledger_after: Ledger) {
 
         require ledger_after.balance == ledger_before.balance + delta;
 
 }
-action debit(input ledger_before: Ledger, witness delta: u64,  output ledger_after: Ledger) {
+pub action debit(input ledger_before: Ledger, witness delta: u64,  output ledger_after: Ledger) {
 
         require ledger_after.balance == ledger_before.balance - delta;
 
 }
-action read_only(witness value: u64) -> u64 {
+pub action read_only(witness value: u64) -> u64 {
 
         return value;
 }
@@ -4490,7 +4490,7 @@ fn cellc_ckb_std_compat_reports_runtime_boundary() {
 fn cellc_rejects_removed_optimization_controls() {
     let temp = tempfile::tempdir().unwrap();
     let source = temp.path().join("strategy.cell");
-    std::fs::write(&source, "module strategy;\naction inspect() -> u64 {  return 20; }\n").unwrap();
+    std::fs::write(&source, "module strategy;\npub action inspect() -> u64 {  return 20; }\n").unwrap();
     for argument in ["-O0", "-O1", "-O2", "-O3", "--opt=3", "--opt-level=3", "--optimization-level=3", "opt-report"] {
         let output = Command::new(env!("CARGO_BIN_EXE_cellc")).arg(argument).arg(&source).output().unwrap();
         assert!(!output.status.success(), "removed control accepted: {argument}");
@@ -4508,7 +4508,7 @@ fn cellc_release_and_normal_builds_use_the_same_compilation_strategy() {
     let root = temp.path();
     cellscript::package::PackageManager::new(root).init("one-strategy").unwrap();
     std::fs::write(root.join("src/main.cell"),
-        "module one_strategy;\nfn add(value: u64) -> u64 { return value + 1; }\naction inspect(witness value: u64) -> u64 {  require add(value) == 5; return 0; }\n").unwrap();
+        "module one_strategy;\npub fn add(value: u64) -> u64 { return value + 1; }\npub action inspect(witness value: u64) -> u64 {  require add(value) == 5; return 0; }\n").unwrap();
     lock_package(root);
     let mut artifacts = Vec::new();
     for release in [false, true] {
@@ -4545,7 +4545,7 @@ version = "0.1.0"
     )
     .unwrap();
     let source_path = root.join("src").join("main.cell");
-    std::fs::write(&source_path, "module demo::main;\naction ping(witness x:u64)->u64{\n\nx\n}\n").unwrap();
+    std::fs::write(&source_path, "module demo::main;\npub action ping(witness x:u64)->u64{\n\nx\n}\n").unwrap();
 
     let dirty_check =
         Command::new(env!("CARGO_BIN_EXE_cellc")).current_dir(root).arg("fmt").arg("--check").arg("--json").output().unwrap();
@@ -4835,8 +4835,8 @@ fn cellc_fmt_prepares_all_sources_before_writing_and_preserves_comments() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     std::fs::write(root.join("Cell.toml"), "[package]\nname = \"format_snapshot\"\nversion = \"0.1.0\"\nedition = \"2027\"\ncellscript_version = \">=0.33.0-alpha.2\"\nentry = \"a.cell\"\n").unwrap();
-    let first = "// audit: keep this exact comment\nmodule format_a;action main()->u64{let p=(7,);return p.0;}\n";
-    let invalid = "module format_b; action helper() { let missing = ; }\n";
+    let first = "// audit: keep this exact comment\nmodule format_a;pub action main()->u64{let p=(7,);return p.0;}\n";
+    let invalid = "module format_b; pub action helper() { let missing = ; }\n";
     std::fs::write(root.join("a.cell"), first).unwrap();
     std::fs::write(root.join("b.cell"), invalid).unwrap();
     let result =
@@ -4844,7 +4844,7 @@ fn cellc_fmt_prepares_all_sources_before_writing_and_preserves_comments() {
     assert!(!result.status.success());
     assert_eq!(std::fs::read_to_string(root.join("a.cell")).unwrap(), first);
     assert_eq!(std::fs::read_to_string(root.join("b.cell")).unwrap(), invalid);
-    std::fs::write(root.join("b.cell"), "module format_b;fn helper()->u64{7}\n").unwrap();
+    std::fs::write(root.join("b.cell"), "module format_b;pub fn helper()->u64{7}\n").unwrap();
     let result =
         Command::new(env!("CARGO_BIN_EXE_cellc")).current_dir(root).args(["fmt", "a.cell", "b.cell", "--json"]).output().unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stdout));

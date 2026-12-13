@@ -176,8 +176,8 @@ impl LspServer {
     pub(super) fn declaration_keyword_completions(&self, _uri: &str) -> Vec<CompletionItem> {
         let mut declarations = vec![
             ("resource", "resource ${1:Name} {\n    $0\n}"),
-            ("shared", "shared ${1:Name} {\n    $0\n}"),
-            ("receipt", "receipt ${1:Name} {\n    $0\n}"),
+            ("contention", "contention(shared)"),
+            ("claim_to", "claim_to(${1:Token})"),
             ("struct", "struct ${1:Name} {\n    $0\n}"),
             ("flow", "flow ${1:Name} for ${2:Type}.${3:state} {\n    ${4:Created} -> ${5:Live};\n}"),
             (
@@ -192,9 +192,9 @@ impl LspServer {
             ("const", "const ${1:NAME}: ${2:u64} = $0;"),
             ("enum", "enum ${1:Name} {\n    $0\n}"),
             ("use", "use ${1:path};"),
-            ("public", "public ${1:fn}"),
+            ("pub", "pub ${1:fn}"),
             ("private", "private ${1:fn}"),
-            ("public(package)", "public(package) ${1:fn}"),
+            ("pub(package)", "pub(package) ${1:fn}"),
         ];
         {
             declarations.push((
@@ -227,8 +227,6 @@ impl LspServer {
                 Item::BoundPolicy(crate::ast::BoundPolicy::DataShape(def)) => (&def.name, "data_shape"),
                 Item::DataShape(def) => (&def.name, "data_shape"),
                 Item::Resource(r) => (&r.name, "resource"),
-                Item::Shared(s) => (&s.name, "shared"),
-                Item::Receipt(r) => (&r.name, "receipt"),
                 Item::Struct(s) => (&s.name, "struct"),
                 Item::Enum(e) => (&e.name, "enum"),
                 _ => continue,
@@ -330,8 +328,6 @@ impl LspServer {
         let enum_name = module.items.iter().find_map(|item| {
             let fields = match item {
                 Item::Resource(def) if def.name == type_name => Some(&def.fields),
-                Item::Shared(def) if def.name == type_name => Some(&def.fields),
-                Item::Receipt(def) if def.name == type_name => Some(&def.fields),
                 Item::Struct(def) if def.name == type_name => Some(&def.fields),
                 _ => None,
             }?;
@@ -628,6 +624,16 @@ impl LspServer {
                 }
                 return items;
             }
+            "bytes" => {
+                items.push(CompletionItem {
+                    label: "concat".into(),
+                    kind: CompletionItemKind::Function,
+                    detail: Some("bytes::concat([u8; N], [u8; M], ...)".into()),
+                    documentation: Some("Join fixed byte arrays in order without framing, up to 256 bytes.".into()),
+                    insert_text: Some("bytes::concat(${1:prefix}, ${2:suffix})".into()),
+                });
+                return items;
+            }
             "script" => {
                 for (name, insert) in [
                     ("hash_type_data", "script::hash_type_data()"),
@@ -874,6 +880,7 @@ impl LspServer {
                     ("exec_cell_dep_hex4", "ckb::exec_cell_dep_hex4(${1:0}, ${2:bytes}, ${3:0}, ${4:0}, ${5:0}, ${6:0})"),
                     ("trusted_exec_cell_dep_hex4", "ckb::trusted_exec_cell_dep_hex4(${1:0}, ${2:code_hash}, ${3:bytes}, ${4:0}, ${5:0}, ${6:0}, ${7:0})"),
                     ("spawn_wait_cell_dep_hex4", "ckb::spawn_wait_cell_dep_hex4(${1:0}, ${2:bytes}, ${3:0}, ${4:0}, ${5:0}, ${6:0})"),
+                    ("trusted_spawn_wait_cell_dep_no_args", "ckb::trusted_spawn_wait_cell_dep_no_args(${1:0}, ${2:code_hash})"),
                     ("trusted_spawn_wait_cell_dep_hex4", "ckb::trusted_spawn_wait_cell_dep_hex4(${1:0}, ${2:code_hash}, ${3:bytes}, ${4:0}, ${5:0}, ${6:0}, ${7:0})"),
                     ("trusted_spawn_read_cell_dep_u64", "ckb::trusted_spawn_read_cell_dep_u64(${1:0}, ${2:code_hash})"),
                     ("trusted_spawn_read_cell_dep_bytes", "ckb::trusted_spawn_read_cell_dep_bytes(${1:0}, ${2:code_hash}, ${3:81})"),
@@ -1061,8 +1068,6 @@ impl LspServer {
             use crate::resolve::TypeDef;
             let fields = match definition {
                 TypeDef::Resource(def) => def.fields,
-                TypeDef::Shared(def) => def.fields,
-                TypeDef::Receipt(def) => def.fields,
                 TypeDef::Struct(def) => def.fields,
                 TypeDef::Enum(_) => Vec::new(),
             };
@@ -1146,8 +1151,8 @@ impl LspServer {
             ("module", "module ${1:name};"),
             ("use", "use ${1:path};"),
             ("resource", "resource ${1:Name} {\n    $0\n}"),
-            ("shared", "shared ${1:Name} {\n    $0\n}"),
-            ("receipt", "receipt ${1:Name} {\n    $0\n}"),
+            ("contention", "contention(shared)"),
+            ("claim_to", "claim_to(${1:Token})"),
             ("struct", "struct ${1:Name} {\n    $0\n}"),
             ("action", "action ${1:name}(input ${2:cell}: ${3:CellType}, output ${4:output}: ${3:CellType}) {\n    $0\n}"),
             ("flow", "flow ${1:Name} for ${2:Type}.${3:state} {\n    ${4:Created} -> ${5:Live};\n}"),
@@ -1320,24 +1325,6 @@ impl LspServer {
                         label: r.name.clone(),
                         kind: CompletionItemKind::Struct,
                         detail: Some(format!("resource {}", r.name)),
-                        documentation: None,
-                        insert_text: Some(r.name.clone()),
-                    });
-                }
-                Item::Shared(s) => {
-                    items.push(CompletionItem {
-                        label: s.name.clone(),
-                        kind: CompletionItemKind::Struct,
-                        detail: Some(format!("shared {}", s.name)),
-                        documentation: None,
-                        insert_text: Some(s.name.clone()),
-                    });
-                }
-                Item::Receipt(r) => {
-                    items.push(CompletionItem {
-                        label: r.name.clone(),
-                        kind: CompletionItemKind::Struct,
-                        detail: Some(format!("receipt {}", r.name)),
                         documentation: None,
                         insert_text: Some(r.name.clone()),
                     });

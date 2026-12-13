@@ -4,15 +4,15 @@ fn typed_semantics_requires_reference_coercion_for_reference_calls() {
         r#"
 module checker::reference_call;
 
-struct Wallet {
+pub struct Wallet {
     amount: u64,
 }
 
-fn inspect(wallet: &Wallet) -> u64 {
+pub fn inspect(wallet: &Wallet) -> u64 {
     return wallet.amount;
 }
 
-action main(witness wallet: Wallet) -> u64 {
+pub action main(witness wallet: Wallet) -> u64 {
 
         return inspect(&wallet);
 }
@@ -45,7 +45,7 @@ fn typed_semantics_requires_exact_guard_for_unsigned_narrowing() {
         r#"
 module checker::narrowing;
 
-action narrow(witness value: u64) -> u8 {
+pub action narrow(witness value: u64) -> u8 {
 
         return value as u8;
 }
@@ -233,14 +233,14 @@ fn nested_policy_transport_binds_each_selected_record_and_outgoing_argument() {
     use cellscript::artifact::{compile_artifact, ArtifactAction, ArtifactContext, ArtifactDeclaration, ArtifactDispatch};
     let source = r#"
 module nested_policy_transport;
-resource Token has store, consume { amount: u64, }
-action first(input token: Token, witness a: u64, witness b: u64, witness c: u64, witness d: u64, witness e: u64, witness values: NestedValues<Vec<u8>, 2, 3, 32>, witness tail: Hash) {
+pub resource Token has store, consume { amount: u64, }
+pub action first(input token: Token, witness a: u64, witness b: u64, witness c: u64, witness d: u64, witness e: u64, witness values: NestedValues<Vec<u8>, 2, 3, 32>, witness tail: Hash) {
 
     require values.len() == 1;
     require token.amount == a;
     consume token;
 }
-action second(input token: Token, witness values: NestedValues<Vec<u8>, 3, 5, 64>, witness other: NestedValues<Vec<u8>, 2, 3, 32>, witness nonce: u16) {
+pub action second(input token: Token, witness values: NestedValues<Vec<u8>, 3, 5, 64>, witness other: NestedValues<Vec<u8>, 2, 3, 32>, witness nonce: u16) {
 
     require values.len() == 2;
     require other.len() == 1;
@@ -327,8 +327,8 @@ action second(input token: Token, witness values: NestedValues<Vec<u8>, 3, 5, 64
 fn nested_read_operations_reject_rebound_ranges_fields_and_aliases() {
     let source = r#"
 module nested_read_contract;
-struct Row { a: u8, b: u16, c: u32, d: u64, big: u128, hash: Hash, pad: [u8; 17], payload: Vec<u8>, }
-action inspect(witness values: NestedValues<Row, 3, 8, 512>, witness at: u64, witness big: u128, witness hash: Hash, witness pad: [u8; 17]) -> u64 {
+pub struct Row { a: u8, b: u16, c: u32, d: u64, big: u128, hash: Hash, pad: [u8; 17], payload: Vec<u8>, }
+pub action inspect(witness values: NestedValues<Row, 3, 8, 512>, witness at: u64, witness big: u128, witness hash: Hash, witness pad: [u8; 17]) -> u64 {
 
     let row = values[at];
     let alias = row;
@@ -394,13 +394,13 @@ action inspect(witness values: NestedValues<Row, 3, 8, 512>, witness at: u64, wi
 #[test]
 fn nested_read_contract_preserves_large_offsets_and_high_unsigned_indexes() {
     let fields = (0..8).map(|index| format!("f{index}: [u8; 256]")).collect::<Vec<_>>().join(", ");
-    let source = format!("module wide_nested_read;\nstruct Row {{ {fields}, payload: Vec<u8> }}\naction inspect(witness values: NestedValues<Row, 1, 3, 4096>, witness expected: [u8; 256]) -> u64 {{\nlet row = values[0];\nrequire row.f7 == expected;\nlet payload = row.payload;\nreturn payload.len(); }}");
+    let source = format!("module wide_nested_read;\npub struct Row {{ {fields}, payload: Vec<u8> }}\npub action inspect(witness values: NestedValues<Row, 1, 3, 4096>, witness expected: [u8; 256]) -> u64 {{\nlet row = values[0];\nrequire row.f7 == expected;\nlet payload = row.payload;\nreturn payload.len(); }}");
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         Fixture::from_result(
             compile(&source, CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() }).unwrap(),
         );
         for index in [305419896u64, u64::MAX] {
-            let source = format!("module high_nested_index;\naction inspect(witness values: NestedValues<Vec<u8>, 2, 3, 32>) -> u64 {{ \nlet item = values[{index}];\nreturn item.len(); }}");
+            let source = format!("module high_nested_index;\npub action inspect(witness values: NestedValues<Vec<u8>, 2, 3, 32>) -> u64 {{ \nlet item = values[{index}];\nreturn item.len(); }}");
             Fixture::from_result(
                 compile(&source, CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() }).unwrap(),
             );
@@ -410,7 +410,7 @@ fn nested_read_contract_preserves_large_offsets_and_high_unsigned_indexes() {
 
 #[test]
 fn nested_independent_views_cannot_share_a_coherently_rewritten_length_slot() {
-    let source = "module nested_view_slots;\naction inspect(witness values: NestedValues<Vec<u8>, 2, 3, 32>) -> u64 { \nlet first = values[0];\nlet second = values[1];\nreturn first.len() + second.len(); }";
+    let source = "module nested_view_slots;\npub action inspect(witness values: NestedValues<Vec<u8>, 2, 3, 32>) -> u64 { \nlet first = values[0];\nlet second = values[1];\nreturn first.len() + second.len(); }";
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         let valid = Fixture::from_result(
             compile(source, CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() }).unwrap(),

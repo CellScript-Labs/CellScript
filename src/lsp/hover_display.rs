@@ -1,5 +1,5 @@
 use super::type_to_string;
-use crate::ast::{Capability, CapabilityOperation, EnumDef, FnDef, ReceiptDef, TypeParam, ValueAbility};
+use crate::ast::{Capability, CapabilityOperation, EnumDef, FnDef, ResourceDef, TypeParam, ValueAbility};
 
 pub(super) fn resolved_policy_hover(metadata: Option<&crate::CompileMetadata>, entry: &str, binding: Option<&str>) -> String {
     #[cfg(not(feature = "wasm"))]
@@ -42,7 +42,7 @@ pub(super) fn capability_hover(capabilities: &[Capability]) -> String {
     )
 }
 
-pub(super) fn receipt_flow_hover(receipt: &ReceiptDef, metadata: Option<&crate::CompileMetadata>) -> String {
+pub(super) fn resource_flow_hover(receipt: &ResourceDef, metadata: Option<&crate::CompileMetadata>) -> String {
     if let Some(type_metadata) =
         metadata.and_then(|metadata| metadata.types.iter().find(|type_metadata| type_metadata.name == receipt.name))
     {

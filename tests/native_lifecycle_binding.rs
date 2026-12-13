@@ -19,8 +19,8 @@ use ckb_testtool::{
 const FRESH: &str = r#"// test-artifact: {"entry":"mint","layout":"Token"}
 
 module native_lifecycle::fresh;
-resource Token has store, create { amount: u64, }
-action mint(
+pub resource Token has store, create { amount: u64, }
+pub action mint(
         witness recipient: Address,
         output after: Token,
     ) {
@@ -36,8 +36,8 @@ action mint(
 const RETIRE: &str = r#"// test-artifact: {"entry":"burn","layout":"Token"}
 
 module native_lifecycle::retire;
-resource Token has store, consume, burn { amount: u64, }
-action burn(input before: Token) {
+pub resource Token has store, consume, burn { amount: u64, }
+pub action burn(input before: Token) {
         require before.amount == 7;
         retire before {
             absence = singleton_type;
@@ -134,7 +134,7 @@ fn execute_lifecycle_branch(
 ) -> Result<u64, String> {
     let mut context = Context::new_with_deterministic_rng();
     let foreign = compile(
-        "module foreign_lock;\nlock allow() {  true }\n",
+        "module foreign_lock;\npub lock allow() {  true }\n",
         CompileOptions { target: Some("riscv64-elf".to_string()), ..Default::default() },
     )
     .unwrap();
@@ -322,16 +322,16 @@ fn equivalent_lifecycle_forms_share_the_fixed_group_execution_plan() {
 fn migrated_unique_creation_preserves_witness_and_vm_checks() {
     let before = r#"
 module native_lifecycle::unique_mint;
-resource Token has store, create identity(field(amount)) { amount: u64, }
-action mint(witness recipient: Address) -> Token {
+pub resource Token has store, create identity(field(amount)) { amount: u64, }
+pub action mint(witness recipient: Address) -> Token {
     create_unique::<Token>(identity = field(amount)) { amount: 7 } with_lock(recipient)
 }
 "#;
     let after = r#"// test-artifact: {"entry":"mint","layout":"Token"}
 
 module native_lifecycle::unique_mint;
-resource Token has store, create identity(field(amount)) { amount: u64, }
-action mint(witness recipient: Address,  output minted: Token) {
+pub resource Token has store, create identity(field(amount)) { amount: u64, }
+pub action mint(witness recipient: Address,  output minted: Token) {
     fresh minted {
         data { amount = 7, };
         identity = field(amount);
@@ -374,7 +374,7 @@ fn omitted_identity_preserves_native_bytes_witnesses_and_selected_vm_checks() {
             ),
             ("input before:Token", "->Token", format!("replace_unique::<Token>(identity={policy}) before {{amount:before.amount,}}")),
         ] {
-            let source = format!("module identity_defaults; {schema} action mint({params}){result} {{{body}}}");
+            let source = format!("module identity_defaults; {schema} pub action mint({params}){result} {{{body}}}");
             let omitted = source.replace(&format!("identity={policy};"), "").replace(&format!("identity={policy}"), "");
             let explicit = compile_native(&source);
             let derived = compile_native(&omitted);
@@ -385,7 +385,7 @@ fn omitted_identity_preserves_native_bytes_witnesses_and_selected_vm_checks() {
     let field = FRESH
         .replace("has store, create {", "has store, create identity(field(amount)) {")
         .replace("identity = none;", "identity = field(amount);");
-    let anonymous = "module identity_defaults; resource Token has store,create identity(field(amount)) {amount:u64,} action mint(witness recipient:Address)->Token {create_unique::<Token>(identity = field(amount)) {amount:7,} with_lock(recipient)}";
+    let anonymous = "module identity_defaults; pub resource Token has store,create identity(field(amount)) {amount:u64,} pub action mint(witness recipient:Address)->Token {create_unique::<Token>(identity = field(amount)) {amount:7,} with_lock(recipient)}";
     for source in [FRESH, field.as_str(), anonymous] {
         let omitted =
             source.replace("identity = none;", "").replace("identity = field(amount);", "").replace("identity = field(amount)", "");
@@ -421,9 +421,9 @@ fn fresh_uses_the_resolved_output_and_keeps_the_unclassified_input_disposition()
     let source = r#"// test-artifact: {"entry":"issue","layout":"Token"}
 
 module native_lifecycle::mixed;
-resource Fee has store, consume { amount: u64, }
-resource Token has store, create { amount: u64, }
-action issue(input fee: Fee, witness recipient: Address, output issued: Token) {
+pub resource Fee has store, consume { amount: u64, }
+pub resource Token has store, create { amount: u64, }
+pub action issue(input fee: Fee, witness recipient: Address, output issued: Token) {
     if fee.amount == 1 {
         consume fee;
     } else {
@@ -476,8 +476,8 @@ fn mixed_structured_and_kernel_branches_keep_their_own_execution_sites() {
 fn a_raw_conditional_output_keeps_its_partial_validation_contract() {
     let source = r#"
 module lifecycle::conditional_kernel;
-resource Token has store, create { amount: u64, }
-action mint(witness recipient: Address, witness selected: bool, output token: Token) {
+pub resource Token has store, create { amount: u64, }
+pub action mint(witness recipient: Address, witness selected: bool, output token: Token) {
     if selected {
         create token = Token { amount: 1, } with_lock(recipient);
     } else {
@@ -500,8 +500,8 @@ action mint(witness recipient: Address, witness selected: bool, output token: To
 fn quantity_burn_on_another_branch_does_not_relabel_the_actual_retirement() {
     let source = r#"// test-artifact: {"entry":"close","layout":"Token"}
 module lifecycle::retire_or_quantity;
-resource Token has store, consume, burn { amount: u64, }
-action close(input token: Token, witness retire_object: bool) {
+pub resource Token has store, consume, burn { amount: u64, }
+pub action close(input token: Token, witness retire_object: bool) {
     if retire_object {
         destroy_singleton_type(token);
     } else {
@@ -558,20 +558,15 @@ fn advanced_kernel_operations_keep_identity_receipt_and_output_contracts() {
 }
 
 #[test]
-fn a_scalar_receipt_result_keeps_its_runtime_required_boundary() {
-    let source = "module lifecycle::scalar_claim; receipt Voucher has store,consume {amount:u64,} action redeem(input voucher:Voucher)->u64 {claim voucher}";
-    let result = compile_native(source);
-    let record = &result.metadata.typed_semantics.foundation.dispositions[0];
-    assert_eq!(record.enforcement, "runtime-helper-required");
-    assert_eq!(record.envelope.cardinality, "one-input-to-value-result");
-    assert!(record.output_role.is_none());
-    assert!(record.kernel_execution.as_ref().unwrap().result_local.is_some());
-    assert_exit_code(&execute_lifecycle(&result, &[7], &[], false, false, false).unwrap_err(), 23);
+fn consumption_does_not_imply_claim_authority_or_a_scalar_result() {
+    let source = "module lifecycle::scalar_claim; pub resource Voucher has store,consume {amount:u64,} pub action redeem(input voucher:Voucher)->u64 {claim voucher}";
+    let error = cellscript::compile(source, CompileOptions::default()).unwrap_err();
+    assert!(error.message.contains("claim_to(T)"), "{error}");
 }
 
 #[test]
 fn quantity_burn_keeps_its_runtime_gap_and_never_substitutes_object_absence() {
-    let source = "module quantity_boundary; resource Token has store,consume,burn { amount:u64, } action burn(input token:Token) { burn_amount(token,field=amount); }";
+    let source = "module quantity_boundary; pub resource Token has store,consume,burn { amount:u64, } pub action burn(input token:Token) { burn_amount(token,field=amount); }";
     let metadata = cellscript::compile_metadata(source, CURRENT_EDITION, None).unwrap();
     let disposition = &metadata.typed_semantics.foundation.dispositions[0];
     assert!(matches!(&disposition.input,Some(InputDisposition::Consumed {operation,boundary})

@@ -8,7 +8,7 @@ collections Work {
     seen: OrderedSet<u8> { items: 4 }
 }
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
     let mut work = Work::new();
     work.totals.load_sorted([(1, 7), (1, 11), (2, 13)]);
     work.seen.load_sorted([1, 1, 2]);

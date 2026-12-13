@@ -241,9 +241,9 @@ mod tests {
     #[test]
     fn parameter_hints_follow_nested_generic_arguments_and_utf16_positions() {
         let source = r#"module hints;
-fn identity<T: fixed_value>(value: T) -> T { value }
-fn sum(left: u64, right: u64) -> u64 { left + right }
-action run(witness right: u64) -> u64 {
+pub fn identity<T: fixed_value>(value: T) -> T { value }
+pub fn sum(left: u64, right: u64) -> u64 { left + right }
+pub action run(witness right: u64) -> u64 {
     return sum(/* 🦀 */ identity::<u64>(7), right);
 }
 "#;

@@ -72,8 +72,8 @@ fn allocated_transport_binds_wide_copies_and_private_result_buffers() {
 collections Work {{ limits {{ bytes: {bytes}, allocations: 4 }},
     values: Vec<{ty}> {{ items: 4 }}
 }}
-fn read(view: &Work) -> {ty} {{ return view.values.get(0); }}
-action inspect(witness flag: bool) -> u64 {{
+pub fn read(view: &Work) -> {ty} {{ return view.values.get(0); }}
+pub action inspect(witness flag: bool) -> u64 {{
     let value: {ty} = {literal};
     let mut work = Work::new();
     work.values.reserve(4);

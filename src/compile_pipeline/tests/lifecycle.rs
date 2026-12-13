@@ -225,7 +225,7 @@
 
         let struct_target = compile(CREATE_STRUCT_TARGET_PROGRAM, CompileOptions::default()).unwrap_err();
         assert!(
-            struct_target.message.contains("create target type 'Snapshot' must be a resource, shared, or receipt cell type"),
+            struct_target.message.contains("create target type 'Snapshot' must be a resource"),
             "unexpected error: {}",
             struct_target.message
         );
@@ -637,7 +637,7 @@
         let source = r#"
 module u128_constant_overflow;
 
-action verify() -> u64 {
+pub action verify() -> u64 {
 
         let add_overflow: u128 = 340282366920938463463374607431768211455 + 340282366920938463463374607431768211455;
         let sub_overflow: u128 = 18446744073709551616 - 340282366920938463463374607431768211455;
@@ -682,7 +682,7 @@ action verify() -> u64 {
 
     #[test]
     fn compile_rejects_retired_effect_declarations_on_lifecycle_helpers() {
-        let source = INDIRECT_IMPURE_FN_PROGRAM.replace("fn helper", "#[effect(Pure)]\nfn helper");
+        let source = INDIRECT_IMPURE_FN_PROGRAM.replace("pub fn helper", "#[effect(Pure)]\npub fn helper");
         let err = compile(&source, CompileOptions::default()).unwrap_err();
 
         assert!(err.message.contains("effect declarations have been removed"), "unexpected error: {}", err.message);
@@ -693,12 +693,12 @@ action verify() -> u64 {
         let source = r#"
 module cellscript::shorthand;
 
-resource Token has store {
+pub resource Token has store {
     amount: u64,
     symbol: [u8; 8],
 }
 
-action mint(witness amount: u64, witness symbol: [u8; 8]) -> Token {
+pub action mint(witness amount: u64, witness symbol: [u8; 8]) -> Token {
 
         create Token {
             amount,
@@ -974,14 +974,14 @@ action mint(witness amount: u64, witness symbol: [u8; 8]) -> Token {
         let source = r#"
 module test;
 
-enum OfferState {
+pub enum OfferState {
     Created,
     Live,
     Filled,
     Cancelled,
 }
 
-resource Offer has store {
+pub resource Offer has store {
     state: OfferState,
     amount: u64,
 }
@@ -995,7 +995,7 @@ flow OfferFlow for Offer.state {
     Live -> Cancelled;
 }
 
-action accept(input input: Offer,  output output: Offer) {
+pub action accept(input input: Offer,  output output: Offer) {
     transition input.state: Live -> output.state: Filled;
 
         let amount = input.amount;
@@ -1047,8 +1047,8 @@ action accept(input input: Offer,  output output: Offer) {
         let missing_initial = r#"
 module test;
 
-enum State { Start, Done, }
-resource Ticket { state: State, }
+pub enum State { Start, Done, }
+pub resource Ticket { state: State, }
 flow Ticket.state {
     terminal Done;
     Start -> Done;
@@ -1077,13 +1077,13 @@ flow Ticket.state {
         let source = r#"
 module test;
 
-enum OfferState {
+pub enum OfferState {
     Live,
     Filled,
     Cancelled,
 }
 
-resource Offer has store {
+pub resource Offer has store {
     state: OfferState,
     amount: u64,
 }
@@ -1093,7 +1093,7 @@ flow Offer.state {
     Live -> Cancelled;
 }
 
-action accept(input input: Offer,  output output: Offer) {
+pub action accept(input input: Offer,  output output: Offer) {
     transition input.state: Live -> output.state: Filled;
 
         require input.amount == output.amount;
@@ -1133,13 +1133,13 @@ action accept(input input: Offer,  output output: Offer) {
         let source = r#"
 module test;
 
-enum OfferState {
+pub enum OfferState {
     Live,
     Filled,
     Cancelled,
 }
 
-resource Offer has store {
+pub resource Offer has store {
     state: OfferState,
     amount: u64,
 }
@@ -1148,7 +1148,7 @@ flow Offer.state {
     Live -> Filled;
 }
 
-action cancel(input input: Offer,  output output: Offer) {
+pub action cancel(input input: Offer,  output output: Offer) {
     transition input.state: Live -> output.state: Cancelled;
 
         require input.amount == output.amount;
@@ -1163,13 +1163,13 @@ action cancel(input input: Offer,  output output: Offer) {
         let source = r#"
 module test;
 
-enum OfferState {
+pub enum OfferState {
     Created,
     Live,
     Filled,
 }
 
-resource Offer has store {
+pub resource Offer has store {
     state: OfferState,
     amount: u64,
 }
@@ -1191,12 +1191,12 @@ flow Offer.state {
         let source = r#"
 module test;
 
-enum OfferState {
+pub enum OfferState {
     Live,
     Filled,
 }
 
-resource Offer has store {
+pub resource Offer has store {
     state: OfferState,
     amount: u64,
 }
@@ -1205,7 +1205,7 @@ flow Offer.state {
     Live -> Filled;
 }
 
-action accept_sugar(input input: Offer,  output output: Offer) {
+pub action accept_sugar(input input: Offer,  output output: Offer) {
     transition input.state: Live -> output.state: Filled;
 
         let amount = input.amount;
@@ -1215,7 +1215,7 @@ action accept_sugar(input input: Offer,  output output: Offer) {
         }
 
 }
-action accept_core(input input: Offer,  output output: Offer) {
+pub action accept_core(input input: Offer,  output output: Offer) {
     transition input.state: Live -> output.state: Filled;
 
         require input.amount == output.amount;
@@ -1246,12 +1246,12 @@ action accept_core(input input: Offer,  output output: Offer) {
         let source = r#"
 module test;
 
-enum OfferState {
+pub enum OfferState {
     Live,
     Filled,
 }
 
-resource Offer has store {
+pub resource Offer has store {
     state: OfferState,
     amount: u64,
 }
@@ -1260,7 +1260,7 @@ flow Offer.state {
     Live -> Filled by accept;
 }
 
-action accept(input old: Offer,  output new: Offer) {
+pub action accept(input old: Offer,  output new: Offer) {
     transition old.state: Live -> new.state: Filled;
 
         create new = Offer {
@@ -1286,15 +1286,15 @@ action accept(input old: Offer,  output new: Offer) {
         let source = r#"
 module test;
 
-resource Authority has store {
+pub resource Authority has store {
     minted: u64,
 }
 
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 
-action mint(input auth: Authority, witness amount: u64,  output next_auth: Authority, output token: Token) {
+pub action mint(input auth: Authority, witness amount: u64,  output next_auth: Authority, output token: Token) {
 
         require next_auth.minted == auth.minted + amount;
 
@@ -1320,13 +1320,13 @@ action mint(input auth: Authority, witness amount: u64,  output next_auth: Autho
         let source = r#"
 module test;
 
-enum OfferState {
+pub enum OfferState {
     Live,
     Filled,
     Cancelled,
 }
 
-resource Offer has store {
+pub resource Offer has store {
     state: OfferState,
     amount: u64,
 }
@@ -1336,7 +1336,7 @@ flow Offer.state {
     Live -> Cancelled;
 }
 
-action accept(input old: Offer,  output new: Offer) {
+pub action accept(input old: Offer,  output new: Offer) {
     transition old.state: Live -> new.state: Cancelled;
 
             require old.amount == new.amount;
@@ -1351,13 +1351,13 @@ action accept(input old: Offer,  output new: Offer) {
         let source = r#"
 module test;
 
-enum OfferState {
+pub enum OfferState {
     Created,
     Live,
     Filled,
 }
 
-resource Offer has store {
+pub resource Offer has store {
     status: OfferState,
     amount: u64,
 }
@@ -1367,7 +1367,7 @@ flow OfferFlow for Offer.status {
     Live -> Filled by accept;
 }
 
-action accept(input input: Offer,  output output: Offer) {
+pub action accept(input input: Offer,  output output: Offer) {
     transition input.status: Live -> output.status: Filled;
 
         let amount = input.amount;
@@ -1398,13 +1398,13 @@ action accept(input input: Offer,  output output: Offer) {
         let source = r#"
 module test;
 
-enum OfferState {
+pub enum OfferState {
     Created,
     Live,
     Filled,
 }
 
-resource Offer has store {
+pub resource Offer has store {
     state: OfferState,
     amount: u64,
 }
@@ -1414,7 +1414,7 @@ flow Offer.state {
     Live -> Filled;
 }
 
-action seed_live() -> Offer {
+pub action seed_live() -> Offer {
 
         create Offer {
             state: OfferState::Live,
@@ -1430,12 +1430,12 @@ action seed_live() -> Offer {
         let source = r#"
 module test;
 
-enum OfferState {
+pub enum OfferState {
     Created,
     Live,
 }
 
-resource Offer has store {
+pub resource Offer has store {
     state: OfferState,
     amount: u64,
 }
@@ -1444,7 +1444,7 @@ flow Offer.state {
     Live -> Created;
 }
 
-action reset(input input: Offer,  output output: Offer) {
+pub action reset(input input: Offer,  output output: Offer) {
     transition input.state: Live -> output.state: Created;
 
         let amount = input.amount;
@@ -1462,13 +1462,13 @@ action reset(input input: Offer,  output output: Offer) {
         let source = r#"
 module test;
 
-enum OfferState {
+pub enum OfferState {
     Created,
     Live,
     Filled,
 }
 
-resource Offer has store {
+pub resource Offer has store {
     state: OfferState,
     amount: u64,
 }
@@ -1477,7 +1477,7 @@ flow Offer.state {
     Live -> Filled;
 }
 
-action accept(input: &Offer,  output output: Offer) {
+pub action accept(input: &Offer,  output output: Offer) {
     transition input.state: Live -> output.state: Filled;
 
         create output = Offer {
@@ -1495,13 +1495,13 @@ action accept(input: &Offer,  output output: Offer) {
         let source = r#"
 module test;
 
-enum OfferState {
+pub enum OfferState {
     Live,
     Filled,
     Cancelled,
 }
 
-resource Offer has store {
+pub resource Offer has store {
     state: OfferState,
     amount: u64,
 }
@@ -1511,7 +1511,7 @@ flow OfferFlow for Offer.state {
     Live -> Cancelled;
 }
 
-action accept(input input: Offer) {
+pub action accept(input input: Offer) {
 
         let amount = input.amount;
         consume input;
@@ -1530,7 +1530,7 @@ action accept(input input: Offer) {
         let source = r#"
 module test;
 
-struct Offer {
+pub struct Offer {
     state: u8,
     amount: u64,
 }
@@ -1540,7 +1540,7 @@ flow Offer.state {
 }
 "#;
         let err = compile(source, CompileOptions::default()).unwrap_err();
-        assert!(err.message.contains("must be a resource, shared, or receipt Cell type"), "unexpected error: {}", err.message);
+        assert!(err.message.contains("must be a resource"), "unexpected error: {}", err.message);
     }
 
     #[test]
@@ -1580,18 +1580,18 @@ flow Offer.state {
         let source = r#"
 module test;
 
-invariant conserved_units {
+pub invariant conserved_units {
     trigger: type_group;
     scope: group;
     reads: group_inputs<Coin>.units, group_outputs<Coin>.units;
     assert_sum(group_outputs<Coin>.units) == assert_sum(group_inputs<Coin>.units);
 }
 
-resource Coin {
+pub resource Coin {
     units: u128,
 }
 
-action business_transfer(input coin: Coin, witness to: Address,  output next: Coin) {
+pub action business_transfer(input coin: Coin, witness to: Address,  output next: Coin) {
 
     consume coin;
     create next = Coin { units: coin.units, } with_lock(to)
@@ -1650,22 +1650,22 @@ action business_transfer(input coin: Coin, witness to: Address,  output next: Co
         let ambiguous = r#"
 module test;
 
-invariant first_conservation {
+pub invariant first_conservation {
     trigger: type_group;
     scope: group;
     reads: group_inputs<First>.value, group_outputs<First>.value;
     assert_sum(group_outputs<First>.value) == assert_sum(group_inputs<First>.value);
 }
 
-invariant second_conservation {
+pub invariant second_conservation {
     trigger: type_group;
     scope: group;
     reads: group_inputs<Second>.quantity, group_outputs<Second>.quantity;
     assert_sum(group_outputs<Second>.quantity) == assert_sum(group_inputs<Second>.quantity);
 }
 
-resource First { value: u128, }
-resource Second { quantity: u128, }
+pub resource First { value: u128, }
+pub resource Second { quantity: u128, }
 "#;
         let err = compile_fungible_type_group_entry(ambiguous, CompileOptions::default()).unwrap_err();
         assert!(err.message.contains("2 eligible invariants"), "{}", err.message);
@@ -1673,14 +1673,14 @@ resource Second { quantity: u128, }
         let wide = r#"
 module test;
 
-invariant wide_conservation {
+pub invariant wide_conservation {
     trigger: type_group;
     scope: group;
     reads: group_inputs<Wide>.value, group_outputs<Wide>.value;
     assert_sum(group_outputs<Wide>.value) == assert_sum(group_inputs<Wide>.value);
 }
 
-resource Wide {
+pub resource Wide {
     value: u128,
     tag: u64,
 }
@@ -1766,11 +1766,11 @@ resource Wide {
         let source = r#"
 module test;
 
-resource Token has store, consume, burn {
+pub resource Token has store, consume, burn {
     amount: u64,
 }
 
-action burn(input token: Token) {
+pub action burn(input token: Token) {
 
         destroy token;
 }
@@ -1795,11 +1795,11 @@ action burn(input token: Token) {
         let source = r#"
 module test;
 
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 
-action rotate(input old: Token) -> Token {
+pub action rotate(input old: Token) -> Token {
 
         replace_unique::<Token>(identity = ckb_type_id) old { amount: old.amount }
 }
@@ -1816,15 +1816,15 @@ action rotate(input old: Token) -> Token {
         let source = r#"
 module test;
 
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 
-resource Container has consume, burn {
+pub resource Container has consume, burn {
     token_id: u64,
 }
 
-action bad(input token: Token, input container: Container) {
+pub action bad(input token: Token, input container: Container) {
 
         destroy token;
         destroy container;
@@ -1842,11 +1842,11 @@ action bad(input token: Token, input container: Container) {
         let source = r#"
 module test;
 
-resource Token has store, replace, relock, consume {
+pub resource Token has store, replace, relock, consume {
     amount: u64,
 }
 
-action transfer_token(input token: Token, witness to: Address,  output next_token: Token) {
+pub action transfer_token(input token: Token, witness to: Address,  output next_token: Token) {
 
         std::lifecycle::transfer(token, next_token, to) {
             amount,
@@ -1862,12 +1862,12 @@ action transfer_token(input token: Token, witness to: Address,  output next_toke
         let source = r#"
 module test;
 
-shared Ledger has store {
+pub resource Ledger has store contention(shared) {
     balance: u128,
     owner: Address,
 }
 
-action credit(input ledger_before: Ledger, witness delta: u64,  output ledger_after: Ledger) {
+pub action credit(input ledger_before: Ledger, witness delta: u64,  output ledger_after: Ledger) {
 
         require ledger_after.owner == ledger_before.owner;
         require ledger_after.balance == ledger_before.balance + delta;
@@ -1889,27 +1889,27 @@ action credit(input ledger_before: Ledger, witness delta: u64,  output ledger_af
         let source = r#"
 module test;
 
-resource Authority has store {
+pub resource Authority has store {
     symbol: [u8; 8],
     minted: u64,
 }
 
-resource Token has store {
+pub resource Token has store {
     amount: u64,
     symbol: [u8; 8],
 }
 
-shared Pool has store {
+pub resource Pool has store contention(shared) {
     symbol: [u8; 8],
     reserve: u64,
 }
 
-receipt Receipt has store {
+pub resource Receipt has store {
     pool_id: Hash,
     amount: u64,
 }
 
-action launch(witness symbol: [u8; 8], input seed: Token, witness creator: Address, witness recipients: [(Address, u64); 2],  output auth: Authority, output pool: Pool, output receipt: Receipt) {
+pub action launch(witness symbol: [u8; 8], input seed: Token, witness creator: Address, witness recipients: [(Address, u64); 2],  output auth: Authority, output pool: Pool, output receipt: Receipt) {
 
         create auth = Authority { symbol, minted: seed.amount, }
         if recipients[0].1 > 0 {
@@ -1951,14 +1951,14 @@ action launch(witness symbol: [u8; 8], input seed: Token, witness creator: Addre
         let program = r#"
 module audit::create_unique_field_runtime;
 
-resource NFT has store
+pub resource NFT has store
     identity(field(token_id))
 {
     token_id: u64,
     owner: Address,
 }
 
-action mint(witness token_id: u64, witness owner: Address) -> NFT {
+pub action mint(witness token_id: u64, witness owner: Address) -> NFT {
 
         create_unique::<NFT>(identity = field(token_id)) { token_id: token_id, owner: owner }
 }
@@ -1991,9 +1991,9 @@ action mint(witness token_id: u64, witness owner: Address) -> NFT {
         let source = r#"
 module bounded::consume_runtime;
 
-resource Token has store, consume { amount: u64, }
+pub resource Token has store, consume { amount: u64, }
 
-action verify(input inputs: BoundedCellSet<Token, 2>, witness minimum: u64) -> u64 {
+pub action verify(input inputs: BoundedCellSet<Token, 2>, witness minimum: u64) -> u64 {
 
         consume_each token in inputs {
             require token.amount >= minimum;
@@ -2037,18 +2037,18 @@ action verify(input inputs: BoundedCellSet<Token, 2>, witness minimum: u64) -> u
         let source = r#"
 module bounded::create_runtime;
 
-struct Plan {
+pub struct Plan {
     owner: Address,
     amount: u64,
 }
 
-resource Token has store, create
+pub resource Token has store, create
 with_capacity_floor(10000000000)
 {
     amount: u64,
 }
 
-action mint(witness plans: BoundedList<Plan, 2>) -> u64 {
+pub action mint(witness plans: BoundedList<Plan, 2>) -> u64 {
 
         create_each plan in plans {
             require plan.amount > 0;
@@ -2121,12 +2121,12 @@ action mint(witness plans: BoundedList<Plan, 2>) -> u64 {
         let source = r#"
 module bounded::computed_output;
 
-struct Plan { owner: Address, amount: u64, }
-resource Token has store, create
+pub struct Plan { owner: Address, amount: u64, }
+pub resource Token has store, create
 with_capacity_floor(10000000000)
 { amount: u64, }
 
-action mint(witness plans: BoundedList<Plan, 2>) -> u64 {
+pub action mint(witness plans: BoundedList<Plan, 2>) -> u64 {
 
         create_each plan in plans {
             require plan.amount > 0;
@@ -2164,14 +2164,14 @@ action mint(witness plans: BoundedList<Plan, 2>) -> u64 {
         let source = r#"
 module validity::lowering;
 
-resource Token has store, create {
+pub resource Token has store, create {
     amount: u64,
 
     validity {
         require amount > 0, "amount must be positive"; }
 }
 
-action mint(witness amount: u64) -> Token {
+pub action mint(witness amount: u64) -> Token {
 
         return create Token { amount: amount, };
 }
@@ -2203,14 +2203,14 @@ action mint(witness amount: u64) -> Token {
         let source = r#"
 module validity::gaps;
 
-resource Pool has store {
+pub resource Pool has store {
     reserve: u64,
 
     validity {
         require reserve > 0; }
 }
 
-action update(input input: Pool,  output output: Pool) {
+pub action update(input input: Pool,  output output: Pool) {
 
         require output.reserve == input.reserve;
 }
@@ -2243,19 +2243,19 @@ action update(input input: Pool,  output output: Pool) {
         let source = r#"
 module validity::partial;
 
-resource Pool has store, create {
+pub resource Pool has store, create {
     reserve: u64,
 
     validity {
         require reserve > 0; }
 }
 
-action mint(witness reserve: u64) -> Pool {
+pub action mint(witness reserve: u64) -> Pool {
 
         return create Pool { reserve: reserve, };
 }
 
-action update(input input: Pool,  output output: Pool) {
+pub action update(input input: Pool,  output output: Pool) {
 
         require output.reserve == input.reserve;
 }

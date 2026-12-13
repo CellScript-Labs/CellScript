@@ -14,7 +14,7 @@ fn allocated_scalar_calls_reject_orphan_markers_without_collection_helpers() {
 fn allocated_scalar_immediates_bind_the_typed_constant_and_source_register() {
     let source = r#"module scalar_immediate_binding;
 collections Work { limits { bytes: 512, allocations: 4 }, values: Vec<u64> { items: 4 } }
-action inspect(witness input: u64) -> u64 {
+pub action inspect(witness input: u64) -> u64 {
     let mut work = Work::new();
     work.values.push(input + 2047);
     let top = work.values.get(0);
@@ -44,12 +44,12 @@ fn fixture(padding: usize) -> (Fixture, ckb_script_runner::CkbVmFixture) {
 collections Work {{ limits {{ bytes: 512, allocations: 4 }},
     values: Vec<u64> {{ items: 4 }}
 }}
-fn read({params}a: u64, owner: &Work, b: u64) -> u64 {{
+pub fn read({params}a: u64, owner: &Work, b: u64) -> u64 {{
     if (a == b) {{ return 0; }}
     return owner.values.get(0);
 }}
-fn forward({params}a: u64, owner: &Work, b: u64) -> u64 {{ return read({forwarded}a, owner, b); }}
-action inspect(witness a: u64, witness b: u64, witness skip: bool) -> u64 {{
+pub fn forward({params}a: u64, owner: &Work, b: u64) -> u64 {{ return read({forwarded}a, owner, b); }}
+pub action inspect(witness a: u64, witness b: u64, witness skip: bool) -> u64 {{
     let mut work = Work::new();
     work.values.push(7);
     if skip {{ return 0; }}
@@ -198,10 +198,10 @@ collections Work { limits { bytes: 512, allocations: 4 },
     values: Vec<u64> { items: 4 }
 }
 
-fn identity(value: u64) -> u64 { return value; }
-fn read(value: u64, owner: &Work) -> u64 { return value + owner.values.get(0); }
-fn forward(owner: &Work, value: u64) -> u64 { return read(identity(value), owner); }
-action inspect(witness value: u64) -> u64 {
+pub fn identity(value: u64) -> u64 { return value; }
+pub fn read(value: u64, owner: &Work) -> u64 { return value + owner.values.get(0); }
+pub fn forward(owner: &Work, value: u64) -> u64 { return read(identity(value), owner); }
+pub action inspect(witness value: u64) -> u64 {
     let mut work = Work::new();
     work.values.push(7);
     borrow work as view {
@@ -234,8 +234,8 @@ fn allocated_scalar_calls_reject_clobbers_after_checked_preparation() {
 collections Work { limits { bytes: 512, allocations: 4 },
     values: Vec<u64> { items: 4 }
 }
-fn read(value: u64, owner: &Work, bytes: Hash) -> u64 { return value + owner.values.get(0); }
-action inspect(witness value: u64, witness bytes: Hash) -> u64 {
+pub fn read(value: u64, owner: &Work, bytes: Hash) -> u64 { return value + owner.values.get(0); }
+pub action inspect(witness value: u64, witness bytes: Hash) -> u64 {
     let mut work = Work::new();
     work.values.push(7);
     require (read(value, &work, bytes) == value + 7);

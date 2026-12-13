@@ -2,11 +2,11 @@
 // audit: contains=cannot store a cell-backed resource
 module cellscript::audit::seed_bounded_collection_vec_resource_reject;
 
-resource Token has store, consume {
+pub resource Token has store, consume {
     amount: u64,
 }
 
-action batch(tokens: Vec<Token>) -> u64 {
+pub action batch(tokens: Vec<Token>) -> u64 {
 
         return 0;
 }

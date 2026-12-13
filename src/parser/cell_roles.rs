@@ -215,7 +215,7 @@ mod tests {
         assert_eq!(def.roles[0].inputs, (1, 16));
         assert_eq!(
             &SOURCE[def.span.start..def.span.end],
-            SOURCE.split("cell_roles").nth(1).unwrap().split("\naction").next().map(|s| format!("cell_roles{s}")).unwrap()
+            SOURCE.split("cell_roles").nth(1).unwrap().split("\npub action").next().map(|s| format!("cell_roles{s}")).unwrap()
         );
         crate::types::check(&module).unwrap();
         let formatted = crate::fmt::format_default(&module).unwrap();
@@ -245,7 +245,7 @@ mod tests {
             (SOURCE.replace("inputs: 1..=16", "inputs: 0..=33"), "0..=32"),
             (SOURCE.replace("inputs: 1..=16", "inputs: 1..16"), "inclusive"),
             (SOURCE.replace("orders: Order", "orders: u64"), "Cell schema"),
-            (SOURCE.replace("cell_roles Settlement", "public cell_roles Settlement"), "module-local"),
+            (SOURCE.replace("cell_roles Settlement", "pub cell_roles Settlement"), "module-local"),
             (SOURCE.replace("identity: id", "identity: \"id\""), "expected identifier"),
         ] {
             let error = parse(&source).unwrap_err();
@@ -292,8 +292,8 @@ mod tests {
             let Item::CellRoles(roundtrip) = &reparsed.items[1] else { panic!("catalog missing") };
             assert_eq!(original.roles[0].correspondence, roundtrip.roles[0].correspondence);
         }
-        let declaration = SOURCE.split_once("    orders:").unwrap().1.split_once("\n}\naction").unwrap().0;
-        let repeated = SOURCE.replace("\n}\naction", &format!(",\n    orders:{declaration}\n}}\naction"));
+        let declaration = SOURCE.split_once("    orders:").unwrap().1.split_once("\n}\npub action").unwrap().0;
+        let repeated = SOURCE.replace("\n}\npub action", &format!(",\n    orders:{declaration}\n}}\npub action"));
         assert!(parse(&repeated).unwrap_err().message.contains("duplicate cell_roles member"));
         let source = SOURCE.replace("correspondence: preserve", r#"correspondence: merge(b"\x00")"#);
         assert!(crate::types::check(&parse(&source).unwrap()).unwrap_err().message.contains("merge target byte length"));
@@ -303,7 +303,7 @@ mod tests {
     fn named_cell_roles_reserve_names_against_imports_and_value_types() {
         for source in [
             SOURCE.replace("cell_roles Settlement", "cell_roles Order"),
-            SOURCE.replace("resource Order", "use foreign::Schema as Settlement;\nresource Order"),
+            SOURCE.replace("pub resource Order", "use foreign::Schema as Settlement;\npub resource Order"),
             format!("{SOURCE}\nuse foreign::Schema as Settlement;\n"),
         ] {
             let mut resolver = crate::resolve::ModuleResolver::new();

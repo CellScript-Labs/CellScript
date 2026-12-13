@@ -41,9 +41,9 @@ fn errors_2027(source: &str) -> String {
 
 const EXACT_LOCK_RELATION: &str = r#"
 module authoring_replace::transfer;
-resource Token has store, replace, relock { amount: u64, }
+pub resource Token has store, replace, relock { amount: u64, }
 
-action transfer(input token: Token, witness recipient: Address,  output next: Token) {
+pub action transfer(input token: Token, witness recipient: Address,  output next: Token) {
     require token.amount > 0;
     replace token -> next {
         data { amount = same, };
@@ -56,9 +56,9 @@ action transfer(input token: Token, witness recipient: Address,  output next: To
 
 const EXACT_HASH_LOCK_RELATION: &str = r#"
 module authoring_replace::transfer_hash;
-resource Token has store, replace, relock { amount: u64, }
+pub resource Token has store, replace, relock { amount: u64, }
 
-action transfer(input token: Token, witness recipient_hash: Hash,  output next: Token) {
+pub action transfer(input token: Token, witness recipient_hash: Hash,  output next: Token) {
     require token.amount > 0;
     replace token -> next {
         data { amount = same, };
@@ -71,9 +71,9 @@ action transfer(input token: Token, witness recipient_hash: Hash,  output next: 
 
 const OBSERVED_HASH_LOCK_RELATION: &str = r#"
 module authoring_replace::observed_hash;
-resource Token has store, replace, relock { amount: u64, }
+pub resource Token has store, replace, relock { amount: u64, }
 
-action transfer(input token: Token,  output next: Token) {
+pub action transfer(input token: Token,  output next: Token) {
     let observed = ckb::input::<Token>(0);
     replace token -> next {
         data { amount = same, };
@@ -86,9 +86,9 @@ action transfer(input token: Token,  output next: Token) {
 
 const EXACT_LOCK_EXPLICIT: &str = r#"
 module authoring_replace::transfer;
-resource Token has store, replace, relock { amount: u64, }
+pub resource Token has store, replace, relock { amount: u64, }
 
-action transfer(input token: Token, witness recipient: Address,  output next: Token) {
+pub action transfer(input token: Token, witness recipient: Address,  output next: Token) {
 
         require token.amount > 0;
         std::lifecycle::transfer(token, next, recipient) { amount, };
@@ -98,9 +98,9 @@ action transfer(input token: Token, witness recipient: Address,  output next: To
 
 const SAME_LOCK_RELATION: &str = r#"
 module authoring_replace::rollover;
-resource Note has store, replace, relock { owner: Address, amount: u64, }
+pub resource Note has store, replace, relock { owner: Address, amount: u64, }
 
-action roll(input note: Note,  output next: Note) {
+pub action roll(input note: Note,  output next: Note) {
     replace note -> next {
         data = same except { amount = note.amount + 1, };
         lock = same;
@@ -114,9 +114,9 @@ action roll(input note: Note,  output next: Note) {
 // owner) so the two spellings lower to one instruction sequence.
 const SAME_LOCK_EXPLICIT: &str = r#"
 module authoring_replace::rollover;
-resource Note has store, replace, relock { owner: Address, amount: u64, }
+pub resource Note has store, replace, relock { owner: Address, amount: u64, }
 
-action roll(input note: Note,  output next: Note) {
+pub action roll(input note: Note,  output next: Note) {
 
         consume note;
         create next = Note { amount: note.amount + 1, owner: note.owner, }
@@ -194,7 +194,7 @@ fn complete_replacement_retains_a_separate_declared_state_edge_check() {
 
 #[test]
 fn preserve_remains_a_local_field_whitelist_without_successor_envelope_guarantees() {
-    let source = "module local_preservation; resource Record has store { owner:u64, counter:u64, } action inspect(input before:Record, witness expected_counter:u64, output after:Record) { preserve after from before { owner, } require after.counter == expected_counter; }";
+    let source = "module local_preservation; pub resource Record has store { owner:u64, counter:u64, } pub action inspect(input before:Record, witness expected_counter:u64, output after:Record) { preserve after from before { owner, } require after.counter == expected_counter; }";
     let result = compile_2027(source);
     result.validate().unwrap();
     assert!(result.metadata.typed_semantics.foundation.dispositions.iter().all(|item| item.execution.is_none()));
@@ -363,9 +363,9 @@ fn formatted_relation_round_trips_into_identical_machine_code() {
 
 const CONDITIONAL_DISPOSAL: &str = r#"
 module authoring_replace::conditional;
-resource Token has store, replace, relock { amount: u64 }
+pub resource Token has store, replace, relock { amount: u64 }
 
-action branchy(input token: Token, witness flag: u64, witness recipient: Address,  output next: Token) {
+pub action branchy(input token: Token, witness flag: u64, witness recipient: Address,  output next: Token) {
     if flag > 0 {
         replace token -> next {
             data { amount = same };
@@ -379,9 +379,9 @@ action branchy(input token: Token, witness flag: u64, witness recipient: Address
 
 const COMPLETE_DISPOSAL: &str = r#"
 module authoring_replace::complete;
-resource Token has store, replace, relock { amount: u64, }
+pub resource Token has store, replace, relock { amount: u64, }
 
-action branchy(input token: Token, witness flag: u64, witness recipient: Address,  output next: Token) {
+pub action branchy(input token: Token, witness flag: u64, witness recipient: Address,  output next: Token) {
     if flag > 0 {
         replace token -> next {
             data { amount = same, };
@@ -402,9 +402,9 @@ action branchy(input token: Token, witness flag: u64, witness recipient: Address
 
 const DOUBLE_DISPOSAL: &str = r#"
 module authoring_replace::double;
-resource Token has store, consume { amount: u64 }
+pub resource Token has store, consume { amount: u64 }
 
-action greedy(input token: Token, witness recipient: Address,  output next: Token) {
+pub action greedy(input token: Token, witness recipient: Address,  output next: Token) {
     replace token -> next {
         data { amount = same };
         lock = exact(recipient);
@@ -433,9 +433,9 @@ fn relation_surface_fails_closed_outside_its_contract() {
         (
             r#"
 module authoring_replace::frozen;
-resource Token has store, replace, relock { amount: u64, }
+pub resource Token has store, replace, relock { amount: u64, }
 
-action transfer(input token: Token, witness recipient: Address,  output next: Token) {
+pub action transfer(input token: Token, witness recipient: Address,  output next: Token) {
     replace token -> next {
         data { amount = same, };
         lock = exact_hash(recipient);
@@ -449,9 +449,9 @@ action transfer(input token: Token, witness recipient: Address,  output next: To
         (
             r#"
 module authoring_replace::untyped_hash;
-resource Token has store, replace, relock { amount: u64, }
+pub resource Token has store, replace, relock { amount: u64, }
 
-action transfer(input token: Token, witness recipient_hash: Hash,  output next: Token) {
+pub action transfer(input token: Token, witness recipient_hash: Hash,  output next: Token) {
     replace token -> next {
         data { amount = same, };
         lock = exact_hash(recipient_hash);
@@ -465,9 +465,9 @@ action transfer(input token: Token, witness recipient_hash: Hash,  output next: 
         (
             r#"
 module authoring_replace::unknown_field;
-resource Token has store, replace, relock { amount: u64, }
+pub resource Token has store, replace, relock { amount: u64, }
 
-action transfer(input token: Token, witness recipient: Address,  output next: Token) {
+pub action transfer(input token: Token, witness recipient: Address,  output next: Token) {
     replace token -> next {
         data = same except { owner = recipient, };
         lock = same;
@@ -481,9 +481,9 @@ action transfer(input token: Token, witness recipient: Address,  output next: To
         (
             r#"
 module authoring_replace::missing_treatment;
-resource Token has store, replace, relock { amount: u64 }
+pub resource Token has store, replace, relock { amount: u64 }
 
-action transfer(input token: Token, witness recipient: Address,  output next: Token) {
+pub action transfer(input token: Token, witness recipient: Address,  output next: Token) {
     replace token -> next {
         data { amount = same };
         capacity = same;
@@ -496,9 +496,9 @@ action transfer(input token: Token, witness recipient: Address,  output next: To
         (
             r#"
 module authoring_replace::partial_data;
-resource Token has store, replace, relock { owner: Address, amount: u64, }
+pub resource Token has store, replace, relock { owner: Address, amount: u64, }
 
-action transfer(input token: Token, witness recipient: Address,  output next: Token) {
+pub action transfer(input token: Token, witness recipient: Address,  output next: Token) {
     replace token -> next {
         data { amount = same, };
         lock = same;
@@ -512,9 +512,9 @@ action transfer(input token: Token, witness recipient: Address,  output next: To
         (
             r#"
 module authoring_replace::looped;
-resource Token has store, consume { amount: u64 }
+pub resource Token has store, consume { amount: u64 }
 
-action loopy(input token: Token, witness rounds: u64) -> u64 {
+pub action loopy(input token: Token, witness rounds: u64) -> u64 {
     for i in 0..rounds {
         consume token;
     }
@@ -569,10 +569,10 @@ fn successor_metadata_clauses_are_explicit_and_the_old_identity_alias_rejects() 
 fn fieldless_enum_resource_fields_verify_computed_scalar_values_in_ckb_vm() {
     let source = r#"
 module enum_output_field;
-enum Color { Red, Blue, }
-resource Badge has store, create { color: Color, amount: u64, }
+pub enum Color { Red, Blue, }
+pub resource Badge has store, create { color: Color, amount: u64, }
 
-action mint(witness blue: bool,  output output: Badge) {
+pub action mint(witness blue: bool,  output output: Badge) {
     let color = if blue { Color::Blue } else { Color::Red };
     create output = Badge { color, amount: 7, }
 }
@@ -609,8 +609,8 @@ action mint(witness blue: bool,  output output: Badge) {
 fn fieldless_enum_flow_edges_accept_only_the_declared_runtime_transition_in_ckb_vm() {
     let source = r#"
 module enum_output_flow;
-enum OfferState { Created, Live, Filled, Cancelled, }
-resource Offer has store { state: OfferState, amount: u64, }
+pub enum OfferState { Created, Live, Filled, Cancelled, }
+pub resource Offer has store { state: OfferState, amount: u64, }
 
 flow OfferFlow for Offer.state {
     initial Created;
@@ -620,7 +620,7 @@ flow OfferFlow for Offer.state {
     Live -> Cancelled;
 }
 
-action accept(input input: Offer,  output output: Offer) {
+pub action accept(input input: Offer,  output output: Offer) {
     transition input.state: Live -> output.state: Filled;
     let amount = input.amount;
     create output = Offer { state: OfferState::Filled, amount, }

@@ -226,8 +226,6 @@ impl SimulateInterpreter {
                 .iter()
                 .filter_map(|item| match item {
                     Item::Resource(definition) => Some((definition.name.clone(), definition.identity.clone())),
-                    Item::Shared(definition) => Some((definition.name.clone(), definition.identity.clone())),
-                    Item::Receipt(definition) => Some((definition.name.clone(), definition.identity.clone())),
                     _ => None,
                 })
                 .collect(),
@@ -485,7 +483,7 @@ impl SimulateInterpreter {
             Expr::Integer(n) => Ok(SimValue::Integer(*n)),
             Expr::Bool(b) => Ok(SimValue::Bool(*b)),
             Expr::String(s) => Ok(SimValue::String(s.clone())),
-            Expr::ByteString(bytes) => Ok(SimValue::String(format!("0x{}", crate::hex_encode(bytes)))),
+            Expr::ByteString(bytes) => Ok(SimValue::Array(bytes.iter().map(|n| SimValue::Integer(*n as u128)).collect())),
             Expr::Identifier(name) => self
                 .env
                 .get(name)
@@ -1034,6 +1032,7 @@ impl SimulateInterpreter {
                 | "ckb::trusted_exec_cell_dep_u8_args"
                 | "ckb::trusted_exec_cell_dep_hex4"
                 | "ckb::trusted_spawn_wait_cell_dep_hex4"
+                | "ckb::trusted_spawn_wait_cell_dep_no_args"
                 | "ckb::trusted_spawn_read_cell_dep_u64"
                 | "ckb::trusted_spawn_read_cell_dep_bytes"
                 | "pipe_write_bytes"
@@ -1067,6 +1066,16 @@ impl SimulateInterpreter {
         let arg_strs: Vec<String> = args.iter().map(|v| v.to_string()).collect();
 
         match func_name.as_str() {
+            "bytes::concat" => {
+                let mut bytes = Vec::new();
+                for value in args {
+                    let SimValue::Array(items) = value else {
+                        return Ok(SimValue::Simulated { ty: "bytes".into(), description: "bytes::concat".into() });
+                    };
+                    bytes.extend(items);
+                }
+                return Ok(SimValue::Array(bytes));
+            }
             "vec_new" | "Vec::new" => return Ok(SimValue::Array(Vec::new())),
             "push" => {
                 return Ok(SimValue::Unit);
@@ -1344,7 +1353,7 @@ mod tests {
     #[test]
     fn failed_require_reports_the_observed_operands() {
         let ast = crate::frontend::parse(
-            "module failure; action check(witness value: u64) { require value > 9 && value < 20; }",
+            "module failure; pub action check(witness value: u64) { require value > 9 && value < 20; }",
             crate::CURRENT_EDITION,
         )
         .unwrap();
@@ -1368,7 +1377,7 @@ mod tests {
 
     #[test]
     fn failure_abi_maps_false_but_preserves_helper_failure() {
-        let module=parse_module("module checked; error Check { Inner = -128, Outer = 7, } private fn allowed(n: u64) -> bool {require n != 0 else Check::Inner; return n < 5;} action run(witness n: u64) { require allowed(n) else Check::Outer; }");
+        let module=parse_module("module checked; error Check { Inner = -128, Outer = 7, } private fn allowed(n: u64) -> bool {require n != 0 else Check::Inner; return n < 5;} pub action run(witness n: u64) { require allowed(n) else Check::Outer; }");
         for (n, exit, variant) in [(0, 128, "Inner"), (7, 7, "Outer")] {
             let mut interpreter = SimulateInterpreter::new(&module, 1000);
             let result = interpreter.simulate_action("run", &[SimValue::Integer(n)]);
@@ -1381,7 +1390,7 @@ mod tests {
 
     #[test]
     fn separate_requirements_stop_at_the_first_failure() {
-        let module = parse_module("module checks; action run(witness flag: bool) { require true; require flag; require true; }");
+        let module = parse_module("module checks; pub action run(witness flag: bool) { require true; require flag; require true; }");
         let mut passing = SimulateInterpreter::new(&module, 1_000);
         let result = passing.simulate_action("run", &[SimValue::Bool(true)]).unwrap();
         assert_eq!(result.trace.iter().filter(|event| matches!(event, TraceEvent::Assert { .. })).count(), 3);
@@ -1393,7 +1402,7 @@ mod tests {
 
     #[test]
     fn fresh_identity_derivation_keeps_the_simulator_boundary() {
-        let source = "module fresh_sim; resource Note has store,create {id:u64,} action mint(witness owner:Address,output next:Note) {fresh next {data {id=7,};lock=exact(owner);}}";
+        let source = "module fresh_sim; pub resource Note has store,create {id:u64,} pub action mint(witness owner:Address,output next:Note) {fresh next {data {id=7,};lock=exact(owner);}}";
         let module = parse_module(source);
         let mut interpreter = SimulateInterpreter::new(&module, 1000);
         let result = interpreter.simulate_action("mint", &[]).unwrap();
@@ -1408,7 +1417,7 @@ mod tests {
             !result.trace.iter().any(|event| matches!(event, TraceEvent::Create { .. })),
             "unique simulation retains its opaque operation boundary"
         );
-        let imported = source.replace("resource Note has store,create {id:u64,}", "use schema::Note;");
+        let imported = source.replace("pub resource Note has store,create {id:u64,}", "use schema::Note;");
         let module = parse_module(&imported);
         let mut interpreter = SimulateInterpreter::new(&module, 1000);
         let error = interpreter.simulate_action("mint", &[]).unwrap_err();
@@ -1420,7 +1429,7 @@ mod tests {
         let source = r#"
 module sim_test;
 
-action add(witness a: u64, witness b: u64) -> u64 {
+pub action add(witness a: u64, witness b: u64) -> u64 {
 
         let result = a + b;
         return result;
@@ -1438,11 +1447,11 @@ action add(witness a: u64, witness b: u64) -> u64 {
         let source = r#"
 module cell_test;
 
-resource Token has store, replace, relock, consume, burn {
+pub resource Token has store, replace, relock, consume, burn {
     amount: u64,
 }
 
-action mint(witness amount: u64) -> u64 {
+pub action mint(witness amount: u64) -> u64 {
 
         let token = create Token { amount: amount, };
         consume token;
@@ -1462,7 +1471,7 @@ action mint(witness amount: u64) -> u64 {
         let source = r#"
 module indexed_assignment;
 private struct Row has fixed { amount: i32, }
-action adjust(witness index: u64) -> i32 {
+pub action adjust(witness index: u64) -> i32 {
     let mut rhs: i32 = -3;
     let first: i32 = 10;
     let second: i32 = 20;
@@ -1487,11 +1496,11 @@ action adjust(witness index: u64) -> i32 {
         let source = r#"
 module ref_test;
 
-shared Config {
+pub resource Config contention(shared) {
     threshold: u64,
 }
 
-action check() -> u64 {
+pub action check() -> u64 {
 
         let cfg = read_ref::<Config>();
         cfg.threshold
@@ -1509,7 +1518,7 @@ action check() -> u64 {
         let source = r#"
 module branch_test;
 
-action classify(witness x: u64) -> u64 {
+pub action classify(witness x: u64) -> u64 {
 
         let result = 0;
         if x > 10 {
@@ -1533,9 +1542,9 @@ action classify(witness x: u64) -> u64 {
         let source = r#"
 module bounded_sim;
 
-resource Token has store, consume { amount: u64, }
+pub resource Token has store, consume { amount: u64, }
 
-action verify(input inputs: BoundedCellSet<Token, 2>, witness minimum: u64) -> u64 {
+pub action verify(input inputs: BoundedCellSet<Token, 2>, witness minimum: u64) -> u64 {
 
         let mut total: u64 = 0;
         consume_each token in inputs {
@@ -1567,9 +1576,9 @@ action verify(input inputs: BoundedCellSet<Token, 2>, witness minimum: u64) -> u
         let source = r#"
 module bounded_sim;
 
-resource Token has store, consume { amount: u64, }
+pub resource Token has store, consume { amount: u64, }
 
-action verify(input inputs: BoundedCellSet<Token, 2>) -> u64 {
+pub action verify(input inputs: BoundedCellSet<Token, 2>) -> u64 {
 
         consume_each token in inputs { require token.amount > 0; }
         return 0;
@@ -1588,9 +1597,9 @@ action verify(input inputs: BoundedCellSet<Token, 2>) -> u64 {
         let source = r#"
 module bounded_sim;
 
-resource Token has store, consume { amount: u64, }
+pub resource Token has store, consume { amount: u64, }
 
-action verify(input inputs: BoundedCellSet<Token, 3>) -> u64 {
+pub action verify(input inputs: BoundedCellSet<Token, 3>) -> u64 {
 
         consume_each token in inputs { require token.amount > 0; }
         return 0;
@@ -1612,10 +1621,10 @@ action verify(input inputs: BoundedCellSet<Token, 3>) -> u64 {
         let source = r#"
 module bounded_create_sim;
 
-struct Plan { amount: u64, }
-resource Token has store, consume { amount: u64, }
+pub struct Plan { amount: u64, }
+pub resource Token has store, consume { amount: u64, }
 
-action mint(witness plans: BoundedList<Plan, 2>, witness minimum: u64) -> u64 {
+pub action mint(witness plans: BoundedList<Plan, 2>, witness minimum: u64) -> u64 {
 
         create_each plan in plans {
             require plan.amount >= minimum;
@@ -1645,10 +1654,10 @@ action mint(witness plans: BoundedList<Plan, 2>, witness minimum: u64) -> u64 {
         let source = r#"
 module bounded_create_sim;
 
-struct Plan { amount: u64, }
-resource Token has store, consume { amount: u64, }
+pub struct Plan { amount: u64, }
+pub resource Token has store, consume { amount: u64, }
 
-action mint(witness plans: BoundedList<Plan, 2>) -> u64 {
+pub action mint(witness plans: BoundedList<Plan, 2>) -> u64 {
 
         create_each plan in plans { create Token { amount: plan.amount, } }
         return 0;
@@ -1667,10 +1676,10 @@ action mint(witness plans: BoundedList<Plan, 2>) -> u64 {
         let source = r#"
 module bounded_create_sim;
 
-struct Plan { amount: u64, }
-resource Token has store, consume { amount: u64, }
+pub struct Plan { amount: u64, }
+pub resource Token has store, consume { amount: u64, }
 
-action mint(witness plans: BoundedList<Plan, 3>) -> u64 {
+pub action mint(witness plans: BoundedList<Plan, 3>) -> u64 {
 
         create_each plan in plans {
             require plan.amount > 0;
@@ -1693,8 +1702,8 @@ action mint(witness plans: BoundedList<Plan, 3>) -> u64 {
     fn simulate_expression_statements_discard_values_before_later_checks() {
         let source = r#"
 module discarded_values;
-fn value() -> u64 { return 7; }
-action run() -> u64 {
+pub fn value() -> u64 { return 7; }
+pub action run() -> u64 {
 
         value();
         require false;
@@ -1710,12 +1719,12 @@ action run() -> u64 {
     fn simulate_tail_values_follow_callable_branch_and_block_positions() {
         let source = r#"
 module tail_values;
-fn value() -> u64 { 7 }
-fn choose(flag: bool) -> u64 {
+pub fn value() -> u64 { 7 }
+pub fn choose(flag: bool) -> u64 {
     value();
     if flag { 11 } else { { value(); 22 } }
 }
-action run(witness flag: bool) -> u64 {
+pub action run(witness flag: bool) -> u64 {
 
         if flag { value() } else { value() }
         choose(flag)
@@ -1733,11 +1742,11 @@ action run(witness flag: bool) -> u64 {
     fn simulate_explicit_return_inside_a_statement_block_still_exits_the_callable() {
         let source = r#"
 module block_return;
-fn value(flag: bool) -> u64 {
+pub fn value(flag: bool) -> u64 {
     if flag { { return 7; } }
     return 9;
 }
-action run(witness flag: bool) -> u64 {  value(flag) }
+pub action run(witness flag: bool) -> u64 {  value(flag) }
 "#;
         let module = parse_module(source);
         for (flag, expected) in [(true, 7), (false, 9)] {
@@ -1750,7 +1759,7 @@ action run(witness flag: bool) -> u64 {  value(flag) }
     fn simulate_for_visits_every_item_and_discards_body_values() {
         let source = r#"
 module complete_for;
-action run(witness values: [u64; 11]) -> u64 {
+pub action run(witness values: [u64; 11]) -> u64 {
 
         for value in values {
             require value == 1;
@@ -1777,7 +1786,7 @@ action run(witness values: [u64; 11]) -> u64 {
     fn simulate_while_reaches_checks_after_one_hundred_iterations() {
         let source = r#"
 module complete_while;
-action run() -> u64 {
+pub action run() -> u64 {
 
         let mut index = 0;
         while index < 101 {
@@ -1795,8 +1804,8 @@ action run() -> u64 {
     #[test]
     fn simulate_empty_loop_iterations_consume_the_explicit_step_budget() {
         for source in [
-            "module while_limit;\naction run() -> u64 {  while true {} return 0; }",
-            "module for_limit;\naction run(witness values: [u64; 11]) -> u64 {  for value in values {} return 0; }",
+            "module while_limit;\npub action run() -> u64 {  while true {} return 0; }",
+            "module for_limit;\npub action run(witness values: [u64; 11]) -> u64 {  for value in values {} return 0; }",
         ] {
             let module = parse_module(source);
             let mut interpreter = SimulateInterpreter::new(&module, 8);
@@ -1811,7 +1820,7 @@ action run() -> u64 {
     fn simulate_record_fields_do_not_swallow_runtime_or_budget_failures() {
         for value in ["new State { value: { require false; 7 } }", "create Token { value: { require false; 7 } }"] {
             let source = format!(
-                "module field_failure;\nstruct State {{ value: u64, }}\nresource Token has store, create {{ value: u64, }}\naction run() {{  let result = {value}; }}"
+                "module field_failure;\npub struct State {{ value: u64, }}\npub resource Token has store, create {{ value: u64, }}\npub action run() {{  let result = {value}; }}"
             );
             let module = parse_module(&source);
             let mut interpreter = SimulateInterpreter::new(&module, 1000);
@@ -1826,7 +1835,7 @@ action run() -> u64 {
         let source = r#"
 module limit_test;
 
-action infinite() -> u64 {
+pub action infinite() -> u64 {
 
         let x = 0;
         return x;

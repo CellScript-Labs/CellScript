@@ -16,21 +16,21 @@ use serde_json::Value;
 
 const SOURCE: &str = r#"
 module policy_artifact_checker;
-resource Token has store, consume { amount: u64, }
-action check_z() {  require true; }
-action check_a() {  require true; }
-action mint(witness amount: u64, witness recipient: Address) {
+pub resource Token has store, consume { amount: u64, }
+pub action check_z() {  require true; }
+pub action check_a() {  require true; }
+pub action mint(witness amount: u64, witness recipient: Address) {
 
     require amount > 0;
     create Token { amount: amount, } with_lock(recipient)
 }
-action burn(input token: Token) {  consume token; }
+pub action burn(input token: Token) {  consume token; }
 "#;
 
 const STACK_ARGS_SOURCE: &str = r#"
 module policy_stack_args;
-resource Token has store, consume { amount: u64, }
-action mint(
+pub resource Token has store, consume { amount: u64, }
+pub action mint(
     witness amount: u64, witness p1: u64, witness p2: u64,
     witness p3: u64, witness p4: u64, witness p5: u64,
     witness p6: u64, witness p7: u64, witness p8: u64,
@@ -85,8 +85,8 @@ fn external_fixture(source: &str, opt: cellscript::CompilerDiagnostics) -> Fixtu
 }
 const EXTERNAL_SOURCE: &str = r#"
 module external_codec;
-resource Token has store, consume { amount: u64, }
-action burn(input token: Token, witness value: u64) {
+pub resource Token has store, consume { amount: u64, }
+pub action burn(input token: Token, witness value: u64) {
      require token.amount > 0; require value > 0; consume token;
 }
 "#;

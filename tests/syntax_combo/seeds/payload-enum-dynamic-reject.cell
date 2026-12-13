@@ -2,7 +2,7 @@
 // audit: contains=variable-width or recursive
 module cellscript::audit::seed_payload_enum_dynamic_reject;
 
-enum DynamicPayload {
+pub enum DynamicPayload {
     None,
     Some(Vec<u8>),
 }

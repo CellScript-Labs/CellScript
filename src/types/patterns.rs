@@ -138,7 +138,7 @@ impl TypeChecker<'_> {
                     && (self.is_linear_type(expected)
                         || self.type_contains_reference(expected)
                         || self.collection_owner(expected).is_some()
-                        || self.resolve_cell_type_kind(type_name).is_some()
+                        || self.resolve_resource_policy(type_name).is_some()
                         || self.payload_type_runtime_width(expected, &mut HashSet::new()).is_none())
                 {
                     return Err(CompileError::new("record pattern `..` requires an owned, non-linear fixed-layout value", span));

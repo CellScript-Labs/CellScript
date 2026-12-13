@@ -26,6 +26,7 @@ fn browser_type_metadata(type_def: &ir::IrTypeDef, type_defs: &BTreeMap<String, 
             .map(|capability| metadata_capability_name(&capability))
             .collect(),
         claim_output: None,
+        shared_contention: false,
         flow_states: Vec::new(),
         flow_state_field: None,
         flow_transitions: Vec::new(),
@@ -71,7 +72,7 @@ fn browser_param_metadata(param: &ir::IrParam) -> ParamMetadata {
 fn browser_fail_closed_metadata(
     ir: &ir::IrModule,
     type_layouts: &MetadataTypeLayouts,
-    cell_type_kinds: &HashMap<String, ir::IrTypeKind>,
+    resource_policies: &crate::metadata_layout::ResourcePolicies,
     pure_const_returns: &HashMap<String, ir::IrConst>,
 ) -> (Vec<String>, Vec<VerifierObligationMetadata>) {
     let mut module_features = BTreeSet::new();
@@ -93,7 +94,7 @@ fn browser_fail_closed_metadata(
             &param_schema_vars,
             type_layouts,
             params,
-            cell_type_kinds,
+            resource_policies,
             return_type,
             pure_const_returns,
         );
@@ -119,7 +120,7 @@ fn browser_action_metadata(
     ir: &ir::IrModule,
     action: &ir::IrAction,
     type_layouts: &MetadataTypeLayouts,
-    cell_type_kinds: &HashMap<String, ir::IrTypeKind>,
+    resource_policies: &crate::metadata_layout::ResourcePolicies,
     pure_const_returns: &HashMap<String, ir::IrConst>,
 ) -> ActionMetadata {
     let param_schema_vars = schema_pointer_var_ids(&action.body, &action.params);
@@ -128,13 +129,13 @@ fn browser_action_metadata(
         &param_schema_vars,
         type_layouts,
         &action.params,
-        cell_type_kinds,
+        resource_policies,
         action.return_type.as_ref(),
         pure_const_returns,
     );
     let mut ckb_runtime_features = auto_lowered_aggregate_runtime_features_for_action(ir, action);
     ckb_runtime_features.extend(merge_ckb_runtime_features(
-        body_ckb_runtime_features(&action.name, &action.body, cell_type_kinds, type_layouts),
+        body_ckb_runtime_features(&action.name, &action.body, resource_policies, type_layouts),
         &action.params,
     ));
     let ckb_runtime_features = ckb_runtime_features.into_iter().collect::<Vec<_>>();
@@ -213,10 +214,10 @@ pub(super) fn compile_metadata_from_ir(
 ) -> CompileMetadata {
     let type_layouts = metadata_type_layouts(ir);
     let type_defs = metadata_type_defs_by_name(ir);
-    let cell_type_kinds = metadata_cell_type_kinds(ir);
+    let resource_policies = metadata_resource_policies(ir);
     let pure_const_returns = metadata_pure_const_returns(ir);
     let (fail_closed_runtime_features, verifier_obligations) =
-        browser_fail_closed_metadata(ir, &type_layouts, &cell_type_kinds, &pure_const_returns);
+        browser_fail_closed_metadata(ir, &type_layouts, &resource_policies, &pure_const_returns);
     let mut types = ir.external_type_defs.iter().map(|type_def| browser_type_metadata(type_def, &type_defs)).collect::<Vec<_>>();
     types.extend(ir.items.iter().filter_map(|item| match item {
         ir::IrItem::TypeDef(type_def) => Some(browser_type_metadata(type_def, &type_defs)),
@@ -227,7 +228,7 @@ pub(super) fn compile_metadata_from_ir(
         .iter()
         .filter_map(|item| match item {
             ir::IrItem::Action(action) => {
-                Some(browser_action_metadata(ir, action, &type_layouts, &cell_type_kinds, &pure_const_returns))
+                Some(browser_action_metadata(ir, action, &type_layouts, &resource_policies, &pure_const_returns))
             }
             _ => None,
         })
@@ -323,25 +324,25 @@ pub(super) fn compile_metadata_from_ir(
     let type_defs = metadata_type_defs_by_name(ir);
     let flow_states = metadata_flow_states(ir);
     let flow_state_fields = metadata_flow_state_fields(ir);
-    let cell_type_kinds = metadata_cell_type_kinds(ir);
+    let resource_policies = metadata_resource_policies(ir);
     let pure_const_returns = metadata_pure_const_returns(ir);
-    let fail_closed_runtime_features = module_fail_closed_runtime_features(ir, &type_layouts, &cell_type_kinds, &pure_const_returns);
-    let ckb_runtime_features = module_ckb_runtime_features(ir, &cell_type_kinds, &type_layouts);
-    let ckb_runtime_accesses = module_ckb_runtime_accesses(ir, &cell_type_kinds, &type_layouts);
+    let fail_closed_runtime_features = module_fail_closed_runtime_features(ir, &type_layouts, &resource_policies, &pure_const_returns);
+    let ckb_runtime_features = module_ckb_runtime_features(ir, &resource_policies, &type_layouts);
+    let ckb_runtime_accesses = module_ckb_runtime_accesses(ir, &resource_policies, &type_layouts);
     let verifier_obligations =
-        module_verifier_obligations(ir, &type_layouts, &flow_states, &flow_state_fields, &cell_type_kinds, &pure_const_returns);
+        module_verifier_obligations(ir, &type_layouts, &flow_states, &flow_state_fields, &resource_policies, &pure_const_returns);
     let proof_plan = module_proof_plan_metadata(
         ir,
         &type_layouts,
         &flow_states,
         &flow_state_fields,
-        &cell_type_kinds,
+        &resource_policies,
         &pure_const_returns,
         &ckb_runtime_accesses,
     );
     let collection_instantiations = module_collection_instantiation_metadata(ir, &type_layouts, &pure_const_returns);
     let transaction_runtime_input_requirements = transaction_runtime_input_requirements_from_obligations(&verifier_obligations);
-    let pool_primitives = module_pool_primitive_metadata(ir, &type_layouts, &cell_type_kinds, &pure_const_returns);
+    let pool_primitives = module_pool_primitive_metadata(ir, &type_layouts, &resource_policies, &pure_const_returns);
     let has_entry_params = module_has_entry_params(ir);
     let ckb_runtime_required = !ckb_runtime_features.is_empty();
     let standalone_runner_compatible = !ckb_runtime_required && !has_entry_params;
@@ -476,19 +477,19 @@ pub(super) fn compile_metadata_from_ir(
                         &param_schema_vars,
                         &type_layouts,
                         &action.params,
-                        &cell_type_kinds,
+                        &resource_policies,
                         action.return_type.as_ref(),
                         &pure_const_returns,
                     );
                     let mut ckb_runtime_features = auto_lowered_aggregate_runtime_features_for_action(ir, action);
                     ckb_runtime_features.extend(merge_ckb_runtime_features(
-                        body_ckb_runtime_features(&action.name, &action.body, &cell_type_kinds, &type_layouts),
+                        body_ckb_runtime_features(&action.name, &action.body, &resource_policies, &type_layouts),
                         &action.params,
                     ));
                     let ckb_runtime_features = ckb_runtime_features.into_iter().collect::<Vec<_>>();
                     let mut ckb_runtime_accesses = auto_lowered_aggregate_runtime_accesses_for_action(ir, action);
                     ckb_runtime_accesses.extend(merge_ckb_runtime_accesses(
-                        body_ckb_runtime_accesses(&action.params, &action.body, &cell_type_kinds, &type_layouts),
+                        body_ckb_runtime_accesses(&action.params, &action.body, &resource_policies, &type_layouts),
                         &action.params,
                     ));
                     let mut verifier_obligations = body_verifier_obligations(
@@ -503,7 +504,7 @@ pub(super) fn compile_metadata_from_ir(
                         &action.params,
                         &flow_states,
                         &flow_state_fields,
-                        &cell_type_kinds,
+                        &resource_policies,
                         action.return_type.as_ref(),
                         &pure_const_returns,
                     );
@@ -514,7 +515,7 @@ pub(super) fn compile_metadata_from_ir(
                         &action.body,
                         &action.params,
                         &type_layouts,
-                        &cell_type_kinds,
+                        &resource_policies,
                         &pure_const_returns,
                     );
                     let transaction_runtime_input_requirements =
@@ -544,7 +545,7 @@ pub(super) fn compile_metadata_from_ir(
                         params: param_metadata_for_body(
                             &action.params,
                             &action.body,
-                            &cell_type_kinds,
+                            &resource_policies,
                             &ir.enum_layouts,
                         ),
                         return_type: action.return_type.as_ref().map(ir_type_to_string),
@@ -601,16 +602,16 @@ pub(super) fn compile_metadata_from_ir(
                         &param_schema_vars,
                         &type_layouts,
                         &function.params,
-                        &cell_type_kinds,
+                        &resource_policies,
                         function.return_type.as_ref(),
                         &pure_const_returns,
                     );
                     let ckb_runtime_features = merge_ckb_runtime_features(
-                        body_ckb_runtime_features(&function.name, &function.body, &cell_type_kinds, &type_layouts),
+                        body_ckb_runtime_features(&function.name, &function.body, &resource_policies, &type_layouts),
                         &function.params,
                     );
                     let ckb_runtime_accesses = merge_ckb_runtime_accesses(
-                        body_ckb_runtime_accesses(&function.params, &function.body, &cell_type_kinds, &type_layouts),
+                        body_ckb_runtime_accesses(&function.params, &function.body, &resource_policies, &type_layouts),
                         &function.params,
                     );
                     let verifier_obligations = body_verifier_obligations(
@@ -625,7 +626,7 @@ pub(super) fn compile_metadata_from_ir(
                         &function.params,
                         &flow_states,
                         &flow_state_fields,
-                        &cell_type_kinds,
+                        &resource_policies,
                         function.return_type.as_ref(),
                         &pure_const_returns,
                     );
@@ -635,7 +636,7 @@ pub(super) fn compile_metadata_from_ir(
                         &function.body,
                         &function.params,
                         &type_layouts,
-                        &cell_type_kinds,
+                        &resource_policies,
                         &pure_const_returns,
                     );
                     let transaction_runtime_input_requirements =
@@ -654,7 +655,7 @@ pub(super) fn compile_metadata_from_ir(
                         params: param_metadata_for_body(
                             &function.params,
                             &function.body,
-                            &cell_type_kinds,
+                            &resource_policies,
                             &ir.enum_layouts,
                         ),
                         return_type: function.return_type.as_ref().map(ir_type_to_string),
@@ -686,14 +687,14 @@ pub(super) fn compile_metadata_from_ir(
                         &param_schema_vars,
                         &type_layouts,
                         &lock.params,
-                        &cell_type_kinds,
+                        &resource_policies,
                         None,
                         &pure_const_returns,
                     );
                     let ckb_runtime_features =
-                        merge_ckb_runtime_features(body_ckb_runtime_features(&lock.name, &lock.body, &cell_type_kinds, &type_layouts), &lock.params);
+                        merge_ckb_runtime_features(body_ckb_runtime_features(&lock.name, &lock.body, &resource_policies, &type_layouts), &lock.params);
                     let ckb_runtime_accesses =
-                        merge_ckb_runtime_accesses(body_ckb_runtime_accesses(&lock.params, &lock.body, &cell_type_kinds, &type_layouts), &lock.params);
+                        merge_ckb_runtime_accesses(body_ckb_runtime_accesses(&lock.params, &lock.body, &resource_policies, &type_layouts), &lock.params);
                     let verifier_obligations = body_verifier_obligations(
                         "lock",
                         &lock.name,
@@ -706,12 +707,12 @@ pub(super) fn compile_metadata_from_ir(
                         &lock.params,
                         &flow_states,
                         &flow_state_fields,
-                        &cell_type_kinds,
+                        &resource_policies,
                         None,
                         &pure_const_returns,
                     );
                     let pool_primitives =
-                        body_pool_primitive_metadata("lock", &lock.name, &lock.body, &lock.params, &type_layouts, &cell_type_kinds, &pure_const_returns);
+                        body_pool_primitive_metadata("lock", &lock.name, &lock.body, &lock.params, &type_layouts, &resource_policies, &pure_const_returns);
                     let transaction_runtime_input_requirements =
                         transaction_runtime_input_requirements_from_obligations(&verifier_obligations);
                     let proof_plan = crate::proof_plan::build_for_body(
@@ -730,7 +731,7 @@ pub(super) fn compile_metadata_from_ir(
                         params: param_metadata_for_body(
                             &lock.params,
                             &lock.body,
-                            &cell_type_kinds,
+                            &resource_policies,
                             &ir.enum_layouts,
                         ),
                         consume_set: lock.body.consume_set.iter().map(cell_pattern_metadata).collect(),

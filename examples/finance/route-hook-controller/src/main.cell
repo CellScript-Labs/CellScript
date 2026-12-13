@@ -3,12 +3,12 @@ module finance_route_hook_controller;
 use finance_route::{RouteIntent, check_route};
 use finance_route_hook::route_approval;
 
-private const MANAGER: [u8; 32] = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
-private const NETWORK: [u8; 32] = MANAGER;
-private const CALLBACK: [u8; 32] = MANAGER;
-private const CALLBACK_DEP: u64 = 0;
+const MANAGER: [u8; 32] = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+const NETWORK: [u8; 32] = MANAGER;
+const CALLBACK: [u8; 32] = MANAGER;
+const CALLBACK_DEP: u64 = 0;
 
-private fn authorised_hook(intent_index: u64, authorizer_index: u64, outputs: u64) -> bool {
+fn authorised_hook(intent_index: u64, authorizer_index: u64, outputs: u64) -> bool {
     if (intent_index != 8) || (authorizer_index != 9) || (ckb::cell_count(source::input(0)) != 11) ||
         (ckb::cell_count(source::output(0)) != outputs) || (Hash::from_bytes(MANAGER) == Hash::zero()) ||
         (Hash::from_bytes(CALLBACK) == Hash::zero()) {
@@ -31,7 +31,7 @@ private fn authorised_hook(intent_index: u64, authorizer_index: u64, outputs: u6
     return (ckb::cell_capacity(change) as u128 + receipt_capacity) == ckb::cell_capacity(manager) as u128;
 }
 
-public lock verify_child(witness mode: u64, witness intent_index: u64, witness authorizer_index: u64) {
+pub lock verify_child(witness mode: u64, witness intent_index: u64, witness authorizer_index: u64) {
     require check_route(mode, intent_index, authorizer_index);
     if mode == 2 {
         return true;
@@ -44,7 +44,7 @@ public lock verify_child(witness mode: u64, witness intent_index: u64, witness a
     return true;
 }
 
-public lock verify_receipt(witness mode: u64, witness intent_index: u64, witness authorizer_index: u64) {
+pub lock verify_receipt(witness mode: u64, witness intent_index: u64, witness authorizer_index: u64) {
     require check_route(mode, intent_index, authorizer_index);
     if mode == 2 {
         return true;

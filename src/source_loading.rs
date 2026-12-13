@@ -235,8 +235,6 @@ fn qualified_generic_calls(module: &ast::Module, resolver: &ModuleResolver) -> B
     for item in &module.items {
         let validity = match item {
             ast::Item::Resource(definition) => definition.validity.as_ref(),
-            ast::Item::Shared(definition) => definition.validity.as_ref(),
-            ast::Item::Receipt(definition) => definition.validity.as_ref(),
             ast::Item::Struct(definition) => definition.validity.as_ref(),
             _ => None,
         };

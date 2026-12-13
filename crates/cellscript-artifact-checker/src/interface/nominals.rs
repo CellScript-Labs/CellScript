@@ -26,7 +26,7 @@ fn module(value: &str) -> bool {
     value.len() <= 512 && value.split("::").all(identifier)
 }
 fn visibility(value: &str) -> bool {
-    matches!(value, "implicit-public" | "public" | "public(package)" | "private")
+    matches!(value, "public" | "public(package)" | "private")
 }
 
 /// Canonical bounded name resolution, not a checked receipt constructor.
@@ -127,14 +127,14 @@ pub(crate) fn verify_catalog(record: &TypedSemanticRecord) -> Result<(), Checker
             || !names.insert((declaration.module.as_str(), declaration.name.as_str()))
             || declaration.fields.len() > 64
             || declaration.variants.len() > 32
-            || !matches!(declaration.kind.as_str(), "resource" | "shared" | "receipt" | "struct" | "enum")
+            || !matches!(declaration.kind.as_str(), "resource" | "struct" | "enum")
             || declaration.type_identity.as_ref().is_some_and(|identity| identity.is_empty() || identity.len() > 512)
         {
             return Err(invalid("nominal declaration has invalid identity, kind or bounded shape"));
         }
         crate::value_abilities::declared(&declaration.abilities)?;
         let ordinary = matches!(declaration.kind.as_str(), "struct" | "enum");
-        if declaration.kind != "receipt" && declaration.claim_output.is_some() {
+        if declaration.kind != "resource" && (declaration.claim_output.is_some() || declaration.shared_contention) {
             return Err(invalid("nominal receipt claim result is attached to another type kind"));
         }
         let capabilities = declaration.capabilities.iter().collect::<BTreeSet<_>>();
@@ -277,7 +277,7 @@ pub(crate) fn verify_catalog(record: &TypedSemanticRecord) -> Result<(), Checker
 
 pub(super) fn check_public(interface: &PackageInterface, record: &TypedSemanticRecord) -> Result<(), CheckerError> {
     let Some(catalog) = &record.nominal_declarations else { return Ok(()) };
-    let exported = |visibility: &str| matches!(visibility, "public" | "implicit-public");
+    let exported = |visibility: &str| matches!(visibility, "public");
     let mut types = catalog
         .declarations
         .iter()
@@ -336,6 +336,7 @@ pub(super) fn check_public(interface: &PackageInterface, record: &TypedSemanticR
         }
         if ty.identity_policy.as_deref()
             != (!matches!(declaration.kind.as_str(), "struct" | "enum")).then_some(declaration.identity_policy.as_str())
+            || declaration.shared_contention != ty.shared_contention
             || declaration.claim_output != ty.claim_output
         {
             return Err(mismatch("public Cell identity or receipt claim result differs from its retained declaration"));

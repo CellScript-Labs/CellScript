@@ -4,24 +4,24 @@ use std::{collections::BTreeMap, process::Command};
 
 const SOURCE: &str = r#"
 module fixed_builder;
-resource Packet has store {
+pub resource Packet has store {
     flag: bool, small: u8, half: u16, word: u32, signed: i32,
     large: u64, wide: u128, asset: Hash, owner: Address, bytes: [u8; 3],
 }
-struct Plain { id: u64, }
-resource Aggregate has store { value: Plain, }
-resource Dynamic has store { value: Vec<u8>, }
-resource __proto__ has store { value: u8, }
-action inspect() -> u64 {  return 0; }
+pub struct Plain { id: u64, }
+pub resource Aggregate has store { value: Plain, }
+pub resource Dynamic has store { value: Vec<u8>, }
+pub resource __proto__ has store { value: u8, }
+pub action inspect() -> u64 {  return 0; }
 "#;
 
 #[test]
 fn ordinary_fixed_witness_records_use_named_fields_and_their_declared_layout() {
     let source = r#"
 module fixed_witness;
-struct Terms has fixed, serializable { amount: u64, recipient: Hash, }
-resource Packet has store { amount: u64, recipient: Hash, }
-action inspect(witness terms: Terms) -> u64 { return terms.amount; }
+pub struct Terms has fixed, serializable { amount: u64, recipient: Hash, }
+pub resource Packet has store { amount: u64, recipient: Hash, }
+pub action inspect(witness terms: Terms) -> u64 { return terms.amount; }
 "#;
     let mut metadata = cellscript::compile_metadata(source, cellscript::CellScriptEdition::Edition2027, None).unwrap();
     let amount = 17u64.to_le_bytes();

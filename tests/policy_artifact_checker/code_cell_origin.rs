@@ -327,13 +327,13 @@ fn fixed_cell_fields_accept_rebound_native_u64_and_reject_unknown_field_profiles
             fixed_cell_storage(&changed).unwrap();
             assert_eq!(fixed_cell_fields(&changed).unwrap_err().code, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
         }
-        let signed = "module signed_cell_fields;\nresource Token has store, consume { signed: i32, }\naction burn(input token: Token, witness zero: i32) {  require token.signed < zero; consume token; }";
+        let signed = "module signed_cell_fields;\npub resource Token has store, consume { signed: i32, }\npub action burn(input token: Token, witness zero: i32) {  require token.signed < zero; consume token; }";
         let fixture = Fixture::new_source_with(signed, CellScriptEdition::Edition2027, opt, selected.clone());
         fixed_cell_storage(&fixture).unwrap();
         assert_eq!(fixed_cell_fields(&fixture).unwrap_err().code, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
         // Fixed nested projections are executable, but the optional direct
         // unsigned-scalar field profile must still reject aggregate fields.
-        let nested = "module nested_cell_fields;\nstruct Inner has copy, drop, store, fixed, serializable, non_linear { x: u64, }\nresource Token has store, consume { inner: Inner, }\naction burn(input token: Token) {  require token.inner.x > 0; consume token; }";
+        let nested = "module nested_cell_fields;\npub struct Inner has copy, drop, store, fixed, serializable, non_linear { x: u64, }\npub resource Token has store, consume { inner: Inner, }\npub action burn(input token: Token) {  require token.inner.x > 0; consume token; }";
         let fixture = Fixture::new_source_with(nested, CellScriptEdition::Edition2027, opt, selected.clone());
         fixed_cell_storage(&fixture).unwrap();
         assert_eq!(fixed_cell_fields(&fixture).unwrap_err().code, CheckerRejectionCode::V2420TypedMachineBindingInvalid);

@@ -46,7 +46,7 @@ pub(crate) fn validate_types(typed: &crate::TypedSemanticRecord) -> Result<(), c
 }
 
 pub(crate) fn fixed_cell_width(schema: &str, types: &BTreeMap<&str, &TypedSemanticType>) -> Option<u32> {
-    let ty = types.get(schema).filter(|ty| matches!(ty.kind.as_str(), "resource" | "shared" | "receipt"))?;
+    let ty = types.get(schema).filter(|ty| matches!(ty.kind.as_str(), "resource"))?;
     let width = packed_width(ty, |ty| {
         primitive_width(ty).or_else(|| record_width(ty, types)).or_else(|| record_array_layout(ty, types).map(|(_, _, bytes)| bytes))
     })?;
@@ -61,7 +61,7 @@ pub(crate) fn field_type(owner: &str, field: &str, types: &BTreeMap<&str, &Typed
         schema(owner)?
     };
     let ty = types.get(schema)?;
-    if !matches!(ty.kind.as_str(), "resource" | "shared" | "receipt") {
+    if !matches!(ty.kind.as_str(), "resource") {
         return None;
     }
     if ty.fields.iter().any(|field| crate::checker::is_nested_source_type(&field.ty)) {

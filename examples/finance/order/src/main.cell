@@ -20,31 +20,31 @@ use finance_allocation::{
     credited_amount
 };
 // The witness mode tags are part of the deployed entry ABI.
-private const INITIALIZE: u64 = 0;
+const INITIALIZE: u64 = 0;
 
-private const PARTIAL_FILL: u64 = 1;
+const PARTIAL_FILL: u64 = 1;
 
-private const FINAL_FILL: u64 = 2;
+const FINAL_FILL: u64 = 2;
 
-private const CANCEL: u64 = 3;
+const CANCEL: u64 = 3;
 
-private const DIRECT_PARTIAL_FILL: u64 = 4;
+const DIRECT_PARTIAL_FILL: u64 = 4;
 
-private const DIRECT_FINAL_FILL: u64 = 5;
+const DIRECT_FINAL_FILL: u64 = 5;
 
-private const SHARED_PARTIAL_FILL: u64 = 6;
+const SHARED_PARTIAL_FILL: u64 = 6;
 // Overpayment is a donation; cumulative entitlement follows filled volume.
-public lock verify(witness mode: u64, witness input_base: u64, witness output_base: u64, witness sold: u128,
+pub lock verify(witness mode: u64, witness input_base: u64, witness output_base: u64, witness sold: u128,
 witness paid: u128, witness taker: Hash, witness requested_issuer: Hash,) {
     check_order(mode, input_base, output_base, sold, paid, taker, requested_issuer)
 }
 
-private fn requested_asset_matches(expected: Hash, issuer: Hash) -> bool {
+fn requested_asset_matches(expected: Hash, issuer: Hash) -> bool {
     let requested = script::new(asset_code_hash(), 4, script::args(issuer));
     return (script::hash(requested) == ckb::script_hash(expected));
 }
 
-private fn input_asset(index: u64, asset: Hash, owner: Hash) -> bool {
+fn input_asset(index: u64, asset: Hash, owner: Hash) -> bool {
     let cell = source::input(index);
     if (ckb::cell_data_size(cell) != 16) || (ckb::input::<AssetData>(index).data.amount > 1000000000000) {
         return false;
@@ -57,7 +57,7 @@ private fn input_asset(index: u64, asset: Hash, owner: Hash) -> bool {
     return true;
 }
 
-private fn output_asset(index: u64, asset: Hash, owner: Hash, amount: u128) -> bool {
+fn output_asset(index: u64, asset: Hash, owner: Hash, amount: u128) -> bool {
     let cell = source::output(index);
     if (ckb::cell_data_size(cell) != 16) || (amount > 1000000000000) {
         return false;
@@ -68,7 +68,7 @@ private fn output_asset(index: u64, asset: Hash, owner: Hash, amount: u128) -> b
     return (ckb::output::<AssetData>(index).data.amount == amount);
 }
 
-private fn output_change(index: u64, owner: Hash) -> bool {
+fn output_change(index: u64, owner: Hash) -> bool {
     let cell = source::output(index);
     if ckb::cell_has_type(cell) || (ckb::cell_data_size(cell) != 0) {
         return false;
@@ -77,7 +77,7 @@ private fn output_change(index: u64, owner: Hash) -> bool {
     return true;
 }
 
-private fn input_escrow(index: u64, order: Hash, controller: Hash, asset: Hash, amount: u128) -> bool {
+fn input_escrow(index: u64, order: Hash, controller: Hash, asset: Hash, amount: u128) -> bool {
     let cell = source::input(index);
     if (ckb::cell_data_size(cell) != 112) {
         return false;
@@ -101,7 +101,7 @@ private fn input_escrow(index: u64, order: Hash, controller: Hash, asset: Hash, 
     return true;
 }
 
-private fn output_escrow(index: u64, order: Hash, controller: Hash, asset: Hash, amount: u128) -> bool {
+fn output_escrow(index: u64, order: Hash, controller: Hash, asset: Hash, amount: u128) -> bool {
     let cell = source::output(index);
     if (ckb::cell_data_size(cell) != 112) {
         return false;
@@ -125,7 +125,7 @@ private fn output_escrow(index: u64, order: Hash, controller: Hash, asset: Hash,
     return true;
 }
 
-private fn unique_order(order: Hash, code: Hash, expected_inputs: u64, expected_outputs: u64) -> bool {
+fn unique_order(order: Hash, code: Hash, expected_inputs: u64, expected_outputs: u64) -> bool {
     let inputs = ckb::cell_count(source::input(0));
     let outputs = ckb::cell_count(source::output(0));
     let mut found_input = 0;
@@ -159,7 +159,7 @@ private fn unique_order(order: Hash, code: Hash, expected_inputs: u64, expected_
     return (controllers == 1) && (found_input == expected_inputs) && (found_output == expected_outputs);
 }
 
-private struct ActiveOrder {
+struct ActiveOrder {
     identity: Hash,
     code: Hash,
     controller: Hash,
@@ -170,7 +170,7 @@ private struct ActiveOrder {
     proceeds: Hash,
 }
 
-private struct Fill {
+struct Fill {
     sold: u128,
     paid: u128,
     filled: u128,
@@ -178,7 +178,7 @@ private struct Fill {
     remaining: u128,
 }
 
-private fn check_partial_successor(input_index: u64, output_index: u64, order: ActiveOrder, fill: Fill) -> bool {
+fn check_partial_successor(input_index: u64, output_index: u64, order: ActiveOrder, fill: Fill) -> bool {
     let Fill { filled, entitlement, remaining, .. } = fill;
     let before = source::input(input_index);
     let after = source::output(output_index);
@@ -212,7 +212,7 @@ private fn check_partial_successor(input_index: u64, output_index: u64, order: A
     return ckb::cell_capacity(source::input(escrow_in)) == ckb::cell_capacity(source::output(escrow_out));
 }
 
-private fn initialize_order(order: Hash, code: Hash, controller: Hash, maker: Hash, sold_asset: Hash,
+fn initialize_order(order: Hash, code: Hash, controller: Hash, maker: Hash, sold_asset: Hash,
 total: u128, filled: u128, entitlement: u128,) -> bool {
     let before = source::input(1);
     if ckb::cell_has_type(before) || !unique_order(order, code, 0, 1) {
@@ -253,7 +253,7 @@ total: u128, filled: u128, entitlement: u128,) -> bool {
     return output_change(3, maker);
 }
 
-private fn check_shared_fill(ib: u64, ob: u64, outputs: u64, order: ActiveOrder, fill: Fill, taker: Hash) -> bool {
+fn check_shared_fill(ib: u64, ob: u64, outputs: u64, order: ActiveOrder, fill: Fill, taker: Hash) -> bool {
     if (ib == 0) || (fill.remaining == 0) || (outputs <= ob + 1) {
         return false;
     }
@@ -272,7 +272,7 @@ private fn check_shared_fill(ib: u64, ob: u64, outputs: u64, order: ActiveOrder,
     return check_partial_successor(ib, ob, order, fill);
 }
 
-private fn check_direct_fill(mode: u64, ib: u64, ob: u64, outputs: u64, order: ActiveOrder, fill: Fill,
+fn check_direct_fill(mode: u64, ib: u64, ob: u64, outputs: u64, order: ActiveOrder, fill: Fill,
 taker: Hash,) -> bool {
     if (mode == DIRECT_FINAL_FILL) {
         if (fill.remaining != 0) || (outputs <= ob + 2) || !unique_order(order.identity, order.code,
@@ -302,7 +302,7 @@ taker: Hash,) -> bool {
     return output_change(ob + 3, taker);
 }
 
-private fn check_wallet_fill(mode: u64, ib: u64, ob: u64, inputs: u64, outputs: u64, order: ActiveOrder,
+fn check_wallet_fill(mode: u64, ib: u64, ob: u64, inputs: u64, outputs: u64, order: ActiveOrder,
 fill: Fill, taker: Hash,) -> bool {
     let payment_input = ib + 3;
     if (inputs <= payment_input) || !input_asset(payment_input, order.requested_asset, taker) {
@@ -353,7 +353,7 @@ fill: Fill, taker: Hash,) -> bool {
     return output_change(capacity_change, taker);
 }
 
-private fn check_order(mode: u64, ib: u64, ob: u64, sold: u128, paid: u128, taker: Hash, requested_issuer: Hash) -> bool {
+fn check_order(mode: u64, ib: u64, ob: u64, sold: u128, paid: u128, taker: Hash, requested_issuer: Hash) -> bool {
     let inputs = ckb::cell_count(source::input(0));
     let outputs = ckb::cell_count(source::output(0));
     if (inputs > 32) || (outputs > 32) || (ib > 29) || (ob > 29) || (mode > SHARED_PARTIAL_FILL) {

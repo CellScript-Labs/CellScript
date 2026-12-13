@@ -18,18 +18,18 @@ fn public_parser_rejects_token_streams_without_eof() -> Result<()> {
 fn generic_lookahead_does_not_cross_comparisons_or_function_boundaries() {
     let source = r#"
 module comparison_boundary;
-fn before(index: u64, end: u64, start: u64) -> bool {
+pub fn before(index: u64, end: u64, start: u64) -> bool {
     while (index < 3) { break; }
     if (end < start) || (end - start < 4) { return false; }
     return true;
 }
-fn after() -> (u64, u64) { return (0, 0); }
+pub fn after() -> (u64, u64) { return (0, 0); }
 "#;
     assert_eq!(parse(&lex(source).unwrap()).unwrap().items.len(), 2);
     for source in [
-        "module generic_call;\nfn f() -> u64 { return choose::<u64>(1); }",
-        "module generic_struct;\nfn f() -> u64 { let x = new Box<[u8; 32]> { value: 0, }; return 0; }",
-        "module generic_nested;\nfn f() -> u64 { return choose::<Box<u64>>(1); }",
+        "module generic_call;\npub fn f() -> u64 { return choose::<u64>(1); }",
+        "module generic_struct;\npub fn f() -> u64 { let x = new Box<[u8; 32]> { value: 0, }; return 0; }",
+        "module generic_nested;\npub fn f() -> u64 { return choose::<Box<u64>>(1); }",
     ] {
         parse(&lex(source).unwrap()).unwrap();
     }
@@ -64,7 +64,7 @@ fn lifecycle_words_parse_as_ordinary_names_without_an_operand() -> Result<()> {
 #[test]
 fn fixed_value_profile_expands_to_the_canonical_closed_ability_set() {
     let module = parse(
-            &lex("module profile;\nstruct Pair<T: fixed_value> { left: T, right: T, }\nfn id<T: non_linear + fixed + copy + serializable + store + drop>(value: T) -> T { value }")
+            &lex("module profile;\npub struct Pair<T: fixed_value> { left: T, right: T, }\npub fn id<T: non_linear + fixed + copy + serializable + store + drop>(value: T) -> T { value }")
                 .unwrap(),
         )
         .unwrap();
@@ -73,13 +73,13 @@ fn fixed_value_profile_expands_to_the_canonical_closed_ability_set() {
     assert_eq!(pair.type_params[0].constraints, ValueAbility::FIXED_VALUE_PROFILE);
     assert_eq!(id.type_params[0].constraints, ValueAbility::FIXED_VALUE_PROFILE);
 
-    let error = parse(&lex("module duplicate;\nfn id<T: fixed_value + copy>(value: T) -> T { value }").unwrap()).unwrap_err();
+    let error = parse(&lex("module duplicate;\npub fn id<T: fixed_value + copy>(value: T) -> T { value }").unwrap()).unwrap_err();
     assert!(error.message.contains("duplicate 'copy' constraint"), "unexpected error: {error}");
 
     for source in [
-        "module cells;\nresource Vault<T: fixed_value> { value: u64 }",
-        "module actions;\naction verify<T: fixed_value>() { verification }",
-        "module locks;\nlock verify<T: fixed_value>() { true }",
+        "module cells;\npub resource Vault<T: fixed_value> { value: u64 }",
+        "module actions;\npub action verify<T: fixed_value>() { verification }",
+        "module locks;\npub lock verify<T: fixed_value>() { true }",
     ] {
         assert!(parse(&lex(source).unwrap()).is_err(), "generic Cell-backed declarations and entries must remain rejected: {source}");
     }
@@ -90,7 +90,7 @@ fn parses_labeled_loop_control() {
     let source = r#"
 module loop_control;
 
-fn count() -> u64 {
+pub fn count() -> u64 {
     label outer: for i in 0..4 {
         while i < 3 {
             continue;
@@ -117,7 +117,7 @@ fn test_parse_resource() {
     let input = r#"
 module test;
 
-resource Token has store, replace, relock, consume, burn {
+pub resource Token has store, replace, relock, consume, burn {
     amount: u64,
     symbol: [u8; 8],
 }
@@ -133,7 +133,7 @@ fn parse_diagnostics_collects_multiple_statement_errors() {
     let input = r#"
 module test;
 
-action bad() -> bool {
+pub action bad() -> bool {
 
         let first: u64 true
         let second: bool 1
@@ -152,11 +152,11 @@ fn parse_diagnostics_collects_multiple_top_level_errors() {
     let input = r#"
 module test;
 
-resource BrokenOne {
+pub resource BrokenOne {
     amount:
 }
 
-resource BrokenTwo {
+pub resource BrokenTwo {
     amount:
 }
 "#;
@@ -173,7 +173,7 @@ fn test_parse_sole_inline_capability_declaration() {
     let input = r#"
 module test;
 
-resource Token has store, replace, relock, destroy {
+pub resource Token has store, replace, relock, destroy {
     amount: u64,
 }
 "#;
@@ -195,7 +195,7 @@ fn test_parse_invariant() {
     let input = r#"
 module test;
 
-invariant token_conservation {
+pub invariant token_conservation {
     trigger: type_group;
     scope: group;
     reads: group_inputs<Token>.amount, group_outputs<Token>.amount;
@@ -226,7 +226,7 @@ fn test_parse_aggregate_invariant_primitives() {
     let input = r#"
 module test;
 
-invariant token_conservation {
+pub invariant token_conservation {
     trigger: type_group;
     reads: group_inputs<Token>.amount, group_outputs<Token>.amount;
     assert_conserved(Token.amount);
@@ -264,14 +264,14 @@ fn test_parse_rejects_unknown_generic_invariant_source_view() {
     let input = r#"
 module test;
 
-invariant invalid_source {
+pub invariant invalid_source {
     trigger: type_group;
     scope: group;
     reads: mystery<Token>.amount
     assert_conserved(Token.amount)
 }
 
-resource Token {
+pub resource Token {
     amount: u64
 }
 "#;
@@ -285,7 +285,7 @@ fn test_parse_invariant_assert_statement() {
     let input = r#"
 module test;
 
-invariant token_conservation {
+pub invariant token_conservation {
     trigger: type_group;
     scope: group;
     reads: group_inputs<Token>.amount, group_outputs<Token>.amount;
@@ -309,7 +309,7 @@ fn test_parse_type_id_attribute() {
 module test;
 
 #[type_id("cellscript::token::Token:v1")]
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 "#;
@@ -329,7 +329,7 @@ fn test_rejects_type_id_on_action() {
 module test;
 
 #[type_id("cellscript::action:v1")]
-action run() -> u64 {
+pub action run() -> u64 {
     verification
     return 0
 }
@@ -345,7 +345,7 @@ fn test_rejects_generic_resource_definition() {
     let input = r#"
 module test;
 
-resource Vault<T> has store {
+pub resource Vault<T> has store {
     content: T
 }
 "#;
@@ -360,7 +360,7 @@ fn test_parse_action() {
     let input = r#"
 module test;
 
-action mint(witness amount: u64,  output token: Token) {
+pub action mint(witness amount: u64,  output token: Token) {
 
     create token = Token { amount: amount, symbol: b"TEST", }
 }
@@ -373,7 +373,7 @@ action mint(witness amount: u64,  output token: Token) {
 #[test]
 fn rejects_retired_effect_attributes() {
     for effect in ["Pure", "ReadOnly", "Creating", "Destroying", "Mutating"] {
-        let source = format!("module test;\n#[effect({effect})]\nfn inspect(value: u64) -> u64 {{ return value }}");
+        let source = format!("module test;\n#[effect({effect})]\npub fn inspect(value: u64) -> u64 {{ return value }}");
         let error = parse(&lex(&source).unwrap()).unwrap_err();
         assert!(error.message.contains("effect declarations have been removed"));
     }
@@ -392,7 +392,7 @@ flow OfferFlow for Offer.state {
     Live -> Filled by accept;
 }
 
-	action accept(input input: Offer,  output output: Offer) {
+	pub action accept(input input: Offer,  output output: Offer) {
 	    transition input.state: Live -> output.state: Filled;
 
             require output.state == OfferState::Filled;
@@ -456,7 +456,7 @@ fn test_parse_action_continuation_transitions() {
     let input = r#"
 module test;
 
-action settle(input input: Offer, input receipt: Receipt,  output output: Offer, output next_receipt: Receipt) {
+pub action settle(input input: Offer, input receipt: Receipt,  output output: Offer, output next_receipt: Receipt) {
     transition input -> output;
     transition receipt -> next_receipt;
 
@@ -480,7 +480,7 @@ fn test_rejects_transition_block() {
     let input = r#"
 module test;
 
-action accept(input: Offer,  output output: Offer) {
+pub action accept(input: Offer,  output output: Offer) {
     transition {
     }
     verification
@@ -497,7 +497,7 @@ fn test_rejects_legacy_move_as_ordinary_unexpected_token() {
     let input = r#"
 module test;
 
-action accept(input: Offer,  output output: Offer) {
+pub action accept(input: Offer,  output output: Offer) {
     move; input.state;: Live -> output.state: Filled
     verification
         require output.state == OfferState::Filled
@@ -513,7 +513,7 @@ fn test_rejects_transition_clause_without_state_colons() {
     let input = r#"
 module test;
 
-action accept(input: Offer,  output output: Offer) {
+pub action accept(input: Offer,  output output: Offer) {
     transition input.state Live -> output.state Filled
     verification
         require output.state == OfferState::Filled
@@ -529,7 +529,7 @@ fn test_accepts_action_brace_body_without_verification() {
     let input = r#"
 module test;
 
-action accept(input input: Offer,  output output: Offer) {
+pub action accept(input input: Offer,  output output: Offer) {
     require input.state == output.state;
 }
 "#;
@@ -543,7 +543,7 @@ fn test_rejects_where_action_proof_block_without_compatibility() {
     let input = r#"
 module test;
 
-action accept(input: Offer,  output output: Offer) {
+pub action accept(input: Offer,  output output: Offer) {
     where
         require input.state == output.state
 }
@@ -559,7 +559,7 @@ fn test_rejects_read_ref_as_type_qualifier() {
     let input = r#"
 module test;
 
-action grant(config: read_ref Config,  output grant: Grant) {
+pub action grant(config: read_ref Config,  output grant: Grant) {
     verification
     create grant = Grant { admin: config.admin }
 }
@@ -578,11 +578,12 @@ fn output_ports_belong_to_actions_and_complete_policies_keep_path_checks() {
     }
 
     let module =
-        crate::frontend::parse("module test;\naction accept(output result: Offer) { require true; }", crate::CURRENT_EDITION).unwrap();
+        crate::frontend::parse("module test;\npub action accept(output result: Offer) { require true; }", crate::CURRENT_EDITION)
+            .unwrap();
     let Item::Action(action) = &module.items[0] else { panic!("action") };
     assert_eq!(action.outputs[0].name, "result");
     assert!(action.next_surface.as_ref().unwrap().dispositions.is_empty());
-    let source = "module test; resource Offer has store, create { amount: u64, } action accept(witness choose: bool, witness recipient: Address, output result: Offer) { if choose { fresh result { data { amount = 1, }; identity = none; lock = exact(recipient); } } }";
+    let source = "module test; pub resource Offer has store, create { amount: u64, } pub action accept(witness choose: bool, witness recipient: Address, output result: Offer) { if choose { fresh result { data { amount = 1, }; identity = none; lock = exact(recipient); } } }";
     let err = crate::frontend::parse(source, crate::CURRENT_EDITION).unwrap_err();
     assert!(err.message.contains("every accepting path"), "{err}");
 }
@@ -592,7 +593,7 @@ fn test_parse_prefix_source_and_create_target() {
     let input = r#"
 module test;
 
-action grant(read config: Config, input token: Token,  output grant: Grant) {
+pub action grant(read config: Config, input token: Token,  output grant: Grant) {
 
     consume token;
     create grant = Grant { admin: config.admin, }
@@ -617,7 +618,7 @@ fn test_parse_prefix_source_before_keyword_like_name() {
     let input = r#"
 module test;
 
-lock receipt_owner(protected receipt: ReceiptCell, witness claimed_owner: Address) {
+pub lock receipt_owner(protected receipt: ReceiptCell, witness claimed_owner: Address) {
 
             require receipt.owner == claimed_owner;
 }
@@ -637,7 +638,7 @@ fn test_parse_create_field_shorthand() {
     let input = r#"
 module test;
 
-action mint(witness amount: u64, witness symbol: [u8; 8]) -> Token {
+pub action mint(witness amount: u64, witness symbol: [u8; 8]) -> Token {
 
     create Token { amount, symbol, }
 }
@@ -652,7 +653,7 @@ fn test_parse_expression() {
     let input = r#"
 module test;
 
-action test(witness x: u64, witness y: u64) -> u64 {
+pub action test(witness x: u64, witness y: u64) -> u64 {
 
     let z = x + y * 2;
     return z;
@@ -668,9 +669,9 @@ fn test_if_expr_with_all_caps_constant_before_block() {
     let input = r#"
 module test;
 
-const SOFT_CAP_PER_DEPOSIT: u128 = 10000000000000;
+pub const SOFT_CAP_PER_DEPOSIT: u128 = 10000000000000;
 
-action discount(witness raw: u128) -> u128 {
+pub action discount(witness raw: u128) -> u128 {
 
     let oversize = if raw > SOFT_CAP_PER_DEPOSIT { raw - SOFT_CAP_PER_DEPOSIT } else { 0 };
     return raw - oversize;
@@ -707,7 +708,7 @@ fn test_launch_expression_is_reserved_until_lowering_exists() {
     let input = r#"
 module test;
 
-action bad() -> u64 {
+pub action bad() -> u64 {
 
     return launch(Token)
 }
@@ -722,7 +723,7 @@ fn test_postfix_does_not_cross_statement_newline() {
     let input = r#"
 module test;
 
-action test() -> (u64, u64) {
+pub action test() -> (u64, u64) {
 
     let value = foo(
         1,
@@ -759,12 +760,12 @@ fn test_parses_expression_match_arms() {
     let input = r#"
 module test;
 
-enum Flag {
+pub enum Flag {
     On,
     Off,
 }
 
-action test(witness flag: Flag) -> u64 {
+pub action test(witness flag: Flag) -> u64 {
 
     match flag {
         On => 1,
@@ -787,13 +788,13 @@ fn test_parse_preserve_block() {
     let input = r#"
 module test;
 
-resource Offer has store {
+pub resource Offer has store {
     seller: [u8; 20],
     price: u64,
     payment_symbol: [u8; 8],
 }
 
-action fill(input input: Offer,  output output: Offer) {
+pub action fill(input input: Offer,  output output: Offer) {
     transition input -> output;
 
     preserve output from input {
@@ -819,7 +820,7 @@ fn test_parse_separate_requirements() {
     let input = r#"
 module test;
 
-action test(witness x: u64, witness y: u64) -> u64 {
+pub action test(witness x: u64, witness y: u64) -> u64 {
 
     require x > 0;
 
@@ -842,11 +843,11 @@ fn test_parse_preserve_single_field() {
     let input = r#"
 module test;
 
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 
-action test(input input: Token,  output output: Token) {
+pub action test(input input: Token,  output output: Token) {
 
     preserve output from input {
         amount,
@@ -877,7 +878,7 @@ fn test_reject_empty_preserve_block() {
     let input = r#"
 module test;
 
-action test(input: u64,  output output: u64) {
+pub action test(input: u64,  output output: u64) {
 
     preserve output from input {
     }
@@ -894,7 +895,7 @@ fn test_reject_empty_require_block() {
     let input = r#"
 module test;
 
-action test() -> u64 {
+pub action test() -> u64 {
 
     require {
     }
@@ -911,7 +912,7 @@ fn test_reject_preserve_wildcard() {
     let input = r#"
 module test;
 
-action test(input: u64,  output output: u64) {
+pub action test(input: u64,  output output: u64) {
 
     preserve output from input {
         *
@@ -929,7 +930,7 @@ fn test_reject_preserve_except() {
     let input = r#"
 module test;
 
-action test(input: u64,  output output: u64) {
+pub action test(input: u64,  output output: u64) {
 
     preserve output from input {
         except
@@ -947,7 +948,7 @@ fn test_reject_bare_preserve() {
     let input = r#"
 module test;
 
-action test(input: u64,  output output: u64) {
+pub action test(input: u64,  output output: u64) {
 
     preserve output from input
     return 0
@@ -964,11 +965,11 @@ fn test_reject_require_block_with_consume() {
     let input = r#"
 module test;
 
-resource Token has store {
+pub resource Token has store {
     amount: u64
 }
 
-action test(input: Token) -> u64 {
+pub action test(input: Token) -> u64 {
 
     require {
         consume input
@@ -986,7 +987,7 @@ fn test_reject_require_block_with_control_flow() {
     let input = r#"
 module test;
 
-action test(x: u64) -> u64 {
+pub action test(x: u64) -> u64 {
 
     require {
         if x > 0 {
@@ -1008,11 +1009,11 @@ fn bounded_quantifier_rejects_unbounded_forall_syntax() {
     let input = r#"
 module test;
 
-resource Token {
+pub resource Token {
     amount: u64
 }
 
-invariant bad {
+pub invariant bad {
     trigger: type_group;
     scope: group;
     reads: group_outputs<Token>.amount;
@@ -1029,7 +1030,7 @@ invariant bad {
 #[test]
 fn rejects_deeply_nested_expressions_without_stack_overflow() {
     let expression = format!("{}1{}", "(".repeat(MAX_PARSE_RECURSION_DEPTH + 1), ")".repeat(MAX_PARSE_RECURSION_DEPTH + 1));
-    let input = format!("module test;\naction deep() -> u64 {{\n\nreturn {expression};\n}}");
+    let input = format!("module test;\npub action deep() -> u64 {{\n\nreturn {expression};\n}}");
     let tokens = lex(&input).unwrap();
     let error = parse(&tokens).expect_err("deep expression must hit the parser recursion budget");
     assert!(error.message.contains("expression nesting exceeds"), "unexpected error: {}", error.message);
@@ -1037,7 +1038,7 @@ fn rejects_deeply_nested_expressions_without_stack_overflow() {
 
 #[test]
 fn expression_wrapper_budget_counts_depth_across_expression_forms() {
-    let tokens = |expression: &str| lex(&format!("module test;\naction depth() -> u64 {{ return {expression}; }}")).unwrap();
+    let tokens = |expression: &str| lex(&format!("module test;\npub action depth() -> u64 {{ return {expression}; }}")).unwrap();
     let field_chain = format!("value{}", ".field".repeat(MAX_EXPRESSION_WRAPPER_DEPTH / 2));
     let casts = " as u64".repeat(MAX_EXPRESSION_WRAPPER_DEPTH / 2);
     assert!(parse(&tokens(&format!("({field_chain}){casts}"))).is_ok());
@@ -1051,14 +1052,14 @@ fn expression_wrapper_budget_counts_depth_across_expression_forms() {
 #[test]
 fn if_expression_else_if_uses_the_parser_depth_budget() {
     let chain = format!("{}{{ 1 }}", "if true { 1 } else ".repeat(MAX_PARSE_RECURSION_DEPTH + 1));
-    let tokens = lex(&format!("module test;\naction depth() -> u64 {{ return {chain}; }}")).unwrap();
+    let tokens = lex(&format!("module test;\npub action depth() -> u64 {{ return {chain}; }}")).unwrap();
     assert!(parse(&tokens).unwrap_err().message.contains("if nesting exceeds"));
 }
 
 #[test]
 fn rejects_deeply_nested_unary_expressions_without_stack_overflow() {
     let expression = format!("{}1", "-".repeat(MAX_PARSE_RECURSION_DEPTH + 1));
-    let input = format!("module test;\naction deep() -> i32 {{\n\nreturn {expression};\n}}");
+    let input = format!("module test;\npub action deep() -> i32 {{\n\nreturn {expression};\n}}");
     let tokens = lex(&input).unwrap();
     let error = parse(&tokens).expect_err("deep unary expression must hit the parser recursion budget");
     assert!(error.message.contains("unary expression nesting exceeds"), "unexpected error: {}", error.message);
@@ -1067,7 +1068,7 @@ fn rejects_deeply_nested_unary_expressions_without_stack_overflow() {
 #[test]
 fn rejects_deeply_nested_types_without_stack_overflow() {
     let ty = format!("{}u8{}", "[".repeat(MAX_PARSE_RECURSION_DEPTH + 1), "; 1]".repeat(MAX_PARSE_RECURSION_DEPTH + 1));
-    let input = format!("module test;\nstruct Deep {{\nvalue: {ty},\n}}");
+    let input = format!("module test;\npub struct Deep {{\nvalue: {ty},\n}}");
     let tokens = lex(&input).unwrap();
     let error = parse(&tokens).expect_err("deep type must hit the parser recursion budget");
     assert!(error.message.contains("type nesting exceeds"), "unexpected error: {}", error.message);
@@ -1077,7 +1078,7 @@ fn rejects_deeply_nested_types_without_stack_overflow() {
 fn rejects_deeply_nested_statements_without_stack_overflow() {
     let nested =
         format!("{}return 1;\n{}", "if true {\n".repeat(MAX_PARSE_RECURSION_DEPTH + 1), "}\n".repeat(MAX_PARSE_RECURSION_DEPTH + 1));
-    let input = format!("module test;\naction deep() -> u64 {{\n\n{nested}}}");
+    let input = format!("module test;\npub action deep() -> u64 {{\n\n{nested}}}");
     let tokens = lex(&input).unwrap();
     let error = parse(&tokens).expect_err("deep statements must hit the parser recursion budget");
     assert!(error.message.contains("statement nesting exceeds"), "unexpected error: {}", error.message);
@@ -1086,7 +1087,7 @@ fn rejects_deeply_nested_statements_without_stack_overflow() {
 #[test]
 fn rejects_deep_else_if_chains_without_stack_overflow() {
     let chain = format!("{}{{ return 1; }}", "if true { return 1; } else ".repeat(MAX_PARSE_RECURSION_DEPTH + 1));
-    let input = format!("module test;\naction deep() -> u64 {{\n\n{chain}\n}}");
+    let input = format!("module test;\npub action deep() -> u64 {{\n\n{chain}\n}}");
     let tokens = lex(&input).unwrap();
     let error = parse(&tokens).expect_err("deep else-if chain must hit the parser recursion budget");
     assert!(error.message.contains("if nesting exceeds"), "unexpected error: {}", error.message);

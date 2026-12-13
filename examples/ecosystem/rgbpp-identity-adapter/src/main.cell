@@ -2,7 +2,7 @@ module cellscript::ecosystem::rgbpp_identity_adapter;
 // This sidecar policy Cell commits the selected RGB++ lock deployment and the
 // exact 36-byte input/output bindings. It validates transaction indexes 1/1;
 // the official Rgbpp Lock, BTC SPV, witnesses, and builder remain authoritative.
-resource RgbppIdentityPolicy has store, create, replace identity(field(policy_id)) {
+pub resource RgbppIdentityPolicy has store, create, replace identity(field(policy_id)) {
     policy_id: Hash,
     rgbpp_lock_code_hash: Hash,
     rgbpp_lock_hash_type: u64,
@@ -10,7 +10,7 @@ resource RgbppIdentityPolicy has store, create, replace identity(field(policy_id
     output_lock_args: [u8; 36],
 }
 
-action require_rgbpp_lock_transition(input policy_before: RgbppIdentityPolicy,  output policy_after: RgbppIdentityPolicy) {
+pub action require_rgbpp_lock_transition(input policy_before: RgbppIdentityPolicy,  output policy_after: RgbppIdentityPolicy) {
     transition policy_before -> policy_after;
     require policy_after.policy_id == policy_before.policy_id;
     require policy_after.rgbpp_lock_code_hash == policy_before.rgbpp_lock_code_hash;

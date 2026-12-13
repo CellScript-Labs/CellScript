@@ -195,6 +195,10 @@ pub(super) fn format_document(document: &SyntaxDocument<'_>, config: &FormatConf
             }
             item_prepared = Some(piece.span.start);
         }
+        // Private is redundant at module scope. Keep adjacent trivia intact.
+        if matches!(kind, TokenKind::Private) && delimiters.is_empty() {
+            continue;
+        }
         let closing_brace = matches!(kind, TokenKind::RBrace);
         let empty_brace = closing_brace && matches!(previous, Some(TokenKind::LBrace)) && !last_comment;
         if closing_brace {

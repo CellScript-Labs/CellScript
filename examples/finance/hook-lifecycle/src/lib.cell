@@ -4,23 +4,23 @@ use finance_layouts::PoolState;
 
 use finance_hook_policy::HookState;
 
-private const ENTRY_BYTES: u64 = 144;
+const ENTRY_BYTES: u64 = 144;
 
-private const ENTRY_MAGIC: u64 = 0x0031764752415343;
+const ENTRY_MAGIC: u64 = 0x0031764752415343;
 
-private const INVALID_MODE: u64 = 255;
+const INVALID_MODE: u64 = 255;
 
-private const INITIALISE: u64 = 1;
+const INITIALISE: u64 = 1;
 
-private const ADD_LIQUIDITY: u64 = 2;
+const ADD_LIQUIDITY: u64 = 2;
 
-private const REMOVE_LIQUIDITY: u64 = 3;
+const REMOVE_LIQUIDITY: u64 = 3;
 
-private const SWAP: u64 = 4;
+const SWAP: u64 = 4;
 
-private const DONATE: u64 = 5;
+const DONATE: u64 = 5;
 
-private struct LifecycleApproval has fixed, serializable {
+struct LifecycleApproval has fixed, serializable {
     version: u8,
     pool: Hash,
     original_input_tx: Hash,
@@ -33,7 +33,7 @@ private struct LifecycleApproval has fixed, serializable {
     after: u64,
 }
 
-private struct LifecycleTransition has fixed, serializable {
+struct LifecycleTransition has fixed, serializable {
     version: u8,
     spent_hook_tx: Hash,
     spent_hook_index: u32,
@@ -41,7 +41,7 @@ private struct LifecycleTransition has fixed, serializable {
     approval: Hash,
 }
 
-private fn operation(mode: u64) -> u64 {
+fn operation(mode: u64) -> u64 {
     if mode == 0 {
         return INITIALISE;
     }
@@ -60,7 +60,7 @@ private fn operation(mode: u64) -> u64 {
     return 0;
 }
 
-public fn lifecycle_selector(mode: u64, after: bool) -> u64 {
+pub fn lifecycle_selector(mode: u64, after: bool) -> u64 {
     let pair = operation(mode) * 2;
     if (pair == 0) || after {
         return pair;
@@ -68,7 +68,7 @@ public fn lifecycle_selector(mode: u64, after: bool) -> u64 {
     return pair - 1;
 }
 
-public fn lifecycle_mode() -> u64 {
+pub fn lifecycle_mode() -> u64 {
     let genesis = !ckb::cell_has_type(source::input(0));
     let pool_index = if genesis {
         1
@@ -87,7 +87,7 @@ public fn lifecycle_mode() -> u64 {
     return mode;
 }
 
-private fn check_before(mode: u64, id: u64, prior: InputView<PoolState>, next: OutputView<PoolState>) -> bool {
+fn check_before(mode: u64, id: u64, prior: InputView<PoolState>, next: OutputView<PoolState>) -> bool {
     let old = prior.data;
     let updated = next.data;
     if id == INITIALISE {
@@ -111,7 +111,7 @@ private fn check_before(mode: u64, id: u64, prior: InputView<PoolState>, next: O
     return (sold_after > sold_before) && (sold_after - sold_before <= sold_before / 4);
 }
 
-private fn check_after(mode: u64, id: u64, prior: InputView<PoolState>, next: OutputView<PoolState>) -> bool {
+fn check_after(mode: u64, id: u64, prior: InputView<PoolState>, next: OutputView<PoolState>) -> bool {
     let old = prior.data;
     let updated = next.data;
     if id == INITIALISE {
@@ -135,7 +135,7 @@ private fn check_after(mode: u64, id: u64, prior: InputView<PoolState>, next: Ou
     return (updated.total_lp == old.total_lp) && (bought_after < bought_before) && (bought_before - bought_after <= bought_before / 10);
 }
 
-public fn lifecycle_callback(mode: u64, after: bool) -> u64 {
+pub fn lifecycle_callback(mode: u64, after: bool) -> u64 {
     let id = operation(mode);
     if id == 0 {
         return 0;
@@ -172,7 +172,7 @@ public fn lifecycle_callback(mode: u64, after: bool) -> u64 {
     };
 }
 
-public fn lifecycle_approval(mode: u64) -> Hash {
+pub fn lifecycle_approval(mode: u64) -> Hash {
     let prior = source::input(if mode == 0 {
         1
     } else {
@@ -193,7 +193,7 @@ public fn lifecycle_approval(mode: u64) -> Hash {
     });
 }
 
-public fn check_lifecycle_state(mode: u64, input_index: u64, output_index: u64) -> bool {
+pub fn check_lifecycle_state(mode: u64, input_index: u64, output_index: u64) -> bool {
     let input = source::input(input_index);
     let output = source::output(output_index);
     if (ckb::cell_data_size(input) != 80) || (ckb::cell_data_size(output) != 80) {

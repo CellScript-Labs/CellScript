@@ -5,8 +5,8 @@
 // audit:phase=accept
 
 module branches;
-resource Token has store, create, consume { amount: u64, }
-action mint(witness choose: bool, witness recipient: Address, output next: Token) {
+pub resource Token has store, create, consume { amount: u64, }
+pub action mint(witness choose: bool, witness recipient: Address, output next: Token) {
     if choose {
         fresh next { data { amount = 1, }; identity = none; lock = exact(recipient); }
     } else {

@@ -134,11 +134,11 @@ fn fuzzy_mutated_sources_never_panic() {
         r#"
 module cellscript::fuzz_basic;
 
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 
-action mint(witness amount: u64) -> Token {
+pub action mint(witness amount: u64) -> Token {
     require amount > 0, "positive";
     create Token { amount, }
 }
@@ -146,11 +146,11 @@ action mint(witness amount: u64) -> Token {
         r#"
 module cellscript::fuzz_lock;
 
-resource Wallet has store {
+pub resource Wallet has store {
     owner: Address,
 }
 
-lock owner(protected wallet:  Wallet, lock_args owner:  Address, witness claimed_owner:  Address) {
+pub lock owner(protected wallet:  Wallet, lock_args owner:  Address, witness claimed_owner:  Address) {
 
         let input = source::group_input(0);
         let digest = env::sighash_all(input);
@@ -233,18 +233,18 @@ fn fuzzy_entry_witness_encoding_never_panics() {
         r#"
 module cellscript::fuzz_entry_witness;
 
-resource Token has store {
+pub resource Token has store {
     owner: Address,
     amount: u64,
 }
 
-action spend(witness owner: Address, witness amount: u64, witness active: bool, witness memo: [u8; 4]) -> u64 {
+pub action spend(witness owner: Address, witness amount: u64, witness active: bool, witness memo: [u8; 4]) -> u64 {
 
         require active, "active";
         return amount;
 
 }
-lock owner_lock(protected token:  Token, lock_args owner:  Address, witness claimed_owner:  Address) {
+pub lock owner_lock(protected token:  Token, lock_args owner:  Address, witness claimed_owner:  Address) {
 
         require owner == token.owner;
         require claimed_owner == owner;
@@ -380,7 +380,7 @@ version = "0.1.0"
         r#"
 module fuzzy_cli_hex::main;
 
-action owned(witness owner: Address) -> u64 {
+pub action owned(witness owner: Address) -> u64 {
 
         return 0;
 }
@@ -437,11 +437,11 @@ fn fuzzy_oversized_static_widths_are_controlled_errors() {
     let huge_array_source = r#"
 module cellscript::huge_width_fuzz;
 
-struct Huge {
+pub struct Huge {
     data: [u8; 18446744073709551615],
 }
 
-action inspect(witness value: Huge) -> u64 {
+pub action inspect(witness value: Huge) -> u64 {
     return 0;
 }
 "#;

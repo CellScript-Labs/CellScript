@@ -3,20 +3,20 @@
 // This is a field predicate, not a complete settlement or identity policy.
 module cellscript::examples::typed_cell_predicate;
 
-resource Token has store {
+pub resource Token has store {
     id: u64,
     owner: Hash,
 }
 
-fn matches(before: InputView<Token>, after: OutputView<Token>) -> bool {
+pub fn matches(before: InputView<Token>, after: OutputView<Token>) -> bool {
     return (before.data.id == after.data.id) && (before.data.owner == after.data.owner);
 }
 
-fn forward(before: InputView<Token>, after: OutputView<Token>) -> bool {
+pub fn forward(before: InputView<Token>, after: OutputView<Token>) -> bool {
     return matches(before, after);
 }
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
     require forward(ckb::input::<Token>(1), ckb::output::<Token>(0));
     return 0;
 }

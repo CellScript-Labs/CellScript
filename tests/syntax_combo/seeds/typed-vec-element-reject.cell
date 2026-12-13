@@ -2,7 +2,7 @@
 // audit: contains=Vec.push type mismatch
 module cellscript::audit::seed_typed_vec_element_reject;
 
-action verify() {
+pub action verify() {
 
     let mut context: Vec<u8> = Vec::new();
     context.push(false)

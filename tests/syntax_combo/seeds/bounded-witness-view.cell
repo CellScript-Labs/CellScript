@@ -1,9 +1,9 @@
 // audit: phase=accept
 module cellscript::audit::seed_bounded_witness_view;
 
-private const FIELD_BYTES: u64 = 1024;
+const FIELD_BYTES: u64 = 1024;
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
 
         let witness_args = witness::args(0);
         let raw = witness::bounded_raw(witness_args, 4096);

@@ -2,25 +2,25 @@ module cellscript::language::batches::atomic_order_settlement;
 // Settle one through sixteen order Cells atomically. Every canonical group
 // input is consumed, every plan element is checked against the matching group
 // output, and the batch conserves both item count and settlement amount.
-struct SettlementPlan {
+pub struct SettlementPlan {
     recipient: Address,
     market: u64,
     amount: u64,
 }
 
-resource Order has store, consume {
+pub resource Order has store, consume {
     market: u64,
     trader: Address,
     side: u64,
     amount: u64,
 }
 
-resource Settlement has store, create with_capacity_floor(10000000000) {
+pub resource Settlement has store, create with_capacity_floor(10000000000) {
     market: u64,
     amount: u64,
 }
 
-action settle_orders(input orders: BoundedCellSet<Order, 16>, witness settlements: BoundedList<SettlementPlan,
+pub action settle_orders(input orders: BoundedCellSet<Order, 16>, witness settlements: BoundedList<SettlementPlan,
 16>,) -> u64 {
     let mut order_amount: u64 = 0;
     let mut order_count: u64 = 0;

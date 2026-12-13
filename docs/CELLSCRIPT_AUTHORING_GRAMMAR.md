@@ -36,12 +36,38 @@ deployment ABIs have separate identities. A spelling change does not implicitly
 change an entry payload or its `WitnessArgs.input_type` placement. See the
 [current source contract](CELLSCRIPT_SOURCE_CONTRACT.md).
 
-## Explicit source syntax: authoring-v14
+## Explicit source syntax: authoring-v15
 
 The current source-semantics identity is
-`cellscript-source-semantics-2027-0.33-authoring-v14`. There is one current
+`cellscript-source-semantics-2027-0.33-authoring-v15`. There is one current
 parser, with no legacy syntax switch. A source epoch is independent of the
 Cargo release version and of deployed wire/hash domains.
+
+Named declarations default to module-private. `pub` exports a name and
+`pub(package)` restricts access to modules of the resolved package. Explicit
+`private` is accepted and omitted by the formatter. Attributes precede
+visibility. Named budgets, role catalogs and data shapes remain local.
+A private action or lock may be selected as an artifact entry. Its executable
+parameters and witness encoding remain available to the selected builder.
+Only exported names appear in the package interface. Unqualified helper
+parameters retain their private call labels.
+
+`resource` is the only Cell declaration. After the optional capabilities,
+write at most one `contention(shared)` and one `claim_to(T)` in either order,
+then any identity, default hash and capacity policies. Contention preserves
+the conservative scheduler hint for unresolved shared touches. A parallel
+hint cannot erase those touches. The annotation grants no authority and
+imposes no singleton identity. Selection and actual OutPoints determine
+instance overlap when available. The claim policy names a non-claimable
+resource. A successful claim consumes its named operand once. Its result
+type alone supplies no conservation or authorization guarantee.
+
+```cellscript
+pub resource Token has store { amount: u64, }
+pub resource Voucher has store, consume claim_to(Token) { amount: u64, }
+pub resource Pool has store, replace contention(shared) { reserve: u128, }
+pub action redeem(input voucher: Voucher) -> Token { claim voucher }
+```
 
 The shared kernel below applies inside ordinary and group-bound entries.
 Newlines and comments are whitespace; they never terminate an operation.
@@ -56,7 +82,7 @@ error-decl    = "error", identifier, "{", error-member, (",", error-member)*, ",
 error-member  = identifier, "=", "-"?, integer ;
 failure-name  = identifier, "::", identifier ;
 item          = attribute*, visibility?, declaration ;
-visibility    = "public" | "public(package)" | "private" ;
+visibility    = "pub" | "pub(package)" | "private" ;
 attribute     = "#[type_id(", string, ")]"
               | "#[scheduler_hint(", hint-list, ")]" ;
 body          = "{", statement*, tail-expression?, "}" ;
@@ -155,7 +181,7 @@ A formatter never inserts that discard to normalize the appearance of braces.
 | --- | --- |
 | Imports and constants | `use path::{name, ...};`, optional aliases; `const NAME: Type = expression;` |
 | Value records and enums | `struct`/`enum`, optional bounded type parameters and value abilities; comma-separated fields/variants; existing public fixed-layout admission |
-| Cell-backed types | `resource`, `shared`, `receipt`; one `has ...` capability declaration; concrete schemas and existing identity/hash/capacity modifiers |
+| Cell-backed types | Concrete `resource` with optional capabilities, `contention(shared)`, `claim_to(T)` and explicit identity, hash and capacity policies |
 | Ordinary callables | `fn`, `action`, `lock`; comma-separated ports and parameters; optional argument labels derived from private function parameters; retained source qualifiers, return/output signatures and action transition clauses |
 | State transitions | Existing state-path/state-name forms; transition clauses and flow edges end in `;`; initial/terminal state lists retain their explicit terminators |
 | Invariants and validity | An aggregate requires an enclosing `scope`. Bare targets inherit it and explicit views must agree with it. Predicate/count/assertion clauses end in `;`. `forall binding in view<T>` derives its role from the finite view |
@@ -172,7 +198,7 @@ A formatter never inserts that discard to normalize the appearance of braces.
 ### Labelled helper calls
 
 ```cell
-private fn difference(received: u128, spent: u128) -> u128 {
+fn difference(received: u128, spent: u128) -> u128 {
     received - spent
 }
 ```
@@ -294,17 +320,55 @@ resolved model, widths and bounds. Declaration reserve/growth scenarios remain
 separate from actual storage and do not prove program paths or resource fit.
 See the [collections support matrix](CELLSCRIPT_COLLECTIONS_SUPPORT_MATRIX.md#authoring-guidance).
 
+### Numeric patterns and transaction loans
+
+An integer literal in a `match` arm is checked against the scrutinee's
+integer type. Dispatch evaluates the scrutinee once and checks arms in source
+order. Whole-value duplicates, including duplicates in alternatives, are
+errors. A numeric match requires a final irrefutable arm. For example,
+`match mode { 0 | 1 => 10, 2 => 20, _ => 30, }` has a fallback even for a
+narrow source. Integer patterns do not evaluate expressions.
+
+An observation-only helper may borrow `InputView<T>` or `OutputView<T>`
+as a direct immutable parameter. An exported helper uses a concrete,
+exported resource schema. The qualified declaration survives imports and
+aliases. The caller supplies the actual coordinate. For raw byte readers,
+`source::input_view(i)`, `source::output_view(i)`, `source::group_input_view(i)`
+and `source::group_output_view(i)` produce a `SourceView`. These loans carry no
+authentication. A plain integer cannot supply source evidence. The checker
+follows constructor evidence through each reached helper call.
+
+The [checked byte helpers](../examples/checked-bytes/checked.cell) distinguish
+complete Script args, raw byte comparisons, optional WitnessArgs fields and
+bounded word reads. A caller can match the status before reading a value.
+The first executed failed guard determines the mapped error. A fatal VM
+read during expression evaluation keeps its original failure code.
+
+### Fixed byte construction
+
+Use `bytes::concat(raw, b"\x00\x00\x00\x80")` to append four bytes to a
+fixed byte array. A 32-byte `raw` gives exactly `[u8; 36]`. Convert a digest
+explicitly with `digest.0`. Each of two or more operands must have type
+`[u8; N]`. Empty pieces contribute zero bytes. The checked sum may not
+exceed 256 bytes. Operands are evaluated once from left to right and the
+result owns a copy of the bytes. There is no length prefix, padding, endian
+conversion or hashing. For variable-length content, use a bounded
+`Vec<u8>` and append fixed pieces with `extend_from_slice`.
+
 ### Named unsigned bounds
 
-Supported bounds accept an unsigned integer literal or a constant path. A named
-constant has declared type `u8`, `u16`, `u32`, `u64` or `u128`; its initializer is
-an integer literal or another such constant reference. Resolution follows the
-defining module, imported aliases and normal package visibility, with at most
-32 reference levels. Every declared scalar width is checked before the bound's
-own range, alignment and layout checks. Unknown/inaccessible names, cycles,
-overflow, signed or non-scalar constants, calls and computed initializers reject.
-Arithmetic in a bound is not admitted; this is not user-defined compile-time
-execution or a constant-generic parameter system.
+Unsigned bounds accept integer literals, constant paths and parenthesized
+expressions. Multiplication, division and remainder bind more tightly than
+addition and subtraction. Each level associates left to right. A declared
+constant checks all intermediates at its own unsigned width. A direct bound
+uses checked u128 arithmetic before its destination limit is applied.
+Division truncates toward zero. Overflow, underflow and zero divisors reject
+the declaration. Shifts, calls, casts, signed operands and cycles are excluded.
+Names resolve in the defining module with normal alias and visibility rules.
+The direct parser allows at most 64 terms. Resolution permits 32 reference
+levels and 4,096 evaluation steps per bound. For example, a field can use
+`[u8; HEADER + 2 * PAYLOAD]`. Every codec, allocation and policy limit
+still applies to the evaluated value.
 
 ```cellscript
 const ITEMS: u32 = 3;
@@ -468,7 +532,7 @@ UTF-16 positions remain distinct from source byte offsets.
 ### Attribute and permission rules
 
 Attributes precede visibility and the declaration. `type_id` is meaningful only
-on admitted concrete resource/shared/receipt/value-record definitions; generic
+on admitted concrete resources and value records; generic
 value records cannot acquire Cell identity through that attribute.
 `scheduler_hint` is action-only. Unknown attributes, repeated attributes,
 repeated values and conflicting parallel/sequential hints reject. Every
@@ -707,7 +771,7 @@ error PaymentError {
     MissingLimit = -128,
 }
 
-private fn payable(amount: u64, limit: u64) -> bool {
+fn payable(amount: u64, limit: u64) -> bool {
     require limit != 0 else PaymentError::MissingLimit;
     return amount >= limit;
 }
@@ -730,7 +794,7 @@ For a direct `require ckb::trusted_spawn_wait_cell_dep_hex4(...) else E::Denied;
 the compiler requires the existing exact manifest and dependency bindings.
 Only a successful WAIT reporting a nonzero child status uses the mapping.
 Transport errors retain status 1. The child mapping must be distinct from
-1 and 0. The emitted transport is shared, so all hex4 SPAWN/WAIT calls in
+1 and 0. The emitted transport is shared, so all status-only SPAWN/WAIT calls in
 an artifact must use one mapping if any does. One mapped site is allowed
 per callable. EXEC has no remappable child status. The checker validates
 the parent control flow within this boundary. Child cryptography remains
@@ -904,8 +968,8 @@ The advanced `replace_unique::<Note>(identity = field(id)) before { id: before.i
 form retains its declared identity-continuity policy and anonymous output
 semantics. It has a different envelope from complete `replace`; Lock and capacity
 equality are not supplied by that syntax. `claim voucher` and `settle before`
-are prefix expressions that can provide admitted tail values. Receipt claims
-retain their declared resource/shared result type; settlement retains its
+are prefix expressions that can provide admitted tail values. Claims
+retain their declared resource result type. Settlement retains its
 applicable state/output obligations. Both operations require a named Cell
 operand. In expressions such as `(claim)` or `settle + 1`, the names refer
 to ordinary values. The lifecycle operations' input and result coordinates and
@@ -913,8 +977,7 @@ remaining evidence boundaries are shown by `cellc expand`. See the shared
 [unique/retire](../tests/syntax_combo/authoring/branch-unique-retire.cell),
 [receipt](../tests/syntax_combo/authoring/receipt-claim-kernel.cell) and
 [settlement](../tests/syntax_combo/authoring/settle-kernel.cell) fixtures.
-Omitting a receipt's Cell result keeps the existing scalar fallback
-runtime-required; an explicit scalar claim-result declaration remains rejected.
+Claims without a declared resource result are rejected at the source site.
 
 The lower-level `burn_amount(cell, field = amount)` requests quantity
 destruction, independently of object retirement. Its quantity-delta verifier

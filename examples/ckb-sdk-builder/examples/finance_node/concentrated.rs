@@ -228,7 +228,7 @@ impl Programs {
                     for (name, program) in [("fee_policy_code_hash", Some(policy)), ("fee_claim_code_hash", fee_claim)] {
                         let digest = program.map_or([0; 32], |program| ckb_hash::blake2b_256(program.code()));
                         let literal = digest.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
-                        bindings.push_str(&format!("public fn {name}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
+                        bindings.push_str(&format!("pub fn {name}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
                     }
                     fs::write(finance.join("concentrated-fee-deployment/src/lib.cell"), bindings)?;
                 }
@@ -266,7 +266,7 @@ impl Programs {
                 let hash = ckb_hash::blake2b_256(claim.code());
                 let literal = hash.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
                 fs::write(finance.join("concentrated-claim-deployment/src/lib.cell"),
-                    format!("module finance_concentrated_claim_deployment;\npublic fn range_claim_code_hash() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"))?;
+                    format!("module finance_concentrated_claim_deployment;\npub fn range_claim_code_hash() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"))?;
                 claims = Some(claim);
             }
             if !claim_extension {
@@ -285,7 +285,7 @@ impl Programs {
                 let literal = ckb_hash::blake2b_256(vault.code()).iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
                 fs::write(
                     finance.join("concentrated-vault-deployment/src/lib.cell"),
-                    format!("module finance_concentrated_vault_deployment;\npublic fn protocol_vault_code_hash() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"),
+                    format!("module finance_concentrated_vault_deployment;\npub fn protocol_vault_code_hash() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"),
                 )?;
                 fee_vault = Some(vault);
             }
@@ -361,7 +361,7 @@ impl Programs {
             ("network_domain", node.network_domain),
         ] {
             let literal = hash.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
-            bindings.push_str(&format!("public fn {name}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
+            bindings.push_str(&format!("pub fn {name}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
         }
         fs::write(finance.join("concentrated-deployment/src/lib.cell"), bindings)?;
         let pool_name =

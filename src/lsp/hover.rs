@@ -1,6 +1,6 @@
 use super::hover_display::{
-    action_metadata_hover, capability_hover, function_metadata_hover, generic_params_hover, payload_enum_hover, receipt_flow_hover,
-    resolved_policy_hover, type_validity_hover, value_abilities_hover,
+    action_metadata_hover, capability_hover, function_metadata_hover, generic_params_hover, payload_enum_hover, resolved_policy_hover,
+    resource_flow_hover, type_validity_hover, value_abilities_hover,
 };
 use super::positions::{position_to_offset, word_before_offset};
 use super::{item_name, item_span, position_in_range, span_to_range, type_to_string, Hover, LspServer, Position};
@@ -92,8 +92,6 @@ impl LspServer {
         for item in &ast.items {
             let fields: &[Field] = match item {
                 Item::Resource(r) if r.name == type_name => &r.fields,
-                Item::Shared(s) if s.name == type_name => &s.fields,
-                Item::Receipt(r) if r.name == type_name => &r.fields,
                 Item::Struct(s) if s.name == type_name => &s.fields,
                 _ => continue,
             };
@@ -238,28 +236,10 @@ impl LspServer {
             }),
             Item::Resource(r) => Some(Hover {
                 contents: format!(
-                    "```cellscript\nresource {}\n```{}{}",
+                    "```cellscript\nresource {}\n```{}{}{}",
                     r.name,
                     capability_hover(&r.capabilities),
-                    type_validity_hover(&r.name, metadata)
-                ),
-                range: Some(range),
-            }),
-            Item::Shared(s) => Some(Hover {
-                contents: format!(
-                    "```cellscript\nshared {}\n```{}{}",
-                    s.name,
-                    capability_hover(&s.capabilities),
-                    type_validity_hover(&s.name, metadata)
-                ),
-                range: Some(range),
-            }),
-            Item::Receipt(r) => Some(Hover {
-                contents: format!(
-                    "```cellscript\nreceipt {}\n```{}{}{}",
-                    r.name,
-                    capability_hover(&r.capabilities),
-                    receipt_flow_hover(r, metadata),
+                    resource_flow_hover(r, metadata),
                     type_validity_hover(&r.name, metadata)
                 ),
                 range: Some(range),

@@ -16,7 +16,9 @@ fn compile_retirable_pool(atomic: bool) -> Programs {
     let owner = deployment_literal(owner_lock(PROVIDER).calc_script_hash().as_slice());
     fs::write(
         finance.join("retirement-authority/src/lib.cell"),
-        format!("module finance_retirement_authority;\npublic fn retirement_owner() -> Hash {{ return Hash::from_bytes(b\"{owner}\"); }}\n"),
+        format!(
+            "module finance_retirement_authority;\npub fn retirement_owner() -> Hash {{ return Hash::from_bytes(b\"{owner}\"); }}\n"
+        ),
     )
     .unwrap();
     let deployment = finance.join("deployment/src/lib.cell");

@@ -101,11 +101,15 @@ struct ActionOutputBinding {
     type_name: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CellTypeKind {
-    Resource,
-    Shared,
-    Receipt,
+#[derive(Debug, Clone)]
+struct ResourcePolicy {
+    shared_contention: bool,
+    claim_output: Option<Type>,
+}
+impl From<&crate::ast::ResourceDef> for ResourcePolicy {
+    fn from(resource: &crate::ast::ResourceDef) -> Self {
+        Self { shared_contention: resource.shared_contention, claim_output: resource.claim_output.clone() }
+    }
 }
 
 pub struct TypeEnv {
@@ -408,11 +412,10 @@ pub struct TypeChecker<'a> {
     inferred_effects: crate::effects::InferredEffects,
     effect_requirements: RefCell<Vec<EffectRequirement>>,
     linear_types: HashSet<String>,
-    cell_type_kinds: HashMap<String, CellTypeKind>,
+    resource_policies: HashMap<String, ResourcePolicy>,
     type_capabilities: HashMap<String, HashSet<Capability>>,
     type_identities: HashMap<String, IdentityPolicy>,
     nominal_identities: std::collections::BTreeMap<String, Option<crate::resolve::ResolvedTypeIdentity>>,
-    receipt_claim_outputs: HashMap<String, Option<Type>>,
     flow_states: HashMap<String, Vec<String>>,
     flow_state_fields: HashMap<String, String>,
     flows: HashMap<String, FlowSpec>,
@@ -545,8 +548,6 @@ fn param_source_repr(source: ParamSource) -> &'static str {
 fn type_def_type_id(type_def: &TypeDef) -> Option<&TypeIdentity> {
     match type_def {
         TypeDef::Resource(resource) => resource.type_id.as_ref(),
-        TypeDef::Shared(shared) => shared.type_id.as_ref(),
-        TypeDef::Receipt(receipt) => receipt.type_id.as_ref(),
         TypeDef::Struct(struct_def) => struct_def.type_id.as_ref(),
         TypeDef::Enum(_) => None,
     }
@@ -589,11 +590,10 @@ impl<'a> TypeChecker<'a> {
             inferred_effects: Default::default(),
             effect_requirements: RefCell::new(Vec::new()),
             linear_types: HashSet::new(),
-            cell_type_kinds: HashMap::new(),
+            resource_policies: HashMap::new(),
             type_capabilities: HashMap::new(),
             type_identities: HashMap::new(),
             nominal_identities: Default::default(),
-            receipt_claim_outputs: HashMap::new(),
             flow_states: HashMap::new(),
             flow_state_fields: HashMap::new(),
             flows: HashMap::new(),
@@ -631,8 +631,6 @@ impl<'a> TypeChecker<'a> {
         for item in module.items.iter().chain(&module.interface_templates) {
             let binding = match item {
                 Item::Resource(def) => Some((def.name.as_str(), def.span)),
-                Item::Shared(def) => Some((def.name.as_str(), def.span)),
-                Item::Receipt(def) => Some((def.name.as_str(), def.span)),
                 Item::Struct(def) => Some((def.name.as_str(), def.span)),
                 Item::Enum(def) => Some((def.name.as_str(), def.span)),
                 Item::DataShape(def) => Some((def.name.as_str(), def.span)),
@@ -675,39 +673,12 @@ impl<'a> TypeChecker<'a> {
                         diagnostics.push(error);
                     }
                     self.linear_types.insert(resource.name.clone());
-                    self.cell_type_kinds.insert(resource.name.clone(), CellTypeKind::Resource);
+                    self.resource_policies.insert(resource.name.clone(), ResourcePolicy::from(resource));
                     self.type_capabilities.insert(resource.name.clone(), resource.capabilities.iter().copied().collect());
                     self.type_identities.insert(resource.name.clone(), resource.identity.clone());
                     self.type_fields.insert(
                         resource.name.clone(),
                         resource.fields.iter().map(|field| (field.name.clone(), field.ty.clone())).collect(),
-                    );
-                }
-                Item::Shared(shared) => {
-                    if let Err(error) = register_type_id(&mut seen_type_ids, &shared.name, shared.type_id.as_ref()) {
-                        diagnostics.push(error);
-                    }
-                    self.linear_types.insert(shared.name.clone());
-                    self.cell_type_kinds.insert(shared.name.clone(), CellTypeKind::Shared);
-                    self.type_capabilities.insert(shared.name.clone(), shared.capabilities.iter().copied().collect());
-                    self.type_identities.insert(shared.name.clone(), shared.identity.clone());
-                    self.type_fields.insert(
-                        shared.name.clone(),
-                        shared.fields.iter().map(|field| (field.name.clone(), field.ty.clone())).collect(),
-                    );
-                }
-                Item::Receipt(receipt) => {
-                    if let Err(error) = register_type_id(&mut seen_type_ids, &receipt.name, receipt.type_id.as_ref()) {
-                        diagnostics.push(error);
-                    }
-                    self.linear_types.insert(receipt.name.clone());
-                    self.cell_type_kinds.insert(receipt.name.clone(), CellTypeKind::Receipt);
-                    self.type_capabilities.insert(receipt.name.clone(), receipt.capabilities.iter().copied().collect());
-                    self.type_identities.insert(receipt.name.clone(), receipt.identity.clone());
-                    self.receipt_claim_outputs.insert(receipt.name.clone(), receipt.claim_output.clone());
-                    self.type_fields.insert(
-                        receipt.name.clone(),
-                        receipt.fields.iter().map(|field| (field.name.clone(), field.ty.clone())).collect(),
                     );
                 }
                 Item::Struct(struct_def) => {
@@ -843,6 +814,7 @@ impl<'a> TypeChecker<'a> {
         // must not receive an invented input, protected or CellDep authority.
         if diagnostics.is_empty() {
             diagnostics.extend(self.entry_source_diagnostics(module));
+            diagnostics.extend(self.exported_loan_diagnostics(module));
         }
         diagnostics
     }
@@ -882,8 +854,6 @@ impl<'a> TypeChecker<'a> {
                 }),
             Item::CellRoles(def) => self.validate_cell_role_contract(&crate::cell_selection::named_contract(def)?, def.span),
             Item::Resource(r) => self.check_resource(r),
-            Item::Shared(s) => self.check_shared(s),
-            Item::Receipt(r) => self.check_receipt(r),
             Item::Struct(s) => self.check_struct(s),
             Item::Flow(_) => Ok(()),
             Item::Invariant(i) => self.check_invariant(i),
@@ -1471,8 +1441,6 @@ fn item_symbol_name_and_span(item: &Item) -> Option<(&str, Span)> {
         Item::Collections(def) => Some((&def.name, def.span)),
         Item::CellRoles(def) => Some((&def.name, def.span)),
         Item::Resource(def) => Some((&def.name, def.span)),
-        Item::Shared(def) => Some((&def.name, def.span)),
-        Item::Receipt(def) => Some((&def.name, def.span)),
         Item::Struct(def) => Some((&def.name, def.span)),
         Item::Flow(def) => def.name.as_deref().map(|name| (name, def.span)),
         Item::Invariant(def) => Some((&def.name, def.span)),

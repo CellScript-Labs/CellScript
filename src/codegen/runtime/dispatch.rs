@@ -380,6 +380,7 @@ impl CodeGenerator {
                 | S::CkbTimestampMillisToU64 => self.emit_runtime_ckb_temporal_to_raw(name, detail),
                 S::CkbExecCellDepU8Args => self.emit_runtime_exec_cell_dep_u8_args(enabled),
                 S::CkbExecCellDepHex4 => self.emit_runtime_cell_dep_hex4(enabled, false),
+                S::CkbSpawnWaitCellDepNoArgs => self.emit_runtime_spawn_no_args(enabled),
                 S::CkbSpawnWaitCellDepHex4 => self.emit_runtime_cell_dep_hex4(enabled, true),
                 S::CkbSpawnReadCellDepU64 => self.emit_runtime_spawn_read_cell_dep_result(enabled, false),
                 S::CkbSpawnReadCellDepBytes => self.emit_runtime_spawn_read_cell_dep_result(enabled, true),

@@ -8,7 +8,7 @@ collections Work {
     seen: OrderedSet<Hash> { items: 4 }
 }
 
-action unique(witness identifiers: [Hash; 4]) -> u64 {
+pub action unique(witness identifiers: [Hash; 4]) -> u64 {
     let mut work = Work::new();
     work.seen.reserve(4);
     for id in identifiers {

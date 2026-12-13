@@ -77,7 +77,7 @@ fn nested_cell_codec_rejects_rehashed_load_table_and_decoder_mutations() {
 #[test]
 fn nested_cell_codec_requires_markers_for_unused_fields_and_group_roles() {
     use cellscript::artifact::{compile_artifact, ArtifactAction, ArtifactContext, ArtifactDeclaration, ArtifactDispatch};
-    let source = "module unused_nested_cell;\nresource Document has store, consume { id: u64, entries: NestedValues<Vec<u8>, 2, 3, 32>, }\naction remove(input before: Document) { \nconsume before; }";
+    let source = "module unused_nested_cell;\npub resource Document has store, consume { id: u64, entries: NestedValues<Vec<u8>, 2, 3, 32>, }\npub action remove(input before: Document) { \nconsume before; }";
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         let valid = Fixture::from_result(
             compile_artifact(
@@ -199,7 +199,7 @@ fn nested_cell_codec_rejects_a_rebound_entry_after_the_syscall() {
 
 #[test]
 fn nested_lifetime_preserves_hidden_result_pointer_provenance() {
-    let source = "module nested_result_write;\nstruct Pair { left: u64, right: u64, }\nfn make(at: u64) -> Pair { new Pair { left: at, right: at + 1, } }\naction inspect(witness values: NestedValues<Vec<u8>, 2, 3, 32>) -> u64 { \nlet bytes = values[0];\nlet pair = make(bytes.len());\nrequire pair.right > pair.left;\nreturn bytes.len(); }";
+    let source = "module nested_result_write;\npub struct Pair { left: u64, right: u64, }\npub fn make(at: u64) -> Pair { new Pair { left: at, right: at + 1, } }\npub action inspect(witness values: NestedValues<Vec<u8>, 2, 3, 32>) -> u64 { \nlet bytes = values[0];\nlet pair = make(bytes.len());\nrequire pair.right > pair.left;\nreturn bytes.len(); }";
     for diagnostics in ordinary_call_variants() {
         let valid = Fixture::from_result(
             compile(source, CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() }).unwrap(),
@@ -264,7 +264,7 @@ fn nested_lifetime_preserves_hidden_result_pointer_provenance() {
 
 #[test]
 fn nested_lifetime_checks_transitive_callee_memory_effects() {
-    let source = "module nested_callee;\nfn bump(at: u64) -> u64 { return at + 1; }\naction inspect(witness values: NestedValues<Vec<u8>, 2, 3, 32>, witness at: u64) -> u64 { \nlet bytes = values[at];\nrequire bump(at) > at;\nreturn bytes.len(); }";
+    let source = "module nested_callee;\npub fn bump(at: u64) -> u64 { return at + 1; }\npub action inspect(witness values: NestedValues<Vec<u8>, 2, 3, 32>, witness at: u64) -> u64 { \nlet bytes = values[at];\nrequire bump(at) > at;\nreturn bytes.len(); }";
     let valid = Fixture::from_result(
         compile(
             source,
@@ -299,7 +299,7 @@ fn nested_lifetime_checks_transitive_callee_memory_effects() {
 #[test]
 fn nested_lifetime_checks_fixed_copy_destinations_after_hash_rebinding() {
     use cellscript::artifact::{compile_artifact, ArtifactAction, ArtifactContext, ArtifactDeclaration, ArtifactDispatch};
-    let source = "module nested_copy_effects;\nresource Token has store, consume { expected: Hash, }\naction inspect(input token: Token, witness values: NestedValues<Vec<u8>, 2, 3, 32>, witness expected: Hash) { \nrequire values.len() > 0;\nrequire token.expected == expected;\nconsume token; }";
+    let source = "module nested_copy_effects;\npub resource Token has store, consume { expected: Hash, }\npub action inspect(input token: Token, witness values: NestedValues<Vec<u8>, 2, 3, 32>, witness expected: Hash) { \nrequire values.len() > 0;\nrequire token.expected == expected;\nconsume token; }";
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         let valid = Fixture::from_result(
             compile_artifact(
@@ -381,7 +381,7 @@ fn nested_lifetime_checks_fixed_copy_destinations_after_hash_rebinding() {
 
 #[test]
 fn nested_lifetime_rejects_coherent_derived_pointer_aliasing_of_a_root_slot() {
-    let source = "module nested_physical_alias;\naction inspect(witness values: NestedValues<Vec<u8>, 2, 3, 32>) -> u64 { \nlet bytes = values[0];\nreturn bytes.len() + values.len(); }";
+    let source = "module nested_physical_alias;\npub action inspect(witness values: NestedValues<Vec<u8>, 2, 3, 32>) -> u64 { \nlet bytes = values[0];\nreturn bytes.len() + values.len(); }";
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         let valid = Fixture::from_result(
             compile(source, CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() }).unwrap(),
@@ -459,7 +459,7 @@ fn nested_lifetime_rejects_coherent_derived_pointer_aliasing_of_a_root_slot() {
 
 #[test]
 fn allocated_values_sorted_arrays_reject_rebound_shapes_after_admission() {
-    let source = "module sorted_proof;\ncollections Work { limits { bytes: 128, allocations: 2 },\ntotals: OrderedMap<u8, u16> { items: 4 } }\naction inspect() -> u64 { let mut work = Work::new();\nwork.totals.load_sorted([(1, 7), (1, 11), (2, 13)]);\nreturn 0; }";
+    let source = "module sorted_proof;\ncollections Work { limits { bytes: 128, allocations: 2 },\ntotals: OrderedMap<u8, u16> { items: 4 } }\npub action inspect() -> u64 { let mut work = Work::new();\nwork.totals.load_sorted([(1, 7), (1, 11), (2, 13)]);\nreturn 0; }";
     let valid = Fixture::from_result(
         compile(source, CompileOptions { edition: CURRENT_EDITION, target: Some("riscv64-elf".into()), ..Default::default() })
             .unwrap(),

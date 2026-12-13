@@ -2,9 +2,9 @@
 // audit:phase=accept
 module cellscript::audit::seed_deployment_line_handle;
 
-resource Token has store { amount: u64, }
+pub resource Token has store { amount: u64, }
 
-action inspect(witness handle: DeploymentLineHandle) -> u64 {
+pub action inspect(witness handle: DeploymentLineHandle) -> u64 {
 
         let admission = ckb::cell_dep(0);
         let code = ckb::cell_dep(1);

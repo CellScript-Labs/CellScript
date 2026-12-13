@@ -1,7 +1,7 @@
 #[test]
 fn uninstantiated_generic_catalog_rejects_rebound_shape_and_bound_mutations() {
     use cellscript_artifact_checker::TypedSemanticGenericDeclaration as Declaration;
-    let source = format!("{SOURCE}\npublic struct Pair<T: fixed_value> {{ left: T, right: T }}\npublic enum Choice<T: fixed_value> {{ First(T), Empty }}\npublic fn first<T: fixed_value>(value: T) -> T {{ value }}");
+    let source = format!("{SOURCE}\npub struct Pair<T: fixed_value> {{ left: T, right: T }}\npub enum Choice<T: fixed_value> {{ First(T), Empty }}\npub fn first<T: fixed_value>(value: T) -> T {{ value }}");
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         let baseline = Fixture::new_source_with(&source, CellScriptEdition::Edition2027, diagnostics, declaration());
         baseline.assert_interface_inspection();
@@ -186,7 +186,7 @@ fn private_absent_template_declarations_reject_rebound_universal_mutations() {
 
 #[test]
 fn nominal_catalog_rejects_rebound_scopes_shapes_and_public_omissions() {
-    let source = format!("{SOURCE}\npublic struct Snapshot {{ z: u64, a: Hash }}\npublic enum Event {{ First(u64), Second(Hash) }}\npublic fn view(value: Snapshot) -> u64 {{ value.z }}");
+    let source = format!("{SOURCE}\npub struct Snapshot {{ z: u64, a: Hash }}\npub enum Event {{ First(u64), Second(Hash) }}\npub fn view(value: Snapshot) -> u64 {{ value.z }}");
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         let baseline = Fixture::new_source_with(&source, CellScriptEdition::Edition2027, diagnostics, declaration());
         baseline.assert_interface_inspection();
@@ -304,7 +304,7 @@ fn nominal_catalog_rejects_rebound_scopes_shapes_and_public_omissions() {
 #[test]
 fn universal_abilities_reject_weakened_parameter_minima_without_any_concrete_instance() {
     use cellscript_artifact_checker::TypedSemanticGenericDeclaration as Declaration;
-    let source = format!("{SOURCE}\npublic struct Pair<T: fixed_value> {{ left: T, right: T }}");
+    let source = format!("{SOURCE}\npub struct Pair<T: fixed_value> {{ left: T, right: T }}");
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         let baseline = Fixture::new_source_with(&source, CellScriptEdition::Edition2027, diagnostics, declaration());
         let inspect = |fixture: &Fixture| {
@@ -403,17 +403,17 @@ fn imported_nominal_layouts_reject_same_width_owner_and_alias_substitution() {
         "action burn(input token: Token) {  consume token; }",
         "action burn(input token: Token, witness values: Envelope) {  consume token; }",
     );
-    let source = format!("{source}\nuse left_owner::Value as Left;\nuse right_owner::Value as Right;\npublic struct Envelope {{ left: Left, right: Right }}");
+    let source = format!("{source}\nuse left_owner::Value as Left;\nuse right_owner::Value as Right;\npub struct Envelope {{ left: Left, right: Right }}");
     let sources = [
         InMemorySource { path: "main.cell".into(), source, role: None },
         InMemorySource {
             path: "left.cell".into(),
-            source: "module left_owner;\npublic struct Value { value: u64, }".into(),
+            source: "module left_owner;\npub struct Value { value: u64, }".into(),
             role: None,
         },
         InMemorySource {
             path: "right.cell".into(),
-            source: "module right_owner;\npublic struct Value { value: u64, }".into(),
+            source: "module right_owner;\npub struct Value { value: u64, }".into(),
             role: None,
         },
     ];

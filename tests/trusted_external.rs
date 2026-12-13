@@ -25,7 +25,7 @@ fn source(hash: &[u8; 32], trusted: bool) -> String {
     format!(
         r#"module trusted_external;
 
-action verify() -> u64 {{
+pub action verify() -> u64 {{
 
     ckb::{name}(0, {hash_argument}0, 0, 0, 0, 0);
     require false;
@@ -39,7 +39,7 @@ fn spawn_source(hash: &[u8; 32]) -> String {
     format!(
         r#"module trusted_external_spawn;
 
-action verify() -> u64 {{
+pub action verify() -> u64 {{
 
     let mut bytes = Vec::new();
     bytes.push(0 as u8);
@@ -63,7 +63,7 @@ fn helper_source(hash: &[u8; 32]) -> String {
     format!(
         r#"module trusted_external_helper;
 
-fn delegate() -> u64 {{
+pub fn delegate() -> u64 {{
     ckb::trusted_exec_cell_dep_u8_args(
         0,
         Hash::from_bytes(b"{}"),
@@ -76,7 +76,7 @@ fn delegate() -> u64 {{
     return 0;
 }}
 
-action verify() -> u64 {{ return delegate(); }}
+pub action verify() -> u64 {{ return delegate(); }}
 "#,
         hash_literal(hash)
     )
@@ -86,7 +86,7 @@ fn lock_source(hash: &[u8; 32]) -> String {
     format!(
         r#"module trusted_external_lock;
 
-lock delegate() {{
+pub lock delegate() {{
 
     ckb::trusted_exec_cell_dep_u8_args(
         0,
@@ -428,7 +428,7 @@ fn trusted_child_u64_requires_the_exact_hash_result_length_and_exit() {
             statements.push_str(&format!("require pipe_write(fd, {word}) == 0;\n"));
         }
         statements.push_str(&format!("require close(fd) == 0;\nreturn {exit};"));
-        let source = format!("module child_output;\naction verify() -> u64 {{\n{statements}\n}}");
+        let source = format!("module child_output;\npub action verify() -> u64 {{\n{statements}\n}}");
         let compiled = compile_with_executable_surface_policy(
             &source,
             options(CellScriptEdition::Edition2027),
@@ -443,7 +443,7 @@ fn trusted_child_u64_requires_the_exact_hash_result_length_and_exit() {
         let (constant, argument) =
             if named { (format!("const PINNED_CODE: [u8; 32] = {literal};"), "PINNED_CODE".into()) } else { (String::new(), literal) };
         let source = format!(
-            "module child_result;\n{constant}\naction verify() -> u64 {{\nlet observed = ckb::trusted_spawn_read_cell_dep_u64(0, Hash::from_bytes({argument}));\nrequire observed == {VALUE};\nreturn 0;\n}}",
+            "module child_result;\n{constant}\npub action verify() -> u64 {{\nlet observed = ckb::trusted_spawn_read_cell_dep_u64(0, Hash::from_bytes({argument}));\nrequire observed == {VALUE};\nreturn 0;\n}}",
         );
         let mut config = declaration(&hash);
         config.operation = "spawn-wait".into();
@@ -508,7 +508,7 @@ fn trusted_child_bytes_bind_the_complete_message_and_exact_manifest_length() {
             ));
         }
         statements.push_str(&format!("require close(fd) == 0;\nreturn {exit};"));
-        let source = format!("module child_bytes;\naction verify() -> u64 {{\n{statements}\n}}");
+        let source = format!("module child_bytes;\npub action verify() -> u64 {{\n{statements}\n}}");
         let compiled = compile_with_executable_surface_policy(
             &source,
             options(CellScriptEdition::Edition2027),
@@ -523,7 +523,7 @@ fn trusted_child_bytes_bind_the_complete_message_and_exact_manifest_length() {
         let source = format!(
             r#"module child_bytes_parent;
 private const RESULT_BYTES: u64 = {};
-action verify() -> u64 {{
+pub action verify() -> u64 {{
     let result = ckb::trusted_spawn_read_cell_dep_bytes(0, Hash::from_bytes(b"{}"), RESULT_BYTES);
     let expected: [u8; {}] = b"{}";
     require result == expected;
@@ -670,7 +670,7 @@ fn trusted_external_defaults_to_deny_and_requires_an_exact_manifest_binding() {
 #[test]
 fn trusted_external_declarations_are_closed_used_and_canonical() {
     let hash = [0xab; 32];
-    let plain = "module plain;\naction verify() -> u64 { return 0; }\n";
+    let plain = "module plain;\npub action verify() -> u64 { return 0; }\n";
     let error = compile_custom_package(plain, vec![declaration(&hash)]).unwrap_err();
     assert_eq!(error.code.as_deref(), Some("E2113"));
     assert!(error.to_string().contains("unused"));
@@ -754,7 +754,7 @@ fn counter_proof_record_binds_vk_context_and_proof_width() {
         action: "44".repeat(32),
     });
     let result = compile_custom_package(
-        "module policy; action verify(witness p: ZkProof<Update>) -> u64 { zk::require_valid(p); return 0; }",
+        "module policy; pub action verify(witness p: ZkProof<Update>) -> u64 { zk::require_valid(p); return 0; }",
         vec![verifier],
     )
     .unwrap();
@@ -789,7 +789,7 @@ fn counter_proof_record_binds_vk_context_and_proof_width() {
 #[test]
 fn failure_abi_separates_child_rejection_from_transport_and_hash_failures() {
     let child = compile_with_executable_surface_policy(
-        "module rejected; action verify() -> u64 { return 17; }",
+        "module rejected; pub action verify() -> u64 { return 17; }",
         options(CellScriptEdition::Edition2027),
         ExecutableSurfacePolicy::DenyFailClosed,
     )
@@ -951,7 +951,7 @@ fn packed_hash_binds_process_bounds_private_writes_and_failure_status() {
 #[test]
 fn packed_hash_preserves_rejection_and_process_replacement() {
     let rejected = compile_with_executable_surface_policy(
-        "module closed; action verify() -> u64 { return 17; }",
+        "module closed; pub action verify() -> u64 { return 17; }",
         options(CellScriptEdition::Edition2027),
         ExecutableSurfacePolicy::DenyFailClosed,
     )
@@ -964,5 +964,64 @@ fn packed_hash_preserves_rejection_and_process_replacement() {
         let result = packed_delegation(kind, &data);
         let execution = execute_cellscript_script(strip_vm_abi_trailer(&result.artifact_bytes), &fixture);
         assert_eq!(execution.exit_code, expected, "{kind}");
+    }
+}
+
+#[test]
+fn no_args_status_verifier_checks_transport_identity_and_actual_machine_arguments() {
+    let child = compile_with_executable_surface_policy(
+        "module rejected; pub action verify() -> u64 { return 17; }",
+        options(CellScriptEdition::Edition2027),
+        ExecutableSurfacePolicy::DenyFailClosed,
+    )
+    .unwrap();
+    let child = Bytes::copy_from_slice(strip_vm_abi_trailer(&child.artifact_bytes));
+    for (data, expected) in [(ALWAYS_SUCCESS.clone(), 0), (child, 23)] {
+        let hash = cellscript_artifact_checker::ckb_blake2b256(&data);
+        let mut binding = declaration(&hash);
+        binding.operation = "spawn-wait".into();
+        binding.adapter = "no-args-v1".into();
+        binding.guarantees = vec!["child observes the inherited transaction and reports status".into()];
+        let source = format!(
+            r#"module trusted_status;
+            error Check {{ Denied = 23, }}
+            pub action verify() -> u64 {{
+                require ckb::trusted_spawn_wait_cell_dep_no_args(0, Hash::from_bytes(b"{}")) else Check::Denied;
+                return 0;
+            }}"#,
+            hash_literal(&hash)
+        );
+        let result = compile_custom_package(&source, vec![binding.clone()]).unwrap();
+        result.validate().unwrap();
+        assert!(result
+            .metadata
+            .runtime
+            .proof_plan
+            .iter()
+            .any(|p| p.category == "spawn-delegation" && p.evidence_tier == cellscript::EvidenceTier::TrustedExternal));
+        let mut fixture = build_simple_fixture(Bytes::new(), 1, 1);
+        fixture.current_type_script_input_indices = vec![0];
+        fixture.cell_deps = vec![FixtureCell { capacity: 100_000_000_000, type_script: None, data }];
+        let execute = |fixture: &_| execute_cellscript_script(strip_vm_abi_trailer(&result.artifact_bytes), fixture).exit_code;
+        assert_eq!(execute(&fixture), expected);
+        fixture.cell_deps[0].data = Bytes::from_static(b"wrong verifier");
+        assert!(!matches!(execute(&fixture), 0 | 23));
+        fixture.cell_deps.clear();
+        assert!(!matches!(execute(&fixture), 0 | 23));
+        assert!(compile_custom_package(&source.replace(")) else", "), 0) else"), vec![binding.clone()]).is_err());
+        binding.adapter = "hex4-v1".into();
+        assert!(compile_custom_package(&source, vec![binding]).is_err());
+        let elf = parse_elf(&result.artifact_bytes, CheckerBudgets::default().instructions).unwrap();
+        let record = result.verified_lowering_record.as_ref().unwrap();
+        let owner = record.entries.iter().find(|e| e.name == "__ckb_spawn_wait_cell_dep_no_args").unwrap();
+        let argc = elf
+            .instructions
+            .iter()
+            .find(|i| {
+                i.word == 0x00013023
+                    && record.blocks.iter().any(|block| block.owner_entry == owner.id && block.range.contains(i.address))
+            })
+            .unwrap();
+        rejected_instruction(&result, &elf, argc.address, argc.word | (10 << 20));
     }
 }

@@ -152,8 +152,6 @@ impl Optimizer {
                 | Item::DataShape(_)
                 | Item::CellRoles(_)
                 | Item::Resource(_)
-                | Item::Shared(_)
-                | Item::Receipt(_)
                 | Item::Struct(_)
                 | Item::Flow(_)
                 | Item::Invariant(_)
@@ -915,8 +913,6 @@ fn eliminate_unused_functions(module: &mut Module) {
             Item::Action(action) => collect_call_names_from_stmts(&action.body, &mut pending),
             Item::Lock(lock) => collect_call_names_from_stmts(&lock.body, &mut pending),
             Item::Resource(resource) => collect_call_names_from_validity(resource.validity.as_ref(), &mut pending),
-            Item::Shared(shared) => collect_call_names_from_validity(shared.validity.as_ref(), &mut pending),
-            Item::Receipt(receipt) => collect_call_names_from_validity(receipt.validity.as_ref(), &mut pending),
             Item::Struct(struct_def) => collect_call_names_from_validity(struct_def.validity.as_ref(), &mut pending),
             _ => {}
         }
@@ -1725,9 +1721,9 @@ mod tests {
     fn preserves_discarded_deferred_calls_and_transitive_helpers() {
         let source = r#"
 module deferred_optimizer;
-fn wrapper() -> Hash { return digest(); }
-fn digest() -> Hash { return env::sighash_all(source::group_input(0)); }
-action check() {
+pub fn wrapper() -> Hash { return digest(); }
+pub fn digest() -> Hash { return env::sighash_all(source::group_input(0)); }
+pub action check() {
 
     let _ = env::sighash_all(source::group_input(0));
     let unused_digest = env::sighash_all(source::group_input(0));
@@ -1760,9 +1756,9 @@ action check() {
     fn inline_substitution_cannot_erase_deferred_argument_evaluation() {
         let source = r#"
 module deferred_arguments;
-fn ignore(value: Hash) -> u64 { return 7; }
-fn wrapper() -> Hash { return env::sighash_all(source::group_input(0)); }
-action check() -> u64 {
+pub fn ignore(value: Hash) -> u64 { return 7; }
+pub fn wrapper() -> Hash { return env::sighash_all(source::group_input(0)); }
+pub action check() -> u64 {
 
     let _ = ignore(env::sighash_all(source::group_input(0)));
     return ignore(wrapper());
@@ -1793,9 +1789,9 @@ action check() -> u64 {
         let source = r#"
 module imported_effects;
 use dependency::digest as imported_digest;
-fn wrapper() -> Hash { return imported_digest(); }
-fn ignore(value: Hash) -> u64 { return 7; }
-action check() {
+pub fn wrapper() -> Hash { return imported_digest(); }
+pub fn ignore(value: Hash) -> u64 { return 7; }
+pub action check() {
 
     let _ = imported_digest();
     let unused = wrapper();
@@ -1826,9 +1822,9 @@ action check() {
     fn local_pure_call_closure_preserves_transitive_constant_optimizations() {
         let source = r#"
 module pure_closure;
-fn wrapper(value: u64) -> u64 { return add_two(value); }
-fn add_two(value: u64) -> u64 { return value + 2; }
-action check() -> u64 {
+pub fn wrapper(value: u64) -> u64 { return add_two(value); }
+pub fn add_two(value: u64) -> u64 { return value + 2; }
+pub action check() -> u64 {
 
     let _ = wrapper(40);
     return wrapper(40);

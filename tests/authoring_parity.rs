@@ -30,7 +30,7 @@ const BITWISE: &str = include_str!("syntax_combo/seeds/bitwise-shift.cell");
 const CONTROL_FLOW: &str = r#"
 module authoring_parity::control_flow;
 
-action verify(witness expected: u64) -> u64 {
+pub action verify(witness expected: u64) -> u64 {
 
         let mut total: u64 = 0;
         label outer: for i in 0..4 {
@@ -52,13 +52,13 @@ module authoring_parity::multiple_actions;
 
 private fn expected() -> u64 { 7 }
 
-action first(witness value: u64) -> u64 {
+pub action first(witness value: u64) -> u64 {
 
         require value == expected(), "WrongFirst";
         return 0;
 }
 
-action second(witness value: u64) -> u64 {
+pub action second(witness value: u64) -> u64 {
 
         require value == 9, "WrongSecond";
         return 0;
@@ -67,9 +67,9 @@ action second(witness value: u64) -> u64 {
 
 const EXPLICIT_SUCCESSOR: &str = r#"
 module authoring_parity::successor;
-resource Token has store, replace, relock { amount: u64, }
+pub resource Token has store, replace, relock { amount: u64, }
 
-action transfer(input token: Token, witness recipient: Address,  output next: Token) {
+pub action transfer(input token: Token, witness recipient: Address,  output next: Token) {
 
         require token.amount > 0;
         std::lifecycle::transfer(token, next, recipient) { amount, };
@@ -81,9 +81,9 @@ action transfer(input token: Token, witness recipient: Address,  output next: To
 // witness equality itself is intentionally not described as a signature proof.
 const LOCK_BOUNDARY: &str = r#"
 module authoring_parity::lock_boundary;
-resource Token { owner: Address, }
+pub resource Token { owner: Address, }
 
-lock owner_guard(protected token: Token, lock_args owner: Address, witness claimed: Address) {
+pub lock owner_guard(protected token: Token, lock_args owner: Address, witness claimed: Address) {
 
         require owner == token.owner;
         require claimed == token.owner;
@@ -93,9 +93,9 @@ lock owner_guard(protected token: Token, lock_args owner: Address, witness claim
 
 const BOUNDED_INPUTS: &str = r#"
 module authoring_parity::bounded_inputs;
-resource Token has store, consume { amount: u64, }
+pub resource Token has store, consume { amount: u64, }
 
-action verify(input inputs: BoundedCellSet<Token, 2>) -> u64 {
+pub action verify(input inputs: BoundedCellSet<Token, 2>) -> u64 {
 
         consume_each token in inputs { require token.amount > 0; }
         return 0;
@@ -104,10 +104,10 @@ action verify(input inputs: BoundedCellSet<Token, 2>) -> u64 {
 
 const BOUNDED_OUTPUTS: &str = r#"
 module authoring_parity::bounded_outputs;
-struct Plan { owner: Address, amount: u64, }
-resource Token has store, create with_capacity_floor(10000000000) { amount: u64, }
+pub struct Plan { owner: Address, amount: u64, }
+pub resource Token has store, create with_capacity_floor(10000000000) { amount: u64, }
 
-action mint(witness plans: BoundedList<Plan, 2>) -> u64 {
+pub action mint(witness plans: BoundedList<Plan, 2>) -> u64 {
 
         create_each plan in plans {
             require plan.amount > 0;
@@ -342,7 +342,7 @@ fn unsupported_collection_layout_retains_production_rejection() {
 
 #[test]
 fn recovering_parser_preserves_multiple_errors_and_source_spans() {
-    let source = "module bad;\naction first() {  let = 1;\n require true; }\naction second() { let = 2;\n require true; }";
+    let source = "module bad;\npub action first() {  let = 1;\n require true; }\npub action second() { let = 2;\n require true; }";
     let errors = frontend::parse_diagnostics(source, EDITION).expect_err("two malformed declarations");
     assert!(errors.len() >= 2);
     assert_ne!(errors[0].span, errors[1].span);
@@ -373,7 +373,7 @@ fn assert_markerless_executable_parity(marked: &CompileResult, candidate: &Compi
 fn action_require_keeps_custom_errors_and_vm_behavior_after_formatting() {
     let marked_source = r#"
 module authoring_parity::markerless_action;
-action verify(witness amount: u64) -> u64 {
+pub action verify(witness amount: u64) -> u64 {
 
     require amount > 0, "positive amount required";
     require amount <= 10, "AboveLimit";
@@ -417,7 +417,7 @@ fn markerless_lock_bool_tail_runs_as_a_lock_and_survives_formatting() {
     // A controlled predicate fixture, not an ownership-authentication policy.
     let marked_source = r#"
 module authoring_parity::markerless_lock;
-lock permit(witness value: u64) {
+pub lock permit(witness value: u64) {
 
     value == 7
 }

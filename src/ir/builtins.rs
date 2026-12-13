@@ -174,6 +174,7 @@ impl IrGenerator<'_> {
                 "script::hash_type_data2" if call.args.is_empty() => {
                     Some(LoweredExpr { operand: IrOperand::Const(IrConst::U64(4)), current: Some(current) })
                 }
+                "bytes::concat" => Some(self.lower_byte_concat(&call.args, current, blocks, vars, call.span)),
                 "script::args_empty" if call.args.is_empty() => Some(self.lower_script_args_empty(current, blocks)),
                 "script::args" if call.args.len() == 1 => Some(self.lower_script_args(&call.args[0], current, blocks, vars)),
                 "script::new" if call.args.len() == 3 => Some(self.lower_script_value(call, current, blocks, vars)),
@@ -1080,6 +1081,9 @@ impl IrGenerator<'_> {
                 }
                 "ckb::spawn_wait_cell_dep_hex4" if call.args.len() == 6 => {
                     self.lower_void_runtime_call("__ckb_spawn_wait_cell_dep_hex4", &call.args, current, blocks, vars)
+                }
+                "ckb::trusted_spawn_wait_cell_dep_no_args" if call.args.len() == 2 => {
+                    self.lower_trusted_external_call("spawn-wait", "__ckb_spawn_wait_cell_dep_no_args", call, current, blocks, vars)
                 }
                 "ckb::trusted_spawn_wait_cell_dep_hex4" if call.args.len() == 7 => {
                     self.lower_trusted_external_call("spawn-wait", "__ckb_spawn_wait_cell_dep_hex4", call, current, blocks, vars)

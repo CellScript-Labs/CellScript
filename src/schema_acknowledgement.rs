@@ -618,7 +618,7 @@ fn typed_schema<'a>(result: &'a CompileResult, resource_type: &str) -> Option<&'
         .typed_semantics
         .types
         .iter()
-        .find(|schema| schema.name == resource_type && matches!(schema.kind.as_str(), "resource" | "shared" | "receipt"))
+        .find(|schema| schema.name == resource_type && matches!(schema.kind.as_str(), "resource"))
 }
 
 fn hash_optional_schema_identity(catalog: Option<&SchemaReviewCompilation>, resource_type: Option<&str>) -> Result<String> {

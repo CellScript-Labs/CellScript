@@ -33,7 +33,7 @@ pub(crate) enum Field {
 }
 
 pub(crate) fn layout(ty: &TypedSemanticType, types: &BTreeMap<&str, &TypedSemanticType>) -> Result<(Vec<Field>, u32), CheckerError> {
-    if !matches!(ty.kind.as_str(), "resource" | "shared" | "receipt") {
+    if !matches!(ty.kind.as_str(), "resource") {
         return Err(invalid("nested Cell codec has no Cell type"));
     }
     let mut capacity = u32::try_from(ty.fields.len())

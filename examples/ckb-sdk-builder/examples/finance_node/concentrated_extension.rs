@@ -48,7 +48,9 @@ impl Deployment {
         let code = literal(ckb_hash::blake2b_256(vault.code()));
         fs::write(
             finance.join("concentrated-extension-deployment/src/lib.cell"),
-            format!("module finance_concentrated_extension_deployment;\npublic fn extension_vault_code_hash() -> Hash {{ return {code}; }}\n"),
+            format!(
+                "module finance_concentrated_extension_deployment;\npub fn extension_vault_code_hash() -> Hash {{ return {code}; }}\n"
+            ),
         )?;
         Ok(Self { vault, child })
     }
@@ -89,7 +91,7 @@ fn bind_child(root: &Path, child: &Program, index: usize, shape: SettlementShape
     let mut text = fs::read_to_string(&source)?;
     let code = literal(hash);
     text.push_str(&format!(
-        "\npublic action {entry}(witness vault_input: u64, witness vault_output: u64) {{\n\
+        "\npub action {entry}(witness vault_input: u64, witness vault_output: u64) {{\n\
          \x20   require {transition}(vault_input, vault_output);\n\
          \x20   if vault_input != 0 {{\n\
          \x20       let expected = {settled};\n\

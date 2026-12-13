@@ -49,7 +49,7 @@ impl IrGenerator<'_> {
                 match &mut self.trusted_external_calls[first_call..] {
                     [call]
                         if call.operation == "spawn-wait"
-                            && call.adapter == "hex4-v1"
+                            && matches!(call.adapter.as_str(), "hex4-v1" | "no-args-v1")
                             && matches!(condition.operand, IrOperand::Const(IrConst::Unit)) =>
                     {
                         call.child_rejection = Some(failure.clone());

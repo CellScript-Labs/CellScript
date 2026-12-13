@@ -1,6 +1,6 @@
 #[test]
 fn nested_lifetime_rejects_ordinary_full_partial_and_aliased_stack_clobbers() {
-    let source = "module nested_lifetime;\naction inspect(witness values: NestedValues<Vec<u8>, 2, 3, 32>, witness at: u64) -> u64 { \nlet bytes = values[at];\nlet marker = at + 7;\nrequire marker > at;\nreturn bytes.len() + values.len(); }";
+    let source = "module nested_lifetime;\npub action inspect(witness values: NestedValues<Vec<u8>, 2, 3, 32>, witness at: u64) -> u64 { \nlet bytes = values[at];\nlet marker = at + 7;\nrequire marker > at;\nreturn bytes.len() + values.len(); }";
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         let valid = Fixture::from_result(
             compile(source, CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() }).unwrap(),
@@ -81,7 +81,7 @@ fn nested_lifetime_rejects_ordinary_full_partial_and_aliased_stack_clobbers() {
 
 #[test]
 fn nested_lifetime_rejects_a_rebound_branch_that_skips_the_view_definition() {
-    let source = "module nested_dominance;\naction inspect(witness values: NestedValues<Vec<u8>, 2, 3, 32>, witness at: u64) -> u64 { \nrequire at < 2;\nlet bytes = values[at];\nrequire bytes.len() > 0;\nreturn bytes.len(); }";
+    let source = "module nested_dominance;\npub action inspect(witness values: NestedValues<Vec<u8>, 2, 3, 32>, witness at: u64) -> u64 { \nrequire at < 2;\nlet bytes = values[at];\nrequire bytes.len() > 0;\nreturn bytes.len(); }";
     let cell_source =
         NESTED_CELL_CODEC_SOURCE.replace("let values = before.entries;", "require before.id == 42;\nlet values = before.entries;");
     for (source, producer_prefix) in [(source, ".Lnested_use_index_"), (cell_source.as_str(), ".Lnested_use_cellfield_")] {
@@ -168,7 +168,7 @@ fn nested_lifetime_accepts_caller_owned_fixed_results() {
         let params = (0..count).map(|i| format!("p{i}: u64")).collect::<Vec<_>>().join(", ");
         let args = vec!["at"; count].join(", ");
         let value = if count == 0 { "0".to_string() } else { format!("p{}", count - 1) };
-        let source = format!("module nested_result;\nstruct Pair {{ left: u64, right: u64 }}\nfn make({params}) -> Pair {{ new Pair {{ left: {value}, right: {value} + 1 }} }}\nfn wrap(at: u64) -> Pair {{ return make({args}); }}\naction inspect(witness values: NestedValues<Vec<u8>, 2, 3, 32>) -> u64 {{\nlet bytes = values[0];\nlet pair = wrap(bytes.len());\nrequire pair.right > pair.left;\nreturn bytes.len(); }}");
+        let source = format!("module nested_result;\npub struct Pair {{ left: u64, right: u64 }}\npub fn make({params}) -> Pair {{ new Pair {{ left: {value}, right: {value} + 1 }} }}\npub fn wrap(at: u64) -> Pair {{ return make({args}); }}\npub action inspect(witness values: NestedValues<Vec<u8>, 2, 3, 32>) -> u64 {{\nlet bytes = values[0];\nlet pair = wrap(bytes.len());\nrequire pair.right > pair.left;\nreturn bytes.len(); }}");
         let direct = source.replace("wrap(bytes.len())", &format!("make({})", vec!["bytes.len()"; count].join(", ")));
         for source in [source, direct] {
             for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
@@ -190,11 +190,11 @@ fn nested_lifetime_accepts_caller_owned_fixed_results() {
 
 const NESTED_CELL_CODEC_SOURCE: &str = r#"
 module nested_cell_codec;
-resource Document has store, consume, create {
+pub resource Document has store, consume, create {
     id: u64,
     entries: NestedValues<Vec<u8>, 2, 3, 32>,
 }
-action roll(input before: Document, witness recipient: Address,  output after: Document) {
+pub action roll(input before: Document, witness recipient: Address,  output after: Document) {
 
     let values = before.entries;
     require values.len() == 1;

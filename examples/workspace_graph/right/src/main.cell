@@ -1,5 +1,5 @@
 module workspace::right;
 
-action run() -> u64 {
+pub action run() -> u64 {
     1
 }

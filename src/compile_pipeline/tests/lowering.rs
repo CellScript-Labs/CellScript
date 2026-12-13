@@ -189,10 +189,10 @@
         assert!(err.message.contains("duplicate field 'amount' in resource 'Token'"), "unexpected error: {}", err.message);
 
         let err = compile(DUPLICATE_SHARED_FIELD_PROGRAM, CompileOptions::default()).unwrap_err();
-        assert!(err.message.contains("duplicate field 'reserve' in shared 'Pool'"), "unexpected error: {}", err.message);
+        assert!(err.message.contains("duplicate field 'reserve' in resource 'Pool'"), "unexpected error: {}", err.message);
 
         let err = compile(DUPLICATE_RECEIPT_FIELD_PROGRAM, CompileOptions::default()).unwrap_err();
-        assert!(err.message.contains("duplicate field 'amount' in receipt 'Grant'"), "unexpected error: {}", err.message);
+        assert!(err.message.contains("duplicate field 'amount' in resource 'Grant'"), "unexpected error: {}", err.message);
 
         let err = compile(WILDCARD_STRUCT_FIELD_PROGRAM, CompileOptions::default()).unwrap_err();
         assert!(err.message.contains("struct 'Point' field must have a stable name"), "unexpected error: {}", err.message);
@@ -352,18 +352,18 @@
         let program = r#"
 module entry_read_ref;
 
-resource NFT has destroy {
+pub resource NFT has destroy {
     token_id: u64,
     owner: Address,
 }
 
-receipt Listing has destroy {
+pub resource Listing has destroy {
     token_id: u64,
     seller: Address,
     price: u64,
 }
 
-action create_listing(read nft: NFT, witness price: u64,  output listing: Listing) {
+pub action create_listing(read nft: NFT, witness price: u64,  output listing: Listing) {
 
         create listing = Listing {
             token_id: nft.token_id,
@@ -402,7 +402,7 @@ action create_listing(read nft: NFT, witness price: u64,  output listing: Listin
     fn compile_rejects_read_ref_for_non_cell_backed_types() {
         let err = compile(READ_REF_STRUCT_TARGET_PROGRAM, CompileOptions::default()).unwrap_err();
         assert!(
-            err.message.contains("read_ref target type 'Snapshot' must be a resource, shared, or receipt cell type"),
+            err.message.contains("read_ref target type 'Snapshot' must be a resource"),
             "unexpected error: {}",
             err.message
         );
@@ -413,20 +413,20 @@ action create_listing(read nft: NFT, witness price: u64,  output listing: Listin
         let program = r#"
 module test;
 
-shared Config has store {
+pub resource Config has store contention(shared) {
     admin: Address,
 }
 
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 
-receipt Grant has store {
+pub resource Grant has store {
     admin: Address,
     amount: u64,
 }
 
-action grant(read config: Config, input token: Token) -> Grant {
+pub action grant(read config: Config, input token: Token) -> Grant {
 
         consume token;
         create Grant {
@@ -534,11 +534,11 @@ action grant(read config: Config, input token: Token) -> Grant {
         let source = r#"
 module runtime_hash_comparison;
 
-struct Envelope {
+pub struct Envelope {
     digest: Hash,
 }
 
-action verify_runtime_hashes(witness envelope: Envelope, witness expected: Hash) -> bool {
+pub action verify_runtime_hashes(witness envelope: Envelope, witness expected: Hash) -> bool {
 
     let input = source::input(0);
     let out_point_hash = ckb::input_out_point_tx_hash(input);
@@ -568,7 +568,7 @@ action verify_runtime_hashes(witness envelope: Envelope, witness expected: Hash)
         let source = r#"
 module bip340_ipc_words;
 
-action verify(witness verifier_data_hash: Hash, witness message: Hash, witness pubkey: [u8; 32], witness signature: [u8; 64]) -> bool {
+pub action verify(witness verifier_data_hash: Hash, witness message: Hash, witness pubkey: [u8; 32], witness signature: [u8; 64]) -> bool {
 
     let verifier_dep = source::cell_dep(3);
     ckb::require_cell_data_hash(verifier_dep, verifier_data_hash);
@@ -632,7 +632,7 @@ action verify(witness verifier_data_hash: Hash, witness message: Hash, witness p
         let source = r#"
 module bounded_cell_dep_scan;
 
-action verify(witness expected: Hash) -> bool {
+pub action verify(witness expected: Hash) -> bool {
 
     ckb::require_bounded_cell_dep_data_hash(8, expected);
     true
@@ -669,17 +669,17 @@ action verify(witness expected: Hash) -> bool {
         let source = r#"
 module fixed_named_output_field;
 
-struct OutPoint {
+pub struct OutPoint {
     tx_hash: Hash,
     index: u32,
 }
 
-receipt Receipt {
+pub resource Receipt {
     old_cell: OutPoint,
     digest: Hash,
 }
 
-action issue(witness old_cell: OutPoint, witness digest: Hash,  output issued: Receipt) {
+pub action issue(witness old_cell: OutPoint, witness digest: Hash,  output issued: Receipt) {
 
     create issued = Receipt {
         old_cell: old_cell,
@@ -866,15 +866,15 @@ action issue(witness old_cell: OutPoint, witness digest: Hash,  output issued: R
         let source = r#"
 module bitwise_shift;
 
-fn scalar(value: u64, mask: u64, count: u64) -> u64 {
+pub fn scalar(value: u64, mask: u64, count: u64) -> u64 {
     return ((value & mask) | (value ^ mask)) << count;
 }
 
-fn wide(value: u128, mask: u128, count: u64) -> u128 {
+pub fn wide(value: u128, mask: u128, count: u64) -> u128 {
     return ((value & mask) | (value ^ mask)) >> count;
 }
 
-fn contextual_literals() -> u8 {
+pub fn contextual_literals() -> u8 {
     return (1 << 7) | 3;
 }
 "#;
@@ -891,7 +891,7 @@ fn contextual_literals() -> u8 {
         let source = r#"
 module bitwise_shift;
 
-fn bad(value: u8) -> u8 {
+pub fn bad(value: u8) -> u8 {
     return value << 8;
 }
 "#;
@@ -941,7 +941,7 @@ fn bad(value: u8) -> u8 {
 
     #[test]
     fn compile_riscv_elf_accepts_large_stack_offsets() {
-        let mut program = String::from("module vm::large_stack;\n\naction main() -> u64 {\n    \n");
+        let mut program = String::from("module vm::large_stack;\n\npub action main() -> u64 {\n    \n");
         for index in 0..260 {
             program.push_str(&format!("        let x{} = {};\n", index, index));
         }
@@ -961,12 +961,12 @@ fn bad(value: u8) -> u8 {
         let scalar_program = r#"
 module vm::large_schema_scalar;
 
-struct Big {
+pub struct Big {
     pad: [u8; 2048],
     amount: u64,
 }
 
-action inspect(witness snapshot: Big) -> u64 {
+pub action inspect(witness snapshot: Big) -> u64 {
 
         return snapshot.amount;
 }
@@ -988,12 +988,12 @@ action inspect(witness snapshot: Big) -> u64 {
         let bytes_program = r#"
 module vm::large_schema_bytes;
 
-struct Big {
+pub struct Big {
     pad: [u8; 2048],
     marker: [u8; 1],
 }
 
-action get_marker(witness snapshot: Big) -> [u8; 1] {
+pub action get_marker(witness snapshot: Big) -> [u8; 1] {
 
         return snapshot.marker;
 }
@@ -1018,7 +1018,7 @@ action get_marker(witness snapshot: Big) -> [u8; 1] {
         let program = r#"
 module test::raw_codec_tamper;
 
-action inspect() -> u64 {
+pub action inspect() -> u64 {
 
         let input = source::group_input(0);
         let amount = ckb::cell_data_u64_le(input, 4);
@@ -1070,12 +1070,12 @@ action inspect() -> u64 {
             r#"
 module test;
 
-action needs_arg(witness value: u64) -> u64 {
+pub action needs_arg(witness value: u64) -> u64 {
 
         value
 
 }
-action main() -> u64 {
+pub action main() -> u64 {
 
         0
 }
@@ -1144,7 +1144,7 @@ action main() -> u64 {
 module audit::type_id;
 
 #[type_id("cellscript::asset::Token:v1")]
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 "#;
@@ -1565,11 +1565,11 @@ resource Token has store {
         let function_source = r#"
 module test;
 
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 
-fn helper(input token: Token) -> u64 {
+pub fn helper(input token: Token) -> u64 {
     token.amount
 }
 "#;
@@ -1579,14 +1579,14 @@ fn helper(input token: Token) -> u64 {
         let scalar_source = r#"
 module test;
 
-action main(input amount: u64) -> u64 {
+pub action main(input amount: u64) -> u64 {
 
         amount
 }
 "#;
         let scalar_err = compile(scalar_source, CompileOptions::default()).unwrap_err();
         assert!(
-            scalar_err.message.contains("must name a Cell-backed resource, shared cell, or receipt type"),
+            scalar_err.message.contains("must name a Cell-backed resource"),
             "unexpected error: {}",
             scalar_err.message
         );
@@ -1597,20 +1597,20 @@ action main(input amount: u64) -> u64 {
         let source = r#"
 module test;
 
-shared Config has store {
+pub resource Config has store contention(shared) {
     admin: Address,
 }
 
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 
-receipt Grant has store {
+pub resource Grant has store {
     admin: Address,
     amount: u64,
 }
 
-action grant(read config: Config, input token: Token,  output grant: Grant) {
+pub action grant(read config: Config, input token: Token,  output grant: Grant) {
 
         consume token;
         create grant = Grant {
@@ -1637,13 +1637,13 @@ action grant(read config: Config, input token: Token,  output grant: Grant) {
         let source = r#"
 module test;
 
-enum OfferState {
+pub enum OfferState {
     Created,
     Live,
     Filled,
 }
 
-resource Offer has store {
+pub resource Offer has store {
     state: OfferState,
     amount: u64,
 }
@@ -1652,7 +1652,7 @@ flow Offer.state {
     Created -> Live;
 }
 
-action accept(input input: Offer,  output output: Offer) {
+pub action accept(input input: Offer,  output output: Offer) {
     transition input.state: Live -> output.state: Filled;
 
         create output = Offer {
@@ -1699,12 +1699,12 @@ action accept(input input: Offer,  output output: Offer) {
         let source = r#"
 module dynamic_schema_access;
 
-resource Collection {
+pub resource Collection {
     name: String,
     creator: Address,
 }
 
-lock collection_creator(protected collection: Collection, witness claimed_creator: Address) {
+pub lock collection_creator(protected collection: Collection, witness claimed_creator: Address) {
 
         collection.creator == claimed_creator
 }
@@ -1741,13 +1741,13 @@ lock collection_creator(protected collection: Collection, witness claimed_creato
         let source = r#"
 module dynamic_mutation;
 
-resource Collection {
+pub resource Collection {
     name: String,
     total_supply: u64,
     max_supply: u64,
 }
 
-action mint(input collection_before: Collection,  output collection_after: Collection) {
+pub action mint(input collection_before: Collection,  output collection_after: Collection) {
 
         require collection_before.total_supply < collection_before.max_supply, "max supply reached";
         require collection_after.name == collection_before.name;
@@ -1793,11 +1793,11 @@ action mint(input collection_before: Collection,  output collection_after: Colle
         let program = r#"
 module test;
 
-resource Pool has store {
+pub resource Pool has store {
     reserve: u64,
 }
 
-action swap(input input: Pool,  output output: Pool) {
+pub action swap(input input: Pool,  output output: Pool) {
 
         require output.reserve == input.reserve;
 }
@@ -1817,12 +1817,12 @@ action swap(input input: Pool,  output output: Pool) {
 module audit::type_id;
 
 #[type_id("cellscript::asset::Token:v1")]
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 
 #[type_id("cellscript::asset::Token:v1")]
-struct TokenSnapshot {
+pub struct TokenSnapshot {
     amount: u64,
 }
 "#;
@@ -1836,11 +1836,11 @@ struct TokenSnapshot {
         let program = r#"
 module audit::identity_none;
 
-resource Token has store {
+pub resource Token has store {
     amount: u64,
 }
 
-action mint(witness amount: u64) -> Token {
+pub action mint(witness amount: u64) -> Token {
 
         create Token { amount: amount, }
 }
@@ -1858,14 +1858,14 @@ action mint(witness amount: u64) -> Token {
         let program = r#"
 module audit::identity_field;
 
-resource NFT has store
+pub resource NFT has store
     identity(field(token_id))
 {
     token_id: u64,
     owner: Address,
 }
 
-action mint(witness token_id: u64, witness owner: Address) -> NFT {
+pub action mint(witness token_id: u64, witness owner: Address) -> NFT {
 
         create NFT { token_id: token_id, owner: owner, }
 }
@@ -1883,14 +1883,14 @@ action mint(witness token_id: u64, witness owner: Address) -> NFT {
         let program = r#"
 module audit::replace_unique_field_runtime;
 
-resource NFT has store, replace
+pub resource NFT has store, replace
     identity(field(token_id))
 {
     token_id: u64,
     owner: Address,
 }
 
-action rotate(input old: NFT, witness owner: Address) -> NFT {
+pub action rotate(input old: NFT, witness owner: Address) -> NFT {
 
         replace_unique::<NFT>(identity = field(token_id)) old { token_id: old.token_id, owner: owner }
 }
@@ -1927,13 +1927,13 @@ action rotate(input old: NFT, witness owner: Address) -> NFT {
         let program = r#"
 module audit::dynamic_identity_field;
 
-resource Note has store
+pub resource Note has store
     identity(field(memo))
 {
     memo: Vec<u8>,
 }
 
-action mint(witness memo: Vec<u8>) -> Note {
+pub action mint(witness memo: Vec<u8>) -> Note {
 
         create_unique::<Note>(identity = field(memo)) { memo: memo }
 }
@@ -1949,7 +1949,7 @@ action mint(witness memo: Vec<u8>) -> Note {
         let program = r#"
 module vm::minimal;
 
-action main() -> u64 {
+pub action main() -> u64 {
 
         return 0;
 }
@@ -1980,7 +1980,7 @@ action main() -> u64 {
         let source = r#"
 module validity::evidence;
 
-resource TimeLock has store, create {
+pub resource TimeLock has store, create {
     amount: u64,
     owner: Address,
     locktime: u64,
@@ -1992,7 +1992,7 @@ resource TimeLock has store, create {
         require locktime > env::block_number(); }
 }
 
-action mint(witness amount: u64, witness owner: Address, witness locktime: u64) -> TimeLock {
+pub action mint(witness amount: u64, witness owner: Address, witness locktime: u64) -> TimeLock {
 
         return create TimeLock { amount: amount, owner: owner, locktime: locktime, };
 }
@@ -2053,14 +2053,14 @@ action mint(witness amount: u64, witness owner: Address, witness locktime: u64) 
         let source = r#"
 module validity::helpers;
 
-fn positive(value: u64) -> bool {
+pub fn positive(value: u64) -> bool {
     let floor = 0;
     return (value > floor);
 }
 
-const MIN_AMOUNT: u64 = 1;
+pub const MIN_AMOUNT: u64 = 1;
 
-resource Token has store, create {
+pub resource Token has store, create {
     amount: u64,
 
     validity {
@@ -2068,7 +2068,7 @@ resource Token has store, create {
         require positive(amount) && (amount >= MIN_AMOUNT); }
 }
 
-action mint(witness amount: u64) -> Token {
+pub action mint(witness amount: u64) -> Token {
 
         return create Token { amount: amount, };
 }
@@ -2094,14 +2094,14 @@ action mint(witness amount: u64) -> Token {
             (
                 r#"
 module bad;
-struct Value { amount: u64 where amount > 0 }
+pub struct Value { amount: u64 where amount > 0 }
 "#,
                 "field-level 'where' refinements are deferred",
             ),
             (
                 r#"
 module bad;
-struct Value {
+pub struct Value {
     amount: u64,
     validity {}
 }
@@ -2111,7 +2111,7 @@ struct Value {
             (
                 r#"
 module bad;
-struct Value {
+pub struct Value {
     amount: u64,
     validity {
         require amount; }
@@ -2122,7 +2122,7 @@ struct Value {
             (
                 r#"
 module bad;
-struct Value {
+pub struct Value {
     amount: u64,
     validity {
         require amount > env::timestamp(); }
@@ -2133,7 +2133,7 @@ struct Value {
             (
                 r#"
 module bad;
-struct Value {
+pub struct Value {
     amount: u64,
     validity {
         require amount > ckb::header_epoch_number(); }
@@ -2144,9 +2144,9 @@ struct Value {
             (
                 r#"
 module bad;
-resource Token has store, create { amount: u64, }
-fn impure(amount: u64) -> bool { return amount > ckb::cell_capacity(source::input(0)); }
-struct Value {
+pub resource Token has store, create { amount: u64, }
+pub fn impure(amount: u64) -> bool { return amount > ckb::cell_capacity(source::input(0)); }
+pub struct Value {
     amount: u64,
     validity {
         require impure(amount); }
@@ -2166,11 +2166,11 @@ struct Value {
         let source = r#"
 module validity::contextual;
 
-struct Legacy {
+pub struct Legacy {
     validity: u64,
 }
 
-action read() -> u64 {
+pub action read() -> u64 {
 
         let value = new Legacy { validity: 7, };
         return value.validity;
@@ -2184,13 +2184,13 @@ action read() -> u64 {
         let source = r#"
 module validity::tamper;
 
-struct Value {
+pub struct Value {
     amount: u64,
     validity {
         require amount > 0; }
 }
 
-action make(witness amount: u64) -> u64 {
+pub action make(witness amount: u64) -> u64 {
 
         let value = new Value { amount: amount, };
         return value.amount;
@@ -2206,7 +2206,7 @@ action make(witness amount: u64) -> u64 {
         let mut result = compile(
             r#"
 module validity::tamper_builder;
-struct Value {
+pub struct Value {
     height: u64,
     validity {
         require height > env::block_number(); }

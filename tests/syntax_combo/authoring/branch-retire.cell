@@ -5,8 +5,8 @@
 // audit:phase=accept
 
 module branches;
-resource Note has store, consume, burn identity(field(id)) { id: u64, }
-action close(input left: Note, input right: Note, witness choose: bool) {
+pub resource Note has store, consume, burn identity(field(id)) { id: u64, }
+pub action close(input left: Note, input right: Note, witness choose: bool) {
     if choose {
         retire left { absence = field(id); }
         retire right { absence = field(id); }

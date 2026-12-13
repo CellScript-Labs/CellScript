@@ -60,8 +60,10 @@ impl PolicyFixture {
     }
 
     fn source(&self) -> String {
-        let mut source =
-            format!("module expanded_cost;\nresource Token has store, consume {{ amount: u64,\nexpected: [u8; {}] }}\n", self.width);
+        let mut source = format!(
+            "module expanded_cost;\npub resource Token has store, consume {{ amount: u64,\nexpected: [u8; {}] }}\n",
+            self.width
+        );
         if self.common_checks {
             source.push_str("action common_check() { \nrequire true;\n}\n");
         }

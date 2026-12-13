@@ -208,7 +208,7 @@ mod tests {
 
     #[test]
     fn edition_owns_source_semantics_only() {
-        assert_eq!(CURRENT_EDITION.source_semantics(), "cellscript-source-semantics-2027-0.33-authoring-v14");
+        assert_eq!(CURRENT_EDITION.source_semantics(), "cellscript-source-semantics-2027-0.33-authoring-v15");
     }
 
     #[test]

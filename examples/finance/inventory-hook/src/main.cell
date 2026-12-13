@@ -13,19 +13,19 @@ use finance_inventory_curve::{
     valid_snapshot
 };
 
-private const ENTRY_BYTES: u64 = 80;
+const ENTRY_BYTES: u64 = 80;
 
-private const RETURN_ENTRY_BYTES: u64 = 96;
+const RETURN_ENTRY_BYTES: u64 = 96;
 
-private const SHARE_ENTRY_BYTES: u64 = 112;
+const SHARE_ENTRY_BYTES: u64 = 112;
 
-private const DEFERRED_ENTRY_BYTES: u64 = 104;
+const DEFERRED_ENTRY_BYTES: u64 = 104;
 
-private const ENTRY_MAGIC: u64 = 0x0031764752415343;
+const ENTRY_MAGIC: u64 = 0x0031764752415343;
 
-private const BOOK_BYTES: u64 = 72;
+const BOOK_BYTES: u64 = 72;
 
-public resource InventoryBook has store {
+pub resource InventoryBook has store {
     inventory: u64,
     first_price: u64,
     increment: u64,
@@ -37,7 +37,7 @@ public resource InventoryBook has store {
     revision: u64,
 }
 
-private struct InventoryOperation has fixed, serializable {
+struct InventoryOperation has fixed, serializable {
     version: u8,
     pool: Hash,
     spent_tx: Hash,
@@ -47,13 +47,13 @@ private struct InventoryOperation has fixed, serializable {
     entry_hash: Hash,
 }
 
-public resource InventoryQuoteReceipt has store {
+pub resource InventoryQuoteReceipt has store {
     operation: Hash,
     quote: [u8; 81],
 }
 
 // These modes belong to the opt-in inventory lifecycle deployment.
-public struct InventoryAdjustment has fixed, serializable {
+pub struct InventoryAdjustment has fixed, serializable {
     accepted: bool,
     inventory: u64,
     remaining_b: u64,
@@ -67,16 +67,16 @@ public struct InventoryAdjustment has fixed, serializable {
     payout_a: u64,
 }
 
-private const MAX_AMOUNT: u64 = 1000000000000;
+const MAX_AMOUNT: u64 = 1000000000000;
 
-private fn rejected_adjustment() -> InventoryAdjustment {
+fn rejected_adjustment() -> InventoryAdjustment {
     return new InventoryAdjustment {
         accepted: false, inventory: 0, remaining_b: 0, stock_in_b: 0, stock_out_b: 0,
         debit_b: 0, payout_b: 0, extension_in_b: 0, extension_out_b: 0, extension_out_a: 0, payout_a: 0,
     };
 }
 
-private fn check_inventory_adjustment(profile: u64) -> InventoryAdjustment {
+fn check_inventory_adjustment(profile: u64) -> InventoryAdjustment {
     let before_cell = source::input(0);
     let after_cell = source::output(0);
     if !ckb::cell_has_type(before_cell) || (ckb::cell_data_size(before_cell) != BOOK_BYTES) || (ckb::cell_data_size(after_cell) != BOOK_BYTES) || (ckb::cell_capacity(before_cell) != ckb::cell_capacity(after_cell)) {
@@ -161,11 +161,11 @@ private fn check_inventory_adjustment(profile: u64) -> InventoryAdjustment {
     };
 }
 
-public fn direct_inventory_adjustment_hash() -> Hash {
+pub fn direct_inventory_adjustment_hash() -> Hash {
     return ckb::hash_data_packed(check_inventory_adjustment(1));
 }
 
-public action adjustment_child() -> u64 {
+pub action adjustment_child() -> u64 {
     let quote = check_inventory_adjustment(1);
     require quote.accepted;
     let fd = inherited_fd(0);
@@ -174,7 +174,7 @@ public action adjustment_child() -> u64 {
     return 0;
 }
 
-public action adjustment_receipt() -> u64 {
+pub action adjustment_receipt() -> u64 {
     let consumed = ckb::cell_count(source::group_input(0));
     let produced = ckb::cell_count(source::group_output(0));
     if (consumed == 1) && (produced == 0) {
@@ -190,19 +190,19 @@ public action adjustment_receipt() -> u64 {
     return 0;
 }
 
-public fn inventory_operation_hash() -> Hash {
+pub fn inventory_operation_hash() -> Hash {
     return operation_hash(1);
 }
 
-public fn inventory_return_operation_hash() -> Hash {
+pub fn inventory_return_operation_hash() -> Hash {
     return operation_hash(2);
 }
 
-public fn inventory_deferred_operation_hash() -> Hash {
+pub fn inventory_deferred_operation_hash() -> Hash {
     return operation_hash(4);
 }
 
-private fn operation_hash(profile: u64) -> Hash {
+fn operation_hash(profile: u64) -> Hash {
     let before = source::input(0);
     let after = source::output(0);
     let entry = witness::bounded_entry(before, SHARE_ENTRY_BYTES);
@@ -217,7 +217,7 @@ private fn operation_hash(profile: u64) -> Hash {
     });
 }
 
-private fn check_quote_transition(profile: u64) -> InventoryQuote {
+fn check_quote_transition(profile: u64) -> InventoryQuote {
     let before_cell = source::input(0);
     let after_cell = source::output(0);
     if !ckb::cell_has_type(before_cell) {
@@ -257,7 +257,7 @@ private fn check_quote_transition(profile: u64) -> InventoryQuote {
     return quote;
 }
 
-public fn direct_inventory_quote_hash() -> Hash {
+pub fn direct_inventory_quote_hash() -> Hash {
     let quote = check_quote_transition(1);
     if !quote.accepted {
         return Hash::zero();
@@ -265,7 +265,7 @@ public fn direct_inventory_quote_hash() -> Hash {
     return ckb::hash_data_packed(quote);
 }
 
-public action child() -> u64 {
+pub action child() -> u64 {
     let quote = check_quote_transition(1);
     require quote.accepted;
     let fd = inherited_fd(0);
@@ -274,7 +274,7 @@ public action child() -> u64 {
     return 0;
 }
 
-public action receipt () -> u64 {
+pub action receipt () -> u64 {
     let consumed = ckb::cell_count(source::group_input(0));
     let produced = ckb::cell_count(source::group_output(0));
     if (consumed == 1) && (produced == 0) {
@@ -291,7 +291,7 @@ public action receipt () -> u64 {
     return 0;
 }
 
-public fn direct_inventory_return_quote_hash() -> Hash {
+pub fn direct_inventory_return_quote_hash() -> Hash {
     let quote = check_quote_transition(2);
     if !quote.accepted {
         return Hash::zero();
@@ -299,7 +299,7 @@ public fn direct_inventory_return_quote_hash() -> Hash {
     return ckb::hash_data_packed(quote);
 }
 
-public fn direct_inventory_return_adjustment_hash() -> Hash {
+pub fn direct_inventory_return_adjustment_hash() -> Hash {
     let quote = check_inventory_adjustment(2);
     if !quote.accepted {
         return Hash::zero();
@@ -307,7 +307,7 @@ public fn direct_inventory_return_adjustment_hash() -> Hash {
     return ckb::hash_data_packed(quote);
 }
 
-public action return_child() -> u64 {
+pub action return_child() -> u64 {
     let quote = check_quote_transition(2);
     require quote.accepted;
     let fd = inherited_fd(0);
@@ -316,7 +316,7 @@ public action return_child() -> u64 {
     return 0;
 }
 
-public action deferred_child() -> u64 {
+pub action deferred_child() -> u64 {
     let quote = check_quote_transition(4);
     require quote.accepted;
     let fd = inherited_fd(0);
@@ -325,7 +325,7 @@ public action deferred_child() -> u64 {
     return 0;
 }
 
-public fn direct_inventory_deferred_quote_hash() -> Hash {
+pub fn direct_inventory_deferred_quote_hash() -> Hash {
     let quote = check_quote_transition(4);
     if !quote.accepted {
         return Hash::zero();
@@ -333,7 +333,7 @@ public fn direct_inventory_deferred_quote_hash() -> Hash {
     return ckb::hash_data_packed(quote);
 }
 
-public action deferred_receipt() -> u64 {
+pub action deferred_receipt() -> u64 {
     let consumed = ckb::cell_count(source::group_input(0));
     let produced = ckb::cell_count(source::group_output(0));
     if (consumed == 1) && (produced == 0) {
@@ -349,7 +349,7 @@ public action deferred_receipt() -> u64 {
     return 0;
 }
 
-public action return_adjustment_child() -> u64 {
+pub action return_adjustment_child() -> u64 {
     let quote = check_inventory_adjustment(2);
     require quote.accepted;
     let fd = inherited_fd(0);
@@ -358,11 +358,11 @@ public action return_adjustment_child() -> u64 {
     return 0;
 }
 
-private fn returns_receipt_shape() -> bool {
+fn returns_receipt_shape() -> bool {
     return (ckb::cell_count(source::group_input(0)) == 0) && (ckb::cell_count(source::group_output(0)) == 1);
 }
 
-public action return_receipt() -> u64 {
+pub action return_receipt() -> u64 {
     if (ckb::cell_count(source::group_input(0)) == 1) && (ckb::cell_count(source::group_output(0)) == 0) {
         return 0;
     }
@@ -376,7 +376,7 @@ public action return_receipt() -> u64 {
     return 0;
 }
 
-public action return_adjustment_receipt() -> u64 {
+pub action return_adjustment_receipt() -> u64 {
     if (ckb::cell_count(source::group_input(0)) == 1) && (ckb::cell_count(source::group_output(0)) == 0) {
         return 0;
     }
@@ -390,11 +390,11 @@ public action return_adjustment_receipt() -> u64 {
     return 0;
 }
 
-public fn inventory_share_operation_hash() -> Hash {
+pub fn inventory_share_operation_hash() -> Hash {
     return operation_hash(3);
 }
 
-public fn direct_inventory_share_quote_hash() -> Hash {
+pub fn direct_inventory_share_quote_hash() -> Hash {
     let quote = check_quote_transition(3);
     if !quote.accepted {
         return Hash::zero();
@@ -402,7 +402,7 @@ public fn direct_inventory_share_quote_hash() -> Hash {
     return ckb::hash_data_packed(quote);
 }
 
-public fn direct_inventory_share_adjustment_hash() -> Hash {
+pub fn direct_inventory_share_adjustment_hash() -> Hash {
     let quote = check_inventory_adjustment(3);
     if !quote.accepted {
         return Hash::zero();
@@ -410,7 +410,7 @@ public fn direct_inventory_share_adjustment_hash() -> Hash {
     return ckb::hash_data_packed(quote);
 }
 
-public action share_child() -> u64 {
+pub action share_child() -> u64 {
     let quote = check_quote_transition(3);
     require quote.accepted;
     let fd = inherited_fd(0);
@@ -419,7 +419,7 @@ public action share_child() -> u64 {
     return 0;
 }
 
-public action share_adjustment_child() -> u64 {
+pub action share_adjustment_child() -> u64 {
     let quote = check_inventory_adjustment(3);
     require quote.accepted;
     let fd = inherited_fd(0);
@@ -428,7 +428,7 @@ public action share_adjustment_child() -> u64 {
     return 0;
 }
 
-public action share_receipt() -> u64 {
+pub action share_receipt() -> u64 {
     if (ckb::cell_count(source::group_input(0)) == 1) && (ckb::cell_count(source::group_output(0)) == 0) {
         return 0;
     }
@@ -442,7 +442,7 @@ public action share_receipt() -> u64 {
     return 0;
 }
 
-public action share_adjustment_receipt() -> u64 {
+pub action share_adjustment_receipt() -> u64 {
     if (ckb::cell_count(source::group_input(0)) == 1) && (ckb::cell_count(source::group_output(0)) == 0) {
         return 0;
     }

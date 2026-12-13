@@ -137,7 +137,7 @@ fn unique_cell_schema(module: &IrModule, schema: &str) -> bool {
             _ => None,
         })
         .chain(&module.external_type_defs)
-        .filter(|ty| ty.name == schema && matches!(ty.kind, IrTypeKind::Resource | IrTypeKind::Shared | IrTypeKind::Receipt))
+        .filter(|ty| ty.name == schema && matches!(ty.kind, IrTypeKind::Resource))
         .count()
         == 1
 }

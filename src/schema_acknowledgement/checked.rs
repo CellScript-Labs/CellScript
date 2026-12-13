@@ -95,7 +95,7 @@ impl SchemaReviewCompilation {
     }
 
     pub(crate) fn has_cell_schema(&self, name: &str) -> bool {
-        self.types.get(name).is_some_and(|ty| matches!(ty.kind, IrTypeKind::Resource | IrTypeKind::Shared | IrTypeKind::Receipt))
+        self.types.get(name).is_some_and(|ty| matches!(ty.kind, IrTypeKind::Resource))
     }
 
     pub(crate) fn schema_identity(&self, root: &str) -> Result<String> {
@@ -112,7 +112,7 @@ impl SchemaReviewCompilation {
             .and_then(Option::as_ref)
             .ok_or_else(|| CompileError::without_span("relation schema has no resolved nominal identity"))?;
         for (candidate, ty) in &self.types {
-            if !matches!(ty.kind, IrTypeKind::Resource | IrTypeKind::Shared | IrTypeKind::Receipt) {
+            if !matches!(ty.kind, IrTypeKind::Resource) {
                 continue;
             }
             let known = self
@@ -149,9 +149,12 @@ impl SchemaReviewCompilation {
                         }))
                     })
                     .collect::<Result<Vec<_>>>()?;
-                definitions.insert(name, json!({"identity": identity, "kind": match ty.kind {
-                    IrTypeKind::Resource => "resource", IrTypeKind::Shared => "shared", IrTypeKind::Receipt => "receipt", IrTypeKind::Struct => "struct",
-                }, "fields": fields}));
+                definitions.insert(
+                    name,
+                    json!({"identity": identity, "kind": match ty.kind {
+                    IrTypeKind::Resource => "resource", IrTypeKind::Struct => "struct",
+                }, "fields": fields}),
+                );
             } else if let Some(layout) = self.enums.get(&name) {
                 let variants = layout.variants.iter().map(|variant| {
                     let fields = variant.fields.iter().map(|field| Ok(json!({

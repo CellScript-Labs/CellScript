@@ -1,12 +1,12 @@
 use super::interface_roles::OpenHandleRoleContext;
 use super::{
-    type_repr, CellTypeKind, TypeChecker, CKB_ABSOLUTE_BLOCK_SINCE_TYPE, CKB_ABSOLUTE_EPOCH_SINCE_TYPE,
-    CKB_ABSOLUTE_TIMESTAMP_SINCE_TYPE, CKB_BLOCK_NUMBER_TYPE, CKB_CELL_DEP_VIEW_TYPE, CKB_DECODED_SINCE_TYPE,
-    CKB_DEPLOYMENT_LINE_HANDLE_TYPE, CKB_ENCODED_SINCE_TYPE, CKB_EPOCH_DURATION_TYPE, CKB_EPOCH_LENGTH_TYPE, CKB_EPOCH_NUMBER_TYPE,
-    CKB_EXACT_SCRIPT_HANDLE_TYPE, CKB_HEADER_DEP_VIEW_TYPE, CKB_INPUT_VIEW_TYPE, CKB_OUTPUT_VIEW_TYPE, CKB_OUT_POINT_TYPE,
-    CKB_RELATIVE_BLOCK_SINCE_TYPE, CKB_RELATIVE_EPOCH_SINCE_TYPE, CKB_RELATIVE_TIMESTAMP_SINCE_TYPE, CKB_SCRIPT_ARGS_TYPE,
-    CKB_SCRIPT_HASH_TYPE, CKB_SCRIPT_VALUE_TYPE, CKB_SCRIPT_VIEW_TYPE, CKB_SIGHASH_ALL_DIGEST_TYPE, CKB_TIMESTAMP_MILLIS_TYPE,
-    CKB_WITNESS_ARGS_VIEW_TYPE, CKB_WITNESS_BYTES_MAX, CKB_WITNESS_BYTES_VIEW_TYPE,
+    type_repr, TypeChecker, CKB_ABSOLUTE_BLOCK_SINCE_TYPE, CKB_ABSOLUTE_EPOCH_SINCE_TYPE, CKB_ABSOLUTE_TIMESTAMP_SINCE_TYPE,
+    CKB_BLOCK_NUMBER_TYPE, CKB_CELL_DEP_VIEW_TYPE, CKB_DECODED_SINCE_TYPE, CKB_DEPLOYMENT_LINE_HANDLE_TYPE, CKB_ENCODED_SINCE_TYPE,
+    CKB_EPOCH_DURATION_TYPE, CKB_EPOCH_LENGTH_TYPE, CKB_EPOCH_NUMBER_TYPE, CKB_EXACT_SCRIPT_HANDLE_TYPE, CKB_HEADER_DEP_VIEW_TYPE,
+    CKB_INPUT_VIEW_TYPE, CKB_OUTPUT_VIEW_TYPE, CKB_OUT_POINT_TYPE, CKB_RELATIVE_BLOCK_SINCE_TYPE, CKB_RELATIVE_EPOCH_SINCE_TYPE,
+    CKB_RELATIVE_TIMESTAMP_SINCE_TYPE, CKB_SCRIPT_ARGS_TYPE, CKB_SCRIPT_HASH_TYPE, CKB_SCRIPT_VALUE_TYPE, CKB_SCRIPT_VIEW_TYPE,
+    CKB_SIGHASH_ALL_DIGEST_TYPE, CKB_TIMESTAMP_MILLIS_TYPE, CKB_WITNESS_ARGS_VIEW_TYPE, CKB_WITNESS_BYTES_MAX,
+    CKB_WITNESS_BYTES_VIEW_TYPE,
 };
 use crate::ast::{parse_bounded_collection_type, BoundedCollectionKind, OpenHandleClass, OpenHandleType, Type, TypeArgument};
 use crate::error::{CompileError, Result, Span};
@@ -16,7 +16,7 @@ impl TypeChecker<'_> {
     pub(super) fn validate_type(&self, ty: &Type) -> Result<()> {
         crate::ir::validate_fixed_layout(&crate::ir::ast_type_to_ir(ty))?;
         if let Type::Selection(selection) = ty {
-            if !selection.is_well_formed() || selection.schemas.iter().any(|schema| self.resolve_cell_type_kind(schema).is_none()) {
+            if !selection.is_well_formed() || selection.schemas.iter().any(|schema| self.resolve_resource_policy(schema).is_none()) {
                 return Err(CompileError::without_span("ExactCellSelection requires 1–8 resolved nominal Cell schemas")
                     .with_code(crate::error::DiagnosticCode::E2111));
             }
@@ -92,9 +92,9 @@ impl TypeChecker<'_> {
                     .with_code(crate::error::DiagnosticCode::E2111));
                 };
                 self.validate_type(schema)?;
-                if self.resolve_cell_type_kind(name).is_none() {
+                if self.resolve_resource_policy(name).is_none() {
                     return Err(CompileError::without_span(format!(
-                        "type '{}' requires a cell-backed resource, shared type, or receipt argument",
+                        "type '{}' requires a cell-backed resource argument",
                         view.constructor()
                     ))
                     .with_code(crate::error::DiagnosticCode::E2111));
@@ -136,12 +136,12 @@ impl TypeChecker<'_> {
                         )
                         .with_code(crate::error::DiagnosticCode::E2111));
                     };
-                    match self.resolve_cell_type_kind(element_name) {
-                        Some(CellTypeKind::Resource) => {}
-                        Some(CellTypeKind::Shared | CellTypeKind::Receipt) => {
+                    match self.resolve_resource_policy(element_name) {
+                        Some(policy) if !policy.shared_contention && policy.claim_output.is_none() => {}
+                        Some(_) => {
                             return Err(CompileError::new(
                                 format!(
-                                    "type '{}' requires a linear resource element; shared and receipt Cell kinds are not accepted",
+                                    "type '{}' requires a linear resource element; contention(shared) and claim_to policies are not accepted",
                                     name
                                 ),
                                 Span::default(),
@@ -158,7 +158,7 @@ impl TypeChecker<'_> {
                     }
                 }
                 BoundedCollectionKind::List => {
-                    if Self::base_type_name(element_ty).and_then(|element| self.resolve_cell_type_kind(element)).is_some() {
+                    if Self::base_type_name(element_ty).and_then(|element| self.resolve_resource_policy(element)).is_some() {
                         return Err(CompileError::new(
                             format!("type '{}' cannot store a cell-backed linear value; use BoundedCellSet<T, N>", name),
                             Span::default(),
@@ -505,7 +505,7 @@ impl TypeChecker<'_> {
 
         if self.type_fields.contains_key(base_name)
             || self.enum_variants.contains_key(base_name)
-            || self.cell_type_kinds.contains_key(base_name)
+            || self.resource_policies.contains_key(base_name)
             || self
                 .resolver
                 .zip(self.current_module.as_deref())

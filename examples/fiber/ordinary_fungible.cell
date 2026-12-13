@@ -1,6 +1,6 @@
 module cellscript::fiber::ordinary_fungible;
 
-invariant quantity_conservation {
+pub invariant quantity_conservation {
     trigger: type_group;
     scope: group;
     reads: group_inputs < FiberToken >.quantity,
@@ -8,11 +8,11 @@ invariant quantity_conservation {
     assert_sum(group_outputs < FiberToken >.quantity) == assert_sum(group_inputs < FiberToken >.quantity);
 }
 
-resource FiberToken has store, create, consume {
+pub resource FiberToken has store, create, consume {
     quantity: u128,
 }
 
-action transfer(input token: FiberToken, witness to: Address,  output next: FiberToken) {
+pub action transfer(input token: FiberToken, witness to: Address,  output next: FiberToken) {
     consume token;
     create next = FiberToken {
         quantity: token.quantity,

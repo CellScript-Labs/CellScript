@@ -2,11 +2,11 @@
 // audit: contains=cannot cross consume of linear root 'token'
 module cellscript::audit::seed_explicit_borrow_cross_consume_reject;
 
-resource Token has consume {
+pub resource Token has consume {
     amount: u64,
 }
 
-action bad(input token: Token, witness flag: bool) {
+pub action bad(input token: Token, witness flag: bool) {
 
         borrow token as view {
             if flag {

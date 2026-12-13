@@ -1,10 +1,10 @@
 module acceptance::capability_anchor_policy;
 
-shared OrderState has store, consume {
+pub resource OrderState has store, consume contention(shared) {
     remaining: u64,
 }
 
-action partial_fill(input before: OrderState, witness filled: u64, witness owner: Address) {
+pub action partial_fill(input before: OrderState, witness filled: u64, witness owner: Address) {
 
         let current = ckb::group_input::<OrderState>(0);
         require current.data_size == 8;
@@ -16,7 +16,7 @@ action partial_fill(input before: OrderState, witness filled: u64, witness owner
         create OrderState { remaining: remaining, } with_lock(owner)
 }
 
-action settle(input before: OrderState) {
+pub action settle(input before: OrderState) {
 
         let current = ckb::group_input::<OrderState>(0);
         require current.data_size == 8;
@@ -25,7 +25,7 @@ action settle(input before: OrderState) {
         consume before;
 }
 
-action cancel(input before: OrderState) {
+pub action cancel(input before: OrderState) {
 
         let current = ckb::group_input::<OrderState>(0);
         require current.data_size == 8;

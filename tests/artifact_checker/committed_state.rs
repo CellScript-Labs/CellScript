@@ -1,6 +1,6 @@
 #[test]
 fn allocated_values_keep_structured_contract_after_admission_and_rebinding() {
-    let source = "module allocated_proof;\ncollections Work { limits { bytes: 128, allocations: 2 },\nvalues: Vec<u64> { items: 8 } }\nfn count(view: &Work) -> u64 { return view.values.len(); }\naction inspect() -> u64 { let mut work = Work::new();\nwork.values.push(9);\nrequire (work.values.get(0) == 9);\nrequire (count(&work) == 1);\nreturn 0; }";
+    let source = "module allocated_proof;\ncollections Work { limits { bytes: 128, allocations: 2 },\nvalues: Vec<u64> { items: 8 } }\npub fn count(view: &Work) -> u64 { return view.values.len(); }\npub action inspect() -> u64 { let mut work = Work::new();\nwork.values.push(9);\nrequire (work.values.get(0) == 9);\nrequire (count(&work) == 1);\nreturn 0; }";
     let valid = Fixture::from_result(
         compile(
             source,
@@ -63,7 +63,7 @@ fn allocated_values_keep_structured_contract_after_admission_and_rebinding() {
 
 #[test]
 fn fixed_byte_result_contract_rejects_rebound_width_and_missing_copy() {
-    let source = "module byte_copy_proof;\nfn bytes() -> [u8; 9] { return b\"constant!\"; }\naction inspect() -> u64 { require bytes() == b\"constant!\";\nreturn 0; }";
+    let source = "module byte_copy_proof;\npub fn bytes() -> [u8; 9] { return b\"constant!\"; }\npub action inspect() -> u64 { require bytes() == b\"constant!\";\nreturn 0; }";
     let valid = Fixture::from_result(
         compile(
             source,
@@ -93,7 +93,7 @@ fn fixed_byte_result_contract_rejects_rebound_width_and_missing_copy() {
 
 #[test]
 fn explicit_hash_constructor_rejects_implicit_retyping_extra_fields_and_wrong_copy_source() {
-    let source = "module hash_constructor;\nfn make(bytes: [u8; 32]) -> Hash { return Hash::from_bytes(bytes); }\naction inspect(witness bytes: [u8; 32]) -> u64 {  require make(bytes) == Hash::from_bytes(b\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"); return 0; }";
+    let source = "module hash_constructor;\npub fn make(bytes: [u8; 32]) -> Hash { return Hash::from_bytes(bytes); }\npub action inspect(witness bytes: [u8; 32]) -> u64 {  require make(bytes) == Hash::from_bytes(b\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"); return 0; }";
     let valid = Fixture::from_result(
         compile(
             source,
@@ -723,9 +723,9 @@ fn fixed_cell_binding_mutations_are_rejected_after_outer_hash_rebinding() {
     let valid = Fixture::from_source(
         r#"
 module fixed_binding_mutations;
-resource Token has consume { amount: u64, }
-shared Config { value: u64, }
-action inspect(input token: Token, read config: Config, witness expected: u64) -> u64 {
+pub resource Token has consume { amount: u64, }
+pub resource Config contention(shared) { value: u64, }
+pub action inspect(input token: Token, read config: Config, witness expected: u64) -> u64 {
 
         require token.amount == expected;
         require config.value == expected;
@@ -792,7 +792,7 @@ action inspect(input token: Token, read config: Config, witness expected: u64) -
 fn deferred_sighash_effect_cannot_be_reclassified_after_hash_rebinding() {
     let source = r#"
 module deferred_sighash_checker;
-action main() -> u64 {
+pub action main() -> u64 {
 
     let digest = env::sighash_all(source::group_input(0));
     return 0;
