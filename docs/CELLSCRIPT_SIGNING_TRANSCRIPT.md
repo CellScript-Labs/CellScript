@@ -273,6 +273,35 @@ the exact final transaction and verify signatures and active groups separately.
 | `message.packed_hash` | CKB hash of every serialized transaction byte including omitted and normalized fields. |
 | `binding` | Canonical hash under `cellscript-bundle-lock-review-v1` of the bundle hash, assurance, chain ID, genesis hash, packed hash, descriptor and digest in that order. |
 
+### Binding the review to a Lock operation
+
+For a directly executed Lock with a generated builder, call
+`materialization.signing_sites(&admitted_bundle_hash, artifact_id, manifest_bytes)`.
+Use the bundle hash from trusted local admission. The materialization
+retains its private builder binding even for frozen, fully assembled
+witnesses. A prepared transaction exposes the same lookup. A spawned
+child or a missing manifest cannot supply it.
+
+Select the index from the authorized transition, then call
+`sites.review_lock(index, tx, materialization, cells, input)` with
+`signing::coverage::LockInput`. The bound group supplies the Lock hash.
+
+* `RawWithoutCellDeps` takes no wallet-supplied message settings.
+* `Packed { profile, arguments }` compares the selected operation with
+  a resolved Lock profile. Both must use the exact same 16 domain bytes.
+  A shorter zero-padded equivalent fails. The checker compares every
+  framed byte in order across chunk boundaries and requires both streams
+  to end together. It also checks the typed operand constraints and digest.
+  Each descriptor retains its own source ranges and frame boundaries.
+
+The result keeps the resolved review and operation descriptor separate.
+The `cellscript-bundle-lock-operation-v1` binding commits to the resolved
+binding, artifact ID, index, admitted operation and operation descriptor
+in that order. The raw operation reuses its resolved descriptor. Matching
+bytes cannot establish that the selected branch ran, that a signer owns
+the given fields or that input observations are live. Check all three
+independently. A read-only review grants no signing or write permission.
+
 ### Generated wallet review
 
 Every generated TypeScript package exports `reviewResolvedLockMessage`.

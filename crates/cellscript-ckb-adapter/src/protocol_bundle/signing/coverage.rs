@@ -5,8 +5,12 @@
 use super::super::{
     canonical_hash, validate_materialized_transaction, ProtocolBundleLiveCellObservation, ProtocolBundleMaterializationEvidence,
 };
+use super::{SigningSites, SigningTranscript};
 use anyhow::{ensure, Result};
-use cellscript_artifact_checker::{code_origin::SuppliedInputCell, transcript::resolved};
+use cellscript_artifact_checker::{
+    code_origin::SuppliedInputCell,
+    transcript::{resolved, Operation},
+};
 use ckb_types::{core::TransactionView, prelude::*};
 use serde::Serialize;
 
@@ -28,6 +32,69 @@ pub fn review(
     lock_hash: [u8; 32],
     profile: Profile,
 ) -> Result<BundleReview> {
+    checked_review(tx, materialization, cells, |packed, inputs| Ok(resolved::review(packed, inputs, lock_hash, profile)?))
+}
+
+/// The caller selects the branch and authenticates every dynamic operand.
+/// The raw operation supplies its own projection and personalization.
+pub enum LockInput<'a> {
+    RawWithoutCellDeps,
+    Packed { profile: Profile, arguments: &'a SigningTranscript },
+}
+
+/// The resolved descriptor describes field origins. The separate operation
+/// descriptor records direct reads, framing and local values at the site.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct LockReview {
+    pub binding: String,
+    pub artifact: String,
+    pub index: usize,
+    pub operation_descriptor: String,
+    pub resolved: BundleReview,
+}
+
+impl SigningSites {
+    /// Recheck this exact materialization against an admitted Lock builder.
+    /// The selected Script comes from the binding. No lookup by digest or
+    /// fallback from a typed operation to an unbound message is allowed.
+    pub fn review_lock(
+        &self,
+        index: usize,
+        tx: &TransactionView,
+        materialization: &ProtocolBundleMaterializationEvidence,
+        cells: &[ProtocolBundleLiveCellObservation],
+        input: LockInput<'_>,
+    ) -> Result<LockReview> {
+        let (operation, lock, artifact) = self.lock_site(materialization, index)?;
+        let (resolved, operation_descriptor) = match (operation, input) {
+            (Operation::RawWithoutCellDeps(site), LockInput::RawWithoutCellDeps) => {
+                let resolved =
+                    checked_review(tx, materialization, cells, |packed, inputs| Ok(site.review_lock(packed, inputs, lock)?))?;
+                let descriptor = resolved.message.descriptor.clone();
+                (resolved, descriptor)
+            }
+            (Operation::Packed(site), LockInput::Packed { profile, arguments }) => {
+                let resolved = checked_review(tx, materialization, cells, |packed, inputs| {
+                    Ok(resolved::review_packed_site(packed, inputs, lock, profile, site, arguments)?)
+                })?;
+                (resolved, arguments.descriptor_hash()?)
+            }
+            _ => anyhow::bail!("wrong message kind for selected Lock operation"),
+        };
+        let binding = canonical_hash(
+            "cellscript-bundle-lock-operation-v1",
+            &(&resolved.binding, artifact, index, operation, &operation_descriptor),
+        )?;
+        Ok(LockReview { binding, artifact: artifact.to_owned(), index, operation_descriptor, resolved })
+    }
+}
+
+fn checked_review(
+    tx: &TransactionView,
+    materialization: &ProtocolBundleMaterializationEvidence,
+    cells: &[ProtocolBundleLiveCellObservation],
+    evaluate: impl FnOnce(&[u8], &[SuppliedInputCell<'_>]) -> Result<Review>,
+) -> Result<BundleReview> {
     ensure!(
         cells.len() <= resolved::MAX_INPUTS && cells.len() == materialization.live_input_expectations.len(),
         "incomplete or oversized signing input set"
@@ -45,7 +112,7 @@ pub fn review(
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    let message = resolved::review(tx.data().as_slice(), &inputs, lock_hash, profile)?;
+    let message = evaluate(tx.data().as_slice(), &inputs)?;
     for (i, ((cell, input), expected)) in
         cells.iter().zip(&message.coverage.inputs).zip(&materialization.live_input_expectations).enumerate()
     {

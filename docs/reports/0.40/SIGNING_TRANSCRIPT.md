@@ -288,6 +288,36 @@ EffectFacts and 2,421 ProofPlan records as ac132ff69. The generated
 packages passed 480 tests per mode with 348 conditional skips. The
 new field projections have no guest allocation.
 
+## Typed operations and wallet selection
+
+[e4e1b0984](https://github.com/CellScript-Labs/CellScript/commit/e4e1b0984bea2fb8e41606f11e753755e867b8e4)
+requires a kind on every signing site. Across twenty repositories all
+69 independent artifacts retained their ELF hashes, entry EffectFacts
+and 2,421 existing ProofPlan records. The two channel Locks and their
+two diagnostic entries each gained one checked raw projection, for
+2,425 records. Both assurance modes agreed on all operation lists. The
+138 generated packages passed 480 tests per mode with 348 conditional
+skips per mode.
+
+* [Channel selection](https://github.com/CellScript-Labs/cellscript-fiber/tree/e6878f051c6250d208b6cde6e2996d74a9bac87a/research/typed-signing)
+  used two fresh development chains. Each committed deployment, opening
+  and ten transitions. The 28 requests in each assurance mode cover
+  four opening wallets, twenty raw projections including four dependency
+  reorder dry runs, and four packed revocations. The commitment Lock
+  uses index one for settlement and zero for revocation. The host
+  selects that branch. All 32 node controls rejected.
+* [CPC selection](https://github.com/CellScript-Labs/cellscript-cobuild/tree/6c54d37b3ffdf321ce4212dbf5741aa92143b308/research/typed-cpc)
+  refused a missing kind and a raw replacement under both builder
+  bindings. Ten transitions committed and 44 controls rejected on two
+  new chains. Rotation used 16,744,862 and 16,700,264 cycles including
+  four children and the standard wallet. Both the Type and verifier
+  kept their earlier executable identities.
+* [iCKB replay](https://github.com/CellScript-Labs/cellscript-ickb/tree/5b0039988a66ccf0cfa6b381c1e9d2641fc40e78/research/v16-candidate)
+  reproduced 37 accepts and 150 refusals twice. The candidate retains
+  the 173 artifact identity differences and two first-exit changes
+  against 0.36. It remains `NOT_PROVEN`. The historical benchmark and
+  claim manifest have not changed.
+
 ## Feedback register
 
 | Observation | Reproduction and disposition |

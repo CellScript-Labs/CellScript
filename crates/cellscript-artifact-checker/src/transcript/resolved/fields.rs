@@ -31,7 +31,7 @@ fn select(bytes: &[u8], offset: u32, length: u32) -> Result<&[u8], CheckerError>
     bytes.get(offset as usize..end as usize).ok_or_else(|| invalid("range outside field"))
 }
 
-impl Stream {
+impl Stream<'_> {
     pub(super) fn fields(
         &mut self,
         raw: &[u8],

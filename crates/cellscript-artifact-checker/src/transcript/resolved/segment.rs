@@ -40,7 +40,7 @@ pub enum Column {
     HeaderDeps,
 }
 
-impl Stream {
+impl Stream<'_> {
     fn count(&mut self, column: Column, selection: IndexRange) -> Result<(), CheckerError> {
         self.update(Source::Count { column }, Frame::None, &selection.count.to_le_bytes())
     }

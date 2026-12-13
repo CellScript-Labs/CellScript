@@ -7,13 +7,18 @@ mod segment;
 pub use fields::Field;
 pub use segment::{review_segment_extension, Column, IndexRange, Segment, SegmentExtension};
 
-use super::invalid;
+use super::{
+    invalid,
+    message::{Mode, SigningTranscript},
+    Site,
+};
 use crate::{
     canonical_hash, ckb_blake2b256,
     code_origin::{molecule, SuppliedInputCell},
     hex_encode, CheckerError, CKB_HASH_PERSONALIZATION,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 
 pub const PROFILE: &str = "cellscript-resolved-lock-message-v1";
 pub const MAX_INPUTS: usize = molecule::MAX_CELLS;
@@ -122,12 +127,35 @@ pub struct Review {
     pub digest: [u8; 32],
 }
 
-struct Stream {
+struct Stream<'a> {
+    /// Optional second description of the same wire message. Chunk
+    /// boundaries may differ, but each framed byte must agree in order.
+    expected: Option<VecDeque<&'a [u8]>>,
     hash: blake2b_simd::State,
     updates: Vec<Update>,
 }
 
-impl Stream {
+impl Stream<'_> {
+    fn feed(&mut self, bytes: &[u8]) -> Result<(), CheckerError> {
+        if let Some(expected) = &mut self.expected {
+            let mut remaining = bytes;
+            while !remaining.is_empty() {
+                let next = expected.front_mut().ok_or_else(|| invalid("resolved Lock message exceeds typed transcript"))?;
+                let count = next.len().min(remaining.len());
+                if next[..count] != remaining[..count] {
+                    return Err(invalid("resolved Lock bytes differ from typed transcript"));
+                }
+                remaining = &remaining[count..];
+                *next = &next[count..];
+                if next.is_empty() {
+                    expected.pop_front();
+                }
+            }
+        }
+        self.hash.update(bytes);
+        Ok(())
+    }
+
     fn update(&mut self, source: Source, frame: Frame, payload: &[u8]) -> Result<(), CheckerError> {
         self.update_parts(source, frame, &[payload])
     }
@@ -139,15 +167,15 @@ impl Stream {
             Frame::None => {}
             Frame::U32Le => {
                 let len = u32::try_from(bytes).map_err(|_| invalid("u32 framing overflow"))?;
-                self.hash.update(&len.to_le_bytes());
+                self.feed(&len.to_le_bytes())?;
             }
             Frame::U64Le => {
-                self.hash.update(&(bytes as u64).to_le_bytes());
+                self.feed(&(bytes as u64).to_le_bytes())?;
             }
         }
         let mut commitment = blake2b_simd::Params::new().hash_length(32).personal(CKB_HASH_PERSONALIZATION).to_state();
         for part in parts {
-            self.hash.update(part);
+            self.feed(part)?;
             commitment.update(part);
         }
         self.updates.push(Update { source, frame, bytes, payload_hash: hex_encode(commitment.finalize().as_bytes()) });
@@ -224,6 +252,34 @@ pub fn review(
     lock_hash: [u8; 32],
     profile: Profile,
 ) -> Result<Review, CheckerError> {
+    review_inner(packed, supplied, lock_hash, profile, None)
+}
+
+/// Check exact framed bytes against a selected gather. Keep the operation
+/// descriptor and coverage descriptor separate. Equal bytes do not imply
+/// equal source ranges or prove the branch was taken.
+pub fn review_packed_site(
+    packed: &[u8],
+    supplied: &[SuppliedInputCell<'_>],
+    lock_hash: [u8; 32],
+    profile: Profile,
+    site: &Site,
+    input: &SigningTranscript,
+) -> Result<Review, CheckerError> {
+    let result = review_inner(packed, supplied, lock_hash, profile, Some(input))?;
+    if site.signing_digest(input, packed)? != result.digest {
+        return Err(invalid("resolved Lock digest differs from typed operation"));
+    }
+    Ok(result)
+}
+
+fn review_inner(
+    packed: &[u8],
+    supplied: &[SuppliedInputCell<'_>],
+    lock_hash: [u8; 32],
+    profile: Profile,
+    comparison: Option<&SigningTranscript>,
+) -> Result<Review, CheckerError> {
     if supplied.len() > MAX_INPUTS || packed.len() > MAX_BYTES {
         return Err(invalid("transaction exceeds resolved signing budget"));
     }
@@ -251,7 +307,17 @@ pub fn review(
         | Profile::ResolvedGroup { personalization }
         | Profile::ResolvedSegment { personalization, .. } => personalization,
     };
-    let mut stream = Stream { hash: blake2b_simd::Params::new().hash_length(32).personal(domain).to_state(), updates: Vec::new() };
+    let chunks = if let Some(input) = comparison {
+        if !matches!(&input.mode, Mode::Blake2b256 { personalization } if personalization.as_slice() == domain) {
+            return Err(invalid("resolved Lock requires the exact typed domain"));
+        }
+        Some(input.chunks(packed)?)
+    } else {
+        None
+    };
+    let expected = chunks.as_ref().map(|parts| parts.iter().filter(|part| !part.is_empty()).map(|part| part.as_ref()).collect());
+    let mut stream =
+        Stream { expected, hash: blake2b_simd::Params::new().hash_length(32).personal(domain).to_state(), updates: Vec::new() };
     if let Profile::ResolvedInputs { message: Some(range), .. } | Profile::ResolvedSegment { message: range, .. } = profile {
         let slot = range.slot as usize;
         let end = range.offset.checked_add(range.length).ok_or_else(|| invalid("witness message overflow"))?;
@@ -292,6 +358,9 @@ pub fn review(
         for (slot, w) in witnesses.iter().enumerate().skip(inputs.len()) {
             stream.update(Source::Extra { slot }, frame, w)?;
         }
+    }
+    if stream.expected.is_some_and(|remaining| !remaining.is_empty()) {
+        return Err(invalid("typed transcript exceeds resolved Lock message"));
     }
     let coverage = Coverage {
         profile,

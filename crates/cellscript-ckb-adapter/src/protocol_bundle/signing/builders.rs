@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
-//! Recover an ordered list of typed hash operations from the exact action
+//! Recover an ordered list of typed hash operations from the exact entry
 //! builder admitted by the application. A serialized report cannot establish
 //! trust in its own bundle hash. Compare that hash to local admission first.
 use super::super::{
-    parse_raw_hash32, require_hash32, BundleWire, ProtocolBundleReadyToSignEvidence, ProtocolBundleScriptGroupEvidence,
-    MAX_PROTOCOL_BUNDLE_REPORT_BYTES,
+    parse_raw_hash32, require_hash32, BundleWire, ProtocolBundleMaterializationEvidence, ProtocolBundleReadyToSignEvidence,
+    ProtocolBundleScriptGroupEvidence, MAX_PROTOCOL_BUNDLE_REPORT_BYTES,
 };
 use anyhow::{ensure, Context, Result};
 use cellscript_artifact_checker::{
@@ -36,7 +36,9 @@ pub(in crate::protocol_bundle) fn builder_bindings(
     for artifact in &bundle.artifacts {
         let Some(manifest) = &artifact.builder_manifest_hash else { continue };
         let group = groups.iter().find(|g| g.artifact == artifact.id).context("missing builder Script group")?;
-        if !group.direct_script_group || group.entry_kind != "action" {
+        if !group.direct_script_group
+            || !matches!((group.entry_kind.as_str(), group.script_role.as_str()), ("action", "type" | "lock") | ("lock", "lock"))
+        {
             continue;
         }
         out.push(BuilderBinding {
@@ -65,8 +67,28 @@ impl ProtocolBundleReadyToSignEvidence {
     /// Supply the hash returned by trusted local admission and the matching
     /// generated builder. The two assurance modes have distinct manifests.
     pub fn signing_sites(&self, admitted_bundle_hash: &str, artifact: &str, manifest: &[u8]) -> Result<SigningSites> {
-        let binding = self.signing_builders.iter().find(|b| b.artifact == artifact).context("missing direct action builder")?;
-        ensure!(self.bundle_hash == admitted_bundle_hash && binding.bundle_hash == admitted_bundle_hash, "stale signing bundle");
+        SigningSites::admit(&self.signing_builders, &self.bundle_hash, admitted_bundle_hash, artifact, manifest)
+    }
+}
+
+impl ProtocolBundleMaterializationEvidence {
+    /// Review an assembled transaction, including frozen external bytes.
+    /// This does not grant the signing permissions of a prepared transaction.
+    pub fn signing_sites(&self, admitted_bundle_hash: &str, artifact: &str, manifest: &[u8]) -> Result<SigningSites> {
+        SigningSites::admit(&self.signing_builders, &self.bundle_hash, admitted_bundle_hash, artifact, manifest)
+    }
+}
+
+impl SigningSites {
+    fn admit(
+        builders: &[BuilderBinding],
+        bundle_hash: &str,
+        admitted_bundle_hash: &str,
+        artifact: &str,
+        manifest: &[u8],
+    ) -> Result<Self> {
+        let binding = builders.iter().find(|b| b.artifact == artifact).context("missing direct entry builder")?;
+        ensure!(bundle_hash == admitted_bundle_hash && binding.bundle_hash == admitted_bundle_hash, "stale signing bundle");
         ensure!(manifest.len() <= MAX_PROTOCOL_BUNDLE_REPORT_BYTES, "oversize signing builder");
         let mut value: Value = serde_json::from_slice(manifest)?;
         ensure!(
@@ -80,12 +102,24 @@ impl ProtocolBundleReadyToSignEvidence {
             "signing builder does not match the selected executable, interface and typed semantics"
         );
         let sites: Vec<Operation> = serde_json::from_value(value["signing_transcripts"].take())?;
-        ensure!(!sites.is_empty(), "no signing sites in selected action builder");
+        ensure!(!sites.is_empty(), "no signing sites in selected entry builder");
         Ok(SigningSites { binding: binding.clone(), sites })
     }
-}
 
-impl SigningSites {
+    pub(super) fn lock_site(
+        &self,
+        evidence: &ProtocolBundleMaterializationEvidence,
+        index: usize,
+    ) -> Result<(&Operation, [u8; 32], &str)> {
+        let binding = &self.binding;
+        ensure!(
+            binding.role == "lock" && evidence.bundle_hash == binding.bundle_hash && evidence.signing_builders.contains(binding),
+            "signing operation belongs to another Lock or materialization"
+        );
+        let site = self.sites.get(index).context("unknown Lock signing operation")?;
+        Ok((site, binding.script, &binding.artifact))
+    }
+
     /// Preserve operation order and repeated reads. Never select a site by
     /// matching a requested digest or by finding a convenient domain.
     pub fn sites(&self) -> &[Operation] {

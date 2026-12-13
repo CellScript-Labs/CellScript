@@ -269,3 +269,49 @@ fn ordered_fields_rebuild_the_inner_table_and_bound_repeated_reads() {
     assert!(inspect(&raw, &vec![0; 524289], vec![big; 32]).is_err());
     assert!(serde_json::from_str::<Field>(r#"{"kind":"raw-without-cell-deps","index":0}"#).is_err());
 }
+
+#[test]
+fn typed_read_stream_compares_every_framing_byte_and_domain_length() {
+    use crate::transcript::{
+        message::{Frame as Format, Part},
+        Span,
+    };
+    let (raw, cell, owner) = input();
+    let observed = [SuppliedInputCell { out_point: [4; 36], output: &cell, data: &[] }];
+    let packed = table(&[&raw, &table(&[&bytes(b"seal"), &bytes(b"abc"), &bytes(b"")])]);
+    let mut personalization = [0; 16];
+    personalization[..4].copy_from_slice(b"test");
+    let profile = Profile::ResolvedInputs { personalization, message: None };
+    let start = u32::try_from(packed.len() - 7).unwrap();
+    let prefix = [ckb_blake2b256(&raw).as_slice(), &cell, &[0; 4]].concat();
+    let mut input = SigningTranscript {
+        mode: Mode::Blake2b256 { personalization: personalization.to_vec() },
+        prefix,
+        suffix: vec![],
+        parts: vec![
+            Part { span: Span { offset: start, length: 3 }, frame: Format::U32Le },
+            Part { span: Span { offset: start + 3, length: 0 }, frame: Format::U32Le },
+        ],
+    };
+    let check = |input: &SigningTranscript| review_inner(&packed, &observed, owner, profile.clone(), Some(input));
+    let expected = review(&packed, &observed, owner, profile.clone()).unwrap();
+    assert_eq!(check(&input).unwrap(), expected);
+    let mut short_domain = input.clone();
+    short_domain.mode = Mode::Blake2b256 { personalization: b"test".to_vec() };
+    assert_eq!(short_domain.evaluate(&packed).unwrap().digest().unwrap(), expected.digest);
+    assert!(check(&short_domain).is_err());
+    input.parts[1].frame = Format::Raw;
+    assert!(check(&input).is_err());
+    input.suffix = vec![0; 4];
+    assert_eq!(check(&input).unwrap(), expected);
+    input.suffix.push(0);
+    assert!(check(&input).is_err());
+    input.suffix.pop();
+    input.parts[0].frame = Format::U64Le;
+    assert!(check(&input).is_err());
+    input.parts[0].frame = Format::U32Le;
+    input.prefix[32] ^= 1;
+    assert!(check(&input).is_err());
+    input.mode = Mode::Direct {};
+    assert!(check(&input).is_err());
+}

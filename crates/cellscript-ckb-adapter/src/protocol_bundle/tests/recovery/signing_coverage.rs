@@ -221,3 +221,82 @@ fn selected_fields_match_ckb_molecule_reconstruction() {
     assert_eq!(coverage.omitted_slots, [0]);
     assert_eq!(binding.message.digest, blake2b_256([raw.as_slice(), b"nte"].concat()));
 }
+
+#[test]
+fn direct_lock_builder_binds_typed_operation_and_materialized_inputs() {
+    use crate::signing::coverage::{Field, LockInput};
+    use cellscript_artifact_checker::transcript::{
+        message::{Frame as Format, Mode, Part, SigningTranscript},
+        Span, PROFILE, RAW_PROFILE,
+    };
+    let schema = "cellscript-generated-action-builder-v1";
+    let raw = serde_json::json!({"kind":"raw-without-cell-deps", "profile":RAW_PROFILE, "entry":"lock:authorize",
+        "block":0,"operation":0,"digest":0});
+    let packed = serde_json::json!({"kind":"packed", "profile":PROFILE, "entry":"helper:read",
+        "block":0,"operation":2,"offsets":1,"lengths":2,"prefix":3,"suffix":4,"digest":5,
+        "frames":[],"personalization":{"kind":"ckb-default-hash"},
+        "constraints":{"prefix":{"kind":"dynamic"},"suffix":{"kind":"dynamic"},
+        "personalization":{"kind":"literal","bytes":b"ckb-default-hash".to_vec()},
+        "offsets":{"kind":"dynamic"},"lengths":{"kind":"dynamic"}}});
+    let mut manifest = serde_json::json!({"schema":schema, "artifact_hash":hex::encode(blake2b_256(b"recovery-auth-code")),
+        "typed_semantics_hash":"3".repeat(64),"interface_hash":"6".repeat(64),"signing_transcripts":[raw,packed]});
+    let prepare = |nonce| {
+        Fixture::with_witnesses(nonce, 900, 100, 1_000_000_000, false, 70_000_000_000, |report| {
+            report["bundle"]["artifacts"][0]["builder_manifest_hash"] = canonical_hash(schema, &manifest).unwrap().into();
+            append_raw_slot(report, b"intent");
+        })
+    };
+    let f = prepare(51);
+    let other = prepare(52);
+    let tx = &f.transaction;
+    let ev = &f.materialization;
+    let bytes = serde_json::to_vec(&manifest).unwrap();
+    let sites = ev.signing_sites(&ev.bundle_hash, "auth", &bytes).unwrap();
+    let prep = protocol_bundle_ready_to_sign_evidence(tx, ev, &f.live, &f.dependencies).unwrap();
+    assert_eq!(prep.signing_sites(&ev.bundle_hash, "auth", &bytes).unwrap().sites(), sites.sites());
+    assert!(sites.single_type_site(&prep, [0; 32], [0; 32], [0; 32]).is_err());
+    assert!(ev.signing_sites("wrong", "auth", &bytes).is_err());
+    assert!(ev.signing_sites(&ev.bundle_hash, "token", &bytes).is_err());
+    manifest["signing_transcripts"][0]["kind"] = "packed".into();
+    assert!(ev.signing_sites(&ev.bundle_hash, "auth", &serde_json::to_vec(&manifest).unwrap()).is_err());
+    let raw = LockInput::RawWithoutCellDeps;
+    let reviewed = sites.review_lock(0, tx, ev, &f.cells, raw).unwrap();
+    let owner = blake2b_256(f.cells[0].output.lock().as_slice());
+    let check = |index| sites.review_lock(index, tx, ev, &f.cells, LockInput::RawWithoutCellDeps);
+    assert_eq!(reviewed, check(0).unwrap());
+    assert_eq!(reviewed.resolved.message.digest.as_slice(), tx.as_advanced_builder().set_cell_deps(vec![]).build().hash().as_slice());
+    assert!(check(1).is_err());
+    assert!(check(2).is_err());
+    assert!(sites.review_lock(0, &other.transaction, &other.materialization, &other.cells, LockInput::RawWithoutCellDeps).is_err());
+    assert!(sites.review_lock(0, tx, ev, &other.cells, LockInput::RawWithoutCellDeps).is_err());
+    let start = u32::try_from(tx.data().as_slice().len() - 6).unwrap();
+    let mut args = SigningTranscript {
+        mode: Mode::Blake2b256 { personalization: b"ckb-default-hash".to_vec() },
+        prefix: b"in".to_vec(),
+        suffix: b"t".to_vec(),
+        parts: vec![Part { span: Span { offset: start + 2, length: 3 }, frame: Format::Raw }],
+    };
+    let profile = Profile::ResolvedFields {
+        personalization: *b"ckb-default-hash",
+        fields: vec![
+            Field::WitnessRange { range: WitnessRange { slot: 1, offset: 0, length: 4 } },
+            Field::WitnessRange { range: WitnessRange { slot: 1, offset: 4, length: 2 } },
+        ],
+    };
+    let gather = |index, arguments: &SigningTranscript| {
+        sites.review_lock(index, tx, ev, &f.cells, LockInput::Packed { profile: profile.clone(), arguments })
+    };
+    let first = gather(1, &args).unwrap();
+    assert_eq!(first.resolved, review(tx, ev, &f.cells, owner, profile.clone()).unwrap());
+    assert_eq!(first.resolved.message.digest, blake2b_256(b"intent"));
+    assert!(gather(0, &args).is_err());
+    args.suffix[0] ^= 1;
+    assert!(gather(1, &args).is_err());
+    args.suffix.clear();
+    args.prefix.clear();
+    args.parts[0].span = Span { offset: start, length: 6 };
+    let second = gather(1, &args).unwrap();
+    assert_eq!(first.resolved, second.resolved);
+    assert_ne!(first.operation_descriptor, second.operation_descriptor);
+    assert_ne!(first.binding, second.binding);
+}
