@@ -115,7 +115,8 @@ pub(crate) fn parameter_word_width(record: &VerifiedLoweringRecord, entry: &Type
         });
     let bounded_witness = crate::view_types::parse_witness_bytes_view_type(ty, crate::view_types::WitnessViewSyntax::TrimArguments)
         .is_some_and(|view| view.maximum <= 65_536);
-    if temporal || bounded_witness {
+    // A SourceView passes its tagged index directly, without a span length.
+    if temporal || bounded_witness || ty == "SourceView" {
         1
     } else if nominal {
         2 + 2 * u32::from(type_hash)

@@ -275,6 +275,56 @@ fn cell_view_helper_parameters_admit_checked_transport_without_data_projection()
 }
 
 #[test]
+fn source_coordinates_bind_each_spill_and_the_following_fixed_result_pointer() {
+    let source = r#"module selectors;
+struct Pair { a: u64, b: u64, }
+fn read(first: SourceView, last: SourceView) -> Pair {
+    return new Pair { a: ckb::cell_data_size(first), b: ckb::cell_data_size(last), };
+}
+pub action verify() {
+    let pair = read(source::group_input_view(0), source::group_output_view(0));
+    require pair.a == pair.b;
+}"#;
+    let valid = Fixture::from_source_with_diagnostics(source, CompilerDiagnostics::without_optimizations());
+    let callee = valid.record.entries.iter().find(|entry| entry.name == "read").unwrap();
+    assert_eq!(callee.fixed_result_abi.as_ref().unwrap().hidden_argument_index, 2);
+    let elf = parse_elf(&valid.artifact, CheckerBudgets::default().instructions).unwrap();
+    let reject = |changed: &Fixture| {
+        check_bundle_values(&changed.artifact, &changed.metadata, &changed.record, &changed.source_map, &CheckerBudgets::default()).unwrap_err()
+    };
+    for incoming in [10, 11] {
+        let spill = elf.instructions.iter().find(|instruction| {
+            valid.record.blocks.iter().any(|block| block.owner_entry == callee.id && block.range.contains(instruction.address))
+                && instruction.word & 0x707f == 0x3023
+                && instruction.word >> 20 & 31 == incoming
+        }).unwrap();
+        // Swap just this spill's source register. Both registers contain a
+        // well-formed coordinate, but only one belongs to the typed argument.
+        let mut changed = valid.clone();
+        changed.replace_machine_word(spill.address, spill.word ^ (1 << 20));
+        let error = reject(&changed);
+        assert_eq!(error.code, CheckerRejectionCode::V2420TypedMachineBindingInvalid, "{error}");
+        assert!(error.message.contains("view helper parameter spill"), "{error}");
+    }
+    let mut changed = valid.clone();
+    let entry = changed.record.entries.iter_mut().find(|entry| entry.id == callee.id).unwrap();
+    entry.fixed_result_abi.as_mut().unwrap().hidden_argument_index = 4;
+    changed.rebind_sidecars();
+    let error = reject(&changed);
+    assert_eq!(error.code, CheckerRejectionCode::V2407AbiOrStackInvalid, "{error}");
+    assert!(error.message.contains("expanded argument placement"), "{error}");
+    for call in changed.record.entries.iter_mut().flat_map(|entry| &mut entry.fixed_result_calls) {
+        if call.callee == callee.id {
+            call.hidden_argument_index = 4;
+        }
+    }
+    changed.rebind_sidecars();
+    let error = reject(&changed);
+    assert_eq!(error.code, CheckerRejectionCode::V2407AbiOrStackInvalid, "{error}");
+    assert!(error.message.contains("fixed struct result ABI"), "{error}");
+}
+
+#[test]
 fn cell_view_helpers_compose_with_branches_repeated_calls_and_wide_arguments() {
     let base = include_str!("../../examples/language/ckb/typed_cell_predicate.cell");
     let branched = base.replace(

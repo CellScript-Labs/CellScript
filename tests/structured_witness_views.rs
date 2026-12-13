@@ -260,6 +260,46 @@ fn structured_witness_arguments_reject_wrong_roles_extents_and_owner_conversion(
 }
 
 #[test]
+fn retained_source_coordinates_keep_one_word_across_the_register_boundary() {
+    let typed = r#"module selectors;
+fn weighted(first: SourceView, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, last: SourceView, h: u64) -> u64 {
+    return ckb::cell_data_u8(first, a) + b + c + d + e + f + g + ckb::cell_data_u8(last, h);
+}
+pub action verify() {
+    require weighted(source::group_input_view(0), 1, 2, 3, 4, 5, 6, 7, source::group_output_view(0), 2) == 42;
+}"#;
+    let branded = typed.replace("SourceView", "u64").replace("_view(", "(");
+    for diagnostics in [CompilerDiagnostics::without_optimizations(), CompilerDiagnostics::default()] {
+        let options = CompileOptions { target: Some("riscv64-elf".into()), diagnostics, ..Default::default() };
+        let baseline = cellscript::compile(&branded, options.clone()).unwrap();
+        let candidate = cellscript::compile(typed, options).unwrap();
+        candidate.validate().unwrap();
+        baseline.validate().unwrap();
+        let arguments =
+            candidate.metadata.functions.iter().flat_map(|f| &f.params).filter(|p| p.ty == "SourceView").collect::<Vec<_>>();
+        if diagnostics == CompilerDiagnostics::without_optimizations() {
+            assert_eq!(arguments.len(), 2);
+        }
+        for parameter in arguments {
+            assert!(!parameter.schema_pointer_abi && !parameter.schema_length_abi);
+            assert!(!parameter.cell_bound_abi && !parameter.fixed_byte_pointer_abi);
+        }
+        let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+        fixture.current_type_script_input_indices = vec![0];
+        fixture.inputs[0].data = Bytes::from_static(&[3, 7, 4]);
+        for byte in [8, 9] {
+            fixture.outputs[0].data = Bytes::from(vec![5, 6, byte]);
+            let left = ckb_script_runner::execute_cellscript_script(&baseline.artifact_bytes, &fixture);
+            let right = ckb_script_runner::execute_cellscript_script(&candidate.artifact_bytes, &fixture);
+            assert_eq!(right.exit_code == 0, byte == 8, "{right:?}");
+            assert_eq!(left.exit_code, right.exit_code);
+            assert_eq!(left.cycles, right.cycles);
+        }
+        assert_eq!(candidate.artifact_bytes.len(), baseline.artifact_bytes.len());
+    }
+}
+
+#[test]
 fn source_helpers_bind_every_reached_edge_and_reject_plain_numbers() {
     let source = "module selectors;
 private fn read(loc: u64) -> u64 { return ckb::cell_data_u8(loc, 0); }

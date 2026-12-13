@@ -117,6 +117,14 @@ reader. The general range and status checks can add work.
 
 ## Checked boundaries
 
+An immutable `SourceView` helper parameter carries one tagged coordinate.
+A retained call passes that single word in a register or outgoing stack slot.
+The metadata leaves `schema_pointer_abi` and `schema_length_abi` clear. The
+independent checker reconstructs the word index for each view argument and
+any following fixed result pointer. Source tags, group coordinates and
+access permissions remain part of the original typed contract. This rule
+applies only to `SourceView`. Schema-bearing loans keep their own ABI.
+
 The standalone checker binds the admitted raw, consensus-field, exact-witness,
 Script-argument and scalar-status helpers to their decoded machine contracts.
 Streaming checks bind source selection, checked spans, chunk capacity,

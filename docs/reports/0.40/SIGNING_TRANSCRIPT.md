@@ -103,6 +103,14 @@ defines the implemented scope.
   prior controls. The 24,072-byte parent has a different data hash.
   Peak guest stack remains 17,520 bytes. Offline replay reproduces both
   receipts, including the external verifier costs.
+* The [v3 session study](https://github.com/CellScript-Labs/cellscript-cobuild/tree/885d13e2c5d4f08e086b0f1ed4aecd5d0c0b570b/research/session-v3)
+  at db1f3b86c adds two fresh deployments, ten committed transitions
+  and 32 refusals. Together with the preceding pair, the replay covers
+  four deployments, 20 transitions and 64 refusals. Both generated SDK
+  review modes checked the wallet descriptors. The Rust and TypeScript
+  tests distinguish a direct 32-byte message from a digest and bind
+  framing, presence and order. The node study uses the CPC prehash
+  profile. Direct-message and interleaved-frame tests are host evidence.
 * The [browser compiler](https://github.com/CellScript-Labs/cellscript-website/commit/3d449e1252707405adebbe610bb77ff06e6166f7)
   built at 0669ae95e passes 61 browser tests including the paired call
   and rejected old spelling. It occupies 990,264 bytes compressed.

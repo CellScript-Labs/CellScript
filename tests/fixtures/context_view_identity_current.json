@@ -3,11 +3,11 @@
     {
       "case": "CELLS",
       "edition": "2027",
-      "elf_sha256": "98d4be498f2c35089f79f1f90f2b516d3b84b2ceb1a0bb48c6c179b3902feea6",
+      "elf_sha256": "cf98f7af317e5073f5a044bdd6c64c77ea8e647925f3ddfa6ed8087030a3ef96",
       "interface_hash": "4467089582cda80d8d60d9c0c9ce68c5f00b717264a4cd19f7ca748cf488e244",
       "source": "module context_cells;\npub resource Token has store { amount: u64, }\npub fn inspect(input: InputView<Token>, output: OutputView<Token>) -> u64 {\n    return input.data.amount + output.data.amount;\n}\npub fn shape(input: InputView<Token>, output: OutputView<Token>) -> bool {\n    return (input.capacity > 0) && (output.output_index == 0);\n}\npub action verify() -> u64 {\n    \n    let input = ckb::group_input::<Token>(0);\n    let output = ckb::group_output::<Token>(0);\n    require shape(input, output);\n    require (inspect(input, output) == 84);\n    return 0;\n}\n",
       "source_sha256": "fe8f0f62178250c6405cf46b5a1e86e0ef3630f5f7dbdf06aa836b56f38d252f",
-      "typed_semantics_hash": "89f4b1704fdeaf5d48acb6d2444b0be818ae3fa3a7ef62a90d00ac65a5576984"
+      "typed_semantics_hash": "78cfddb6b6897358709147dc609382359c7966b441013e9aa5c57b3f9fac0e92"
     },
     {
       "case": "FORWARD",
