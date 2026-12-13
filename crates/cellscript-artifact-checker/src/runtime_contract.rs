@@ -196,6 +196,7 @@ helpers! {
         CkbTransactionU32Le => ("__ckb_transaction_u32_le", "exact complete packed Transaction u32 read", ScalarStatusA1, RuntimeAvailability::Implemented),
         CkbWitnessBytes32 => ("__ckb_witness_bytes32", "exact 32 raw witness bytes as [u8; 32], without hashing", BufferStatusA0, RuntimeAvailability::Implemented),
         CkbTransactionBlake2bGather => ("__ckb_transaction_blake2b_gather", "CKB hash over ordered transaction spans with local prefix/suffix", BufferStatusA0, RuntimeAvailability::Implemented),
+        CkbTransactionBlake2bPersonalized => ("__ckb_transaction_blake2b_personalized", "BLAKE2b-256 over ordered transaction spans with explicit personalization", BufferStatusA0, RuntimeAvailability::Implemented),
         CkbWitnessBlake2bSelectChunks => ("__ckb_witness_blake2b_select_chunks", "CKB hash over selected fixed-width witness chunks with local prefix/suffix", BufferStatusA0, RuntimeAvailability::Implemented),
         CkbSpawnWaitCellDepHex4 => ("__ckb_spawn_wait_cell_dep_hex4", "checked returning SPAWN and WAIT with four hexadecimal arguments", StatusA0, RuntimeAvailability::Implemented),
         CkbSpawnReadCellDepU64 => ("__ckb_spawn_read_cell_dep_u64", "read exactly one u64 from a CellDep child before checking its exit", ScalarOrAbort, RuntimeAvailability::Implemented),
@@ -365,6 +366,7 @@ helpers! {
         CellscriptSha256Compress => ("__cellscript_sha256_compress", BufferStatusA0, RuntimeAvailability::Implemented),
         CellscriptSha256Fixed => ("__cellscript_sha256_fixed", BufferStatusA0, RuntimeAvailability::Implemented),
         CellscriptBlake2bPrefixedTransactionSpan => ("__cellscript_blake2b_prefixed_transaction_span", BufferStatusA0, RuntimeAvailability::Implemented),
+        CellscriptBlake2bPersonalizedSegments => ("__cellscript_blake2b_personalized_segments", BufferStatusA0, RuntimeAvailability::Implemented),
         CellscriptBlake2bSegments => ("__cellscript_blake2b_segments", BufferStatusA0, RuntimeAvailability::Implemented),
         CellscriptBlake2bTransactionSpan => ("__cellscript_blake2b_transaction_span", BufferStatusA0, RuntimeAvailability::Implemented),
         CkbHashBlake2b => ("__ckb_hash_blake2b", BufferStatusA0, RuntimeAvailability::Implemented),
@@ -504,7 +506,7 @@ mod coverage_tests {
             );
             assert_eq!(document.matches(&row).count(), 1, "helper coverage index drift: {row}");
         }
-        assert_eq!(RuntimeHelper::ALL.len(), 227, "review coverage when helper inventory changes");
+        assert_eq!(RuntimeHelper::ALL.len(), 229, "review coverage when helper inventory changes");
         assert_eq!(RuntimeHelper::ALL.iter().filter(|helper| !helper.has_standalone_symbol()).count(), 8);
     }
 }

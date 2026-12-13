@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: MIT
+//! Ordered, bounded packed-transaction hashing. This profile describes a
+//! digest operation. It grants no authority to sign, omit or edit bytes.
+use crate::{canonical_hash, CheckerError, CheckerRejectionCode, TypedSemanticRecord};
+use serde::{Deserialize, Serialize};
+
+pub const PROFILE: &str = "cellscript-packed-transaction-blake2b-256-v1";
+pub const HELPER: &str = "__ckb_transaction_blake2b_personalized";
+pub const ACCESS: &str = "transaction-blake2b-personalized";
+pub const MAX_SPANS: usize = 32;
+pub const MAX_LOCAL_BYTES: usize = 256;
+pub const MAX_DOMAIN: usize = 16;
+
+fn invalid(reason: &str) -> CheckerError {
+    CheckerError::new(CheckerRejectionCode::V2410MetadataBindingMismatch, reason)
+}
+
+/// Operand identities belong to the typed function's local namespace.
+/// Preserve repeated operands and separate calls in the same block.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Site {
+    pub profile: String,
+    pub entry: String,
+    pub block: u32,
+    pub operation: u32,
+    pub offsets: u32,
+    pub lengths: u32,
+    pub prefix: u32,
+    pub suffix: u32,
+    pub personalization: u32,
+    pub digest: u32,
+}
+
+pub fn sites(typed: &TypedSemanticRecord) -> Result<Vec<Site>, CheckerError> {
+    let mut result = Vec::new();
+    for entry in &typed.entries {
+        for block in &entry.blocks {
+            for op in &block.operations {
+                let Some(call) = op.call.as_ref().filter(|call| call.target == HELPER) else { continue };
+                let signature = ["Vec<u64>", "Vec<u64>", "Vec<u8>", "Vec<u8>", "Vec<u8>"];
+                if call.contract != "versioned-runtime-helper"
+                    || op.opcode != "call"
+                    || call.params != signature
+                    || call.return_type != "hash"
+                    || op.operands.len() != signature.len()
+                    || op.destinations.len() != 1
+                {
+                    return Err(invalid("invalid personalized transaction hash signature"));
+                }
+                let mut ids = [0; 5];
+                for ((id, operand), expected) in ids.iter_mut().zip(&op.operands).zip(signature) {
+                    if operand.ty != expected || operand.constant.is_some() {
+                        return Err(invalid("incorrect packed transaction transcript operand type"));
+                    }
+                    *id = operand.local.ok_or_else(|| invalid("missing packed transaction transcript local"))?;
+                }
+                result.push(Site {
+                    profile: PROFILE.into(),
+                    entry: entry.id.clone(),
+                    block: block.id,
+                    operation: op.index,
+                    offsets: ids[0],
+                    lengths: ids[1],
+                    prefix: ids[2],
+                    suffix: ids[3],
+                    personalization: ids[4],
+                    digest: op.destinations[0],
+                });
+            }
+        }
+    }
+    Ok(result)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Span {
+    pub offset: u32,
+    pub length: u32,
+}
+
+/// Concrete operation arguments. Offsets refer to the full Molecule
+/// Transaction, including its witnesses. No outpoint lookup is implied.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackedTranscript {
+    pub personalization: Vec<u8>,
+    pub prefix: Vec<u8>,
+    pub spans: Vec<Span>,
+    pub suffix: Vec<u8>,
+}
+
+impl PackedTranscript {
+    fn validate(&self) -> Result<(), CheckerError> {
+        if self.personalization.len() > MAX_DOMAIN
+            || self.prefix.len() > MAX_LOCAL_BYTES
+            || self.suffix.len() > MAX_LOCAL_BYTES
+            || self.spans.len() > MAX_SPANS
+        {
+            return Err(invalid("packed transaction transcript exceeds profile limits"));
+        }
+        Ok(())
+    }
+
+    /// Preserve the declared domain length in the identity even when
+    /// BLAKE2 padding yields the same parameter block.
+    pub fn descriptor_hash(&self) -> Result<String, CheckerError> {
+        self.validate()?;
+        canonical_hash(PROFILE, self)
+    }
+
+    pub fn chunks<'a>(&'a self, packed: &'a [u8]) -> Result<Vec<&'a [u8]>, CheckerError> {
+        self.validate()?;
+        let mut chunks = Vec::with_capacity(self.spans.len() + 2);
+        chunks.push(self.prefix.as_slice());
+        for span in &self.spans {
+            let end = span.offset.checked_add(span.length).ok_or_else(|| invalid("packed transaction span overflow"))?;
+            chunks
+                .push(packed.get(span.offset as usize..end as usize).ok_or_else(|| invalid("packed transaction span outside input"))?);
+        }
+        chunks.push(self.suffix.as_slice());
+        Ok(chunks)
+    }
+
+    pub fn digest(&self, packed: &[u8]) -> Result<[u8; 32], CheckerError> {
+        let chunks = self.chunks(packed)?;
+        let mut state = blake2b_simd::Params::new().hash_length(32).personal(&self.personalization).to_state();
+        for chunk in chunks {
+            state.update(chunk);
+        }
+        let mut digest = [0; 32];
+        digest.copy_from_slice(state.finalize().as_bytes());
+        Ok(digest)
+    }
+}

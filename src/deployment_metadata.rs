@@ -10,6 +10,18 @@ use super::{
 #[cfg(not(feature = "wasm"))]
 use std::collections::{BTreeMap, BTreeSet};
 
+// Both browser deployment metadata and native typed records use this identity.
+impl From<&crate::ast::ProtocolFailure> for cellscript_artifact_checker::ProtocolFailureIdentity {
+    fn from(failure: &crate::ast::ProtocolFailure) -> Self {
+        Self {
+            module: failure.module.clone(),
+            declaration: failure.name.clone(),
+            variant: failure.variant.clone(),
+            exit: failure.exit,
+        }
+    }
+}
+
 pub(super) fn apply_manifest_deploy_metadata(metadata: &mut CompileMetadata, manifest: &PackageManifest) -> Result<()> {
     let Some(ckb_manifest) = manifest.deploy.ckb.as_ref() else {
         return Ok(());

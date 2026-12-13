@@ -1,5 +1,8 @@
 # Authoring Implementation and Production Acceptance
 
+The native [personalized transaction hash](CELLSCRIPT_SIGNING_TRANSCRIPT.md)
+uses ordinary typed vector arguments and the existing call grammar.
+
 ## Objective and current state
 
 Implement the [adopted authoring target](CELLSCRIPT_AUTHORING_TARGET.md) to

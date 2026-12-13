@@ -731,3 +731,70 @@ fn raw_byte_calls_cannot_be_relabelled_as_hashes_or_retired_runtime_aliases() {
         assert!(changed.check().is_err(), "removed runtime identity {retired} must reject even with rebound identities");
     }
 }
+
+#[test]
+fn personalized_gather_binds_parameter_padding_initial_state_and_output() {
+    let source = r#"
+module transcript_proof;
+resource Record has store { payload: Hash, }
+fn digest() -> Hash {
+    let offsets: Vec<u64> = [ckb::cell_count(source::input(0)), 8];
+    let sizes: Vec<u64> = [ckb::cell_count(source::input(0)), 4];
+    let prefix: Vec<u8> = [65];
+    let suffix: Vec<u8> = [66];
+    let domain: Vec<u8> = [99, 107, 98];
+    return ckb::transaction_blake2b_personalized(offsets, sizes, prefix, suffix, domain);
+}
+action inspect() -> u64 {
+    let item = ckb::input::<Record>(0);
+    let header = ckb::header_dep(0);
+    require item.creation_header_hash == header.hash;
+    require digest() == ckb::current_script_hash();
+    return 0;
+}
+"#;
+    let wrapper = "runtime:__ckb_transaction_blake2b_personalized";
+    let core = "runtime:__cellscript_blake2b_personalized_segments";
+    let direct = source.replace("fn digest() -> Hash", "action digest(witness expected: Hash) -> u64").replace(
+        "return ckb::transaction_blake2b_personalized(offsets, sizes, prefix, suffix, domain);",
+        "require ckb::transaction_blake2b_personalized(offsets, sizes, prefix, suffix, domain) == expected; return 0;",
+    );
+    let direct = direct.split_once("action inspect").unwrap().0;
+    for source in [source, direct] {
+        for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+            let valid = Fixture::from_result(
+                compile(
+                    source,
+                    CompileOptions {
+                        diagnostics,
+                        target: Some("riscv64-elf".into()),
+                        target_profile: Some("ckb".into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap(),
+            );
+            valid.check().unwrap();
+            let elf = parse_elf(&valid.artifact, CheckerBudgets::default().instructions).unwrap();
+            for (owner, expected, flip) in [
+                (wrapper, 0x01000393, 1 << 20), // length bound
+                (wrapper, 0x00013423, 1 << 20), // upper padding
+                (wrapper, 0x00010893, 1 << 20), // pointer to padded parameter
+                (wrapper, 0x02813783, 8 << 20), // output pointer
+                (core, 0x0008b303, 8 << 20),    // low parameter word
+                (core, 0x0088b303, 8 << 20),    // high parameter word
+                (core, 0x0062c2b3, 1 << 12),    // initialization xor
+            ] {
+                let ranges = valid.record.blocks.iter().filter(|b| b.owner_entry == owner).map(|b| b.range).collect::<Vec<_>>();
+                let word = elf
+                    .instructions
+                    .iter()
+                    .find(|w| ranges.iter().any(|r| r.contains(w.address)) && w.word == expected)
+                    .unwrap_or_else(|| panic!("missing {expected:#x} in {owner}"));
+                let mut changed = valid.clone();
+                changed.replace_machine_word(word.address, word.word ^ flip);
+                assert_code(&changed, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
+            }
+        }
+    }
+}

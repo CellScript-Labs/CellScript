@@ -43,6 +43,7 @@ enum RuntimeHashInput {
     Transaction,
     PrefixedTransaction,
     Segments,
+    PersonalizedSegments,
 }
 
 #[derive(Clone, Copy)]

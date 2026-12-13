@@ -248,6 +248,9 @@ pub(super) fn typescript_builder_manifest(
     manifest["target_profile_hash"] = serde_json::json!(target_profile_hash);
     manifest["entry_witness_contract"] = crate::cli::entry_witness_builder::contracts(metadata, actions);
     manifest["runtime_abi_hash"] = serde_json::json!(runtime_abi_hash);
+    if !metadata.runtime.signing_transcripts.is_empty() {
+        manifest["signing_transcripts"] = serde_json::json!(metadata.runtime.signing_transcripts);
+    }
     manifest["interface_hash"] = serde_json::json!(metadata.interface_hash);
     manifest["typed_semantics_hash"] = serde_json::json!(metadata.typed_semantics_hash);
     manifest["verified_bundle_id"] = serde_json::json!(metadata.verified_artifact.verified_bundle_id);
@@ -416,6 +419,11 @@ pub(super) fn typescript_builder_index(
     }
     ts.push_str(&format!("export const runtimeErrorCatalog = {runtime_error_catalog_json} as const;\n\n"));
     ts.push_str(&typescript_protocol_bundle_api());
+    if !metadata.runtime.signing_transcripts.is_empty() {
+        let sites = json_string_pretty("signing transcripts", &metadata.runtime.signing_transcripts)?;
+        ts.push_str(&format!("export const signingTranscripts = {sites} as const;\n"));
+        ts.push_str(include_str!("../transcript_builder.ts"));
+    }
     ts.push_str(
         "export type HexString = `0x${string}`;\n\
          export type CellScriptScalarInput = bigint | number | string;\n\

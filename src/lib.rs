@@ -1145,6 +1145,8 @@ pub struct RuntimeMetadata {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub signing_message_domains: Vec<CkbSigningMessageDomainMetadata>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signing_transcripts: Vec<cellscript_artifact_checker::transcript::Site>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub zk_verifiers: Vec<cellscript_artifact_checker::zk_profile::ZkVerifierContract>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trusted_external_verifiers: Vec<cellscript_artifact_checker::TrustedExternalVerifierRecord>,
@@ -3945,6 +3947,8 @@ fn bind_typed_semantics(
             .expect("compiler-emitted typed semantics are serializable");
     metadata.runtime.zk_verifiers =
         cellscript_artifact_checker::zk_profile::contracts(&typed).expect("validated exact ZK IR has canonical typed operands");
+    metadata.runtime.signing_transcripts =
+        cellscript_artifact_checker::transcript::sites(&typed).map_err(|e| CompileError::without_span(e.to_string()))?;
     metadata.typed_semantics = typed;
     Ok(())
 }

@@ -602,6 +602,20 @@ pub(super) fn validate_ckb_signing_message_domain_metadata(metadata: &CompileMet
         .iter()
         .filter(|access| access.operation == "sighash-all-zero-lock-v1")
         .collect::<Vec<_>>();
+    let sites = cellscript_artifact_checker::transcript::sites(&metadata.typed_semantics)
+        .map_err(|e| CompileError::without_span(e.to_string()))?;
+    if metadata.runtime.signing_transcripts != sites
+        || (!browser_summary
+            && metadata
+                .runtime
+                .ckb_runtime_accesses
+                .iter()
+                .filter(|a| a.operation == cellscript_artifact_checker::transcript::ACCESS)
+                .count()
+                != sites.len())
+    {
+        return Err(CompileError::without_span("packed transaction transcripts differ from typed calls or accesses"));
+    }
     if !browser_summary && accesses.len() != metadata.runtime.signing_message_domains.len() {
         return Err(CompileError::without_span(
             "metadata runtime.signing_message_domains do not match bounded sighash runtime accesses",

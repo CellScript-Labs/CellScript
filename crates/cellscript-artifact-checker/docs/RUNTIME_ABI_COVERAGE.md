@@ -4,7 +4,7 @@ Status: current coverage inventory, 2026-12-10. This inventories assurance;
 it does not claim complete runtime-body verification or source equivalence.
 
 The [closed registry](../src/runtime_contract.rs)
-contains 227 helper contracts across 12 return conventions, including eight
+contains 229 helper contracts across 12 return conventions, including eight
 inline contracts. Counts below include inline and deferred/failing contracts.
 They count descriptions, not independent proofs. The checker test
 `runtime_abi_coverage_inventory_matches_documented_counts` binds these counts to
@@ -18,7 +18,7 @@ the actual registry and requires an explicit row for every convention.
 | `ScalarStatusA1` | 53 | a0 valid only after checking a1 | Four legacy getters have complete helper and incoming-guard decoding; typed property recognizers cover additional named shapes. No generic decoder covers all 53. |
 | `StatusA0` | 58 | Caller interprets a0; EXEC may return only on failure | Selected membership/instance/handle/profile paths are checked separately. No single class-wide proof establishes successful status semantics. |
 | `ReturnedStatusA0` | 7 | Explicit returned status/predicate in a0 | The fixed-byte pipe writer has independent body and caller checks. WAIT, word write and close have VM fixtures. |
-| `BufferStatusA0` | 44 | Caller-owned output buffer plus a0 status | Named hash, witness and exact child byte result decoders bind finite buffer extents, calls and guards. The Type policy payload reader binds the witness and Type hash to the same Cell coordinate and checks the selected tag before hashing. |
+| `BufferStatusA0` | 46 | Caller-owned output buffer plus a0 status | Named hash, witness and exact child byte result decoders bind finite buffer extents, calls and guards. The Type policy payload reader binds the witness and Type hash to the same Cell coordinate and checks the selected tag before hashing. |
 | `NoReturn` | 9 | No successful return | Abort sink and deferred-error paths are checked; six deferred symbols abort with 66/86/87, two inline collection guards with 24. Shared availability descriptions alone do not prove their bodies. |
 | `Void` | 6 | No result-register value promised | Compression has a pinned dependency shape; ZK/BIP transport has separate request/lifecycle checks. No general semantic proof follows for all six. |
 | `StatusA0ValueA1` | 1 | a0 status, a1 child id | `__ckb_spawn_with_fd1` independently decodes the complete finite body, disjoint private syscall buffers and every incoming status guard. Child identity, subsequent caller storage and child behavior require their separate contracts. |
@@ -122,6 +122,7 @@ above to each row. No unlisted helper can acquire an implicit ABI contract.
 | `__cellscript_abort` | `NoReturn` | standalone |
 | `__cellscript_add_u256` | `ScalarValue` | standalone |
 | `__cellscript_blake2b_compress` | `Void` | standalone |
+| `__cellscript_blake2b_personalized_segments` | `BufferStatusA0` | standalone |
 | `__cellscript_blake2b_prefixed_transaction_span` | `BufferStatusA0` | standalone |
 | `__cellscript_blake2b_segments` | `BufferStatusA0` | standalone |
 | `__cellscript_blake2b_transaction_span` | `BufferStatusA0` | standalone |
@@ -300,6 +301,7 @@ above to each row. No unlisted helper can acquire an implicit ABI contract.
 | `__ckb_spawn_with_fd1` | `StatusA0ValueA1` | standalone |
 | `__ckb_timestamp_millis_to_u64` | `ScalarValue` | standalone |
 | `__ckb_transaction_blake2b_gather` | `BufferStatusA0` | standalone |
+| `__ckb_transaction_blake2b_personalized` | `BufferStatusA0` | standalone |
 | `__ckb_transaction_hash` | `BufferStatusA0` | standalone |
 | `__ckb_transaction_u32_le` | `ScalarStatusA1` | standalone |
 | `__ckb_wait` | `ReturnedStatusA0` | standalone |

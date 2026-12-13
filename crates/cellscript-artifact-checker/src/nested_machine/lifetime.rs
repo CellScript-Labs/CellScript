@@ -337,6 +337,7 @@ pub(super) fn validate(
         bounded_witness_calls: witness_bounded_bytes::calls(record, elf, terminal_sink)?,
         returning_syscalls: BTreeMap::new(),
     };
+    memory_hashes::calls(record, elf, streaming_hashes::PERSONALIZED)?;
     memory_hashes::calls(record, elf, header_hash::OWNER)?;
     memory_hashes::calls(record, elf, header_hash::CREATION_OWNER)?;
     let hash_callers = memory_hashes::callers(record, elf);
@@ -1272,16 +1273,17 @@ impl Proof<'_> {
                         } else if callee == witness_bytes::OWNER {
                             let buffer = write(state.registers[13], 32, 0, frame - 16, &protected, pc)?;
                             state.forget(buffer, 32);
-                        } else if callee == streaming_hashes::GATHER {
+                        } else if matches!(callee.as_str(), streaming_hashes::GATHER | streaming_hashes::PERSONALIZED) {
                             if !self.done.contains(&callee) {
                                 streaming_hashes::validate(self.record, self.elf, &callee)?;
                                 self.done.insert(callee.clone());
                             }
-                            let buffer = write(state.registers[14], 32, 0, frame - 16, &protected, pc)?;
+                            let out = if callee == streaming_hashes::PERSONALIZED { 15 } else { 14 };
+                            let buffer = write(state.registers[out], 32, 0, frame - 16, &protected, pc)?;
                             // The descriptor builder bounds each vector payload to 256 bytes,
                             // with the length word immediately preceding the payload. Inputs
                             // can alias each other, but the result must be private.
-                            for &pointer in &state.registers[10..14] {
+                            for &pointer in &state.registers[10..out] {
                                 let Value::Stack(start) = pointer else {
                                     return Err(invalid("gather requires caller-owned vector storage"));
                                 };

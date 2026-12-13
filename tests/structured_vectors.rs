@@ -621,3 +621,136 @@ action verify(witness hash: ScriptHash, witness block: BlockNumber) -> u64 {
         &[EntryWitnessArg::Bytes(vec![7; 32]), EntryWitnessArg::U64(42)],
     );
 }
+
+fn personalized_source(personal: &[u8], prefix: &[u8], suffix: &[u8], offsets: &[u64], lengths: &[u64]) -> String {
+    format!(
+        r#"
+module native_message;
+action verify(witness expected: Hash) -> u64 {{
+    let offsets: Vec<u64> = {offsets:?};
+    let sizes: Vec<u64> = {lengths:?};
+    let prefix: Vec<u8> = {prefix:?};
+    let suffix: Vec<u8> = {suffix:?};
+    let domain: Vec<u8> = {personal:?};
+    let digest = ckb::transaction_blake2b_personalized(offsets, sizes, prefix, suffix, domain);
+    require digest == expected;
+    return 0;
+}}
+"#
+    )
+}
+
+#[test]
+fn personalized_transaction_domains_match_independent_cobuild_vectors() {
+    for (domain, expected) in [
+        (b"ckb-tcob-sighash", "ab981f884d40f582e525d7ff161a581dadcfc766634c4ae410a63be993c99849"),
+        (b"ckb-tcob-sgohash", "901055cb4214120737aad97e5bbb832ac9b7a2cd2841ea876881db277d71230b"),
+        (b"ckb-tcob-otxhash", "966675753f4795dc6d01a2ac5cb9019e06806f4ea812adf16f38d7ca4588b00c"),
+    ] {
+        let source = personalized_source(domain, b"a", b"bc", &[], &[]);
+        execute(&source, &[EntryWitnessArg::Hash(hex::decode(expected).unwrap().try_into().unwrap())]);
+    }
+}
+
+#[test]
+fn personalized_transaction_stream_preserves_padding_and_block_boundaries() {
+    for (domain, size) in [
+        (&b""[..], 0),
+        (b"ckb-mldsa-msg", 127),
+        (b"ckb-falcon-msg", 128),
+        (b"ckb-sphincs+-msg", 129),
+        (b"ckb-default-hash", 256),
+        (b"x\0y", 257),
+    ] {
+        let message: Vec<u8> = (0..size).map(|i| i as u8).collect();
+        let (prefix, suffix) = message.split_at(size.min(71));
+        let source = personalized_source(domain, prefix, suffix, &[], &[]);
+        let expected = blake2b_simd::Params::new().hash_length(32).personal(domain).hash(&message);
+        execute(&source, &[EntryWitnessArg::Hash(expected.as_bytes().try_into().unwrap())]);
+    }
+}
+
+#[test]
+fn personalized_transaction_refuses_oversize_domains_mismatches_and_overruns() {
+    for source in [
+        personalized_source(&[0; 17], &[], &[], &[], &[]),
+        personalized_source(b"domain", &[], &[], &[0], &[]),
+        personalized_source(b"domain", &[], &[], &[0], &[u64::MAX]),
+        personalized_source(b"domain", &[], &[], &[u64::MAX], &[1]),
+    ] {
+        let result = cellscript::compile_with_executable_surface_policy(
+            &source,
+            CompileOptions { target: Some("riscv64-elf".into()), ..Default::default() },
+            ExecutableSurfacePolicy::DenyFailClosed,
+        )
+        .unwrap();
+        result.validate().unwrap();
+        let payload = result.metadata.actions[0].entry_witness_args(&[EntryWitnessArg::Hash([0; 32])]).unwrap();
+        let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+        fixture.witnesses = vec![packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build().as_bytes()];
+        let execution = ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, &fixture);
+        assert_eq!(execution.exit_code, 1, "{execution:?}");
+    }
+}
+
+#[test]
+fn personalized_transaction_uses_packed_order_including_repeated_spans() {
+    use cellscript_artifact_checker::transcript::{PackedTranscript, Span};
+    let plan = PackedTranscript {
+        personalization: b"CellScript-v1".to_vec(),
+        prefix: b"request".to_vec(),
+        spans: vec![
+            Span { offset: 16, length: 131 },
+            Span { offset: 0, length: 12 },
+            Span { offset: 16, length: 131 },
+            Span { offset: 37, length: 0 },
+        ],
+        suffix: b"end".to_vec(),
+    };
+    let source = personalized_source(&plan.personalization, &plan.prefix, &plan.suffix, &[16, 0, 16, 37], &[131, 12, 131, 0]);
+    let result = cellscript::compile_with_executable_surface_policy(
+        &source,
+        CompileOptions { target: Some("riscv64-elf".into()), target_profile: Some("ckb".into()), ..Default::default() },
+        ExecutableSurfacePolicy::DenyFailClosed,
+    )
+    .unwrap();
+    result.validate().unwrap();
+    cellscript::proof_plan::soundness::validate_metadata(&result.metadata, true).unwrap();
+    let runtime = &result.metadata.runtime;
+    assert_eq!(runtime.signing_transcripts.len(), 1);
+    assert_eq!(runtime.proof_plan.iter().filter(|r| r.category == "transaction-transcript").count(), 1);
+    let mut changed = result.metadata.clone();
+    changed.runtime.signing_transcripts[0].prefix += 1;
+    assert!(cellscript::validate_compile_metadata(&changed, result.artifact_format).is_err());
+    let entry = &result.metadata.actions[0];
+    let witness = |value| {
+        let payload = entry.entry_witness_args(&[EntryWitnessArg::Hash(value)]).unwrap();
+        packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build().as_bytes()
+    };
+    let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+    fixture.witnesses = vec![witness([0; 32]), Bytes::from_static(b"excluded")];
+    for variation in 0..4 {
+        let execution =
+            ckb_script_runner::execute_cellscript_script_with_transaction_transform(&result.artifact_bytes, &fixture, |tx, _| {
+                let packed = tx.data();
+                let bytes = packed.as_slice();
+                let ordered = [b"request".as_slice(), &bytes[16..147], &bytes[..12], &bytes[16..147], b"", b"end"].concat();
+                assert_eq!(plan.chunks(bytes).unwrap().concat(), ordered);
+                let mut modified = plan.clone();
+                match variation {
+                    1 => modified.spans.swap(0, 1),
+                    2 => {
+                        modified.spans.remove(2);
+                    }
+                    3 => modified.personalization[0] ^= 1,
+                    _ => (),
+                }
+                assert_eq!(plan.descriptor_hash().unwrap() == modified.descriptor_hash().unwrap(), variation == 0);
+                let expected = modified.digest(bytes).unwrap();
+                let mut witnesses: Vec<packed::Bytes> = tx.witnesses().into_iter().collect();
+                witnesses[0] = witness(expected).pack();
+                tx.as_advanced_builder().set_witnesses(witnesses).build()
+            });
+        assert_eq!(execution.exit_code, if variation == 0 { 0 } else { 5 }, "case {variation}: {execution:?}");
+    }
+}

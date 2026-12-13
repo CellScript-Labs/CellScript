@@ -142,13 +142,16 @@ pub(super) fn body_fail_closed_runtime_features(
                         func.runtime_helper(),
                         Some(
                             cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbTransactionBlake2bGather
+                                | cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbTransactionBlake2bPersonalized
                                 | cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbWitnessBlake2bSelectChunks
                         )
                     ) =>
                 {
                     let select = func.runtime_helper()
                         == Some(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbWitnessBlake2bSelectChunks);
-                    let valid = args.len() == if select { 6 } else { 4 }
+                    let personalized = func.runtime_helper()
+                        == Some(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbTransactionBlake2bPersonalized);
+                    let valid = args.len() == if select { 6 } else if personalized { 5 } else { 4 }
                         && args.iter().enumerate().skip(if select { 3 } else { 0 }).all(|(index, arg)| {
                             let element = if !select && index < 2 { ir::IrType::U64 } else { ir::IrType::U8 };
                             matches!(arg, ir::IrOperand::Var(var) if var.ty.vector_element() == Some(&element) && prelude_availability.stack_collection_vars.contains(&var.id))
@@ -824,6 +827,7 @@ pub(super) fn metadata_prelude_availability(
                         Some(RuntimeHelper::CkbWitnessBoundedBytes32) => args.len() == 4,
                         Some(RuntimeHelper::CkbCellDataBlake2bSpan | RuntimeHelper::CkbWitnessBlake2bSpan) => args.len() == 3,
                         Some(RuntimeHelper::CkbTransactionBlake2bGather) => args.len() == 4,
+                        Some(RuntimeHelper::CkbTransactionBlake2bPersonalized) => args.len() == 5,
                         Some(RuntimeHelper::CkbWitnessBlake2bSelectChunks) => args.len() == 6,
                         _ => false,
                     };

@@ -837,6 +837,11 @@ impl CodeGenerator {
                                 )
                                 && args.len() == 4)
                             || (func.runtime_helper()
+                                == Some(
+                                    cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbTransactionBlake2bPersonalized,
+                                )
+                                && args.len() == 5)
+                            || (func.runtime_helper()
                                 == Some(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbWitnessBoundedBlake2b)
                                 && args.len() == 3)
                             || (func.runtime_helper()

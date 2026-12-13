@@ -759,6 +759,15 @@ impl IrGenerator<'_> {
                     blocks,
                     vars,
                 ),
+                "ckb::transaction_blake2b_personalized" if call.args.len() == 5 => self.lower_simple_runtime_call(
+                    "__ckb_transaction_blake2b_personalized",
+                    "transaction_blake2b_personalized",
+                    IrType::Hash,
+                    &call.args,
+                    current,
+                    blocks,
+                    vars,
+                ),
                 "witness::blake2b_select_chunks" if call.args.len() == 6 => self.lower_simple_runtime_call(
                     "__ckb_witness_blake2b_select_chunks",
                     "witness_blake2b_select_chunks",

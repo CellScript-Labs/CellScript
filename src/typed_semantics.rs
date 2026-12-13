@@ -19,17 +19,6 @@ use cellscript_artifact_checker::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-impl From<&crate::ast::ProtocolFailure> for cellscript_artifact_checker::ProtocolFailureIdentity {
-    fn from(failure: &crate::ast::ProtocolFailure) -> Self {
-        Self {
-            module: failure.module.clone(),
-            declaration: failure.name.clone(),
-            variant: failure.variant.clone(),
-            exit: failure.exit,
-        }
-    }
-}
-
 mod constants;
 pub(crate) use constants::constant_catalog;
 mod declarations;

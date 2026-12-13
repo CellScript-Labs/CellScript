@@ -12,6 +12,7 @@ impl RuntimeHelper {
             }
             H::CkbTransactionU32Le
             | H::CkbTransactionBlake2bGather
+            | H::CkbTransactionBlake2bPersonalized
             | H::CkbTransactionHash
             | H::CkbRawTransactionHashWithoutCellDeps => RuntimeEffectTemplate {
                 reads: &[RuntimeRead::Field { source: R::Fixed(S::Transaction), access: A::Transaction }],
@@ -616,6 +617,7 @@ impl RuntimeHelper {
             | H::CellscriptRequireCellMembership
             | H::CellscriptU128DivRem
             | H::CellscriptBlake2bSegments
+            | H::CellscriptBlake2bPersonalizedSegments
             | H::CellscriptBlake2bTransactionSpan
             | H::CellscriptBlake2bPrefixedTransactionSpan => return RuntimeEffectContract::MachineOnly(self),
         };

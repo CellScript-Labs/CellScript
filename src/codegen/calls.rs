@@ -420,6 +420,7 @@ impl CodeGenerator {
             RuntimeHelper::CkbCellDataBlake2bSpan
             | RuntimeHelper::CkbRawTransactionHashWithoutCellDeps
             | RuntimeHelper::CkbTransactionBlake2bGather
+            | RuntimeHelper::CkbTransactionBlake2bPersonalized
             | RuntimeHelper::CkbWitnessBlake2bSelectChunks
             | RuntimeHelper::CkbWitnessBlake2bSpan
             | RuntimeHelper::CkbWitnessBoundedBlake2b
@@ -676,6 +677,7 @@ impl CodeGenerator {
             | RuntimeHelper::CellscriptSha256Fixed
             | RuntimeHelper::CellscriptBlake2bPrefixedTransactionSpan
             | RuntimeHelper::CellscriptBlake2bSegments
+            | RuntimeHelper::CellscriptBlake2bPersonalizedSegments
             | RuntimeHelper::CellscriptBlake2bTransactionSpan
             | RuntimeHelper::CkbSpawnWithFd1
             | RuntimeHelper::CellscriptWitnessBoundedResolve
@@ -1369,14 +1371,20 @@ impl CodeGenerator {
 
     fn emit_runtime_span_hash_call(&mut self, dest: Option<&IrVar>, helper: RuntimeHelper, args: &[IrOperand]) -> Result<()> {
         let func = helper.symbol();
-        if matches!(helper, RuntimeHelper::CkbTransactionBlake2bGather | RuntimeHelper::CkbWitnessBlake2bSelectChunks) {
+        if matches!(
+            helper,
+            RuntimeHelper::CkbTransactionBlake2bGather
+                | RuntimeHelper::CkbTransactionBlake2bPersonalized
+                | RuntimeHelper::CkbWitnessBlake2bSelectChunks
+        ) {
             let select = helper == RuntimeHelper::CkbWitnessBlake2bSelectChunks;
             let Some(dest) = dest else {
                 self.emit_fail(CellScriptRuntimeError::FixedByteComparisonUnresolved);
                 return Ok(());
             };
             let vector_start = if select { 3 } else { 0 };
-            let valid = args.len() == if select { 6 } else { 4 }
+            let personalized = helper == RuntimeHelper::CkbTransactionBlake2bPersonalized;
+            let valid = args.len() == if select { 6 } else if personalized { 5 } else { 4 }
                 && args.iter().enumerate().skip(vector_start).all(|(index, arg)| {
                     let element = if !select && index < 2 { IrType::U64 } else { IrType::U8 };
                     matches!(arg, IrOperand::Var(var) if var.ty.vector_element() == Some(&element) && self.stack_collection_vars.contains(&var.id))
@@ -1396,7 +1404,16 @@ impl CodeGenerator {
             for (index, arg) in args.iter().enumerate() {
                 self.emit_operand_to_register(&format!("a{index}"), arg);
             }
-            self.emit_sp_addi(if select { "a6" } else { "a4" }, buffer);
+            self.emit_sp_addi(
+                if select {
+                    "a6"
+                } else if personalized {
+                    "a5"
+                } else {
+                    "a4"
+                },
+                buffer,
+            );
             self.emit(format!("call {func}"));
             let ok = self.fresh_label("gather_hash_ok");
             self.emit(format!("beqz a0, {ok}"));

@@ -1,5 +1,10 @@
 # Tutorial 06: Metadata Verification and Production Gates
 
+For [packed transaction transcripts](../CELLSCRIPT_SIGNING_TRANSCRIPT.md),
+inspect `runtime.signing_transcripts` and compare the entry and local IDs
+against the selected artifact. Replay the actual packed ranges before
+requesting a signature. Check the final transaction with all groups active.
+
 Use `cellc interface-diff --checked --old old/main.elf --new new/main.elf --json`
 when comparing qualified nominal contracts across import-alias changes. Build
 both bundles with `--source-contracts` and retain their canonical metadata,

@@ -1454,6 +1454,11 @@ fn validate_builder_manifest(input: &ProtocolArtifactInput, metadata: &CompileMe
             })),
         ),
     ];
+    let transcripts = &metadata.runtime.signing_transcripts;
+    let expected = (!transcripts.is_empty()).then(|| serde_json::to_value(transcripts)).transpose()?;
+    if manifest.get("signing_transcripts") != expected.as_ref() {
+        return Err(CompileError::without_span("builder signing transcripts differ from checked typed metadata"));
+    }
     let policy = metadata.runtime.policy_artifact.as_ref().map(serde_json::to_value).transpose()?;
     if manifest.get("policy_artifact") != policy.as_ref() {
         return Err(CompileError::without_span("builder policy dispatch differs from checked typed metadata"));

@@ -184,6 +184,50 @@ pub fn build_for_body(
     plans.extend(instance::plans(scope_kind, name, body));
     plans.extend(zk::plans(scope_kind, name, body));
     plans.extend(deployment_line_handle_plans(scope_kind, name, body));
+    for block in &body.blocks {
+        for (index, instruction) in block.instructions.iter().enumerate() {
+            let IrInstruction::Call { func, .. } = instruction else { continue };
+            if func.runtime_helper() != Some(RuntimeHelper::CkbTransactionBlake2bPersonalized) {
+                continue;
+            }
+            let identity = format!("transaction-transcript-{}-{index}", block.id.0);
+            plans.push(ProofPlanMetadata {
+                name: format!("{name}#{identity}"),
+                origin: format!("{origin}#{identity}"),
+                category: "transaction-transcript".into(),
+                feature: cellscript_artifact_checker::transcript::PROFILE.into(),
+                evidence_tier: EvidenceTier::CheckedRuntime,
+                source_span: None,
+                trigger: trigger_for_scope_kind(scope_kind).into(),
+                scope: "packed-transaction".into(),
+                reads: vec!["LOAD_TRANSACTION".into()],
+                coverage: vec![
+                    "initialization:personalization[0..16]".into(),
+                    "prefix".into(),
+                    "packed-transaction:ordered-spans[0..32]".into(),
+                    "suffix".into(),
+                ],
+                input_output_relation_checks: Vec::new(),
+                group_cardinality: "current-transaction".into(),
+                identity_lifecycle_policy: "digest-only".into(),
+                preserved_fields: Vec::new(),
+                witness_fields: Vec::new(),
+                lock_args_fields: Vec::new(),
+                on_chain_checked: true,
+                on_chain_checked_obligations: vec![
+                    format!("transaction-transcript:{}=checked-runtime", cellscript_artifact_checker::transcript::PROFILE),
+                    "bounded-framing".into(),
+                    "span-bounds".into(),
+                    "ordered-blake2b-256".into(),
+                ],
+                builder_assumptions: vec!["resolve operand values against the exact serialized transaction".into()],
+                codegen_coverage_status: "covered".into(),
+                status: "checked-runtime".into(),
+                detail: "The operation computes a digest. Signer authority and signature verification require separate checks.".into(),
+                diagnostics: Vec::new(),
+            });
+        }
+    }
     plans.extend(committed_state_plans(scope_kind, name, body));
     for (index, call) in body.trusted_external_calls.iter().enumerate() {
         let Some(failure) = &call.child_rejection else { continue };

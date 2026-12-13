@@ -1,5 +1,11 @@
 # CellScript Gate Policy
 
+For [packed transaction transcripts](CELLSCRIPT_SIGNING_TRANSCRIPT.md), run
+`cargo test --locked -p cellscript --test structured_vectors --test artifact_checker personalized`
+and `cargo test --locked -p cellscript --test cli personalized -- --test-threads=1`
+with Node 22. These tests check digest parity and machine admission.
+Signing authority and node execution require independent evidence.
+
 For [shared Lock and Type status entries](CELLSCRIPT_PROTOCOL_BUNDLE.md#one-status-entry-for-lock-and-type-groups),
 run `cargo test --locked -p cellscript --lib --test policy_artifact_checker lock_and_type`.
 The focused tests compare machine bytes, execute both roles, exercise editor

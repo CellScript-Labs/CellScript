@@ -34,7 +34,7 @@ fn local_bytes(c: &mut Decoder<'_>, slot: i32) -> Result<(), CheckerError> {
     descriptor(c)
 }
 
-pub(super) fn wrapper(c: &mut Decoder<'_>, record: &VerifiedLoweringRecord) -> Result<(), CheckerError> {
+pub(super) fn wrapper(c: &mut Decoder<'_>, record: &VerifiedLoweringRecord, personalized: bool) -> Result<(), CheckerError> {
     c.constant(31, (-6320_i64) as u64)?;
     c.add(2, 2, 31)?;
     for i in 0..7 {
@@ -93,11 +93,32 @@ pub(super) fn wrapper(c: &mut Decoder<'_>, record: &VerifiedLoweringRecord) -> R
     c.hash_jump(Item)?;
     c.label(EndReady);
     local_bytes(c, 24)?;
+    if personalized {
+        // The first two saved pointers are dead. Check every instruction
+        // of the bounded copy into these two freshly cleared words.
+        c.immediate(3, 3, 5, 2, 32)?;
+        c.immediate(3, 3, 6, 5, -8)?;
+        c.li(7, 16)?;
+        c.branch(6, 7, 6, HashFailed)?;
+        c.hash_store(0, 2, 0, false)?;
+        c.hash_store(0, 2, 8, false)?;
+        c.addi(7, 2, 0)?;
+        c.label(Cache(20));
+        c.branch(0, 6, 0, Cache(21))?;
+        c.immediate(3, 4, 28, 5, 0)?;
+        c.hash_store(28, 7, 0, true)?;
+        c.addi(5, 5, 1)?;
+        c.addi(7, 7, 1)?;
+        c.addi(6, 6, -1)?;
+        c.hash_jump(Cache(20))?;
+        c.label(Cache(21));
+        c.addi(17, 2, 0)?;
+    }
     c.addi(10, 2, 128)?;
-    for (reg, offset) in [(11, 104), (12, 64), (13, 72), (14, 80), (15, 32), (16, 112)] {
+    for (reg, offset) in [(11, 104), (12, 64), (13, 72), (14, 80), (15, if personalized { 40 } else { 32 }), (16, 112)] {
         c.immediate(3, 3, reg, 2, offset)?;
     }
-    call(c, record, SEGMENTS)?;
+    call(c, record, if personalized { PERSONALIZED_SEGMENTS } else { SEGMENTS })?;
     c.hash_jump(Done)?;
     c.li(10, 44)?;
     c.hash_jump(Done)?;

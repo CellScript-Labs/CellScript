@@ -703,6 +703,7 @@ impl LspServer {
                     ("raw_transaction_hash_without_cell_deps", "ckb::raw_transaction_hash_without_cell_deps()"),
                     ("transaction_u32_le", "ckb::transaction_u32_le(${1:0})"),
                     ("transaction_blake2b_gather", "ckb::transaction_blake2b_gather(${1:offsets}, ${2:lengths}, ${3:prefix}, ${4:suffix})"),
+                    ("transaction_blake2b_personalized", "ckb::transaction_blake2b_personalized(${1:offsets}, ${2:lengths}, ${3:prefix}, ${4:suffix}, ${5:personalization})"),
                     ("cell_data_bytes32", "ckb::cell_data_bytes32(${1:source::input(0)}, ${2:0})"),
                     ("cell_data_hash_field", "ckb::cell_data_hash_field(${1:source::cell_dep(0)})"),
                     ("cell_type_hash", "ckb::cell_type_hash(${1:source::group_input(0)})"),

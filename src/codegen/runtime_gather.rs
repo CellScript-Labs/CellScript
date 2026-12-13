@@ -226,11 +226,18 @@ impl CodeGenerator {
 
     /// Transaction gather ABI: a0=offset Vec<u64>, a1=length Vec<u64>,
     /// a2=prefix Vec<u8>, a3=suffix Vec<u8>, a4=out[32].
+    /// Personalized transaction gather adds a4=domain Vec<u8>, a5=out[32].
     /// Witness selection ABI: a0=view, a1=start, a2=stride, a3=selection
     /// Vec<u8>, a4=prefix Vec<u8>, a5=suffix Vec<u8>, a6=out[32].
-    pub(super) fn emit_runtime_gather_hash(&mut self, enabled: bool, select: bool) {
+    pub(super) fn emit_runtime_gather_hash(&mut self, enabled: bool, select: bool, personalized: bool) {
         const FRAME: i64 = 6320; // 128 header + 258 descriptors * 24
-        let symbol = if select { "__ckb_witness_blake2b_select_chunks" } else { "__ckb_transaction_blake2b_gather" };
+        let symbol = if select {
+            "__ckb_witness_blake2b_select_chunks"
+        } else if personalized {
+            "__ckb_transaction_blake2b_personalized"
+        } else {
+            "__ckb_transaction_blake2b_gather"
+        };
         self.emit_global(symbol);
         self.emit_label(symbol);
         if !enabled {
@@ -355,14 +362,46 @@ impl CodeGenerator {
         self.emit(format!("bltu t2, t1, {failed}"));
         self.emit("li t2, 0");
         self.emit_gather_descriptor(&failed);
+        if personalized {
+            // Offset and length pointers are dead after the scan. Reuse the
+            // first two slots for an aligned, zero-padded BLAKE2 parameter.
+            let copy = self.fresh_label("gather_domain_copy");
+            let ready = self.fresh_label("gather_domain_ready");
+            self.emit_stack_load("t0", 32);
+            self.emit_load(LoadOp::Double, "t1", "t0", -8);
+            self.emit("li t2, 16");
+            self.emit(format!("bltu t2, t1, {failed}"));
+            self.emit_stack_store("zero", 0);
+            self.emit_stack_store("zero", 8);
+            self.emit("mv t2, sp");
+            self.emit_label(&copy);
+            self.emit(format!("beqz t1, {ready}"));
+            self.emit_load(LoadOp::ByteUnsigned, "t3", "t0", 0);
+            self.emit_store(StoreOp::Byte, "t3", "t2", 0);
+            self.emit_add_immediate("t0", "t0", 1);
+            self.emit_add_immediate("t2", "t2", 1);
+            self.emit_add_immediate("t1", "t1", -1);
+            self.emit(format!("j {copy}"));
+            self.emit_label(&ready);
+            self.emit("mv a7, sp");
+        }
         self.emit_sp_addi("a0", 128);
         self.emit_stack_load("a1", 104);
         self.emit_stack_load("a2", 64);
         self.emit_stack_load("a3", 72);
         self.emit_stack_load("a4", 80);
-        self.emit_stack_load("a5", if select { 48 } else { 32 });
+        self.emit_stack_load(
+            "a5",
+            if select {
+                48
+            } else if personalized {
+                40
+            } else {
+                32
+            },
+        );
         self.emit_stack_load("a6", 112);
-        self.emit("call __cellscript_blake2b_segments");
+        self.emit(if personalized { "call __cellscript_blake2b_personalized_segments" } else { "call __cellscript_blake2b_segments" });
         self.emit(format!("j {done}"));
         self.emit_label(&invalid);
         self.emit(format!("li a0, {}", CellScriptRuntimeError::CkbSourceViewInvalid.code()));

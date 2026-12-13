@@ -430,6 +430,15 @@ impl TypeChecker<'_> {
                             }
                             Type::U64
                         }
+                        ("ckb", "transaction_blake2b_personalized") => {
+                            self.validate_builtin_arity(name, 5, arg_types, call.span)?;
+                            for (ty, expected) in arg_types.iter().zip([Type::U64, Type::U64, Type::U8, Type::U8, Type::U8]) {
+                                if *ty != Type::vector(expected) {
+                                    return Err(CompileError::new("transaction_blake2b_personalized expects (offsets: Vec<u64>, lengths: Vec<u64>, prefix: Vec<u8>, suffix: Vec<u8>, personalization: Vec<u8>)", call.span));
+                                }
+                            }
+                            Type::Hash
+                        }
                         ("ckb", "transaction_blake2b_gather") => {
                             self.validate_builtin_arity(name, 4, arg_types, call.span)?;
                             for (ty, expected) in arg_types.iter().zip([Type::U64, Type::U64, Type::U8, Type::U8]) {

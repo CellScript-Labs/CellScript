@@ -7,6 +7,8 @@ use super::*;
 
 mod gather;
 pub(super) const GATHER: &str = "runtime:__ckb_transaction_blake2b_gather";
+pub(super) const PERSONALIZED: &str = "runtime:__ckb_transaction_blake2b_personalized";
+const PERSONALIZED_SEGMENTS: &str = "runtime:__cellscript_blake2b_personalized_segments";
 const SEGMENTS: &str = "runtime:__cellscript_blake2b_segments";
 
 const CORE: &str = "runtime:__cellscript_blake2b_transaction_span";
@@ -22,13 +24,14 @@ pub(super) fn syscall(owner: &str) -> Option<u64> {
 }
 
 pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf, owner: &str) -> Result<(), CheckerError> {
-    let segmented = owner == GATHER;
+    let personalized = owner == PERSONALIZED;
+    let segmented = personalized || owner == GATHER;
     let words = elf.instructions.iter().map(|word| (word.address, word.word)).collect();
     let targets = elf.control_flow.iter().map(|edge| (edge.address, edge.target)).collect();
     let (start, end) = extent(record, elf, owner)?;
     let mut c = Decoder { pc: start, words: &words, targets: &targets, labels: BTreeMap::new(), branches: Vec::new() };
     if segmented {
-        gather::wrapper(&mut c, record)?;
+        gather::wrapper(&mut c, record, personalized)?;
     } else if owner == BOUNDED_WITNESS {
         if end - start == 8 {
             c.li(10, 1)?;
@@ -40,7 +43,7 @@ pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf, owner: 
         span_wrapper(&mut c, record, syscall)?;
     }
     finish(&c, end)?;
-    validate_core(record, elf, &words, &targets, segmented)?;
+    validate_core(record, elf, &words, &targets, segmented, personalized)?;
     crate::instance_machine::validate_compression(record, elf)
 }
 
@@ -180,9 +183,20 @@ fn validate_core(
     words: &BTreeMap<u64, u32>,
     targets: &BTreeMap<u64, u64>,
     segmented: bool,
+    personalized: bool,
 ) -> Result<(), CheckerError> {
     use Label::*;
-    let (start, end) = extent(record, elf, if segmented { SEGMENTS } else { CORE })?;
+    let (start, end) = extent(
+        record,
+        elf,
+        if personalized {
+            PERSONALIZED_SEGMENTS
+        } else if segmented {
+            SEGMENTS
+        } else {
+            CORE
+        },
+    )?;
     let mut c = Decoder { pc: start, words, targets, labels: BTreeMap::new(), branches: Vec::new() };
     let frame = if segmented { 448 } else { 400 };
     c.addi(2, 2, -frame)?;
@@ -212,10 +226,16 @@ fn validate_core(
     ];
     let mut initial = iv;
     initial[0] ^= 0x01010020;
-    initial[6] ^= u64::from_le_bytes(*b"ckb-defa");
-    initial[7] ^= u64::from_le_bytes(*b"ult-hash");
+    if !personalized {
+        initial[6] ^= u64::from_le_bytes(*b"ckb-defa");
+        initial[7] ^= u64::from_le_bytes(*b"ult-hash");
+    }
     for (index, value) in initial.into_iter().enumerate() {
         c.constant(5, value)?;
+        if personalized && index >= 6 {
+            c.immediate(3, 3, 6, 17, ((index - 6) * 8) as i32)?;
+            c.register(4, 0, 5, 5, 6)?;
+        }
         c.hash_store(5, 2, (index * 8) as u32, false)?;
     }
     c.label(Cache(0));

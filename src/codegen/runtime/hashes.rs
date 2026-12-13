@@ -570,12 +570,14 @@ impl CodeGenerator {
     pub(super) fn emit_runtime_blake2b_hash_var(&mut self, enabled: bool, input: RuntimeHashInput) {
         let streaming = !matches!(input, RuntimeHashInput::Memory);
         let prefixed = matches!(input, RuntimeHashInput::PrefixedTransaction);
-        let segments = matches!(input, RuntimeHashInput::Segments);
+        let personalized = matches!(input, RuntimeHashInput::PersonalizedSegments);
+        let segments = personalized || matches!(input, RuntimeHashInput::Segments);
         let symbol = match input {
             RuntimeHashInput::Memory => "__ckb_hash_blake2b_var",
             RuntimeHashInput::Transaction => "__cellscript_blake2b_transaction_span",
             RuntimeHashInput::PrefixedTransaction => "__cellscript_blake2b_prefixed_transaction_span",
             RuntimeHashInput::Segments => "__cellscript_blake2b_segments",
+            RuntimeHashInput::PersonalizedSegments => "__cellscript_blake2b_personalized_segments",
         };
         self.emit_global(symbol);
         self.emit_label(symbol);
@@ -633,9 +635,12 @@ impl CodeGenerator {
             (384, 376)
         };
 
-        let personal0 = u64::from_le_bytes(*b"ckb-defa");
-        let personal1 = u64::from_le_bytes(*b"ult-hash");
-        let h = [IV[0] ^ 0x01010020, IV[1], IV[2], IV[3], IV[4], IV[5], IV[6] ^ personal0, IV[7] ^ personal1];
+        let mut h = IV;
+        h[0] ^= 0x01010020;
+        if !personalized {
+            h[6] ^= u64::from_le_bytes(*b"ckb-defa");
+            h[7] ^= u64::from_le_bytes(*b"ult-hash");
+        }
 
         self.emit_large_addi("sp", "sp", -frame);
         self.emit_stack_store("ra", saved_ra);
@@ -671,7 +676,15 @@ impl CodeGenerator {
         }
         self.emit_stack_store("zero", POS);
         for (index, value) in h.iter().enumerate() {
-            self.emit_blake2b_store_const(*value, H_BASE + index * 8);
+            if personalized && index >= 6 {
+                // a7 points at the caller's padded parameter until the first syscall.
+                self.emit(format!("li t0, {}", *value as i64));
+                self.emit_load(LoadOp::Double, "t1", "a7", ((index - 6) * 8) as i64);
+                self.emit("xor t0, t0, t1");
+                self.emit_stack_store("t0", H_BASE + index * 8);
+            } else {
+                self.emit_blake2b_store_const(*value, H_BASE + index * 8);
+            }
         }
 
         let block_label = self.fresh_label("blake2b_var_block");

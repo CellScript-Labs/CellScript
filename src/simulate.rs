@@ -1040,6 +1040,7 @@ impl SimulateInterpreter {
                 | "pipe_write_packed"
                 | "ckb::transaction_u32_le"
                 | "ckb::transaction_blake2b_gather"
+                | "ckb::transaction_blake2b_personalized"
                 | "witness::blake2b_select_chunks"
                 | "witness::bytes32"
                 | "witness::blake2b_span"

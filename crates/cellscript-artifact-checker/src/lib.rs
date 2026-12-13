@@ -34,6 +34,7 @@ pub mod runtime_contract;
 mod scalar_machine;
 mod schema;
 mod spawn_machine;
+pub mod transcript;
 mod value_abilities;
 pub mod view_types;
 pub mod zk;

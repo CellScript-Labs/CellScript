@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Native [packed transaction transcripts](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md)
+stream ordered ranges with BLAKE2b-256 personalization. The independent
+checker binds the typed operation to its runtime profile. Rust and generated
+TypeScript can replay concrete inputs. Signer authorization remains separate.
+
 Helpers retained by an exported Type policy action can call
 `witness::count()` before hashing a bounded witness. The compiler and
 independent checker now admit this read whether the helper is inlined or

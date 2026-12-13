@@ -747,6 +747,9 @@ fn ckb_v014_runtime_access(func: &str) -> Option<(&'static str, &'static str, &'
         "__ckb_transaction_blake2b_gather" => {
             Some(("transaction-blake2b-gather", "LOAD_TRANSACTION", "Transaction", "ckb::transaction_blake2b_gather"))
         }
+        "__ckb_transaction_blake2b_personalized" => {
+            Some(("transaction-blake2b-personalized", "LOAD_TRANSACTION", "Transaction", "ckb::transaction_blake2b_personalized"))
+        }
         "__ckb_witness_blake2b_select_chunks" => {
             Some(("witness-blake2b-select-chunks", "LOAD_WITNESS", "Witness", "witness::blake2b_select_chunks"))
         }

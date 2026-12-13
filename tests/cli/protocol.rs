@@ -2259,3 +2259,66 @@ public action second(witness amount: u128) {
         assert!(!root.join("invalid").exists());
     }
 }
+
+#[test]
+fn cellc_generated_builder_replays_personalized_transaction_chunks() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("transcript.cell");
+    std::fs::write(&source, r#"
+module signing;
+action verify(witness expected: Hash) -> u64 {
+    let offsets: Vec<u64> = [16, 0, 16];
+    let sizes: Vec<u64> = [131, 12, 131];
+    let prefix: Vec<u8> = [97];
+    let suffix: Vec<u8> = [98, 99];
+    let domain: Vec<u8> = [99, 107, 98];
+    require ckb::transaction_blake2b_personalized(offsets, sizes, prefix, suffix, domain) == expected;
+    return 0;
+}
+"#).unwrap();
+    let package = temp.path().join("sdk");
+    let generated = Command::new(env!("CARGO_BIN_EXE_cellc"))
+        .args(["gen-builder", "--target", "typescript", "--target-profile", "ckb"])
+        .arg(&source).arg("--output").arg(&package).output().unwrap();
+    assert!(generated.status.success(), "{}", String::from_utf8_lossy(&generated.stderr));
+    let payload: Vec<u8> = (0..200).collect();
+    let cases: Vec<_> = [0usize,1,127,128,129,256,257,400].into_iter().map(|size|{
+        let message = payload.repeat(2);
+        let digest = blake2b_simd::Params::new().hash_length(32).personal(b"ckb").hash(&message[..size]);
+        serde_json::json!([size,hex::encode(digest.as_bytes())])
+    }).collect();
+    let mixed = [b"a".as_slice(), &payload[16..147], &payload[..12], &payload[16..147], b"bc"].concat();
+    let expected = blake2b_simd::Params::new().hash_length(32).personal(b"ckb").hash(&mixed);
+    let program = r#"
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {signingTranscripts,packedTranscriptDigest} from './src/index.ts'
+const manifest = JSON.parse(readFileSync(new URL('./cellscript-builder-manifest.json',import.meta.url)))
+assert.equal(signingTranscripts.length,1)
+assert.deepEqual(manifest.signing_transcripts,signingTranscripts)
+const bytes = text => new TextEncoder().encode(text)
+const packed = Uint8Array.from({length:200},(_,i)=>i)
+const digest = (request,index=0) => Buffer.from(packedTranscriptDigest(index,packed,request)).toString('hex')
+const base = {prefix:bytes('a'),suffix:bytes('bc'),spans:[],personalization:bytes('ckb')}
+for(const [domain, hash] of [
+  ['ckb-tcob-sighash','ab981f884d40f582e525d7ff161a581dadcfc766634c4ae410a63be993c99849'],
+  ['ckb-tcob-sgohash','901055cb4214120737aad97e5bbb832ac9b7a2cd2841ea876881db277d71230b'],
+  ['ckb-tcob-otxhash','966675753f4795dc6d01a2ac5cb9019e06806f4ea812adf16f38d7ca4588b00c'],
+]) assert.equal(digest({...base,personalization:bytes(domain)}),hash)
+const span = (offset,length)=>({offset,length})
+assert.equal(digest({...base,spans:[span(16,131),span(0,12),span(16,131)]}),process.argv[2])
+for (const [size, hash] of JSON.parse(process.argv[3])) {
+  const spans = [span(0,Math.min(200,size)),span(0,Math.max(0,size-200))]
+  assert.equal(digest({...base,prefix:bytes(''),suffix:bytes(''),spans}),hash)
+}
+for(const bad of [{personalization:new Uint8Array(17)}, {prefix:new Uint8Array(257)},
+  {spans:[span(201,0)]}, {spans:[span(199,2)]}, {spans:[span(-1,1)]},
+  {spans:[span(0,0.5)]}, {spans:Array(33).fill(span(0,0))}]) assert.throws(()=>digest({...base,...bad}))
+assert.throws(()=>digest(base,1))
+"#;
+    let smoke = package.join("transcript.mjs");
+    std::fs::write(&smoke,program).unwrap();
+    let run = Command::new("node").arg("--experimental-strip-types").arg(smoke)
+        .arg(hex::encode(expected.as_bytes())).arg(serde_json::to_string(&cases).unwrap()).output().unwrap();
+    assert!(run.status.success(),"{}",String::from_utf8_lossy(&run.stderr));
+}

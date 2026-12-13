@@ -21,6 +21,10 @@ fn script_operation(operation: &crate::TypedSemanticOperation) -> bool {
     helper(operation) == Some(RuntimeHelper::CkbScriptHash)
 }
 
+fn transcript_operation(operation: &crate::TypedSemanticOperation) -> bool {
+    helper(operation) == Some(RuntimeHelper::CkbTransactionBlake2bPersonalized)
+}
+
 fn header_operation(operation: &crate::TypedSemanticOperation) -> bool {
     helper(operation) == Some(RuntimeHelper::CkbHeaderDepHash)
 }
@@ -43,7 +47,12 @@ pub(super) fn callers(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> BTree
     let targets = record
         .entries
         .iter()
-        .filter(|entry| matches!(entry.id.as_str(), SCRIPT | MEMORY | header_hash::OWNER | header_hash::CREATION_OWNER))
+        .filter(|entry| {
+            matches!(
+                entry.id.as_str(),
+                SCRIPT | MEMORY | streaming_hashes::PERSONALIZED | header_hash::OWNER | header_hash::CREATION_OWNER
+            )
+        })
         .filter_map(|entry| record.blocks.iter().find(|block| block.id == entry.entry_block).map(|block| block.range.start))
         .collect::<BTreeSet<_>>();
     let mut callers = record
@@ -53,6 +62,7 @@ pub(super) fn callers(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> BTree
         .filter(|entry| {
             entry.blocks.iter().flat_map(|block| &block.operations).any(|operation| {
                 script_operation(operation)
+                    || transcript_operation(operation)
                     || memory_operation(operation)
                     || header_operation(operation)
                     || creation_header_operation(operation)
@@ -81,6 +91,7 @@ pub(super) fn calls(
 ) -> Result<BTreeMap<u64, Option<i64>>, CheckerError> {
     let expected_operation: fn(&crate::TypedSemanticOperation) -> bool = match owner {
         SCRIPT => script_operation,
+        streaming_hashes::PERSONALIZED => transcript_operation,
         MEMORY => memory_operation,
         header_hash::OWNER => header_operation,
         header_hash::CREATION_OWNER => creation_header_operation,
@@ -115,21 +126,21 @@ pub(super) fn calls(
             current.insert(block.owner_entry.as_str(), id);
         }
         for &address in addresses.range(block.range.start..block.range.end) {
-            if matches!(owner, header_hash::OWNER | header_hash::CREATION_OWNER) {
+            if matches!(owner, header_hash::OWNER | header_hash::CREATION_OWNER | streaming_hashes::PERSONALIZED) {
                 let position = elf
                     .instructions
                     .binary_search_by_key(&address, |instruction| instruction.address)
-                    .map_err(|_| invalid("header hash caller has no decoded instruction"))?;
+                    .map_err(|_| invalid("hash caller has no decoded instruction"))?;
                 let call = elf.instructions[position].word;
                 if !matches!(call & 0xfff, 0x0ef | 0x0e7) {
-                    return Err(invalid("header hash is entered without a returning call"));
+                    return Err(invalid("hash is entered without a returning call"));
                 }
             }
             if typed.contains(block.owner_entry.as_str()) {
                 let id = *current.get(block.owner_entry.as_str()).ok_or_else(|| invalid("hash call has no typed body block"))?;
                 actual.entry((&block.owner_entry, id)).or_default().push(address);
-            } else if matches!(owner, header_hash::OWNER | header_hash::CREATION_OWNER) {
-                return Err(invalid("header hash call has no typed owner"));
+            } else if matches!(owner, header_hash::OWNER | header_hash::CREATION_OWNER | streaming_hashes::PERSONALIZED) {
+                return Err(invalid("hash call has no typed owner"));
             }
         }
     }
