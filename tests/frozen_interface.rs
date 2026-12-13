@@ -1,4 +1,7 @@
 #![cfg(all(feature = "cli", not(feature = "wasm")))]
+#[path = "support/ckb_script_runner.rs"]
+#[allow(dead_code)]
+mod ckb_script_runner;
 mod common;
 #[path = "support/instance_document.rs"]
 mod instance_document;
@@ -3683,4 +3686,61 @@ fn frozen_view_loans_keep_the_qualified_schema_and_source() {
         .unwrap_err();
         assert!(err.span.line > 0, "{err:?}");
     }
+}
+
+#[test]
+fn frozen_view_loans_execute_at_the_callers_absolute_and_group_coordinates() {
+    use ckb_testtool::ckb_types::bytes::Bytes;
+    let dir = tempfile::tempdir().unwrap();
+    let lib = dir.path().join("library");
+    let root = dir.path().join("app");
+    let library = r#"module shapes;
+pub resource PoolState has store { before: u64, reserve: u64, }
+pub fn incoming(cell: InputView<PoolState>) -> u64 { return cell.data.reserve; }
+pub fn outgoing(cell: OutputView<PoolState>) -> u64 { return cell.data.reserve; }
+pub fn first(cell: SourceView) -> u64 { return ckb::cell_data_u8(cell, 0); }
+pub action verify() { require incoming(ckb::input::<PoolState>(0)) > 0; }
+"#;
+    let app = r#"module client;
+use shapes::{PoolState as Loan, incoming, outgoing, first};
+fn forward(cell: SourceView) -> u64 { return first(cell); }
+pub action verify() {
+    require incoming(ckb::input::<Loan>(0)) == 10;
+    require incoming(ckb::group_input::<Loan>(0)) == 20;
+    require outgoing(ckb::group_output::<Loan>(0)) == 30;
+    require outgoing(ckb::output::<Loan>(1)) == 40;
+    require forward(source::input_view(0)) == 1;
+    require forward(source::group_input_view(0)) == 2;
+    require forward(source::group_output_view(0)) == 3;
+    require forward(source::output_view(1)) == 4;
+}
+"#;
+    package(&lib, "library", library, "");
+    package(&root, "app", app, "[dependencies]\nlibrary = { path = \"../library\" }\n");
+    lock(&lib);
+    lock(&root);
+    let lock_bytes = std::fs::read(root.join("Cell.lock")).unwrap();
+    for opt in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        let compiled = compile(&root, opt);
+        let bundle = compiled.bundle();
+        cellscript_artifact_checker::check_bundle(bundle[0], bundle[1], bundle[2], bundle[3], &Default::default()).unwrap();
+        for change in 0..=8 {
+            let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 2, 2);
+            fixture.current_type_script_input_indices = vec![1];
+            for (index, cell) in fixture.inputs.iter_mut().chain(&mut fixture.outputs).enumerate() {
+                let n = index as u64 + 1;
+                let tag = n + u64::from(change == n);
+                let reserve = 10 * n + u64::from(change == n + 4);
+                cell.data = [tag.to_le_bytes(), reserve.to_le_bytes()].concat().into();
+            }
+            let run = ckb_script_runner::execute_cellscript_script(bundle[0], &fixture);
+            assert_eq!(run.exit_code, if change == 0 { 0 } else { 5 }, "mutation {change}");
+        }
+    }
+    std::fs::write(lib.join("src/main.cell"), library.replace("before: u64, reserve: u64", "reserve: u64, before: u64")).unwrap();
+    let stale =
+        compile_module(Utf8Path::from_path(&root).unwrap(), "dev", CompileOptions::default(), EntrySelection::Action("verify".into()))
+            .unwrap_err();
+    assert!(stale.message.contains("lock"), "{stale:?}");
+    assert_eq!(std::fs::read(root.join("Cell.lock")).unwrap(), lock_bytes);
 }
