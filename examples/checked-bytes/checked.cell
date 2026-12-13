@@ -12,6 +12,17 @@ pub enum ByteStatus {
 }
 
 const SCRIPT_HEADER: u64 = 53;
+const MAX_ARGS: u64 = 4294967295 - SCRIPT_HEADER;
+
+// A caller can classify one complete Script size with separate errors.
+// The size must come from the same Script as the subsequent payload read.
+pub fn script_args_nonempty(total: u64) -> bool {
+    return total > SCRIPT_HEADER;
+}
+
+pub fn script_args_exact(total: u64, width: u64) -> bool {
+    return width <= MAX_ARGS && total == SCRIPT_HEADER + width;
+}
 
 fn exact_args(total: u64, expected: u64) -> ByteStatus {
     if total < SCRIPT_HEADER { return ByteStatus::Malformed; }
@@ -32,7 +43,19 @@ pub fn type_args(cell: SourceView, expected: u64) -> ByteStatus {
 
 pub fn type_args_equal(cell: SourceView, digest: [u8; 32], width: u64) -> bool {
     if width == 0 || width > 32 { return false; }
-    if type_args(cell, width) != ByteStatus::Ready { return false; }
+    if !ckb::cell_has_type(cell) { return false; }
+    return present_type_args_equal(cell, digest, width);
+}
+
+fn invalid_digest_extent(total: u64, width: u64) -> bool {
+    return width > 32 || width == 0 || total != SCRIPT_HEADER + width;
+}
+
+// Use only after establishing that this very Cell has a Type Script.
+// As with cell_type_size, a missing Type Script is a terminal read failure.
+pub fn present_type_args_equal(cell: SourceView, digest: [u8; 32], width: u64) -> bool {
+    let total = ckb::cell_type_size(cell);
+    if invalid_digest_extent(total, width) { return false; }
     for i in 0..width {
         if ckb::cell_type_u8(cell, SCRIPT_HEADER + i) != digest[i] as u64 { return false; }
     }

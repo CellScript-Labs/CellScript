@@ -605,3 +605,60 @@ pub action verify() {{
         }
     }
 }
+#[test]
+fn checked_script_extents_preserve_absence_and_validate_dynamic_widths() {
+    use cellscript::runtime_errors::CellScriptRuntimeError;
+
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("checked.cell"), include_str!("../examples/checked-bytes/checked.cell")).unwrap();
+    let entry = root.path().join("main.cell");
+    std::fs::write(
+        &entry,
+        r#"module inspect;
+error Layout { Absent = 11, Empty = 12, Length = 13, Mismatch = 14, }
+use cellscript::checked_bytes::{ByteStatus, type_args, type_args_equal, present_type_args_equal, script_args_nonempty, script_args_exact};
+pub action verify() {
+    let missing = source::input_view(0);
+    let cell = source::group_output_view(0);
+    let width = ckb::cell_data_size(cell);
+    let digest = Hash::from_bytes(b"abcdefghijklmnopqrstuvwx12345678");
+    require type_args(missing, width) == ByteStatus::Absent else Layout::Absent;
+    require !type_args_equal(missing, digest.0, width) else Layout::Absent;
+    require script_args_exact(53, 0) && !script_args_nonempty(53);
+    require !script_args_exact(52, 18446744073709551615);
+    require script_args_exact(4294967295, 4294967242);
+    require !script_args_exact(4294967296, 4294967243);
+    if width == 34 {
+        require present_type_args_equal(missing, digest.0, 20) else Layout::Mismatch;
+    }
+    let total = ckb::cell_type_size(cell);
+    require script_args_nonempty(total) else Layout::Empty;
+    require script_args_exact(total, width) else Layout::Length;
+    require present_type_args_equal(cell, digest.0, width) else Layout::Mismatch;
+}"#,
+    )
+    .unwrap();
+    for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+        let options = CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() };
+        let result = cellscript::compile_file(entry.to_str().unwrap(), options).unwrap();
+        result.validate().unwrap();
+        let bytes = b"abcdefghijklmnopqrstuvwx12345678!";
+        for (args, width, expected) in [
+            (&bytes[..0], 0, 12),
+            (&bytes[..1], 0, 13),
+            (&bytes[..1], 1, 0),
+            (&bytes[..19], 20, 13),
+            (&bytes[..20], 20, 0),
+            (&bytes[..21], 20, 13),
+            (&bytes[1..21], 20, 14),
+            (&bytes[..32], 32, 0),
+            (&bytes[..33], 33, 14),
+            (&bytes[..20], 34, CellScriptRuntimeError::CellLoadFailed as i64),
+        ] {
+            let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::copy_from_slice(args), 1, 1);
+            fixture.outputs[0].data = Bytes::from(vec![0; width]);
+            let observed = ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, &fixture);
+            assert_eq!(observed.exit_code, expected, "args={args:?}, width={width}: {observed:?}");
+        }
+    }
+}

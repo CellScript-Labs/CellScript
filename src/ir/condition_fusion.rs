@@ -291,64 +291,93 @@ impl Rewrite {
                 *right = IrOperand::Const(IrConst::U64(n));
             }
         }
-        if self.claim.is_none() && !lifecycle.contains(&self.condition) {
-            self.fold_leading_bound(body, value, &protected);
+        if !lifecycle.contains(&self.condition) {
+            self.fold_leading_bounds(body, value, &protected);
         }
     }
 
-    // A rejecting disjunction can start in the success block of an earlier
-    // check. Keep that block, including every read and failure before the
-    // comparison. Only splice a private continuation that shares the same
-    // reject edge. No instruction is moved across a live decision.
-    fn fold_leading_bound(&mut self, body: &mut IrBody, value: IrMaterializedBranch, protected: &HashSet<BlockId>) {
+    // Only a pure comparison can replace a proven short-circuit guard.
+    // Keep the first block (including reads, failures and its claim identity)
+    // and consume only private continuations with the same short-circuit exit.
+    fn fold_leading_bounds(&mut self, body: &mut IrBody, value: IrMaterializedBranch, protected: &HashSet<BlockId>) {
         use super::{BinaryOp, IrType};
+        if body.enforced_claims.iter().any(|c| {
+            c.condition_block == self.condition
+                || c.failure_block == self.condition
+                || c.following_conditions.contains(&self.condition)
+        }) {
+            return;
+        }
         let Some(root) = body.blocks.iter().position(|block| block.id == self.condition) else { return };
-        let block = &body.blocks[root];
-        let IrTerminator::Branch { cond: IrOperand::Var(cond), then_block, else_block } = &block.terminator else { return };
-        let Some(IrInstruction::Binary {
-            dest,
-            op: BinaryOp::Gt,
-            left: IrOperand::Const(IrConst::U64(lhs)),
-            right: IrOperand::Const(IrConst::U64(rhs)),
-        }) = block.instructions.last()
-        else {
-            return;
-        };
-        if lhs > rhs
-            || dest.ty != IrType::Bool
-            || dest.id != cond.id
-            || *then_block != value.on_true
-            || protected.contains(else_block)
-            || !self.following.contains(else_block)
-            || self.bypass.values().any(|target| target == else_block)
-            || body.enforced_claims.iter().any(|c| {
-                c.condition_block == self.condition
-                    || c.failure_block == self.condition
-                    || c.following_conditions.contains(&self.condition)
-            })
-            || super::body_var_use_count(body, dest.id) != 1
-        {
+        let mut folded = false;
+        loop {
+            let block = &body.blocks[root];
+            let IrTerminator::Branch { cond: IrOperand::Var(cond), then_block, else_block } = &block.terminator else { break };
+            let Some(IrInstruction::Binary {
+                dest,
+                op,
+                left: IrOperand::Const(IrConst::U64(lhs)),
+                right: IrOperand::Const(IrConst::U64(rhs)),
+            }) = block.instructions.last()
+            else {
+                break;
+            };
+            let result = match op {
+                BinaryOp::Gt => lhs > rhs,
+                BinaryOp::Ge => lhs >= rhs,
+                BinaryOp::Lt => lhs < rhs,
+                BinaryOp::Le => lhs <= rhs,
+                BinaryOp::Eq => lhs == rhs,
+                BinaryOp::Ne => lhs != rhs,
+                _ => break,
+            };
+            let next_id = match result {
+                true if *else_block == value.on_false => *then_block,
+                false if *then_block == value.on_true => *else_block,
+                _ => break,
+            };
+            if dest.ty != IrType::Bool
+                || dest.id != cond.id
+                || protected.contains(&next_id)
+                || !self.following.contains(&next_id)
+                || self.bypass.contains_key(&next_id)
+                || self.bypass.values().any(|target| *target == next_id)
+                || super::body_var_use_count(body, dest.id) != 1
+            {
+                break;
+            }
+            let Some(next) = body.blocks.iter().position(|b| b.id == next_id) else { break };
+            let test = &body.blocks[next];
+            let IrTerminator::Branch { then_block: yes, else_block: no, .. } = test.terminator else { break };
+            let same_exit = if result { no == value.on_false } else { yes == value.on_true };
+            if next <= root
+                || test.failure.is_some()
+                || !same_exit
+                || !matches!(
+                    test.instructions.as_slice(),
+                    [IrInstruction::Binary {
+                        op: BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge | BinaryOp::Ne | BinaryOp::Eq,
+                        right: IrOperand::Const(IrConst::U64(_)),
+                        ..
+                    }]
+                )
+                || body.blocks.iter().any(|b| b.id != self.condition && targets(&b.terminator).contains(&Some(next_id)))
+            {
+                break;
+            }
+            self.erased_locals.push(dest.id);
+            self.following.retain(|id| *id != next_id);
+            let next = body.blocks.remove(next);
+            let first = &mut body.blocks[root];
+            first.instructions.pop();
+            first.instructions.extend(next.instructions);
+            first.terminator = next.terminator;
+            folded = true;
+        }
+        if !folded || self.claim.is_some() {
             return;
         }
-        let Some(next) = body.blocks.iter().position(|b| b.id == *else_block) else { return };
-        let test = &body.blocks[next];
-        if next <= root
-            || !matches!(test.terminator, IrTerminator::Branch { then_block, .. } if then_block == value.on_true)
-            || !matches!(
-                test.instructions.as_slice(),
-                [IrInstruction::Binary { op: BinaryOp::Lt, right: IrOperand::Const(IrConst::U64(_)), .. }]
-            )
-            || body.blocks.iter().any(|b| b.id != self.condition && targets(&b.terminator).contains(&Some(*else_block)))
-        {
-            return;
-        }
-        self.erased_locals.push(dest.id);
-        let next = body.blocks.remove(next);
-        let first = &mut body.blocks[root];
-        first.instructions.pop();
-        first.instructions.extend(next.instructions);
-        first.terminator = next.terminator;
-
+        let first = &body.blocks[root];
         // Short-circuit lowering allocates the last check first. When the
         // remaining checks are contiguous, make each continuation the
         // fallthrough. The last check keeps the same rejection edge. No

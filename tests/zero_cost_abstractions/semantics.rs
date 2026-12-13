@@ -7554,3 +7554,58 @@ fn leading_literal_guard_keeps_the_prelude_and_short_circuit_order() {
     };
     check_pair(&rejected, "invalid", 0, 1, false);
 }
+
+#[test]
+fn inlined_extent_guards_preserve_the_failure_path_and_the_single_read() {
+    let exact = Case {
+        name: "literal_script_extent",
+        declarations: "error Invalid { Empty = 19, Width = 13, }",
+        parameters: "witness total: u64, witness divisor: u64",
+        helper: "fn exact(n: u64, width: u64) -> bool {
+            return width <= 4294967242 && n == 53 + width;
+        }",
+        inline: "let n = total / divisor;
+                 require n > 53 else Invalid::Empty;
+                 require n == 85 else Invalid::Width;",
+        abstraction: "let n = total / divisor;
+                      require n > 53 else Invalid::Empty;
+                      require exact(n, 32) else Invalid::Width;",
+        inputs: [(85, 1, 0), (170, 2, 0), (53, 1, 19), (84, 1, 13), (86, 1, 13), (53, 0, DIVISION)]
+            .into_iter()
+            .map(|(total, divisor, exit_code)| Input { arguments: vec![Arg::U64(total), Arg::U64(divisor)], exit_code })
+            .collect(),
+    };
+    check_pair(&exact, "exact", 0, 1, true);
+    let comparison = Case {
+        name: "literal_width_range",
+        helper: "fn invalid(n: u64, width: u64) -> bool {
+            return width > 32 || width == 0 || n != 53 + width;
+        }",
+        inline: "let n = total / divisor;
+                 if n != 73 { require false else Invalid::Width; }",
+        abstraction: "let n = total / divisor;
+                      if invalid(n, 20) { require false else Invalid::Width; }",
+        inputs: [(73, 1, 0), (146, 2, 0), (0, 0, DIVISION), (72, 1, 13), (74, 1, 13)]
+            .into_iter()
+            .map(|(total, divisor, exit_code)| Input { arguments: vec![Arg::U64(total), Arg::U64(divisor)], exit_code })
+            .collect(),
+        ..exact
+    };
+    check_pair(&comparison, "invalid", 0, 1, true);
+    for (name, body) in [
+        ("zero_width", "if invalid(total / divisor, 0) { require false else Invalid::Width; }"),
+        ("wide_width", "if invalid(total / divisor, 33) { require false else Invalid::Width; }"),
+    ] {
+        let rejected = Case {
+            name,
+            abstraction: body,
+            inline: "let n = total / divisor; require false else Invalid::Width;",
+            inputs: [(0, 0, DIVISION), (53, 1, 13), (86, 1, 13)]
+                .into_iter()
+                .map(|(total, divisor, exit_code)| Input { arguments: vec![Arg::U64(total), Arg::U64(divisor)], exit_code })
+                .collect(),
+            ..comparison
+        };
+        check_pair(&rejected, "invalid", 0, 1, false);
+    }
+}

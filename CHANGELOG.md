@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+[Script argument checks](docs/CELLSCRIPT_BYTE_ACCESS.md#checking-script-arguments)
+let authors distinguish empty and wrong-width arguments with one size
+read, or compare a digest prefix after proving Type Script presence.
+The compiler folds literal width guards across short-circuit comparisons
+while retaining earlier reads and the original failure exits.
+
 [Signing extension reviews](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#reviewing-an-extension)
 show the approvals that can be reused and the reasons other writers must
 sign again. The Rust adapter requires a fresh review and an explicit

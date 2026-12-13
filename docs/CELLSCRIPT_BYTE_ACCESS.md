@@ -60,6 +60,42 @@ distinguishes an absent header from an invalid input. Only a successful
 guard reaches the rate reader in this example. The rate reader performs
 its own load, so omit the guard when its terminal failure is sufficient.
 
+## Checking Script arguments
+
+The [checked byte module](../examples/checked-bytes/checked.cell) works
+with the packed size returned by `ckb::cell_lock_size` or
+`ckb::cell_type_size`. When empty and wrong-width arguments have different
+errors, read the size once and keep the checks in protocol order.
+
+```cellscript
+module key;
+use cellscript::checked_bytes::{script_args_nonempty, script_args_exact};
+error Layout { Empty = 11, WrongWidth = 12, }
+pub lock verify() {
+    let cell = source::group_input(0);
+    let size = ckb::cell_lock_size(cell);
+    require script_args_nonempty(size) else Layout::Empty;
+    require script_args_exact(size, 32) else Layout::WrongWidth;
+    let raw = ckb::cell_lock_args32(cell);
+    require raw[0] != 0;
+}
+```
+
+`script_args_exact(size, width)` accepts zero for an empty payload and
+rejects widths that cannot fit in a Molecule Script before adding the
+header size. Both predicates assume a canonical Script. A size cannot
+establish the presence or identity of a Script. Read the payload from
+the same source and field. The getter retains its own failure behavior.
+
+For a Type Script that might be absent, use `type_args(cell, width)` to
+distinguish `Absent`, `Empty`, `WrongLength` and `Ready`, or
+`type_args_equal(cell, digest, width)` for a Boolean match. When a prior
+check has already established presence at the same coordinate,
+`present_type_args_equal` skips the repeated presence query. It reads the
+size first, so a missing Type Script stops with `CellLoadFailed` even for an
+invalid width. Both comparisons require exactly 1 to 32 argument bytes
+and compare them to the corresponding prefix of a 32-byte array.
+
 ## Fallible source reads
 
 Import the [checked byte module](../examples/checked-bytes/checked.cell)
