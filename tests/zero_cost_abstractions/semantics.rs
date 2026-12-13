@@ -7476,3 +7476,81 @@ fn replayed_short_circuit_preserves_fallible_reads_and_literal_bounds() {
     };
     check_pair(&dynamic, "valid", 0, 1, true);
 }
+
+#[test]
+fn leading_literal_guard_keeps_the_prelude_and_short_circuit_order() {
+    let fixed = Case {
+        name: "leading_literal_guard",
+        declarations: "error Invalid { Size = 43, Disabled = 44, }",
+        parameters: "witness enabled: bool, witness divisor: u64, witness remaining: u64",
+        helper: "fn invalid(size: u64, width: u64, rest: u64) -> bool {
+            return width > 4294967275 || size < 20 + width || 42 / rest == 0;
+        }",
+        inline: "require enabled else Invalid::Disabled;
+                 let size = 42 / divisor;
+                 if size < 21 || 42 / remaining == 0 { require false else Invalid::Size; }",
+        abstraction: "require enabled else Invalid::Disabled;
+                      let size = 42 / divisor;
+                      if invalid(size, 1, remaining) { require false else Invalid::Size; }",
+        inputs: [
+            (false, 0, 0, 44),
+            (true, 0, 1, DIVISION),
+            (true, 3, 0, 43),
+            (true, 2, 0, DIVISION),
+            (true, 2, 1, 0),
+            (true, 1, 43, 43),
+        ]
+        .into_iter()
+        .map(|(enabled, divisor, remaining, exit_code)| Input {
+            arguments: vec![Arg::Bool(enabled), Arg::U64(divisor), Arg::U64(remaining)],
+            exit_code,
+        })
+        .collect(),
+    };
+    check_pair(&fixed, "invalid", 0, 1, true);
+    let dynamic = Case {
+        name: "leading_dynamic_width",
+        parameters: "witness width: u64, witness divisor: u64, witness remaining: u64",
+        inline: "let size = 42 / divisor;
+                 if width > 4294967275 || size < 20 + width || 42 / remaining == 0 { require false else Invalid::Size; }",
+        abstraction: "let size = 42 / divisor;
+                      if invalid(size, width, remaining) { require false else Invalid::Size; }",
+        inputs: [(u64::MAX, 0, 0, DIVISION), (u64::MAX, 1, 0, 43), (2, 2, 0, 43), (1, 2, 0, DIVISION), (1, 2, 1, 0)]
+            .into_iter()
+            .map(|(width, divisor, rest, exit_code)| Input {
+                arguments: vec![Arg::U64(width), Arg::U64(divisor), Arg::U64(rest)],
+                exit_code,
+            })
+            .collect(),
+        ..fixed
+    };
+    check_pair(&dynamic, "invalid", 0, 1, true);
+    let chain = Case {
+        name: "literal_bound_followed_by_ordered_guards",
+        helper: "fn invalid(size: u64, width: u64, rest: u64) -> bool {
+            return width > 4294967275 || size < 20 + width || size != 21 || 42 / rest == 0;
+        }",
+        inline: "let size = 42 / divisor;
+                 if size < 21 || size != 21 || 42 / remaining == 0 { require false else Invalid::Size; }",
+        abstraction: "let size = 42 / divisor;
+                      if invalid(size, 1, remaining) { require false else Invalid::Size; }",
+        inputs: [(0, 0, DIVISION), (3, 0, 43), (1, 0, 43), (2, 0, DIVISION), (2, 1, 0), (2, 43, 43)]
+            .into_iter()
+            .map(|(divisor, rest, exit_code)| Input { arguments: vec![Arg::Bool(true), Arg::U64(divisor), Arg::U64(rest)], exit_code })
+            .collect(),
+        ..fixed
+    };
+    check_pair(&chain, "invalid", 0, 1, true);
+    let rejected = Case {
+        name: "leading_excess_width",
+        inline: "let size = 42 / divisor; require false else Invalid::Size;",
+        abstraction: "let size = 42 / divisor;
+                      if invalid(size, 18446744073709551615, remaining) { require false else Invalid::Size; }",
+        inputs: [(0, DIVISION), (1, 43)]
+            .into_iter()
+            .map(|(divisor, exit_code)| Input { arguments: vec![Arg::Bool(true), Arg::U64(divisor), Arg::U64(0)], exit_code })
+            .collect(),
+        ..fixed
+    };
+    check_pair(&rejected, "invalid", 0, 1, false);
+}

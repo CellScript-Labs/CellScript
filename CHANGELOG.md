@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Short-circuit helpers can fold an unsigned literal width guard and a
+checked constant sum in a following length check. The optimizer preserves
+earlier reads, short-circuit failures and overflow checks.
+
 The inliner shares the result slot when a Boolean helper immediately
 returns another expanded helper's multi-branch result. The outer helper
 must have disjoint returns and no active borrow records. A paired VM test

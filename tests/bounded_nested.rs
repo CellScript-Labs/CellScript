@@ -895,8 +895,8 @@ fn execute_compiled_nested_cell(
 fn named_data_shapes_preserve_actual_cell_successors_and_capacity_checks() {
     let concrete = NESTED_CELL_SOURCE.replace("verification", "");
     let named = concrete.replace("NestedValues<Vec<u8>, 32, 256, 4096>", "Messages").replace(
-        "resource Document",
-        "data_shape Messages { element: Vec<u8>, limits { items: 32, payload_bytes: 256, encoded_bytes: 4096 } }\nresource Document",
+        "pub resource Document",
+        "data_shape Messages { element: Vec<u8>, limits { items: 32, payload_bytes: 256, encoded_bytes: 4096 } }\npub resource Document",
     );
     let values = molecule_fields(&[vec![1, 0, 0, 0, 171]]);
     let cell = molecule_fields(&[42u64.to_le_bytes().to_vec(), values.clone()]);

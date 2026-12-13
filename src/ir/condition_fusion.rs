@@ -232,7 +232,7 @@ impl Rewrite {
     // without moving any reads, traps, or exits across a decision.
     fn fold_literal_bounds(&mut self, body: &mut IrBody, value: IrMaterializedBranch, lifecycle: &HashSet<BlockId>) {
         use super::{BinaryOp, IrType};
-        if self.claim.is_none() || self.following.is_empty() || !body.borrow_regions.is_empty() || !body.zk_origins.is_empty() {
+        if self.following.is_empty() || !body.borrow_regions.is_empty() || !body.zk_origins.is_empty() {
             return;
         }
         let protected = local_rewrite_anchors(body, lifecycle);
@@ -275,7 +275,7 @@ impl Rewrite {
                 op: BinaryOp::Add,
                 left: IrOperand::Const(IrConst::U64(a)),
                 right: IrOperand::Const(IrConst::U64(b)),
-            }, IrInstruction::Binary { op: BinaryOp::Eq | BinaryOp::Ne, right: IrOperand::Var(rhs), .. }] =
+            }, IrInstruction::Binary { op: BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt, right: IrOperand::Var(rhs), .. }] =
                 block.instructions.as_slice()
             else {
                 continue;
@@ -291,6 +291,84 @@ impl Rewrite {
                 *right = IrOperand::Const(IrConst::U64(n));
             }
         }
+        if self.claim.is_none() && !lifecycle.contains(&self.condition) {
+            self.fold_leading_bound(body, value, &protected);
+        }
+    }
+
+    // A rejecting disjunction can start in the success block of an earlier
+    // check. Keep that block, including every read and failure before the
+    // comparison. Only splice a private continuation that shares the same
+    // reject edge. No instruction is moved across a live decision.
+    fn fold_leading_bound(&mut self, body: &mut IrBody, value: IrMaterializedBranch, protected: &HashSet<BlockId>) {
+        use super::{BinaryOp, IrType};
+        let Some(root) = body.blocks.iter().position(|block| block.id == self.condition) else { return };
+        let block = &body.blocks[root];
+        let IrTerminator::Branch { cond: IrOperand::Var(cond), then_block, else_block } = &block.terminator else { return };
+        let Some(IrInstruction::Binary {
+            dest,
+            op: BinaryOp::Gt,
+            left: IrOperand::Const(IrConst::U64(lhs)),
+            right: IrOperand::Const(IrConst::U64(rhs)),
+        }) = block.instructions.last()
+        else {
+            return;
+        };
+        if lhs > rhs
+            || dest.ty != IrType::Bool
+            || dest.id != cond.id
+            || *then_block != value.on_true
+            || protected.contains(else_block)
+            || !self.following.contains(else_block)
+            || self.bypass.values().any(|target| target == else_block)
+            || body.enforced_claims.iter().any(|c| {
+                c.condition_block == self.condition
+                    || c.failure_block == self.condition
+                    || c.following_conditions.contains(&self.condition)
+            })
+            || super::body_var_use_count(body, dest.id) != 1
+        {
+            return;
+        }
+        let Some(next) = body.blocks.iter().position(|b| b.id == *else_block) else { return };
+        let test = &body.blocks[next];
+        if next <= root
+            || !matches!(test.terminator, IrTerminator::Branch { then_block, .. } if then_block == value.on_true)
+            || !matches!(
+                test.instructions.as_slice(),
+                [IrInstruction::Binary { op: BinaryOp::Lt, right: IrOperand::Const(IrConst::U64(_)), .. }]
+            )
+            || body.blocks.iter().any(|b| b.id != self.condition && targets(&b.terminator).contains(&Some(*else_block)))
+        {
+            return;
+        }
+        self.erased_locals.push(dest.id);
+        let next = body.blocks.remove(next);
+        let first = &mut body.blocks[root];
+        first.instructions.pop();
+        first.instructions.extend(next.instructions);
+        first.terminator = next.terminator;
+
+        // Short-circuit lowering allocates the last check first. When the
+        // remaining checks are contiguous, make each continuation the
+        // fallthrough. The last check keeps the same rejection edge. No
+        // branch target, instruction order along a path or anchor changes.
+        let IrTerminator::Branch { else_block: mut continuation, .. } = first.terminator else { return };
+        let remaining = &mut body.blocks[root + 1..];
+        let Some(last) = remaining.iter().position(|b| b.id == continuation) else { return };
+        let mut start = last + 1;
+        for block in remaining[..=last].iter().rev() {
+            if [value.on_true, value.on_false, value.join].contains(&block.id) {
+                break;
+            }
+            let IrTerminator::Branch { then_block, else_block, .. } = block.terminator else { return };
+            if block.id != continuation || then_block != value.on_true || protected.contains(&block.id) {
+                return;
+            }
+            start -= 1;
+            continuation = else_block;
+        }
+        remaining[start..=last].reverse();
     }
 
     fn apply(mut self, body: &mut IrBody, value: IrMaterializedBranch) {
