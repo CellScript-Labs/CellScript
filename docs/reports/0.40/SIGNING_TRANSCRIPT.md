@@ -35,13 +35,27 @@ defines the implemented scope.
   twelve controls failed at their expected groups. Separate VM runs matched
   the node totals including the external verification child. This receipt
   uses fixed seals and singleton input groups.
+* [CPC rotations](https://github.com/CellScript-Labs/cellscript-cobuild/tree/eb756b1a847ce9b97dd7bdf27abf6123f271d1cc/research/signing-stages/cpc)
+  at 871f2c9e5 use a single data2 Type and the pinned Fiber auth child
+  for recoverable ECDSA and BIP340. Two fresh local CKB 0.207.0 chains
+  each committed creation, migration, hybrid activation, joint rotation
+  and a successor approved by the replacement keys. The node and VM
+  agreed on all 32 refusals. Developer and Architect reproduced the
+  same signed bytes. The generated SDK matched each message and descriptor.
+  The Type uses 24,568 ELF bytes and 17,568 observed stack bytes. The
+  two four-approval transactions cost 7,407,790 and 7,374,686 cycles,
+  including the wallet. This profile exercises two classical algorithms.
+* [Wallet review and cost traces](https://github.com/CellScript-Labs/cellscript-cobuild/tree/eb756b1a847ce9b97dd7bdf27abf6123f271d1cc/research/signing-transcript)
+  at 871f2c9e5 reproduce all 152 earlier records, including the original
+  fixture cycles. The 62 default-domain pairs also establish the breakdown
+  of the cost difference under an independent Type group trace.
 
 ## Feedback register
 
 | Observation | Reproduction and disposition |
 | --- | --- |
 | Loop-built vectors, high | [Minimal prefix](https://github.com/CellScript-Labs/cellscript-cobuild/blob/ddc41ca18eb532e9754eb542b9c1e4cea9cbed7a/research/signing-stages/dynamic-prefix.cell) at 94d1d21b4 failed V2420. A loop join lost the exact scalar write address. The backend emits lower and upper address checks for scalar pushes in functions with control-flow joins. The independent lifetime checker remains unchanged. Run `cargo test --locked -p cellscript --test structured_vectors` for the full 256-byte prefix, 32 spans and first excess element at each scalar width. |
-| Explicit default domain cost, medium | [Matched probes](https://github.com/CellScript-Labs/cellscript-cobuild/blob/e5932c83ad684b2ae5feee1f0eb87646b1762d3f/research/signing-transcript/measurements.json) at 99f05c375 show 995 more fixture cycles and 1,112 extra ELF bytes in every one of 62 default-domain cases. Keep the fixed gather for that domain. Any compiler specialization must retain descriptor identity, failure order and independent machine verification. |
+| Explicit default domain cost, medium | [Matched probes](https://github.com/CellScript-Labs/cellscript-cobuild/blob/e5932c83ad684b2ae5feee1f0eb87646b1762d3f/research/signing-transcript/measurements.json) at 99f05c375 show 995 more fixture cycles and 1,112 extra ELF bytes in every one of 62 default-domain cases. At 871f2c9e5 the Type executes 369 more instructions and uses 272 additional stack bytes. The cycle delta comprises 717 instruction cycles and 278 scheduling and loading cycles with unchanged synchronous syscall costs. Keep the fixed gather for that domain. Any compiler specialization must retain descriptor identity, failure order and independent machine verification. |
 | Browser build, blocking | At 731a4af52 the deployment metadata path needed a failure identity conversion compiled only for native targets. The first change shares the conversion. The second updates a stale selector fixture and requires the removed vector constructor to produce the current diagnostic. Run `cargo test --locked -p cellscript-wasm --features wasm`. All 36 tests passed. |
 | Generated SDK multi-block hashing, resolved before push | Split updates exposed two incorrect message permutation rows during development. The corrected SDK matches the independent vectors. Run `cargo test --locked -p cellscript --test cli personalized -- --test-threads=1` with Node 22. |
 | Historical iCKB matrix, blocking backend acceptance | At 5f47d0dbf run `cargo test --locked -p cellscript --test ickb_diff -- --test-threads=1` with the pinned benchmark submodule. 51 passed, 173 failed, one ignored. Each failed case retains both the expected and measured execution values seen at 731a4af52. The historical archive and strict assertions remain intact. |
@@ -80,7 +94,7 @@ single compiler and SDK revision is outstanding across the set.
 Verify resolution and ordered reads inside the guest for every supported
 legacy profile. Bind resolved arguments to a checked executable and signer
 policy. Extend the three-party session evidence to variable framing and
-authorized fragment extension. Include direct messages, CPC rotation and
-hybrid authorization under an agreed policy specification. Measure matched
-instruction and stack costs and run both assurance modes on the final pins.
+authorized fragment extension. Exercise direct messages, variable-size cryptographic proofs
+and policy transitions beyond the single-Cell classical CPC experiment.
+Meet the default-domain budget and run both assurance modes on the final pins.
 Full backend acceptance and ABI approval remain open.
