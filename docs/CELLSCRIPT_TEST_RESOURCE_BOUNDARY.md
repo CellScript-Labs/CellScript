@@ -79,6 +79,21 @@ sets `equivalence_status = NOT_PROVEN` and
 `production_equivalence_claim = false`; measurement does not approve a baseline
 change or confer production equivalence.
 
+The exporter replaces the historical `equivalence_evidence.cellscript_source_commit`
+with the clean compiler checkout's revision at measurement time. A dirty
+checkout, a source archive or unavailable Git information yields JSON `null`.
+The exporter never borrows an enclosing repository's revision. It checks the
+observed revisions and the hashes of the input matrix, claim manifest and
+compiler lockfile before and after the measurements.
+
+The adjacent `provenance.json` records these inputs, the test executable's
+SHA-256 and the exact candidate file's SHA-256. Recompute those digests before
+review. The revision describes the checkout during measurement. The executable
+digest identifies the runner and does not establish a reproducible build.
+Raw transaction context hashes remain in the candidate and can vary between
+runs. The historical mode and full row evidence remain available for comparison.
+An unapproved candidate must fail the production equivalence gate.
+
 Review any intentional fixture change separately, including every measured
 identity, outcome and resource ceiling. Coordinated changes to benchmark data
 must still follow the submodule procedure in [AGENTS.md](../AGENTS.md).

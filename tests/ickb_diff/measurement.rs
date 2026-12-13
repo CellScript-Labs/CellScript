@@ -4,6 +4,9 @@ use super::*;
 use std::cell::RefCell;
 use std::io::Write;
 
+#[path = "provenance.rs"]
+mod provenance;
+
 thread_local! {
     static CAPTURE: RefCell<Option<BTreeMap<String, Value>>> = const { RefCell::new(None) };
 }
@@ -66,6 +69,8 @@ fn assert_matches(matrix: &Value, scenario: &str, execution: &Value) {
 #[test]
 #[ignore = "explicit maintenance: execute every differential case and export a new unapproved matrix candidate"]
 fn export_candidate_matrix() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let inputs = provenance::Inputs::capture(root);
     let capture = Capture::begin();
     run_all_measured_cases();
     let measurements = capture.finish();
@@ -91,18 +96,22 @@ fn export_candidate_matrix() {
             rows.push(matrix_row_from_execution(scenario, execution));
         }
     }
-    refresh_matrix_artifact_evidence(&mut matrix);
-    matrix["equivalence_status"] = json!("NOT_PROVEN");
-    matrix["production_equivalence_claim"] = json!(false);
-    let output_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/ickb-candidates");
+    assert_eq!(inputs, provenance::Inputs::capture(root), "measurement inputs changed during export");
+    finalize_candidate(&mut matrix, inputs.cellscript_source_commit.as_deref());
+    let output_root = root.join("target/ickb-candidates");
     std::fs::create_dir_all(&output_root).unwrap();
-    let directory = tempfile::Builder::new().prefix("measured-").tempdir_in(output_root).unwrap().keep();
-    let path = directory.join("matrix.json");
-    let mut output = std::fs::OpenOptions::new().create_new(true).write(true).open(&path).unwrap();
-    serde_json::to_writer_pretty(&mut output, &matrix).unwrap();
-    output.write_all(b"\n").unwrap();
-    output.flush().unwrap();
-    eprintln!("Measured {} differential rows; unapproved candidate: {}", measurements.len(), path.display());
+    let directory = tempfile::Builder::new().prefix("measured-").tempdir_in(output_root).unwrap();
+    let path = directory.path().join("matrix.json");
+    let write = |path: &std::path::Path, value: &Value| {
+        let mut output = std::fs::OpenOptions::new().create_new(true).write(true).open(path).unwrap();
+        serde_json::to_writer_pretty(&mut output, value).unwrap();
+        output.write_all(b"\n").unwrap();
+        output.flush().unwrap();
+    };
+    write(&path, &matrix);
+    write(&directory.path().join("provenance.json"), &inputs.receipt(&path));
+    let saved = directory.keep();
+    eprintln!("Measured {} differential rows; unapproved candidate: {}", measurements.len(), saved.join("matrix.json").display());
 }
 
 #[test]
@@ -166,7 +175,10 @@ fn matrix_row_from_execution(scenario: &str, execution: &Value) -> Value {
     })
 }
 
-fn refresh_matrix_artifact_evidence(matrix: &mut Value) {
+fn finalize_candidate(matrix: &mut Value, revision: Option<&str>) {
+    matrix["equivalence_status"] = json!("NOT_PROVEN");
+    matrix["production_equivalence_claim"] = json!(false);
+    matrix["equivalence_evidence"]["cellscript_source_commit"] = json!(revision);
     let artifacts: Vec<Value> = matrix["rows"]
         .as_array()
         .into_iter()
@@ -178,4 +190,19 @@ fn refresh_matrix_artifact_evidence(matrix: &mut Value) {
         .map(|artifact| Value::String(artifact.to_string()))
         .collect();
     matrix["equivalence_evidence"]["generated_cellscript_artifact_sha256"] = Value::Array(artifacts);
+}
+
+#[test]
+fn candidate_never_inherits_the_baseline_revision_or_claim() {
+    let baseline = read_matrix();
+    let current = "a".repeat(40);
+    for revision in [Some(current.as_str()), None] {
+        let mut candidate = baseline.clone();
+        finalize_candidate(&mut candidate, revision);
+        assert_eq!(candidate["equivalence_evidence"]["cellscript_source_commit"], json!(revision));
+        assert_eq!(candidate["rows"], baseline["rows"]);
+        assert_eq!(candidate["equivalence_status"], "NOT_PROVEN");
+        assert_eq!(candidate["production_equivalence_claim"], false);
+        assert!(validate_production_equivalence_gate(&candidate).is_err());
+    }
 }
