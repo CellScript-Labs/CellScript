@@ -123,16 +123,7 @@ pub(super) fn checked_message(
     ensure!(cells.len() <= resolved::MAX_INPUTS && cells.len() == expectations.len(), "incomplete or oversized signing input set");
     ensure!(tx.data().as_slice().len() <= resolved::MAX_BYTES, "oversized signing transaction");
     ensure!(tx.data().calc_tx_hash() == tx.hash(), "cached transaction hash differs from packed bytes");
-    let inputs = cells
-        .iter()
-        .map(|cell| {
-            Ok(SuppliedInputCell {
-                out_point: cell.out_point.as_slice().try_into()?,
-                output: cell.output.as_slice(),
-                data: &cell.data,
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let inputs = observations(cells)?;
     let message = evaluate(tx.data().as_slice(), &inputs)?;
     ensure!(message.coverage.inputs.len() == cells.len(), "incomplete resolved signing coverage");
     for (i, ((cell, input), expected)) in cells.iter().zip(&message.coverage.inputs).zip(expectations).enumerate() {
@@ -149,4 +140,17 @@ pub(super) fn checked_message(
         );
     }
     Ok(message)
+}
+
+pub(super) fn observations(cells: &[ProtocolBundleLiveCellObservation]) -> Result<Vec<SuppliedInputCell<'_>>> {
+    cells
+        .iter()
+        .map(|cell| {
+            Ok(SuppliedInputCell {
+                out_point: cell.out_point.as_slice().try_into()?,
+                output: cell.output.as_slice(),
+                data: &cell.data,
+            })
+        })
+        .collect()
 }

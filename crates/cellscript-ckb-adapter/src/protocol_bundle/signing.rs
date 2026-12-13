@@ -18,6 +18,8 @@ pub use builders::SigningSites;
 pub(super) use builders::{builder_bindings, BuilderBinding};
 pub mod coverage;
 pub mod cpc;
+mod extension;
+pub use extension::{RetainedSegment, SegmentExtensionPlan};
 mod lock;
 mod reads;
 pub use reads::{Read, Transcript};
@@ -415,9 +417,11 @@ impl<'a, A: Authority> Session<'a, A> {
     /// Require an explicit application decision for each proposed transfer.
     /// The new preparation and original signatures are checked independently.
     /// Changes in authority, chain, coverage, message or predecessor seals require
-    /// a fresh response. A rejected verifier aborts the import.
+    /// a fresh response. A rejected verifier aborts the import. Resolved
+    /// segments require the signed prefix checks in extend_segments_from.
     pub fn extend_from(mut self, previous: &Self, permit: impl Fn(&Self, &Self, &Response) -> Result<bool>) -> Result<Self> {
         ensure!(self.accepted.is_empty(), "extension requires a fresh preparation");
+        previous.authority.authorize(previous.preparation, previous.unsigned, &previous.writers)?;
         ensure!(
             self.preparation.network_genesis_hash == previous.preparation.network_genesis_hash
                 && self.preparation.network_chain_id == previous.preparation.network_chain_id,
@@ -425,7 +429,9 @@ impl<'a, A: Authority> Session<'a, A> {
         );
         for response in previous.responses() {
             let i = response.request.writer;
-            if self.writer(i) != previous.writer(i) {
+            if self.writer(i) != previous.writer(i)
+                || matches!(self.writers[i].transcript, SigningPlan::Lock { profile: coverage::Profile::ResolvedSegment { .. }, .. })
+            {
                 continue;
             }
             let Some(request) = self.ready()?.into_iter().find(|r| r.writer == i) else { continue };

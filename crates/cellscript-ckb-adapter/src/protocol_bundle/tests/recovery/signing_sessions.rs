@@ -10,6 +10,7 @@ use cellscript_artifact_checker::transcript::{PackedTranscript, Span};
 use secp256k1::{ecdsa::Signature, Message, PublicKey, Secp256k1, SecretKey};
 
 mod resolved;
+mod segments;
 
 fn prepared(extra: Option<&[u8]>) -> (TransactionView, ProtocolBundleReadyToSignEvidence) {
     prepared_with_width(extra, 192)

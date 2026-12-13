@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+[Signed segment extensions](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#appending-a-signed-segment)
+now have a checked preview and an explicit approval step. The adapter
+replays the previous signatures and requires an exact signed prefix.
+General imports skip segment responses. Generated TypeScript SDKs expose
+both coverage records and reject edits to omitted prefix bytes.
+
 [Signing sessions](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#resolved-lock-writers)
 now schedule resolved Lock messages alongside packed reads. The Rust
 adapter checks the observed input Cells against preparation, derives

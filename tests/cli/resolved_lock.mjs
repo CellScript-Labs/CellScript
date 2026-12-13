@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 import { strict as assert } from 'node:assert'
 import { readFileSync } from 'node:fs'
-import { reviewResolvedLockMessage as review } from './src/index.ts'
+import { reviewResolvedLockMessage as review, reviewResolvedSegmentExtension as extend } from './src/index.ts'
 
-const { cases, owner, inputs } = JSON.parse(readFileSync('vectors.json'))
+const { cases, owner, inputs, extension } = JSON.parse(readFileSync('vectors.json'))
 const lock = Uint8Array.from(owner)
 const cells = inputs.map(({ out_point, output, data }) => ({
   out_point: Uint8Array.from(out_point), output: Uint8Array.from(output), data: Uint8Array.from(data)
@@ -60,3 +60,19 @@ const modified = review(replaced, cells, lock, raw.profile)
 assert.deepEqual(modified.digest, raw.expected.digest)
 assert.equal(modified.descriptor, raw.expected.descriptor)
 assert.notEqual(modified.packed_hash, raw.expected.packed_hash)
+
+// The digest omits the first output and the first witness. An append has
+// stricter rules and must preserve even those omitted fields.
+const more = [...cells, Object.fromEntries(Object.entries(extension.appended).map(([k,v]) => [k,Uint8Array.from(v)]))]
+const longer = Buffer.from(extension.packed)
+const checked = extend(tx,cells,longer,more,lock,one)
+assert.deepEqual(checked,extension.expected)
+assert.notEqual(checked.prior.descriptor,checked.extended.descriptor)
+assert.deepEqual(checked.prior.digest,checked.extended.digest)
+for (const changed of [extension.omittedOutput, extension.omittedSeal].map(x => Buffer.from(x))) {
+  assert.deepEqual(review(changed,more,lock,one).digest,checked.prior.digest)
+  assert.throws(() => extend(tx,cells,changed,more,lock,one))
+}
+assert.throws(() => extend(tx,cells,tx,cells,lock,one))
+assert.throws(() => extend(tx,cells,longer,more,lock,{kind:'secp-sighash'}))
+assert.throws(() => extend(tx,cells,longer,more.slice(1),lock,one))

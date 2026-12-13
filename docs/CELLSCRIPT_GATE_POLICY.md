@@ -18,6 +18,12 @@ disjoint parallel pair, stale input observations and a restored response
 with altered coverage. Require both SDK modes to reproduce the same final
 bytes in downstream trials. Check the actual verifier separately.
 
+For [segment extensions](CELLSCRIPT_SIGNING_TRANSCRIPT.md#appending-a-signed-segment),
+also run `cargo test --locked -p cellscript --test cli cellc_generated_builder_resolves_external_lock_messages -- --test-threads=1`
+with Node 22. Compare both reviews to the independent checker. Changing an
+omitted prior output or seal must reject the append even if the digest
+matches. Require separate signature and execution checks for raw layouts.
+
 For [CPC execution review](CELLSCRIPT_SIGNING_TRANSCRIPT.md#reviewing-cpc-execution-before-dispatch),
 run `cargo test --locked -p cellscript-ckb-adapter`. Require the same
 typed message contract across all candidate sites. In downstream trials

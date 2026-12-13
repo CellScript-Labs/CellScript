@@ -535,8 +535,41 @@ transaction and resolved inputs. The packed transaction hash may change
 when another writer fills an excluded seal. The session replays the
 coverage and digest before accepting that edit, on restoration and at
 completion. A change to recorded input identity or coverage requires a
-new approval even when the digest is equal. The separate segment extension
-review alone cannot authorize importing a signature.
+new approval even when the digest is equal. An exact signed prefix can
+use the following separate approval procedure.
+
+### Appending a signed segment
+
+Prepare both transactions independently and restore the previous responses
+with `resume`. All writers of the prefix must have signed. Each must use
+`ResolvedSegment`. Call `next.preview_segment_extension(&previous)` before
+wallet dispatch. The returned plan identifies the two sessions, old and
+new descriptors, retained digests and every writer still needing approval,
+including writers blocked by a dependency. Preview replays both authorities
+without changing either session. Their verification hooks must support
+repeated checks without side effects.
+
+Call `next.extend_segments_from(&previous, permit)` to repeat the review.
+The policy callback receives the previous session, staged candidate and
+recomputed plan. Compare it with the approved plan and check the actual
+participants, deployed verifiers, chain, fee and settlement terms. A refusal
+discards the staged candidate. An accepted prefix stays in place. Use
+`ready`, `submit` and `finish` for the remaining approvals and final checks.
+
+The mechanism requires matching chain and artifact assurance, unchanged
+prior writer declarations and predecessor commitments, and at least one
+new writer. New writers can only edit appended slots. The checker compares
+the signed transactions, including omitted fields and seals, under the
+[append rules](#resolved-lock-writers) and rechecks the ordered updates.
+The general `extend_from` skips segment responses even when an edit leaves
+their descriptor unchanged. Start fresh for a changed prefix.
+
+For an external layout call `reviewResolvedSegmentExtension(prior, priorCells,
+extended, extendedCells, lockHash, profile)` in either generated SDK.
+The two returned reviews correspond to the Rust checker's
+`review_segment_extension`. This function cannot approve reuse or edit a
+raw slot. The external driver still owns the codec, signature and final
+execution checks. Prepared sessions only write authorized Lock fields.
 
 ### Reads across changing witness sizes
 

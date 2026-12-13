@@ -89,8 +89,33 @@ fn cellc_generated_builder_resolves_external_lock_messages() {
     .collect();
     let observations: Vec<_> =
         cells.iter().map(|c| json!({"out_point":c.out_point.as_slice(),"output":c.output,"data":c.data})).collect();
-    std::fs::write(sdk.join("vectors.json"), serde_json::to_vec(&json!({"cases":cases,"owner":owner,"inputs":observations})).unwrap())
-        .unwrap();
+    let profile = Profile::ResolvedSegment { personalization, message: range, segment };
+    let appended = SuppliedInputCell { out_point: [12; 36], output: &second, data: &[1, 2] };
+    let mut extended_inputs = inputs.clone();
+    extended_inputs[..4].copy_from_slice(&4u32.to_le_bytes());
+    extended_inputs.extend([0; 8]);
+    extended_inputs.extend(appended.out_point);
+    let extend = |first: &[u8], seal: &[u8], inputs: &[u8]| {
+        let raw = table(&[&[0; 4], &deps, &headers, inputs, &table(&[first, &selected, &second]),
+            &table(&[&bytes(&[]), &bytes(&[7; 257]), &bytes(&[])])]);
+        table(&[&raw, &table(&[seal, &bytes(&[7; 17]), &bytes(&[]), &bytes(&[8; 130]), &bytes(&[]), &bytes(b"new")])])
+    };
+    let extended = extend(&second, &head, &extended_inputs);
+    let all: Vec<_> = cells.iter().chain([&appended]).map(|c| SuppliedInputCell {
+        out_point:c.out_point, output:c.output, data:c.data,
+    }).collect();
+    let expected = cellscript_artifact_checker::transcript::resolved::review_segment_extension(
+        &full, &cells, &extended, &all, owner, profile,
+    ).unwrap();
+    let mut altered = head.clone();
+    *altered.last_mut().unwrap() ^= 1;
+    let extension = json!({
+        "packed": extended, "expected": expected, "omittedOutput": extend(&selected, &head, &extended_inputs),
+        "omittedSeal": extend(&second, &altered, &extended_inputs),
+        "appended": {"out_point":appended.out_point.as_slice(),"output":appended.output,"data":appended.data}
+    });
+    let vectors = json!({"cases":cases,"owner":owner,"inputs":observations,"extension":extension});
+    std::fs::write(sdk.join("vectors.json"), serde_json::to_vec(&vectors).unwrap()).unwrap();
     std::fs::write(sdk.join("resolved.mjs"), include_str!("resolved_lock.mjs")).unwrap();
     let output = Command::new("node").current_dir(sdk).args(["--experimental-strip-types", "resolved.mjs"]).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));

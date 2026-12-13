@@ -344,3 +344,39 @@ export function reviewResolvedLockMessage(packed: Uint8Array, supplied: readonly
   const domain = profile.kind === "secp-sighash" ? ckb : Uint8Array.from(profile.personalization);
   return {schema, descriptor, packed_hash: hash(packed), coverage, digest: Array.from(transcriptBlake2b(domain, chunks))};
 }
+
+// Review a signed prefix on its own and after an append. The caller still
+// authenticates the external layout, signers, deployment and permitted edits.
+export function reviewResolvedSegmentExtension(
+  prior: Uint8Array, priorCells: readonly ResolvedLockCell[],
+  extended: Uint8Array, extendedCells: readonly ResolvedLockCell[],
+  lockHash: Uint8Array, requested: ResolvedLockProfile
+) {
+  const profile = lockReviewProfile(requested);
+  lockReviewCheck(profile.kind === "resolved-segment", "only a resolved segment permits this extension");
+  const old = reviewResolvedLockMessage(prior, priorCells, lockHash, profile);
+  const next = reviewResolvedLockMessage(extended, extendedCells, lockHash, profile);
+  const equal = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v,i) => v === b[i]);
+  const before = old.coverage;
+  const after = next.coverage;
+  lockReviewCheck(before.inputs.length < after.inputs.length &&
+    JSON.stringify(before.inputs) === JSON.stringify(after.inputs.slice(0, before.inputs.length)) &&
+    JSON.stringify(before.group_inputs) === JSON.stringify(after.group_inputs) &&
+    JSON.stringify(before.updates) === JSON.stringify(after.updates) &&
+    old.digest.every((v,i) => v === next.digest[i]), "changed observations, Lock group or segment message");
+
+  const [oldRaw, oldSlots] = lockReviewTable(prior, 2);
+  const [newRaw, newSlots] = lockReviewTable(extended, 2);
+  const left = lockReviewTable(oldRaw, 6);
+  const right = lockReviewTable(newRaw, 6);
+  for (let i = 0; i < 3; i++) {
+    lockReviewCheck(equal(left[i], right[i]), "changed transaction version or dependencies");
+  }
+  const prefix = (a: Uint8Array[], b: Uint8Array[]) => lockReviewCheck(
+    a.length < b.length && a.every((v,i) => equal(v,b[i])), "expected an exact transaction prefix");
+  prefix(lockReviewRows(left[3], 44, 256), lockReviewRows(right[3], 44, 256));
+  prefix(lockReviewTable(left[4]), lockReviewTable(right[4]));
+  prefix(lockReviewTable(left[5]), lockReviewTable(right[5]));
+  prefix(lockReviewTable(oldSlots), lockReviewTable(newSlots));
+  return {prior: old, extended: next};
+}
