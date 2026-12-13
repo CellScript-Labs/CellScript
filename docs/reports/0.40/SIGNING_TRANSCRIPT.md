@@ -328,6 +328,34 @@ path. Each replay recomputed its binding from its own manifest before
 comparing path-independent fields. Application code selects the branch.
 These host checks add no new node transactions.
 
+### Observed execution and deployed policies
+
+Four studies at the same `4b653752c` pin compare the application choice
+with execution or a concrete deployment. Each fresh chain used CKB 0.207.0.
+
+* [Fiber VM replay](https://github.com/CellScript-Labs/cellscript-fiber/tree/873b41a05cb8d0cc91fe2a86e24c64f3b16d6a39/research/executed-operations)
+  observed the actual helper calls and returned digests in the twelve
+  channel cases above. Funding and settlement used the raw projection.
+  Revocation used the packed operation. Fourteen controls failed before
+  hashing. Two incorrect funding signatures produced the expected
+  digest and then failed with exit 110.
+* [CPC rotation](https://github.com/CellScript-Labs/cellscript-cobuild/tree/626653141621d9ba7d4d1b861191d27bd8a8a35f/research/executed-cpc)
+  used two fresh deployments, ten signed transitions and 44 refusals.
+  Each rotation computed one digest and loaded four verifiers with
+  ordered proof lengths 103, 96, 104 and 96 bytes. The diagnostic replay
+  compared each argument with the actual witness and the SDK reviews.
+  The transactions took 16,750,455 and 16,751,016 cycles including the
+  wallet. The Type used 17,760 peak stack bytes in each trial.
+* [ML-DSA and Falcon](https://github.com/CellScript-Labs/cellscript-mldsa-falcon/tree/64b1db711fed902a7dc1faae0526fec500ca2f96/research/deployed-review)
+  and [SLH-DSA](https://github.com/CellScript-Labs/cellscript-quantum-resistant-lock/tree/4bc11dd2155af8aeb2268395d72b5426fd3bb939/research/deployed-review)
+  added four deployments, 16 signed spends and 56 refusals. Both SDK
+  modes agreed on 24 requests. Wallet selection checked the resolved
+  Lock, deployed code and verifier OutPoints. The upstream Lock served
+  as its own verifier. Translated policies delegated signature checks.
+
+The observers check the paths taken by these signed transactions.
+Predicting the active branch before signing remains a separate obligation.
+
 ## Feedback register
 
 | Observation | Reproduction and disposition |

@@ -81,8 +81,12 @@ v18 and cache generation v374.
 The [NovaSeal checkout](https://github.com/CellScript-Labs/NovaSeal/tree/daec24d8e5d4dc49d71834b3dc83f2bd8e796fa2)
 now pairs all eight authoring-v16 packages with the certification fixtures
 and business corpus. Update any existing sibling checkout to this revision.
-The frozen checks and assembly builds pass. Independent ELF checks still
-stop at V2420 on fixed hash input or compression stack provenance.
+The frozen checks and assembly builds pass. All 19 explicitly selected
+entries passed independent verification with identical ELF bytes to their
+compiled controls. The [fixed BLAKE2b proof](docs/CELLSCRIPT_CHECKER_SCRIPT_HASH_MEMORY.md)
+checks caller buffers, the helper and its compression dependency. Without
+entry selection seven packages still fail V2420 on retained functions
+whose borrowed input has no checked caller.
 
 [Fallible byte reads](docs/CELLSCRIPT_BYTE_ACCESS.md#fallible-source-reads)
 distinguish full fields, prefixes and subranges. Source loans can supply

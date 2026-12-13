@@ -340,6 +340,7 @@ pub(super) fn validate(
         bounded_witness_calls: witness_bounded_bytes::calls(record, elf, terminal_sink)?,
         returning_syscalls: BTreeMap::new(),
     };
+    memory_hashes::calls(record, elf, memory_hashes::FIXED)?;
     memory_hashes::calls(record, elf, streaming_hashes::PERSONALIZED)?;
     memory_hashes::calls(record, elf, streaming_hashes::RAW)?;
     memory_hashes::calls(record, elf, header_hash::OWNER)?;
@@ -386,7 +387,9 @@ pub(super) fn validate(
                 && (elf.entry == start
                     || !elf.control_flow.iter().any(|edge| edge.target == start && proof.owner(edge.address) != Some(borrower)))
             {
-                return Err(invalid("borrowed fixed hash input has no checked caller"));
+                return Err(invalid(format!(
+                    "borrowed fixed hash input in `{borrower}` has no checked caller. Select the intended action or lock explicitly"
+                )));
             }
             for edge in elf.control_flow.iter().filter(|edge| edge.target == start) {
                 let caller = proof.owner(edge.address).ok_or_else(|| invalid("cache borrower caller has no owner"))?;
@@ -1343,14 +1346,20 @@ impl Proof<'_> {
                                 }
                             }
                             state.forget(buffer, 32);
-                        } else if callee == "runtime:__ckb_hash_sha256" {
+                        } else if matches!(callee.as_str(), memory_hashes::FIXED | "runtime:__ckb_hash_sha256") {
                             if !self.done.contains(&callee) {
-                                crate::instance_machine::validate_fixed_sha256(self.record, self.elf)?;
                                 let (_, end) = streaming_hashes::extent(self.record, self.elf, &callee)?;
-                                let (fixed, _) = streaming_hashes::extent(self.record, self.elf, "runtime:__cellscript_sha256_fixed")?;
-                                streaming_hashes::extent(self.record, self.elf, "runtime:__cellscript_sha256_compress")?;
-                                if self.targets.get(&(end - 4)) != Some(&fixed) {
-                                    return Err(invalid("SHA-256 tail call does not select the fixed implementation"));
+                                if callee == memory_hashes::FIXED {
+                                    crate::instance_machine::validate_fixed_blake2b(self.record, self.elf)?;
+                                    streaming_hashes::extent(self.record, self.elf, "runtime:__cellscript_blake2b_compress")?;
+                                } else {
+                                    crate::instance_machine::validate_fixed_sha256(self.record, self.elf)?;
+                                    let (fixed, _) =
+                                        streaming_hashes::extent(self.record, self.elf, "runtime:__cellscript_sha256_fixed")?;
+                                    streaming_hashes::extent(self.record, self.elf, "runtime:__cellscript_sha256_compress")?;
+                                    if self.targets.get(&(end - 4)) != Some(&fixed) {
+                                        return Err(invalid("SHA-256 tail call does not select the fixed implementation"));
+                                    }
                                 }
                                 self.done.insert(callee.clone());
                             }

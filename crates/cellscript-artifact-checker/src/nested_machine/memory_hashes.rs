@@ -3,6 +3,7 @@ use super::*;
 use crate::runtime_contract::RuntimeHelper;
 
 pub(super) const SCRIPT: &str = "runtime:__ckb_script_hash";
+pub(super) const FIXED: &str = "runtime:__ckb_hash_blake2b";
 pub(super) const MEMORY: &str = "runtime:__ckb_hash_blake2b_var";
 
 fn memory_operation(operation: &crate::TypedSemanticOperation) -> bool {
@@ -15,6 +16,10 @@ fn memory_operation(operation: &crate::TypedSemanticOperation) -> bool {
                 | RuntimeHelper::CkbCommitmentOpen
         )
     )
+}
+
+fn fixed_operation(operation: &crate::TypedSemanticOperation) -> bool {
+    helper(operation) == Some(RuntimeHelper::CkbHashBlake2b)
 }
 
 fn script_operation(operation: &crate::TypedSemanticOperation) -> bool {
@@ -59,6 +64,7 @@ pub(super) fn callers(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> BTree
             matches!(
                 entry.id.as_str(),
                 SCRIPT
+                    | FIXED
                     | MEMORY
                     | streaming_hashes::PERSONALIZED
                     | streaming_hashes::FRAMED
@@ -80,6 +86,7 @@ pub(super) fn callers(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> BTree
                     || framed_operation(operation)
                     || raw_operation(operation)
                     || memory_operation(operation)
+                    || fixed_operation(operation)
                     || header_operation(operation)
                     || creation_header_operation(operation)
             })
@@ -111,6 +118,7 @@ pub(super) fn calls(
         streaming_hashes::FRAMED => framed_operation,
         streaming_hashes::RAW => raw_operation,
         MEMORY => memory_operation,
+        FIXED => fixed_operation,
         header_hash::OWNER => header_operation,
         header_hash::CREATION_OWNER => creation_header_operation,
         _ => return Err(invalid("unknown hash call inventory")),
@@ -139,19 +147,23 @@ pub(super) fn calls(
     let mut actual = BTreeMap::<(&str, u32), Vec<u64>>::new();
     let typed = record.typed_semantics.entries.iter().map(|entry| entry.id.as_str()).collect::<BTreeSet<_>>();
     let addresses = elf.control_flow.iter().filter(|edge| edge.target == target).map(|edge| edge.address).collect::<BTreeSet<_>>();
+    let typed_only = matches!(
+        owner,
+        header_hash::OWNER
+            | header_hash::CREATION_OWNER
+            | streaming_hashes::PERSONALIZED
+            | streaming_hashes::FRAMED
+            | streaming_hashes::RAW
+    );
     for block in blocks {
         if let Some(id) = block.lowering_block_id {
             current.insert(block.owner_entry.as_str(), id);
         }
         for &address in addresses.range(block.range.start..block.range.end) {
-            if matches!(
-                owner,
-                header_hash::OWNER
-                    | header_hash::CREATION_OWNER
-                    | streaming_hashes::PERSONALIZED
-                    | streaming_hashes::FRAMED
-                    | streaming_hashes::RAW
-            ) {
+            let typed_caller = typed.contains(block.owner_entry.as_str());
+            // The runtime chain-hash dispatcher tail-jumps to the fixed
+            // implementation. A typed operation must call it and return.
+            if typed_only || (owner == FIXED && typed_caller) {
                 let position = elf
                     .instructions
                     .binary_search_by_key(&address, |instruction| instruction.address)
@@ -161,17 +173,10 @@ pub(super) fn calls(
                     return Err(invalid("hash is entered without a returning call"));
                 }
             }
-            if typed.contains(block.owner_entry.as_str()) {
+            if typed_caller {
                 let id = *current.get(block.owner_entry.as_str()).ok_or_else(|| invalid("hash call has no typed body block"))?;
                 actual.entry((&block.owner_entry, id)).or_default().push(address);
-            } else if matches!(
-                owner,
-                header_hash::OWNER
-                    | header_hash::CREATION_OWNER
-                    | streaming_hashes::PERSONALIZED
-                    | streaming_hashes::FRAMED
-                    | streaming_hashes::RAW
-            ) {
+            } else if typed_only || (owner == FIXED && block.owner_entry != "runtime:__ckb_hash_chain") {
                 return Err(invalid("hash call has no typed owner"));
             }
         }

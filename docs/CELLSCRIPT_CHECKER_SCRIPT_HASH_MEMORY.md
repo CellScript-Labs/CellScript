@@ -22,6 +22,19 @@ relocations normalize only to the exact admitted dependency identity. Producer
 sidecar digests grant no body authority. Both closures require contiguous code
 ownership and reject external entry into a partial helper body.
 
+The fixed `__ckb_hash_blake2b` helper reads 32 bytes at `a0` and writes
+32 bytes at `a1`. Its complete instruction profile binds the compression
+call to the same verified body as the variable helper. Each typed operation
+must correspond to a returning call in its own lowering block. The runtime
+chain-hash dispatcher has a separate tail transfer. A producer cannot
+substitute that transfer for a typed call.
+
+The checker examines retained functions even when the default entry
+wrapper never calls them. A borrowed hash operand without an incoming
+caller fails V2420. For a module declaring several independent entries,
+build each with `--entry-action NAME` or `--entry-lock NAME` so the checker
+can trace its borrowed inputs to the selected decoder.
+
 For actual typed callers, the memory-effect proof checks:
 
 - One-to-one typed-operation and decoded-call inventories, including hash-only

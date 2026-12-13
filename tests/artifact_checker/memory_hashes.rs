@@ -38,43 +38,51 @@ fn typed_document_composes_with_complete_script_and_memory_hashes() {
     use cellscript::EntryWitnessArg as A;
     use ckb_testtool::ckb_types::{bytes::Bytes, packed, prelude::*};
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
-        for (helper, memory) in [(false, false), (true, false), (false, true), (true, true)] {
-            let compiled = cellscript::compile_with_executable_surface_policy(
-                &source(helper, memory),
-                options(diagnostics),
-                cellscript::ExecutableSurfacePolicy::DenyFailClosed,
-            )
-            .unwrap_or_else(|error| panic!("helper={helper} memory={memory} {diagnostics}: {error:?}"));
-            let code = [0x31; 32];
-            let issuer = if memory { cellscript_artifact_checker::ckb_blake2b256(&code) } else { [0x41; 32] };
-            let script =
-                packed::Script::new_builder().code_hash(code.pack()).hash_type(4u8).args(Bytes::from(issuer.to_vec()).pack()).build();
-            let expected: [u8; 32] = script.calc_script_hash().unpack();
-            for valid in [true, false] {
-                let mut expected = expected;
-                let mut supplied_issuer = issuer;
-                if !valid {
-                    if memory {
-                        supplied_issuer[0] ^= 1;
-                    } else {
-                        expected[0] ^= 1;
+        for helper in [false, true] {
+            let packed = source(helper, true);
+            let fixed = packed.replace("ckb::hash_data_packed(code)", "hash_blake2b(code)");
+            for (kind, program) in [("script", source(helper, false)), ("packed", packed), ("fixed", fixed)] {
+                let memory = kind != "script";
+                let compiled = cellscript::compile_with_executable_surface_policy(
+                    &program,
+                    options(diagnostics),
+                    cellscript::ExecutableSurfacePolicy::DenyFailClosed,
+                )
+                .unwrap_or_else(|error| panic!("helper={helper} kind={kind} {diagnostics}: {error:?}"));
+                let code = [0x31; 32];
+                let issuer = if memory { cellscript_artifact_checker::ckb_blake2b256(&code) } else { [0x41; 32] };
+                let script = packed::Script::new_builder()
+                    .code_hash(code.pack())
+                    .hash_type(4u8)
+                    .args(Bytes::from(issuer.to_vec()).pack())
+                    .build();
+                let expected: [u8; 32] = script.calc_script_hash().unpack();
+                for valid in [true, false] {
+                    let mut expected = expected;
+                    let mut supplied_issuer = issuer;
+                    if !valid {
+                        if memory {
+                            supplied_issuer[0] ^= 1;
+                        } else {
+                            expected[0] ^= 1;
+                        }
                     }
+                    let payload = compiled.metadata.actions[0]
+                        .entry_witness_args(&[A::Hash(code), A::Hash(supplied_issuer), A::Hash(expected)])
+                        .unwrap();
+                    let mut transaction = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+                    transaction.current_type_script_input_indices = vec![0];
+                    transaction.inputs[0].data = 7u64.to_le_bytes().to_vec().into();
+                    transaction.witnesses =
+                        vec![packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build().as_bytes()];
+                    let execution = ckb_script_runner::execute_cellscript_script(
+                        cellscript::strip_vm_abi_trailer(&compiled.artifact_bytes),
+                        &transaction,
+                    );
+                    assert_eq!(execution.exit_code, if valid { 7 } else { 5 }, "helper={helper} kind={kind} {diagnostics}");
                 }
-                let payload = compiled.metadata.actions[0]
-                    .entry_witness_args(&[A::Hash(code), A::Hash(supplied_issuer), A::Hash(expected)])
-                    .unwrap();
-                let mut transaction = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
-                transaction.current_type_script_input_indices = vec![0];
-                transaction.inputs[0].data = 7u64.to_le_bytes().to_vec().into();
-                transaction.witnesses =
-                    vec![packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build().as_bytes()];
-                let execution = ckb_script_runner::execute_cellscript_script(
-                    cellscript::strip_vm_abi_trailer(&compiled.artifact_bytes),
-                    &transaction,
-                );
-                assert_eq!(execution.exit_code, if valid { 7 } else { 5 }, "helper={helper} memory={memory} {diagnostics}");
+                Fixture::from_result(compiled);
             }
-            Fixture::from_result(compiled);
         }
     }
 }
@@ -341,6 +349,50 @@ pub action verify(witness x: u64, witness issuer: Hash, witness expected: Script
     for delta in [-1, 1] {
         let mut changed = valid.clone();
         changed.replace_machine_word(low, addi(10, 10, offset + delta));
+        assert_code(&changed, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
+    }
+}
+
+#[test]
+fn fixed_hash_needs_an_actual_caller_for_every_retained_borrow() {
+    let program = r#"module borrowed_hash;
+pub action first(witness code: Hash) -> Hash { return hash_blake2b(code); }
+pub action second(witness code: Hash) -> Hash { return hash_blake2b(code); }
+"#;
+    let opts = options(cellscript::CompilerDiagnostics::default());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("borrowed_hash.cell");
+    std::fs::write(&path, program).unwrap();
+    for action in ["first", "second"] {
+        let selected = cellscript::compile_file_with_entry_action(path.to_str().unwrap(), opts.clone(), action).unwrap();
+        Fixture::from_result(selected).check().unwrap();
+    }
+    let error = compile(program, opts).unwrap_err().to_string();
+    assert!(error.contains("V2420") && error.contains("second") && error.contains("no checked caller"), "{error}");
+}
+
+#[test]
+fn fixed_blake2b_checks_both_caller_buffers_and_the_complete_compression_closure() {
+    let program = source(false, true).replace("ckb::hash_data_packed(code)", "hash_blake2b(code)");
+    let valid = Fixture::from_result(compile(&program, options(cellscript::CompilerDiagnostics::default())).unwrap());
+    let (elf, pc, _) = call(&valid, "__ckb_hash_blake2b");
+    for register in [10, 11] {
+        let mut changed = valid.clone();
+        changed.replace_machine_word(definition(&elf, pc, register), addi(register, 2, -8));
+        assert_code(&changed, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
+    }
+    for owner in ["runtime:__ckb_hash_blake2b", "runtime:__cellscript_blake2b_compress"] {
+        let store = elf
+            .instructions
+            .iter()
+            .rev()
+            .find(|word| {
+                word.word & 0x7f == 0x23
+                    && valid.record.blocks.iter().any(|b| b.owner_entry == owner && b.range.contains(word.address))
+            })
+            .unwrap();
+        let mut changed = valid.clone();
+        changed.replace_machine_word(store.address, store.word ^ (1 << 7));
         assert_code(&changed, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
     }
 }

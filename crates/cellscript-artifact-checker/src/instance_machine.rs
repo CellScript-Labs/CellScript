@@ -8,6 +8,8 @@ use crate::{ckb_blake2b256, hex_encode, CheckerError, CheckerRejectionCode, Entr
 use std::collections::BTreeMap;
 
 const MAIN: &str = "__ckb_require_instance_script_participant_from_args";
+const BLAKE2B_COMPRESSION: (&str, &str) =
+    ("__cellscript_blake2b_compress", "7eb8c0955f6a5fda2496a11ae01faec53911becdb5a66d01c7f885a31f18205a");
 // v126 frame compaction changes only each body's paired SP immediates:
 // instance 1808 -> 1792, open handle 992 -> 976. The compiler's machine-delta
 // regression reconstructs the previous complete-body identities by reverting
@@ -16,7 +18,7 @@ const PROFILE: [(&str, &str); 6] = [
     (MAIN, "1ff44c167045e426e2b40a6f4e7294d8bb7be7e56b5e9921093e4b8589177539"),
     ("__ckb_require_cell_dep_open_script_handle", "809b33e9466bf13a9649ed5e0d8750345d260aa66232f48adb2365da811c6cef"),
     ("__ckb_hash_blake2b_var", "d150e62cd6bd057dbf699f9c4a60b3e7b54cccb4bdfb77b2709a81fcf0dc7319"),
-    ("__cellscript_blake2b_compress", "7eb8c0955f6a5fda2496a11ae01faec53911becdb5a66d01c7f885a31f18205a"),
+    BLAKE2B_COMPRESSION,
     ("__cellscript_memcpy_fixed", "79baa2495af6eeab947d46da99db1996d7c6e9419e9b95a1ece63cbe97c92713"),
     ("__cellscript_memcmp_fixed", "b4dac7528698a2d45e2ad153d0900fb8afc3edabd71e0e8cf3dd29c568a62705"),
 ];
@@ -50,6 +52,17 @@ pub(crate) fn validate_compression(record: &VerifiedLoweringRecord, elf: &Parsed
 /// instance profile. This admits neither the instance policy nor its callers.
 pub(crate) fn validate_memory_hash(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Result<(), CheckerError> {
     validate_profile(record, elf, &PROFILE[2..4])
+}
+
+/// One complete 32-byte CKB BLAKE2b invocation. The caller proof
+/// checks both buffer extents. The only relocation targets the same
+/// compression body as the variable-width helper.
+pub(crate) fn validate_fixed_blake2b(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Result<(), CheckerError> {
+    validate_profile(
+        record,
+        elf,
+        &[("__ckb_hash_blake2b", "af283bfe7a29769602af69d1933e38f0f36eeb706e6f66625a41ed343c679e2c"), BLAKE2B_COMPRESSION],
+    )
 }
 
 /// SHA-256 over a 32-byte value. The nested caller proof separately
