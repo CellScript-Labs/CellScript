@@ -195,13 +195,23 @@ pub fn lock_at(index: u64, width: u64) -> ByteStatus {
 // presence condition adds four bytes to the minimum first interval.
 pub fn lock_present(index: u64) -> bool {
     if index >= witness::count() { return false; }
-    let slot = source::input_view(index);
+    return valid_lock(source::input_view(index), 20);
+}
+
+// The source may be group-relative. Bound the requested length before
+// adding the WitnessArgs header and optional Bytes length.
+pub fn lock_covers(slot: SourceView, minimum: u64) -> bool {
+    if minimum > 4294967275 { return false; }
+    return valid_lock(slot, 20 + minimum);
+}
+
+fn valid_lock(slot: SourceView, minimum_end: u64) -> bool {
     let n = witness::size(slot);
-    if n < 20 { return false; }
+    if n < minimum_end { return false; }
     if witness::u32_le(slot, 0) != n || witness::u32_le(slot, 4) != 16 { return false; }
     let a = witness::u32_le(slot, 8);
     let b = witness::u32_le(slot, 12);
-    if a < 20 || a > b || b > n { return false; }
+    if a < minimum_end || a > b || b > n { return false; }
     return well_formed(slot, 16, a) && well_formed(slot, a, b) && well_formed(slot, b, n);
 }
 

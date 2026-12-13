@@ -78,7 +78,13 @@ String and digest conversions remain explicit.
 | `read_word(slot, field, window, offset, width, big_endian)` | Read 1 to 16 bytes inside the checked window. The result record contains either `Number::Value(u128)` or `Number::Error(ByteStatus)`. |
 | `lock_at(index, width)` | Check an absolute witness index and the complete lock field. |
 | `lock_present(index)` | Validate the entire three-field table and accept a present lock, including a present empty lock. |
+| `lock_covers(slot, minimum)` | Check a complete WitnessArgs table at an explicit source and require at least this many lock bytes. Zero still requires the lock to be present. |
 | `lock_end_matches(slot, width)` | Check only the declared end of the lock interval. A subsequent bounded decoder still owns the framing and length checks. |
+
+Use `lock_covers(source::group_input_view(0), 33)` when only a witness
+prefix is needed. This confines the helper's effects to witness reads.
+The general `inspect` function can retain conservative Cell and Script
+reads from other field alternatives in its EffectFacts.
 
 Validation uses this order.
 

@@ -358,7 +358,7 @@ fn checked_windows_preserve_nested_layout_coordinates_and_wide_results() {
         r#"module windows;
 error Failure { Present = 11, Absent = 12, Extent = 13, Prefix = 14, Subrange = 15,
     Big = 16, Little = 17, Wide = 18, Coordinate = 19, Length = 20, Bounds = 21, Wrong = 22, }
-use cellscript::checked_bytes::{ByteStatus, Number, Window, Region, ByteField, read_word, compare, inspect, lock_present};
+use cellscript::checked_bytes::{ByteStatus, Number, Window, Region, ByteField, read_word, compare, inspect, lock_present, lock_covers};
 pub action verify() {
     let raw = b"abcdefghijklmnopqrstuvwx12345678";
     let group = source::group_input_view(0);
@@ -368,6 +368,9 @@ pub action verify() {
     let short = new Window { region: Region::Complete, length: 20, };
     let sub = new Window { region: Region::From(1), length: 16, };
     require lock_present(0) else Failure::Present;
+    require lock_covers(group, 3) && !lock_covers(group, 4) else Failure::Coordinate;
+    require !lock_covers(group, 18446744073709551615) else Failure::Bounds;
+    require lock_covers(absolute, 0) && !lock_covers(absolute, 1) else Failure::Present;
     require inspect(absolute, ByteField::TypeArgs, whole) == ByteStatus::Absent else Failure::Absent;
     require inspect(absolute, ByteField::LockArgs, whole) == ByteStatus::Empty else Failure::Absent;
     require short.region == Region::Complete else Failure::Wrong;
@@ -414,12 +417,18 @@ pub action verify() {
             .input_type(Some(Bytes::from(vec![255; 17])).pack())
             .build()
             .as_bytes();
-        fixture.witnesses = vec![witness.clone()];
+        let grouped = packed::WitnessArgs::new_builder().lock(Some(Bytes::from_static(b"abc")).pack()).build().as_bytes();
+        fixture.witnesses = vec![witness.clone(), grouped];
         let run = |fixture: &ckb_script_runner::CkbVmFixture, expected| {
             let result = ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, fixture);
             assert_eq!(result.exit_code, expected, "{result:?}");
         };
         run(&fixture, 0);
+        let mut broken = fixture.clone();
+        let mut invalid = broken.witnesses[1].to_vec();
+        invalid[16] = 2;
+        broken.witnesses[1] = invalid.into();
+        run(&broken, 19);
         fixture.inputs[1].data = Bytes::from(vec![0; 17]);
         run(&fixture, 16);
         fixture.script_args = Bytes::from_static(b"abcdefghijklmnopqrstuvwx12345679");
