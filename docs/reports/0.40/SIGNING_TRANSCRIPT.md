@@ -83,6 +83,16 @@ defines the implemented scope.
 
 ## Authoring v16
 
+* [ML-DSA and Falcon](https://github.com/CellScript-Labs/cellscript-mldsa-falcon/tree/fd52a2ed966cc80f5560214167c1a25e89045611/research/resolved-group)
+  and [SLH-DSA](https://github.com/CellScript-Labs/cellscript-quantum-resistant-lock/tree/8fb657c224d2ea11c2dedd7f4a6e543869068c19/research/resolved-group)
+  at 7c593a89b reproduced 24 signer messages in the first series and
+  another 24 with fresh keys. The fresh series recorded four deployments,
+  16 signed spends and 56 expected refusals. Resolved group coverage
+  distinguishes non-adjacent continuations, extras and both encodings of
+  empty or absent type fields. The pinned external programs verify
+  signatures. Different payload sizes across algorithms do not prove
+  variable-length verification within one algorithm.
+
 * The [two-party extension](https://github.com/CellScript-Labs/cellscript-cobuild/tree/3737467557f18cff95dc303ed75405541b94df1c/research/segment-coverage)
   at 836d0300d independently reconstructed 20 signer records per deployment
   across the two ordinary modes and a counted exchange. Two fresh local

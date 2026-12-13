@@ -68,7 +68,29 @@ also names its domain local with `{"kind":"local","id":n}`. The fixed gather
 binds `{"kind":"ckb-default-hash"}` and has four operands. The independent
 checker reconstructs both forms, checks their respective runtime accesses
 and verifies the streaming machine contract. ProofPlan records how the
-domain is initialized. Dynamic offsets still require application review.
+domain is initialized.
+
+Each site carries required `constraints` reconstructed from the typed
+operations in the same block. Rebuild the metadata and generated SDK
+together. An older site missing this record fails validation.
+
+| Constraint | Checked by the Rust and generated TypeScript evaluators |
+| --- | --- |
+| Literal bytes | Exact value and declared length, including trailing zeros in personalization. |
+| Width | Exact byte count when fixed-width components have dynamic contents. |
+| Ordered column | Exact number of coordinates, preserving their order, repeats and zero-length reads. |
+| Packed u32 | Read four little-endian bytes at a literal offset, then apply a checked subtraction. A short read or underflow rejects. |
+| Dynamic | The application resolves the value and authenticates its source. Profile limits and span checks still apply. |
+
+For the `policy_digest` helper above, the SDK checks a single span
+starting at byte 12 and ending at the u32 stored at byte 8, a 32-byte
+prefix, the exact empty suffix and the literal personalization. The
+application must still compare the 32 bytes with the deployed Type Script
+hash. Cross-block vectors, inputs from unrecognized helpers and values
+that escape the tracked construction can remain dynamic. Inspect the
+constraints before accepting a site for an application that needs these
+checks. The independent checker rejects alterations to this record even
+if the supplied message still hashes to the same digest.
 
 With constant folding and dead-code elimination enabled, a private
 16-byte literal equal to `ckb-default-hash` immediately preceding the
@@ -79,8 +101,12 @@ path. No span reads are merged or reordered.
 
 Use `Site::digest(&input, packed)` to evaluate an admitted site in Rust.
 This method and both generated TypeScript evaluators reject any other
-domain at a fixed gather. Rebuild metadata and builders together. The
-previous numeric domain field is no longer accepted.
+domain at a fixed gather. For a prepared session, call
+`Request::check_packed_site` with the admitted site and current candidate
+before wallet dispatch and during revalidation. This also checks the
+descriptor and digest. A direct message or an interleaved frame cannot
+be compared to a plain packed hash site. Use `reviewSigningMessage` to
+replay such host messages under their own contracts.
 
 The Rust `cellscript_artifact_checker::transcript::PackedTranscript` exposes
 `chunks`, `descriptor_hash` and `digest`. Descriptors use u32 packed byte

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+Packed signing sites now require [argument constraints](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#review-and-replay)
+derived from typed operations. Rust and generated TypeScript reject
+changes to bound literals, fixed widths, ordered coordinates and
+supported packed length reads before signing. Rebuild existing site
+metadata and builders. The guest hash implementation is unchanged.
+
 The read-only signing checker supports a resolved Lock group with
 independently framed WitnessArgs type fields, non-adjacent group witnesses
 and extras. Its descriptor distinguishes absent and present-empty fields

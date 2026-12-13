@@ -56,6 +56,18 @@ pub struct Request {
     pub predecessors: Vec<(usize, String)>,
 }
 
+impl Request {
+    /// Compare a plain hash request to a site from the admitted executable.
+    /// The caller authenticates the site, session and remaining dynamic
+    /// arguments. This check does not authorize a signer or seal.
+    pub fn check_packed_site(&self, site: &cellscript_artifact_checker::transcript::Site, candidate: &TransactionView) -> Result<()> {
+        let input = self.transcript.packed()?.context("signing mode or frames differ from a packed hash site")?;
+        ensure!(self.descriptor == input.descriptor_hash()?, "stale signing transcript descriptor");
+        ensure!(self.message.digest()? == site.digest(&input, candidate.data().as_slice())?, "stale packed signing digest");
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Response {

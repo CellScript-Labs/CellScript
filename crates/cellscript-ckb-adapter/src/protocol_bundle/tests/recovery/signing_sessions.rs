@@ -105,6 +105,52 @@ fn lock_start(tx: &TransactionView) -> u32 {
 }
 
 #[test]
+fn packed_site_checks_the_declaration_in_addition_to_the_message_and_descriptor() {
+    use cellscript_artifact_checker::transcript::{ByteConstraint, ColumnConstraint, Constraints, Coordinate, Personalization, Site};
+    let (tx, prep) = prepared(None);
+    let live = Session::new(&POLICY, &prep, &tx, vec![writer(0), writer(1), writer(2)]).unwrap();
+    let request = live.ready().unwrap().remove(0);
+    let mut site = Site {
+        profile: cellscript_artifact_checker::transcript::PROFILE.into(),
+        entry: "action:check".into(),
+        block: 0,
+        operation: 1,
+        offsets: 0,
+        lengths: 1,
+        prefix: 2,
+        suffix: 3,
+        personalization: Personalization::Local { id: 4 },
+        digest: 5,
+        constraints: Constraints {
+            prefix: ByteConstraint::Width { length: 1 },
+            suffix: ByteConstraint::Literal { bytes: vec![] },
+            personalization: ByteConstraint::Literal { bytes: b"test-domain".to_vec() },
+            offsets: ColumnConstraint::Ordered { values: vec![Coordinate::Literal { value: 12 }] },
+            lengths: ColumnConstraint::Ordered { values: vec![Coordinate::Literal { value: 32 }] },
+        },
+    };
+    request.check_packed_site(&site, &tx).unwrap();
+    let mut stale = request.clone();
+    stale.descriptor.clear();
+    assert!(stale.check_packed_site(&site, &tx).is_err());
+    let mut stale = request.clone();
+    stale.message = SigningMessage::Blake2b256 { digest: [0; 32] };
+    assert!(stale.check_packed_site(&site, &tx).is_err());
+    for mode in [Mode::Direct {}, request.transcript.mode.clone()] {
+        let mut framed = request.clone();
+        framed.transcript.mode = mode;
+        if framed.transcript.mode == request.transcript.mode {
+            framed.transcript.parts[0].frame = Frame::U32Le;
+        }
+        framed.descriptor = framed.transcript.descriptor_hash().unwrap();
+        framed.message = framed.transcript.evaluate(tx.data().as_slice()).unwrap();
+        assert!(framed.check_packed_site(&site, &tx).is_err());
+    }
+    site.constraints.personalization = ByteConstraint::Literal { bytes: b"test-domain\0".to_vec() };
+    assert!(request.check_packed_site(&site, &tx).is_err());
+}
+
+#[test]
 fn parallel_disjoint_seals_then_covered_writer_resume_and_rollback() {
     let (tx, prep) = prepared(Some(b"legacy"));
     let mut writers = vec![writer(0), writer(1), writer(2)];

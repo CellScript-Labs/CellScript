@@ -496,6 +496,13 @@ pub action inspect() -> u64 {
         valid.check().unwrap();
         let site = &valid.metadata["runtime"]["signing_transcripts"][0];
         assert_eq!(site["personalization"], serde_json::json!({"kind":"ckb-default-hash"}));
+        for key in ["offsets", "lengths", "suffix", "personalization"] {
+            let mut changed = valid.clone();
+            let field = &mut changed.metadata["runtime"]["signing_transcripts"][0]["constraints"][key];
+            assert_ne!(field["kind"], "dynamic");
+            *field = serde_json::json!({"kind":"dynamic"});
+            assert_code(&changed, CheckerRejectionCode::V2410MetadataBindingMismatch);
+        }
         for replacement in [serde_json::json!({"kind":"local","id":site["prefix"]}), serde_json::json!(0), Value::Null] {
             let mut changed = valid.clone();
             changed.metadata["runtime"]["signing_transcripts"][0]["personalization"] = replacement;

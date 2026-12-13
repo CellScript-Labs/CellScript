@@ -660,6 +660,13 @@ pub action verify(witness expected: Hash) {
     let bytes = (0..=255u8).collect::<Vec<_>>();
     let expected = blake2b_simd::Params::new().hash_length(32).hash(&bytes);
     execute(source, &[EntryWitnessArg::Hash(expected.as_bytes().try_into().unwrap())]);
+    use cellscript_artifact_checker::transcript::{ByteConstraint, ColumnConstraint};
+    let compiled = cellscript::compile(source, CompileOptions::default()).unwrap();
+    let rules = &compiled.metadata.runtime.signing_transcripts[0].constraints;
+    assert_eq!(rules.prefix, ByteConstraint::Dynamic);
+    assert_eq!(rules.offsets, ColumnConstraint::Dynamic);
+    assert_eq!(rules.lengths, ColumnConstraint::Dynamic);
+    assert_eq!(rules.suffix, ByteConstraint::Literal { bytes: vec![] });
 }
 
 #[test]
@@ -799,11 +806,72 @@ pub action verify(witness expected: Hash) {
                 }
                 assert_eq!(plan.descriptor_hash().unwrap() == modified.descriptor_hash().unwrap(), variation == 0);
                 let expected = modified.digest(bytes).unwrap();
+                let bound = runtime.signing_transcripts[0].digest(&modified, bytes);
+                assert_eq!(bound.is_ok(), variation == 0);
                 let mut witnesses: Vec<packed::Bytes> = tx.witnesses().into_iter().collect();
                 witnesses[0] = witness(expected).pack();
                 tx.as_advanced_builder().set_witnesses(witnesses).build()
             });
         assert_eq!(execution.exit_code, if variation == 0 { 0 } else { 5 }, "case {variation}: {execution:?}");
+    }
+}
+
+#[test]
+fn transcript_site_binds_typed_packed_lengths_and_preserves_declared_domain_length() {
+    use cellscript_artifact_checker::transcript::{ByteConstraint, ColumnConstraint, Coordinate, PackedTranscript, Site, Span};
+    let source = r#"module scoped;
+pub action verify(witness identity: Hash, witness expected: Hash) {
+    let digest = ckb::transaction_blake2b_personalized(
+        [(12, ckb::transaction_u32_le(8) - 12)], identity.0, b"", b"test-domain",
+    );
+    require digest == expected;
+}"#;
+    let mut tx = vec![0; 100];
+    tx[8] = 90;
+    for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+        let result = cellscript::compile_with_executable_surface_policy(
+            source,
+            CompileOptions {
+                target: Some("riscv64-elf".into()),
+                target_profile: Some("ckb".into()),
+                diagnostics,
+                ..Default::default()
+            },
+            ExecutableSurfacePolicy::DenyFailClosed,
+        )
+        .unwrap();
+        result.validate().unwrap();
+        let site = &result.metadata.runtime.signing_transcripts[0];
+        let mut old = serde_json::to_value(site).unwrap();
+        old.as_object_mut().unwrap().remove("constraints");
+        assert!(serde_json::from_value::<Site>(old).is_err());
+        assert_eq!(site.constraints.prefix, ByteConstraint::Width { length: 32 });
+        assert_eq!(
+            site.constraints.lengths,
+            ColumnConstraint::Ordered { values: vec![Coordinate::PackedU32Le { offset: 8, subtract: 12 }] }
+        );
+        let mut request = PackedTranscript {
+            personalization: b"test-domain".to_vec(),
+            prefix: vec![11; 32],
+            suffix: vec![],
+            spans: vec![Span { offset: 12, length: 78 }],
+        };
+        let approved = site.digest(&request, &tx).unwrap();
+        request.personalization.push(0);
+        assert_eq!(approved, request.digest(&tx).unwrap());
+        assert!(site.digest(&request, &tx).is_err());
+        request.personalization.pop();
+        request.spans[0].length -= 1;
+        assert!(site.digest(&request, &tx).is_err());
+        tx[8] -= 1;
+        assert_eq!(site.digest(&request, &tx).unwrap(), request.digest(&tx).unwrap());
+        request.prefix.pop();
+        assert!(site.digest(&request, &tx).is_err());
+        request.prefix.push(7);
+        request.spans[0].length = 0;
+        tx[8] = 11;
+        assert!(site.digest(&request, &tx).is_err());
+        tx[8] = 90;
     }
 }
 

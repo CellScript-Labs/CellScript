@@ -2273,6 +2273,10 @@ pub action verify(witness expected: Hash) -> u64 {
     let domain: Vec<u8> = [99, 107, 98];
     require ckb::transaction_blake2b_personalized([(16, 131), (0, 12), (16, 131)], prefix, suffix, domain) == expected;
     require ckb::transaction_blake2b_gather([(16, 131), (0, 12), (16, 131)], prefix, suffix) != expected;
+    require ckb::transaction_blake2b_personalized([(12, ckb::transaction_u32_le(8) - 12)], expected.0, b"", b"policy") != expected;
+    require ckb::transaction_blake2b_gather([(7, 4), (0, 20), (20, 180)], prefix, suffix) != expected;
+    require ckb::transaction_blake2b_gather([(200, 0)], prefix, suffix) != expected;
+    require ckb::transaction_blake2b_gather([], prefix, suffix) != expected;
     return 0;
 }
 "#).unwrap();
@@ -2317,7 +2321,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {signingTranscripts,packedTranscriptDigest,reviewPackedTranscript,reviewSigningMessage} from './src/index.ts'
 const manifest = JSON.parse(readFileSync(new URL('./cellscript-builder-manifest.json',import.meta.url)))
-assert.equal(signingTranscripts.length,2)
+assert.equal(signingTranscripts.length,6)
 assert.equal(signingTranscripts[0].personalization.kind,'local')
 assert.deepEqual(signingTranscripts[1].personalization,{kind:'ckb-default-hash'})
 assert.deepEqual(manifest.signing_transcripts,signingTranscripts)
@@ -2325,11 +2329,16 @@ const bytes = text => new TextEncoder().encode(text)
 const packed = Uint8Array.from({length:200},(_,i)=>i)
 const digest = (request,index=0) => Buffer.from(packedTranscriptDigest(index,packed,request)).toString('hex')
 const base = {prefix:bytes('a'),suffix:bytes('bc'),spans:[],personalization:bytes('ckb')}
+const raw = input => reviewSigningMessage(packed,{
+  mode:{kind:'blake2b256',personalization:[...input.personalization]},
+  parts:input.spans.map(span=>({frame:'raw',span})), prefix:[...input.prefix], suffix:[...input.suffix]
+})
+const hashRaw = input => Buffer.from(raw(input).message.digest).toString('hex')
 for(const [domain, hash] of [
   ['ckb-tcob-sighash','ab981f884d40f582e525d7ff161a581dadcfc766634c4ae410a63be993c99849'],
   ['ckb-tcob-sgohash','901055cb4214120737aad97e5bbb832ac9b7a2cd2841ea876881db277d71230b'],
   ['ckb-tcob-otxhash','966675753f4795dc6d01a2ac5cb9019e06806f4ea812adf16f38d7ca4588b00c'],
-]) assert.equal(digest({...base,personalization:bytes(domain)}),hash)
+]) assert.equal(hashRaw({...base,personalization:bytes(domain)}),hash)
 const span = (offset,length)=>({offset,length})
 const request = {...base,spans:[span(16,131),span(0,12),span(16,131)]}
 const review = input => reviewPackedTranscript(0,packed,input)
@@ -2343,25 +2352,39 @@ assert.equal(report.suffix,'6263')
 assert.equal(report.personalization,'636b62')
 assert.equal(report.site.entry,signingTranscripts[0].entry)
 assert.match(report.summary,/\[16, 147\), \[0, 12\), \[16, 147\)/)
-const padded = review({...request,personalization:Uint8Array.of(99,107,98,0)})
-assert.equal(padded.digest,report.digest)
-assert.notEqual(padded.descriptorHash,report.descriptorHash)
-const nested = review({...base,spans:[span(7,4),span(0,20),span(20,180)]})
+const padded = {...request,personalization:Uint8Array.of(99,107,98,0)}
+assert.equal(hashRaw(padded),report.digest)
+assert.notEqual(raw(padded).descriptor,report.descriptorHash)
+assert.throws(()=>review(padded),/typed hash operation/)
+for(const change of [{prefix:bytes('b')},{suffix:bytes('ac')},{spans:[]},
+  {spans:[span(0,12),span(16,131),span(16,131)]}]) assert.throws(()=>review({...request,...change}),/typed hash operation/)
+const fixed = {...base,personalization:bytes('ckb-default-hash')}
+const nested = reviewPackedTranscript(3,packed,{...fixed,spans:[span(7,4),span(0,20),span(20,180)]})
 assert.deepEqual(nested.excluded,[])
-assert.deepEqual(review({...base,spans:[span(200,0)]}).excluded,[span(0,200)])
-assert.deepEqual(review(base).excluded,[span(0,200)])
+assert.deepEqual(reviewPackedTranscript(4,packed,{...fixed,spans:[span(200,0)]}).excluded,[span(0,200)])
+assert.deepEqual(reviewPackedTranscript(5,packed,fixed).excluded,[span(0,200)])
+const site = {...fixed,spans:request.spans.slice()}
+assert.equal(digest(site,1),hashRaw(site))
+assert.equal(reviewPackedTranscript(1,packed,site).descriptorHash,raw(site).descriptor)
+const tx = new Uint8Array(209).subarray(9)
+tx[8]=112
+const policy = {prefix:new Uint8Array(32),suffix:new Uint8Array(),personalization:bytes('policy'),spans:[span(12,100)]}
+const check = params => reviewPackedTranscript(2,tx,{...policy,...params})
+assert.deepEqual(check({}).reads,policy.spans)
+for(const change of [{prefix:bytes('x')},{suffix:bytes('x')},{personalization:bytes('Policy')},
+  {spans:[span(11,100)]},{spans:[span(12,99)]}]) assert.throws(()=>check(change),/typed hash operation/)
+tx[8]=11
+assert.throws(()=>check({}),/typed hash operation/)
+assert.throws(()=>reviewPackedTranscript(2,tx.subarray(0,11),policy))
 request.spans[0].offset = 1
 assert.equal(report.reads[0].offset,16)
 assert.throws(()=>reviewPackedTranscript(1,packed,request),/fixed transcript domain/)
-const fixed = {...base,personalization:bytes('ckb-default-hash')}
-assert.equal(digest(fixed,1),digest(fixed))
-assert.equal(reviewPackedTranscript(1,packed,fixed).descriptorHash,review(fixed).descriptorHash)
 assert.throws(()=>digest({...fixed,personalization:bytes('ckb-default-hasX')},1),/fixed transcript domain/)
-assert.throws(()=>reviewPackedTranscript(2,packed,request))
+assert.throws(()=>reviewPackedTranscript(6,packed,request))
 assert.throws(()=>review({...base,spans:[span(199,2)]}))
 for (const [size, hash] of JSON.parse(process.argv[3])) {
   const spans = [span(0,Math.min(200,size)),span(0,Math.max(0,size-200))]
-  assert.equal(digest({...base,prefix:bytes(''),suffix:bytes(''),spans}),hash)
+  assert.equal(hashRaw({...base,prefix:bytes(''),suffix:bytes(''),spans}),hash)
 }
 for(const bad of [{personalization:new Uint8Array(17)}, {prefix:new Uint8Array(257)},
   {spans:[span(201,0)]}, {spans:[span(199,2)]}, {spans:[span(-1,1)]},

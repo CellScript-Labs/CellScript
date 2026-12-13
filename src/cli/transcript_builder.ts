@@ -74,6 +74,32 @@ function transcriptBlake2b(personalization: Uint8Array, chunks: readonly Uint8Ar
   return new Uint8Array(out.buffer);
 }
 
+type ByteConstraint = {kind: "dynamic"} | {kind: "literal"; bytes: readonly number[]} | {kind: "width"; length: number};
+type Coordinate = {kind: "dynamic" | "out-of-range"} | {kind: "literal"; value: number}
+  | {kind: "packed-u32-le"; offset: number; subtract: number};
+type ColumnConstraint = {kind: "dynamic"} | {kind: "ordered"; values: readonly Coordinate[]};
+
+function checkTranscriptArguments(index: number, packed: Uint8Array, input: PackedTranscript): void {
+  const rules = signingTranscripts[index].constraints;
+  const bytes = (rule: ByteConstraint, actual: Uint8Array) =>
+    rule.kind === "dynamic" || (rule.kind === "width" && actual.length === rule.length) ||
+    (rule.kind === "literal" && actual.length === rule.bytes.length && rule.bytes.every((b, i) => actual[i] === b));
+  const view = new DataView(packed.buffer, packed.byteOffset, packed.byteLength);
+  const column = (rule: ColumnConstraint, key: "offset" | "length") =>
+    rule.kind === "dynamic" || (rule.kind === "ordered" && rule.values.length === input.spans.length &&
+      rule.values.every((item, i) => {
+        const n = input.spans[i][key];
+        if (item.kind === "dynamic") return true;
+        if (item.kind === "literal") return n === item.value;
+        return item.kind === "packed-u32-le" && item.offset <= view.byteLength - 4 &&
+          view.getUint32(item.offset, true) - item.subtract === n;
+      }));
+  if (!bytes(rules.personalization, input.personalization) || !bytes(rules.prefix, input.prefix) ||
+      !bytes(rules.suffix, input.suffix) || !column(rules.offsets, "offset") || !column(rules.lengths, "length")) {
+    throw new Error("Resolved transcript arguments differ from the typed hash operation");
+  }
+}
+
 /** Evaluate a resolved call. This does not establish signer authority. */
 export function packedTranscriptDigest(index: number, packed: Uint8Array, input: PackedTranscript): Uint8Array {
   if (!Number.isSafeInteger(index) || index < 0 || index >= signingTranscripts.length ||
@@ -93,6 +119,7 @@ export function packedTranscriptDigest(index: number, packed: Uint8Array, input:
   } else if (kind !== "local") {
     throw new Error("Unknown transcript domain binding");
   }
+  checkTranscriptArguments(index, packed, input);
   const chunks = [input.prefix];
   for (const {offset, length} of input.spans) {
     if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) ||

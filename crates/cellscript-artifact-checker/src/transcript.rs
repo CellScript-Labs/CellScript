@@ -4,6 +4,8 @@
 use crate::{canonical_hash, CheckerError, CheckerRejectionCode, TypedSemanticRecord};
 use serde::{Deserialize, Serialize};
 
+mod constraints;
+pub use constraints::{ByteConstraint, ColumnConstraint, Constraints, Coordinate};
 pub mod message;
 pub mod resolved;
 
@@ -42,6 +44,7 @@ pub struct Site {
     pub prefix: u32,
     pub suffix: u32,
     pub personalization: Personalization,
+    pub constraints: Constraints,
     pub digest: u32,
 }
 
@@ -54,6 +57,7 @@ impl Site {
         {
             return Err(invalid("incorrect packed transcript profile or fixed domain"));
         }
+        self.constraints.check(input, packed)?;
         input.digest(packed)
     }
 }
@@ -75,12 +79,22 @@ pub fn sites(typed: &TypedSemanticRecord) -> Result<Vec<Site>, CheckerError> {
     let mut result = Vec::new();
     for entry in &typed.entries {
         for block in &entry.blocks {
+            if !block
+                .operations
+                .iter()
+                .any(|op| op.call.as_ref().is_some_and(|call| matches!(call.target.as_str(), GATHER_HELPER | HELPER)))
+            {
+                continue;
+            }
+            let mut facts = constraints::Block::default();
             for op in &block.operations {
-                let Some(call) = op.call.as_ref() else { continue };
-                let arity = match call.target.as_str() {
-                    GATHER_HELPER => 4,
-                    HELPER => 5,
-                    _ => continue,
+                let (call, arity) = match &op.call {
+                    Some(call) if call.target == GATHER_HELPER => (call, 4),
+                    Some(call) if call.target == HELPER => (call, 5),
+                    _ => {
+                        facts.observe(op);
+                        continue;
+                    }
                 };
                 let signature = ["Vec<u64>", "Vec<u64>", "Vec<u8>", "Vec<u8>", "Vec<u8>"];
                 let signature = &signature[..arity];
@@ -110,6 +124,7 @@ pub fn sites(typed: &TypedSemanticRecord) -> Result<Vec<Site>, CheckerError> {
                     prefix: ids[2],
                     suffix: ids[3],
                     personalization: if arity == 4 { Personalization::CkbDefaultHash } else { Personalization::Local { id: ids[4] } },
+                    constraints: facts.constraints(ids, arity == 4),
                     digest: op.destinations[0],
                 });
             }
