@@ -123,7 +123,10 @@ fn prepare_compile_ir_with_arena_inlining(
     }
     ir::optimize_runtime_operations(&mut ir, options.diagnostics);
     if options.diagnostics.enabled(OptimizationPass::BranchFusion) {
-        ir::fuse_condition_branches(&mut ir);
+        ir::fuse_condition_branches(
+            &mut ir,
+            options.diagnostics.enabled(OptimizationPass::ConstantFolding) && options.diagnostics.enabled(OptimizationPass::DeadCode),
+        );
         ir::fuse_constructor_dispatch(&mut ir, &scoped_facts);
     }
     if options.diagnostics.enabled(OptimizationPass::DeadCode) {

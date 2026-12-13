@@ -4,23 +4,32 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::{BlockId, IrBlock, IrBody, IrConst, IrInstruction, IrItem, IrMaterializedBranch, IrModule, IrOperand, IrTerminator};
 
-pub(crate) fn fuse_condition_branches(module: &mut IrModule) {
+pub(crate) fn fuse_condition_branches(module: &mut IrModule, fold_constants: bool) {
     for item in &mut module.items {
-        let (body, protected) = match item {
+        let (body, params, protected) = match item {
             IrItem::Action(action) => {
                 let anchors = lifecycle_anchors(action).collect();
-                (&mut action.body, anchors)
+                (&mut action.body, &action.params, anchors)
             }
-            IrItem::Function(function) => (&mut function.body, HashSet::new()),
-            IrItem::Lock(lock) => (&mut lock.body, HashSet::new()),
+            IrItem::Function(function) => (&mut function.body, &function.params, HashSet::new()),
+            IrItem::Lock(lock) => (&mut lock.body, &lock.params, HashSet::new()),
             IrItem::Invariant(_) | IrItem::TypeDef(_) => continue,
         };
         // A consumer can itself materialize a Boolean. Fuse it first so the
         // earlier result can feed the resulting decision graph directly.
+        let mut compact = false;
         for materialization in std::mem::take(&mut body.materialized_branches).into_iter().rev() {
-            if let Some(rewrite) = plan(body, materialization, &protected) {
+            if let Some(mut rewrite) = plan(body, materialization, &protected) {
+                if fold_constants {
+                    let original = rewrite.erased_locals.len();
+                    rewrite.fold_literal_bounds(body, materialization, &protected);
+                    compact |= original != rewrite.erased_locals.len();
+                }
                 rewrite.apply(body, materialization);
             }
+        }
+        if compact {
+            super::aggregate_storage::compact_condition_locals(body, params);
         }
     }
 }
@@ -46,6 +55,7 @@ struct Rewrite {
     failure: BlockId,
     claim: Option<usize>,
     erased_locals: Vec<usize>,
+    bypass: HashMap<BlockId, BlockId>,
 }
 
 fn plan(body: &IrBody, value: IrMaterializedBranch, protected: &HashSet<BlockId>) -> Option<Rewrite> {
@@ -122,7 +132,7 @@ fn plan(body: &IrBody, value: IrMaterializedBranch, protected: &HashSet<BlockId>
     }
     following.extend_from_slice(existing);
     following.sort_unstable_by_key(|id| id.0);
-    Some(Rewrite { condition: root, following, success, failure, claim, erased_locals })
+    Some(Rewrite { condition: root, following, success, failure, claim, erased_locals, bypass: HashMap::new() })
 }
 
 fn materializes(block: &IrBlock, value: IrMaterializedBranch, expected: bool) -> bool {
@@ -217,15 +227,88 @@ pub(super) fn local_rewrite_anchors(body: &IrBody, lifecycle: &HashSet<BlockId>)
 }
 
 impl Rewrite {
-    fn apply(self, body: &mut IrBody, value: IrMaterializedBranch) {
+    // A helper can receive a literal width only at replay. In a chain of
+    // checked guards, fold a proven bound and its adjacent constant sum
+    // without moving any reads, traps, or exits across a decision.
+    fn fold_literal_bounds(&mut self, body: &mut IrBody, value: IrMaterializedBranch, lifecycle: &HashSet<BlockId>) {
+        use super::{BinaryOp, IrType};
+        if self.claim.is_none() || self.following.is_empty() || !body.borrow_regions.is_empty() || !body.zk_origins.is_empty() {
+            return;
+        }
+        let protected = local_rewrite_anchors(body, lifecycle);
+        let decisions = self.following.iter().copied().collect::<HashSet<_>>();
+        let shared_reject = body
+            .blocks
+            .iter()
+            .filter_map(|block| {
+                matches!(block.terminator, IrTerminator::Branch { else_block, .. } if else_block == value.on_false).then_some(block.id)
+            })
+            .collect::<HashSet<_>>();
+        for index in 0..body.blocks.len() {
+            let block = &body.blocks[index];
+            if !decisions.contains(&block.id) || protected.contains(&block.id) || block.failure.is_some() {
+                continue;
+            }
+            let IrTerminator::Branch { cond: IrOperand::Var(cond), then_block, else_block } = &block.terminator else { continue };
+            // Bypass only a pure, always true test with the very same
+            // rejection edge as the next decision. Both exits stay live.
+            if let [IrInstruction::Binary {
+                dest,
+                op: BinaryOp::Le,
+                left: IrOperand::Const(IrConst::U64(lhs)),
+                right: IrOperand::Const(IrConst::U64(rhs)),
+            }] = block.instructions.as_slice()
+                && lhs <= rhs
+                && dest.ty == IrType::Bool
+                && dest.id == cond.id
+                && *else_block == value.on_false
+                && decisions.contains(then_block)
+                && shared_reject.contains(then_block)
+                && super::body_var_use_count(body, dest.id) == 1
+            {
+                self.bypass.insert(block.id, *then_block);
+                self.erased_locals.push(dest.id);
+                continue;
+            }
+            let [.., IrInstruction::Binary {
+                dest: sum,
+                op: BinaryOp::Add,
+                left: IrOperand::Const(IrConst::U64(a)),
+                right: IrOperand::Const(IrConst::U64(b)),
+            }, IrInstruction::Binary { op: BinaryOp::Eq | BinaryOp::Ne, right: IrOperand::Var(rhs), .. }] =
+                block.instructions.as_slice()
+            else {
+                continue;
+            };
+            if sum.ty != IrType::U64 || sum.id != rhs.id || super::body_var_use_count(body, sum.id) != 1 {
+                continue;
+            }
+            let Some(n) = a.checked_add(*b) else { continue };
+            self.erased_locals.push(sum.id);
+            let instructions = &mut body.blocks[index].instructions;
+            instructions.remove(instructions.len() - 2);
+            if let Some(IrInstruction::Binary { right, .. }) = instructions.last_mut() {
+                *right = IrOperand::Const(IrConst::U64(n));
+            }
+        }
+    }
+
+    fn apply(mut self, body: &mut IrBody, value: IrMaterializedBranch) {
+        // The decision region is acyclic. A proven guard can only bypass
+        // to another decision that shares its rejection edge.
+        self.following.retain(|id| !self.bypass.contains_key(id));
         let redirect = |target: &mut BlockId| {
+            while let Some(next) = self.bypass.get(target) {
+                *target = *next;
+            }
             if *target == value.on_true {
                 *target = self.success;
             } else if *target == value.on_false {
                 *target = self.failure;
             }
         };
-        body.blocks.retain(|block| ![value.on_true, value.on_false, value.join].contains(&block.id));
+        body.blocks
+            .retain(|block| !self.bypass.contains_key(&block.id) && ![value.on_true, value.on_false, value.join].contains(&block.id));
         for block in &mut body.blocks {
             match &mut block.terminator {
                 IrTerminator::Jump(target) => redirect(target),

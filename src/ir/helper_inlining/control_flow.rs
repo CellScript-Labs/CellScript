@@ -495,6 +495,7 @@ impl InlineTypes<'_> {
 }
 
 pub(super) struct InlineControlFlow {
+    materialized_branches: Vec<IrMaterializedBranch>,
     blocks: Vec<IrBlock>,
     parameters: Vec<IrParam>,
     locals: BTreeMap<usize, IrVar>,
@@ -637,6 +638,7 @@ impl InlineControlFlow {
         projection_aliases.retain(|id| !mutable_locals.contains(id) && borrows.is_empty());
         (returns > 0).then_some((
             Self {
+                materialized_branches: body.materialized_branches.clone(),
                 blocks,
                 parameters: parameters.clone(),
                 locals,
@@ -886,6 +888,18 @@ impl ControlFlowReplay {
                 }
             };
         }
+        // Keep the decision graph attached to a replayed Boolean. The
+        // caller can fuse its sole consumer only after it has been lowered.
+        // Literal branch pruning may have removed part of the original graph.
+        generator.materialized_branches.extend(plan.materialized_branches.iter().filter_map(|branch| {
+            Some(IrMaterializedBranch {
+                start: *self.mapped.get(&branch.start)?,
+                on_true: *self.mapped.get(&branch.on_true)?,
+                on_false: *self.mapped.get(&branch.on_false)?,
+                join: *self.mapped.get(&branch.join)?,
+                result: self.locals.get(&branch.result)?.id,
+            })
+        }));
         if !plan.borrows.is_empty() {
             let continuation = (returned.1, generator.block_mut(blocks, returned.1).instructions.len());
             self.borrows.finish(&plan.borrows, continuation, generator);

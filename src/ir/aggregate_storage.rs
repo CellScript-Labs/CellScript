@@ -377,15 +377,30 @@ pub(super) fn compact_scalar_locals(body: &mut IrBody, params: &[IrParam]) {
 }
 
 pub(super) fn compact_replayed_locals(body: &mut IrBody, params: &[IrParam]) {
-    compact_locals(body, params, false);
+    compact_locals(body, params, Compaction::Replayed);
 }
 
 pub(super) fn compact_literal_locals(body: &mut IrBody, params: &[IrParam]) {
-    compact_locals(body, params, true);
+    compact_locals(body, params, Compaction::LiteralVectors);
 }
 
-fn compact_locals(body: &mut IrBody, params: &[IrParam], literal_vectors: bool) {
-    if !compaction_preserves_positions(body, params) {
+// A fused decision removes only local scalar instructions. Trusted call
+// declarations carry operation, adapter, code hash and optional rejection,
+// with no local IDs. Remap the actual call operands in the body below.
+pub(super) fn compact_condition_locals(body: &mut IrBody, params: &[IrParam]) {
+    compact_locals(body, params, Compaction::FusedCondition);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Compaction {
+    Replayed,
+    LiteralVectors,
+    FusedCondition,
+}
+
+fn compact_locals(body: &mut IrBody, params: &[IrParam], mode: Compaction) {
+    if !compaction_preserves_positions(body, params) || (mode != Compaction::FusedCondition && !body.trusted_external_calls.is_empty())
+    {
         return;
     }
     let mut live = (0..params.len()).collect::<BTreeSet<_>>();
@@ -406,7 +421,7 @@ fn compact_locals(body: &mut IrBody, params: &[IrParam], literal_vectors: bool) 
                     | IrInstruction::EnumPayload { .. }
                     | IrInstruction::Call { .. }
                     | IrInstruction::AllocatedValue(_)
-            ) && !(literal_vectors
+            ) && !(mode == Compaction::LiteralVectors
                 && matches!(instruction, IrInstruction::CollectionNew { .. } | IrInstruction::CollectionPush { .. }))
             {
                 return;
@@ -495,6 +510,7 @@ fn renumber_locals(body: &mut IrBody, live: BTreeSet<usize>) {
 fn scalar_locals(body: &IrBody, params: &[IrParam]) -> Option<BTreeSet<usize>> {
     if !body.borrow_regions.is_empty()
         || !compaction_preserves_positions(body, params)
+        || !body.trusted_external_calls.is_empty()
         || params.iter().any(|param| !scalar(&param.ty))
     {
         return None;
@@ -541,7 +557,6 @@ fn compaction_preserves_positions(body: &IrBody, params: &[IrParam]) -> bool {
         && body.write_intents.is_empty()
         && body.materialized_branches.is_empty()
         && body.bounded_collection_ops.is_empty()
-        && body.trusted_external_calls.is_empty()
         && body.zk_origins.is_empty()
         && params.iter().enumerate().all(|(index, param)| param.binding.id == index)
 }

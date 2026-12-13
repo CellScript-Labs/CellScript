@@ -7400,3 +7400,37 @@ fn nested_control_flow_helpers_use_the_callers_frame() {
     };
     check_pair(&snapshots, "accumulate", 0, 1, true);
 }
+
+#[test]
+fn replayed_short_circuit_preserves_fallible_reads_and_literal_bounds() {
+    let guarded = Case {
+        name: "replayed_short_circuit",
+        declarations: "error Invalid { Size = 43, }",
+        parameters: "witness enabled: bool, witness divisor: u64",
+        helper: "fn valid(enabled: bool, divisor: u64, width: u64) -> bool {
+            return enabled && width <= 4294967275 && 42 / divisor == 20 + width;
+        }",
+        inline: "require enabled else Invalid::Size; require 42 / divisor == 21 else Invalid::Size;",
+        abstraction: "require valid(enabled, divisor, 1) else Invalid::Size;",
+        inputs: [(false, 0, 43), (true, 0, DIVISION), (true, 2, 0), (true, 3, 43)]
+            .into_iter()
+            .map(|(enabled, divisor, exit_code)| Input { arguments: vec![Arg::Bool(enabled), Arg::U64(divisor)], exit_code })
+            .collect(),
+    };
+    check_pair(&guarded, "valid", 0, 1, true);
+    let dynamic = Case {
+        name: "replayed_dynamic_width",
+        parameters: "witness enabled: bool, witness divisor: u64, witness width: u64",
+        inline: "require enabled && width <= 4294967275 && 42 / divisor == 20 + width else Invalid::Size;",
+        abstraction: "require valid(enabled, divisor, width) else Invalid::Size;",
+        inputs: [(true, 0, u64::MAX, 43), (false, 0, 1, 43), (true, 0, 1, DIVISION), (true, 2, 1, 0), (true, 2, 2, 43)]
+            .into_iter()
+            .map(|(enabled, divisor, width, exit_code)| Input {
+                arguments: vec![Arg::Bool(enabled), Arg::U64(divisor), Arg::U64(width)],
+                exit_code,
+            })
+            .collect(),
+        ..guarded
+    };
+    check_pair(&dynamic, "valid", 0, 1, true);
+}
