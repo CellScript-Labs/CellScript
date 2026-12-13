@@ -71,7 +71,7 @@ impl Stream<'_> {
                     header[..4].copy_from_slice(&(size as u32).to_le_bytes());
                     let [version, deps, headers, inputs, outputs, data] = columns;
                     self.update_parts(
-                        Source::RawWithoutCellDeps,
+                        Source::RawWithoutCellDeps {},
                         Frame::None,
                         &[&header, version, deps, headers, inputs, outputs, data],
                     )?;

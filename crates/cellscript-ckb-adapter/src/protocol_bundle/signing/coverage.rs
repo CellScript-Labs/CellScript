@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Read-only coverage for an exactly materialized external transaction.
+//! Resolve signing coverage for an exactly materialized transaction and its prepared session.
 //! Application policy authenticates the bundle, observations and chosen
 //! profile. No writer, signature, VM or live-node claim follows from review.
 use super::super::{
@@ -95,39 +95,8 @@ fn checked_review(
     cells: &[ProtocolBundleLiveCellObservation],
     evaluate: impl FnOnce(&[u8], &[SuppliedInputCell<'_>]) -> Result<Review>,
 ) -> Result<BundleReview> {
-    ensure!(
-        cells.len() <= resolved::MAX_INPUTS && cells.len() == materialization.live_input_expectations.len(),
-        "incomplete or oversized signing input set"
-    );
-    ensure!(tx.data().as_slice().len() <= resolved::MAX_BYTES, "oversized signing transaction");
     validate_materialized_transaction(tx, materialization, "signing coverage")?;
-    ensure!(tx.data().calc_tx_hash() == tx.hash(), "cached transaction hash differs from packed bytes");
-    let inputs = cells
-        .iter()
-        .map(|cell| {
-            Ok(SuppliedInputCell {
-                out_point: cell.out_point.as_slice().try_into()?,
-                output: cell.output.as_slice(),
-                data: &cell.data,
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let message = evaluate(tx.data().as_slice(), &inputs)?;
-    for (i, ((cell, input), expected)) in
-        cells.iter().zip(&message.coverage.inputs).zip(&materialization.live_input_expectations).enumerate()
-    {
-        let index: u32 = cell.out_point.index().unpack();
-        let capacity: u64 = cell.output.capacity().unpack();
-        ensure!(
-            expected.index as usize == i
-                && expected.out_point_index == index
-                && expected.out_point_tx_hash == format!("0x{}", hex::encode(cell.out_point.tx_hash().as_slice()))
-                && expected.capacity_shannons == capacity
-                && expected.cell_output_hash == format!("0x{}", input.output_hash)
-                && expected.data_hash == format!("0x{}", input.data_hash),
-            "resolved signing input {i} differs from materialization"
-        );
-    }
+    let message = checked_message(tx, &materialization.live_input_expectations, cells, evaluate)?;
     let binding = canonical_hash(
         "cellscript-bundle-lock-review-v1",
         &(
@@ -141,4 +110,43 @@ fn checked_review(
         ),
     )?;
     Ok(BundleReview { binding, message })
+}
+
+// A session can change authorized seals after preparation. Recheck the live
+// inputs and current message without claiming the signed bytes are unsigned.
+pub(super) fn checked_message(
+    tx: &TransactionView,
+    expectations: &[super::super::ProtocolBundleLiveInputExpectation],
+    cells: &[ProtocolBundleLiveCellObservation],
+    evaluate: impl FnOnce(&[u8], &[SuppliedInputCell<'_>]) -> Result<Review>,
+) -> Result<Review> {
+    ensure!(cells.len() <= resolved::MAX_INPUTS && cells.len() == expectations.len(), "incomplete or oversized signing input set");
+    ensure!(tx.data().as_slice().len() <= resolved::MAX_BYTES, "oversized signing transaction");
+    ensure!(tx.data().calc_tx_hash() == tx.hash(), "cached transaction hash differs from packed bytes");
+    let inputs = cells
+        .iter()
+        .map(|cell| {
+            Ok(SuppliedInputCell {
+                out_point: cell.out_point.as_slice().try_into()?,
+                output: cell.output.as_slice(),
+                data: &cell.data,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let message = evaluate(tx.data().as_slice(), &inputs)?;
+    ensure!(message.coverage.inputs.len() == cells.len(), "incomplete resolved signing coverage");
+    for (i, ((cell, input), expected)) in cells.iter().zip(&message.coverage.inputs).zip(expectations).enumerate() {
+        let index: u32 = cell.out_point.index().unpack();
+        let capacity: u64 = cell.output.capacity().unpack();
+        ensure!(
+            expected.index as usize == i
+                && expected.out_point_index == index
+                && expected.out_point_tx_hash == format!("0x{}", hex::encode(cell.out_point.tx_hash().as_slice()))
+                && expected.capacity_shannons == capacity
+                && expected.cell_output_hash == format!("0x{}", input.output_hash)
+                && expected.data_hash == format!("0x{}", input.data_hash),
+            "resolved signing input {i} differs from materialization"
+        );
+    }
+    Ok(message)
 }

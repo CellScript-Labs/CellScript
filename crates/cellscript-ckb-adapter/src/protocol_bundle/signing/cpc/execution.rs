@@ -2,7 +2,7 @@
 //! Compare a trusted local execution of a CPC Type with the current session.
 //! The observer must derive its report from actual execution. This read-only
 //! check never installs a probe witness or supplies signature or chain evidence.
-use super::super::{Authority, Frame, Mode, Read, Request, Session, Transcript};
+use super::super::{Authority, Request, RequestTranscript, Session, SigningPlan};
 use super::*;
 use cellscript_artifact_checker::{
     code_origin::SuppliedInputCell,
@@ -88,7 +88,7 @@ impl Transition<'_> {
         let lock_hash = self.input.output.lock().calc_script_hash().unpack();
         ensure!(
             wallet.policy == lock_hash
-                && wallet.transcript == secp_wallet_transcript(session.unsigned())?
+                && wallet.transcript == secp_wallet_plan(session.unsigned(), lock_hash)?
                 && wallet.seal == (Seal { slot: 0, offset: 0, placeholder: 65, minimum: 65, maximum: 65 }),
             "CPC wallet coverage or placement changed"
         );
@@ -117,7 +117,12 @@ impl Transition<'_> {
                 data: &self.input.data,
             };
             let review = resolved::review(probe.data().as_slice(), &[cell], lock_hash, resolved::Profile::SecpSighash {})?;
-            ensure!(review.digest == request.message.digest()?, "CPC wallet digest changed");
+            ensure!(
+                review.digest == request.message.digest()?
+                    && review.descriptor == request.descriptor
+                    && matches!(&request.transcript, RequestTranscript::Lock(coverage) if **coverage == review.coverage),
+                "CPC wallet digest or coverage changed"
+            );
         }
         // The last request belongs to the wallet, whose message is different.
         // Every policy member explicitly signs the same prehash as writer 0.
@@ -135,7 +140,8 @@ impl Transition<'_> {
         let observed = observe(&probe, self.policy_type, PolicyTrace(shared.clone()))?;
         observed.check(&probe, self.policy_type, &plan, approved, exit)?;
         let capture = Rc::into_inner(shared).context("CPC observer retained the execution trace")?.into_inner();
-        let review = capture.finish(probe.data().as_slice(), &[Expected::Packed { site: index, transcript: &request.transcript }])?;
+        let review =
+            capture.finish(probe.data().as_slice(), &[Expected::Packed { site: index, transcript: request.packed_transcript()? }])?;
         let mut calls = review.calls.into_iter();
         let call = calls.next().context("missing CPC signing call")?;
         ensure!(
@@ -149,25 +155,12 @@ impl Transition<'_> {
 /// Build the ordinary secp256k1 transcript for the single-input CPC profile.
 /// The wallet covers the actual final length and bytes of the extra witness.
 /// The application must authenticate the wallet and its code deployment.
-pub fn secp_wallet_transcript(unsigned: &TransactionView) -> Result<Transcript> {
+pub fn secp_wallet_plan(unsigned: &TransactionView, lock_hash: [u8; 32]) -> Result<SigningPlan> {
     ensure!(unsigned.inputs().len() == 1 && unsigned.witnesses().len() == 2, "expected a CPC input and one extra witness");
     ensure!(unsigned.data().calc_tx_hash() == unsigned.hash(), "stale CPC transaction hash");
     let (_, lock) = lock_at(unsigned, 0)?;
     ensure!(lock.as_ref() == [0; 65], "expected a zeroed secp256k1 wallet lock");
-    let first = unsigned.witnesses().get(0).context("missing CPC wallet witness")?.raw_data();
-    let tx_hash = unsigned.hash();
-    let length = (first.len() as u64).to_le_bytes();
-    let prefix = [tx_hash.as_slice(), &length, first.as_ref()];
-    ensure!(
-        prefix.iter().map(|part| part.len()).sum::<usize>() <= cellscript_artifact_checker::transcript::MAX_LOCAL_BYTES,
-        "CPC wallet prefix exceeds the signing limit"
-    );
-    Ok(Transcript {
-        mode: Mode::Blake2b256 { personalization: b"ckb-default-hash".to_vec() },
-        prefix: prefix.concat(),
-        reads: vec![Read::Witness { slot: 1, frame: Frame::U64Le }],
-        suffix: vec![],
-    })
+    Ok(SigningPlan::Lock { lock_hash, profile: resolved::Profile::SecpSighash {} })
 }
 
 fn probe_transaction<'a>(

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+[Signing sessions](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#resolved-lock-writers)
+now schedule resolved Lock messages alongside packed reads. The Rust
+adapter checks the observed input Cells against preparation, derives
+dependencies from the ordered updates and rechecks coverage after edits.
+CPC wallets use the resolved secp256k1 profile, including group-head fields
+larger than a local hash prefix. Regenerate all writer plans and responses
+for session v5. Earlier wire records are rejected.
+
 [CPC signing reviews](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#reviewing-cpc-execution-before-dispatch)
 now select a caller from the concrete probe or signed transaction before
 execution. The adapter checks a shared message contract across all sites
@@ -21,8 +29,8 @@ can stream raw reads interleaved with u32 and u64 little-endian byte
 lengths. The guest, independent artifact checker, Rust session and
 generated TypeScript review preserve repeated and empty ranges.
 Rebuild signing metadata and builders. Every hash site now requires
-an ordered `frames` list, empty for a plain gather. Signing sessions use
-v4 and require a frame for every packed read, witness and seal. Packed
+an ordered `frames` list, empty for a plain gather. Signing sessions
+require a frame for every packed read, witness and seal. Packed
 coordinates preserve checked subtraction followed by addition.
 
 The [CPC adapter](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md) now requires

@@ -262,6 +262,9 @@ pub struct ProtocolBundleDependencyResolutionEvidence {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProtocolBundleReadyToSignEvidence {
+    /// Input commitments retained from the exact materialization for resolved signing.
+    #[serde(skip)]
+    signing_inputs: Vec<ProtocolBundleLiveInputExpectation>,
     #[serde(skip)]
     signing_builders: Vec<signing::BuilderBinding>,
     /// Whole-slot protocol bytes must survive SDK signing unchanged.
@@ -1211,6 +1214,7 @@ pub fn protocol_bundle_ready_to_sign_evidence(
     validate_live_resolution_binding(materialization, live_resolution)?;
     validate_dependency_resolution_binding(materialization, dependency_resolution)?;
     Ok(ProtocolBundleReadyToSignEvidence {
+        signing_inputs: materialization.live_input_expectations.clone(),
         signing_builders: materialization.signing_builders.clone(),
         frozen_witness_indexes: materialization.frozen_witness_indexes.clone(),
         schema: "cellscript-protocol-bundle-ready-to-sign-v1",

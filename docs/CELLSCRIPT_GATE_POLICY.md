@@ -10,6 +10,14 @@ group exits and cycles. Keep the observer's memory reads out of resource
 comparisons.
 Signing authority and node execution require independent evidence.
 
+For [resolved Lock writers](CELLSCRIPT_SIGNING_TRANSCRIPT.md#resolved-lock-writers),
+run `cargo test --locked -p cellscript-ckb-adapter -p cellscript-artifact-checker`.
+Check the full ordered coverage, selected Lock group, message and descriptor
+before and after seal edits. Include a dependency on a resized extra, a
+disjoint parallel pair, stale input observations and a restored response
+with altered coverage. Require both SDK modes to reproduce the same final
+bytes in downstream trials. Check the actual verifier separately.
+
 For [CPC execution review](CELLSCRIPT_SIGNING_TRANSCRIPT.md#reviewing-cpc-execution-before-dispatch),
 run `cargo test --locked -p cellscript-ckb-adapter`. Require the same
 typed message contract across all candidate sites. In downstream trials

@@ -216,7 +216,7 @@ fn selected_fields_match_ckb_molecule_reconstruction() {
     };
     let binding = review(tx, &f.materialization, &f.cells, owner, profile).unwrap();
     let coverage = binding.message.coverage;
-    assert_eq!(coverage.updates[0].source, Source::RawWithoutCellDeps);
+    assert_eq!(coverage.updates[0].source, Source::RawWithoutCellDeps {});
     assert_eq!(coverage.updates[0].payload_hash, hex::encode(blake2b_256(raw.as_slice())));
     assert_eq!(coverage.omitted_slots, [0]);
     assert_eq!(binding.message.digest, blake2b_256([raw.as_slice(), b"nte"].concat()));

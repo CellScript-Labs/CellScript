@@ -35,7 +35,7 @@ fn proof_dependent_callers_must_agree_before_any_approval() {
     assert!(check(&[]).is_err());
     let edits: [fn(&mut Site); 8] = [
         |s| s.profile = "unreviewed".into(),
-        |s| s.frames.push(Frame::Raw),
+        |s| s.frames.push(crate::signing::Frame::Raw),
         |s| s.personalization = Personalization::CkbDefaultHash,
         |s| s.constraints.prefix = ByteConstraint::Width { length: 31 },
         |s| s.constraints.suffix = ByteConstraint::Literal { bytes: vec![1] },
@@ -52,23 +52,23 @@ fn proof_dependent_callers_must_agree_before_any_approval() {
 }
 
 #[test]
-fn wallet_uses_only_the_zeroed_head_and_logical_framed_extra() {
+fn wallet_uses_the_resolved_lock_and_requires_a_fixed_zeroed_head() {
     let empty = transaction(&[0]);
-    assert!(secp_wallet_transcript(&empty).is_err());
+    assert!(secp_wallet_plan(&empty, [7; 32]).is_err());
     let tx = empty.as_advanced_builder().input(CellInput::default()).build();
-    let transcript = secp_wallet_transcript(&tx).unwrap();
-    let first = tx.witnesses().get(0).unwrap().raw_data();
-    assert_eq!(transcript.prefix, [tx.hash().as_slice(), &(first.len() as u64).to_le_bytes(), &first].concat());
-    assert_eq!(transcript.reads, [Read::Witness { slot: 1, frame: Frame::U64Le }]);
-    assert!(secp_wallet_transcript(&tx.as_advanced_builder().input(CellInput::default()).build()).is_err());
-    assert!(secp_wallet_transcript(&tx.as_advanced_builder().witness(Bytes::new().pack()).build()).is_err());
+    assert_eq!(
+        secp_wallet_plan(&tx, [7; 32]).unwrap(),
+        SigningPlan::Lock { lock_hash: [7; 32], profile: resolved::Profile::SecpSighash {} }
+    );
+    assert!(secp_wallet_plan(&tx.as_advanced_builder().input(CellInput::default()).build(), [7; 32]).is_err());
+    assert!(secp_wallet_plan(&tx.as_advanced_builder().witness(Bytes::new().pack()).build(), [7; 32]).is_err());
     for (lock, extra) in [(vec![1; 65], 0), (vec![0; 64], 0), (vec![0; 65], 256)] {
         let wrong = WitnessArgs::new_builder()
             .lock(Some(Bytes::from(lock)).pack())
             .input_type(Some(Bytes::from(vec![0; extra])).pack())
             .build();
         let candidate = tx.as_advanced_builder().set_witnesses(vec![wrong.as_bytes().pack(), tx.witnesses().get(1).unwrap()]).build();
-        assert!(secp_wallet_transcript(&candidate).is_err());
+        assert_eq!(secp_wallet_plan(&candidate, [7; 32]).is_ok(), extra == 256);
     }
 }
 

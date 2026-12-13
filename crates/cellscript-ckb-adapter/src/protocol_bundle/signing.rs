@@ -2,7 +2,10 @@
 //! Coordination for a prepared ProtocolBundle and explicit lock-field writers.
 //! Only the application can authenticate a signer or authorize a transition.
 //! This module issues no Script-group, signature or chain evidence.
-use super::{canonical_hash, hash_hex, validate_prepared_unsigned_transaction, ProtocolBundleReadyToSignEvidence};
+use super::{
+    canonical_hash, hash_hex, validate_prepared_unsigned_transaction, ProtocolBundleLiveCellObservation,
+    ProtocolBundleReadyToSignEvidence,
+};
 use anyhow::{ensure, Context, Result};
 use cellscript_artifact_checker::transcript::message::PROFILE;
 pub use cellscript_artifact_checker::transcript::message::{Frame, Mode, SigningMessage, SigningTranscript};
@@ -15,8 +18,28 @@ pub use builders::SigningSites;
 pub(super) use builders::{builder_bindings, BuilderBinding};
 pub mod coverage;
 pub mod cpc;
+mod lock;
 mod reads;
 pub use reads::{Read, Transcript};
+
+pub const SESSION_PROFILE: &str = "cellscript-signing-session-v5";
+
+/// A packed byte program or a checker-defined projection of the resolved transaction.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum SigningPlan {
+    Packed(Transcript),
+    Lock { lock_hash: [u8; 32], profile: coverage::Profile },
+}
+
+/// A Lock request commits to ordered coverage. The complete packed candidate
+/// is checked separately because other authorized seals can still change.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum RequestTranscript {
+    Packed(SigningTranscript),
+    Lock(Box<coverage::Coverage>),
+}
 
 const MAX_WRITERS: usize = 32;
 const MAX_SEAL: u32 = 65536;
@@ -42,7 +65,7 @@ pub struct Writer {
     pub replay_context: [u8; 32],
     pub interface: [u8; 32],
     pub executable: [u8; 32],
-    pub transcript: Transcript,
+    pub transcript: SigningPlan,
     pub seal: Seal,
     /// Additional protocol ordering constraints, indexed by writer position.
     pub after: BTreeSet<usize>,
@@ -53,20 +76,27 @@ pub struct Writer {
 pub struct Request {
     pub session: String,
     pub writer: usize,
-    pub transcript: SigningTranscript,
+    pub transcript: RequestTranscript,
     pub descriptor: String,
     pub message: SigningMessage,
     pub predecessors: Vec<(usize, String)>,
 }
 
 impl Request {
+    pub fn packed_transcript(&self) -> Result<&SigningTranscript> {
+        match &self.transcript {
+            RequestTranscript::Packed(value) => Ok(value),
+            RequestTranscript::Lock(_) => anyhow::bail!("resolved Lock request is not a packed signing operation"),
+        }
+    }
+
     /// Compare a plain or framed hash request to a site from the admitted executable.
     /// The caller authenticates the site, session and remaining dynamic
     /// arguments. This check does not authorize a signer or seal.
     pub fn check_packed_site(&self, site: &cellscript_artifact_checker::transcript::Site, candidate: &TransactionView) -> Result<()> {
-        ensure!(self.descriptor == self.transcript.descriptor_hash()?, "stale signing transcript descriptor");
+        ensure!(self.descriptor == self.packed_transcript()?.descriptor_hash()?, "stale signing transcript descriptor");
         ensure!(
-            self.message.digest()? == site.signing_digest(&self.transcript, candidate.data().as_slice())?,
+            self.message.digest()? == site.signing_digest(self.packed_transcript()?, candidate.data().as_slice())?,
             "stale packed signing digest"
         );
         Ok(())
@@ -94,6 +124,7 @@ pub struct Session<'a, A: Authority> {
     authority: &'a A,
     preparation: &'a ProtocolBundleReadyToSignEvidence,
     unsigned: &'a TransactionView,
+    cells: &'a [ProtocolBundleLiveCellObservation],
     writers: Vec<Writer>,
     dependencies: Vec<BTreeSet<usize>>,
     id: String,
@@ -118,7 +149,12 @@ fn overlaps(a: &Range<usize>, b: &Range<usize>) -> bool {
     a.start.max(b.start) < a.end.min(b.end)
 }
 
-fn dependencies(tx: &TransactionView, prep: &ProtocolBundleReadyToSignEvidence, writers: &[Writer]) -> Result<Vec<BTreeSet<usize>>> {
+fn dependencies(
+    tx: &TransactionView,
+    prep: &ProtocolBundleReadyToSignEvidence,
+    cells: &[ProtocolBundleLiveCellObservation],
+    writers: &[Writer],
+) -> Result<Vec<BTreeSet<usize>>> {
     ensure!((1..=MAX_WRITERS).contains(&writers.len()), "invalid writer count");
     let packed = tx.data();
     let bytes = packed.as_slice();
@@ -157,10 +193,19 @@ fn dependencies(tx: &TransactionView, prep: &ProtocolBundleReadyToSignEvidence, 
     }
     let mut graph = Vec::new();
     for writer in writers {
-        let initial = writer.transcript.resolve(&packed, writers, |i| Ok(writers[i].seal.placeholder as usize))?;
         let mut reads = writer.after.clone();
         ensure!(reads.iter().all(|&id| id < writers.len()), "unknown predecessor");
-        for (read, part) in writer.transcript.reads.iter().zip(&initial.parts) {
+        let transcript = match &writer.transcript {
+            SigningPlan::Lock { lock_hash, profile } => {
+                let review = lock::resolve(tx, prep, cells, *lock_hash, profile)?;
+                lock::dependencies(tx, writer, writers, &positions, &review.coverage, &mut reads)?;
+                graph.push(reads);
+                continue;
+            }
+            SigningPlan::Packed(transcript) => transcript,
+        };
+        let initial = transcript.resolve(&packed, writers, |i| Ok(writers[i].seal.placeholder as usize))?;
+        for (read, part) in transcript.reads.iter().zip(&initial.parts) {
             let span = &part.span;
             let range = span.offset as usize..span.offset as usize + span.length as usize;
             match read {
@@ -209,11 +254,40 @@ impl<'a, A: Authority> Session<'a, A> {
         unsigned: &'a TransactionView,
         writers: Vec<Writer>,
     ) -> Result<Self> {
+        Self::with_inputs(authority, preparation, unsigned, &[], writers)
+    }
+
+    /// Supply all live input Cells in transaction order for any Lock plan.
+    /// Packed-only plans can omit observations using Self::new.
+    pub fn with_inputs(
+        authority: &'a A,
+        preparation: &'a ProtocolBundleReadyToSignEvidence,
+        unsigned: &'a TransactionView,
+        cells: &'a [ProtocolBundleLiveCellObservation],
+        writers: Vec<Writer>,
+    ) -> Result<Self> {
         validate_prepared_unsigned_transaction(unsigned, preparation)?;
-        let dependencies = dependencies(unsigned, preparation, &writers)?;
+        ensure!(
+            cells.is_empty() || writers.iter().any(|w| matches!(w.transcript, SigningPlan::Lock { .. })),
+            "unused signing observations"
+        );
+        let dependencies = dependencies(unsigned, preparation, cells, &writers)?;
         authority.authorize(preparation, unsigned, &writers)?;
-        let id = canonical_hash("cellscript-packed-signing-session-v4", &(PROFILE, preparation, &writers))?;
-        Ok(Self { authority, preparation, unsigned, writers, dependencies, id, candidate: unsigned.clone(), accepted: Vec::new() })
+        let id = canonical_hash(
+            SESSION_PROFILE,
+            &(PROFILE, cellscript_artifact_checker::transcript::resolved::PROFILE, preparation, &writers),
+        )?;
+        Ok(Self {
+            authority,
+            preparation,
+            unsigned,
+            cells,
+            writers,
+            dependencies,
+            id,
+            candidate: unsigned.clone(),
+            accepted: Vec::new(),
+        })
     }
 
     fn response(&self, index: usize) -> Option<&Response> {
@@ -227,17 +301,25 @@ impl<'a, A: Authority> Session<'a, A> {
             let predecessor = self.response(j).context("predecessor missing")?;
             predecessors.push((j, hash_hex(&predecessor.seal)));
         }
-        let data = tx.data();
-        let transcript =
-            writer.transcript.resolve(&data, &self.writers, |j| Ok(self.response(j).context("unresolved seal width")?.seal.len()))?;
-        Ok(Request {
-            session: self.id.clone(),
-            writer: i,
-            descriptor: transcript.descriptor_hash()?,
-            message: transcript.evaluate(data.as_slice())?,
-            transcript,
-            predecessors,
-        })
+        let (transcript, descriptor, message) = match &writer.transcript {
+            SigningPlan::Packed(plan) => {
+                let data = tx.data();
+                let transcript =
+                    plan.resolve(&data, &self.writers, |j| Ok(self.response(j).context("unresolved seal width")?.seal.len()))?;
+                let descriptor = transcript.descriptor_hash()?;
+                let message = transcript.evaluate(data.as_slice())?;
+                (RequestTranscript::Packed(transcript), descriptor, message)
+            }
+            SigningPlan::Lock { lock_hash, profile } => {
+                let review = lock::resolve(tx, self.preparation, self.cells, *lock_hash, profile)?;
+                (
+                    RequestTranscript::Lock(Box::new(review.coverage)),
+                    review.descriptor,
+                    SigningMessage::Blake2b256 { digest: review.digest },
+                )
+            }
+        };
+        Ok(Request { session: self.id.clone(), writer: i, descriptor, message, transcript, predecessors })
     }
 
     /// Requests in a wave may be fulfilled in any order.

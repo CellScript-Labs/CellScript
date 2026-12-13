@@ -21,7 +21,7 @@ use std::collections::BTreeSet;
 mod encoding;
 mod execution;
 pub use encoding::SealEncoding;
-pub use execution::{secp_wallet_transcript, PolicySite, PolicyTrace, ReviewStage, TypeExecution, VerifierCall};
+pub use execution::{secp_wallet_plan, PolicySite, PolicyTrace, ReviewStage, TypeExecution, VerifierCall};
 
 pub const DOMAIN: &[u8] = b"cs-cpc-auth-v1";
 
@@ -262,7 +262,7 @@ impl Transition<'_> {
                 replay_context,
                 interface: self.interface,
                 executable,
-                transcript: super::Transcript {
+                transcript: super::SigningPlan::Packed(super::Transcript {
                     mode: super::Mode::Blake2b256 { personalization: transcript.personalization.clone() },
                     prefix: transcript.prefix.clone(),
                     reads: transcript
@@ -272,7 +272,7 @@ impl Transition<'_> {
                         .map(|span| super::Read::Packed { span, frame: super::Frame::Raw })
                         .collect(),
                     suffix: transcript.suffix.clone(),
-                },
+                }),
                 seal: Seal { slot: 1, offset, placeholder, minimum, maximum },
                 after: BTreeSet::new(),
             });

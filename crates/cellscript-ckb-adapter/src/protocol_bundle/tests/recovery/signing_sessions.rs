@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: MIT
 //! Host coordination with real ECDSA signatures and synthetic resolved Cells.
 use super::*;
-use crate::signing::{Authority, Frame, Mode, Read, Request, Response, Seal, Session, SigningMessage, Transcript, Writer};
+use crate::signing::{
+    Authority, Frame, Mode, Read, Request, RequestTranscript, Response, Seal, Session, SigningMessage, SigningPlan, SigningTranscript,
+    Transcript, Writer,
+};
 use anyhow::ensure;
 use cellscript_artifact_checker::transcript::{PackedTranscript, Span};
 use secp256k1::{ecdsa::Signature, Message, PublicKey, Secp256k1, SecretKey};
+
+mod resolved;
 
 fn prepared(extra: Option<&[u8]>) -> (TransactionView, ProtocolBundleReadyToSignEvidence) {
     prepared_with_width(extra, 192)
@@ -85,15 +90,25 @@ fn writer(i: usize) -> Writer {
         replay_context: [5; 32],
         interface: [6; 32],
         executable: [7; 32],
-        transcript: Transcript {
+        transcript: SigningPlan::Packed(Transcript {
             mode: Mode::Blake2b256 { personalization: b"test-domain".to_vec() },
             prefix: vec![i as u8],
             reads: vec![Read::Packed { span: Span { offset: 12, length: 32 }, frame: Frame::Raw }],
             suffix: vec![],
-        },
+        }),
         seal: Seal { slot: 0, offset: 64 * i as u32, placeholder: 64, minimum: 64, maximum: 64 },
         after: BTreeSet::new(),
     }
+}
+
+fn packed_plan(writer: &mut Writer) -> &mut Transcript {
+    let SigningPlan::Packed(plan) = &mut writer.transcript else { panic!("expected packed writer") };
+    plan
+}
+
+fn packed_request(request: &mut Request) -> &mut SigningTranscript {
+    let RequestTranscript::Packed(transcript) = &mut request.transcript else { panic!("expected packed request") };
+    transcript
 }
 
 fn lock_start(tx: &TransactionView) -> u32 {
@@ -137,14 +152,14 @@ fn packed_site_checks_the_declaration_in_addition_to_the_message_and_descriptor(
     let mut stale = request.clone();
     stale.message = SigningMessage::Blake2b256 { digest: [0; 32] };
     assert!(stale.check_packed_site(&site, &tx).is_err());
-    for mode in [Mode::Direct {}, request.transcript.mode.clone()] {
+    for mode in [Mode::Direct {}, request.packed_transcript().unwrap().mode.clone()] {
         let mut framed = request.clone();
-        framed.transcript.mode = mode;
-        if framed.transcript.mode == request.transcript.mode {
-            framed.transcript.parts[0].frame = Frame::U32Le;
+        packed_request(&mut framed).mode = mode;
+        if packed_request(&mut framed).mode == request.packed_transcript().unwrap().mode {
+            packed_request(&mut framed).parts[0].frame = Frame::U32Le;
         }
-        framed.descriptor = framed.transcript.descriptor_hash().unwrap();
-        framed.message = framed.transcript.evaluate(tx.data().as_slice()).unwrap();
+        framed.descriptor = packed_request(&mut framed).descriptor_hash().unwrap();
+        framed.message = packed_request(&mut framed).evaluate(tx.data().as_slice()).unwrap();
         assert!(framed.check_packed_site(&site, &tx).is_err());
     }
     site.constraints.personalization = ByteConstraint::Literal { bytes: b"test-domain\0".to_vec() };
@@ -155,7 +170,7 @@ fn packed_site_checks_the_declaration_in_addition_to_the_message_and_descriptor(
 fn parallel_disjoint_seals_then_covered_writer_resume_and_rollback() {
     let (tx, prep) = prepared(Some(b"legacy"));
     let mut writers = vec![writer(0), writer(1), writer(2)];
-    writers[2].transcript.reads.push(Read::Packed { span: Span { offset: lock_start(&tx), length: 128 }, frame: Frame::Raw });
+    packed_plan(&mut writers[2]).reads.push(Read::Packed { span: Span { offset: lock_start(&tx), length: 128 }, frame: Frame::Raw });
     let start = || Session::new(&POLICY, &prep, &tx, writers.clone()).unwrap();
     let mut live = start();
     let wave = live.ready().unwrap();
@@ -195,7 +210,7 @@ fn bounded_resize_preserves_original_coordinates_and_orders_size_reader() {
     variable.seal.minimum = 60;
     variable.seal.maximum = 72;
     let mut other = writer(1);
-    other.transcript.reads.push(Read::Packed { span: Span { offset: 0, length: 4 }, frame: Frame::Raw });
+    packed_plan(&mut other).reads.push(Read::Packed { span: Span { offset: 0, length: 4 }, frame: Frame::Raw });
     let mut live = Session::new(&POLICY, &prep, &tx, vec![variable.clone(), other.clone()]).unwrap();
     let requests = live.ready().unwrap();
     assert_eq!(requests.len(), 1);
@@ -205,7 +220,7 @@ fn bounded_resize_preserves_original_coordinates_and_orders_size_reader() {
     }
     live.submit(first.clone()).unwrap();
     let second = sign(live.ready().unwrap().remove(0));
-    assert_ne!(second.request.message, second.request.transcript.evaluate(tx.data().as_slice()).unwrap());
+    assert_ne!(second.request.message, second.request.packed_transcript().unwrap().evaluate(tx.data().as_slice()).unwrap());
     live.submit(second.clone()).unwrap();
     let finished = live.finish().unwrap();
     let args = WitnessArgs::from_slice(&finished.witnesses().get(0).unwrap().raw_data()).unwrap();
@@ -214,7 +229,7 @@ fn bounded_resize_preserves_original_coordinates_and_orders_size_reader() {
     assert_eq!(&bytes[0..64], first.seal);
     assert_eq!(&bytes[96..160], second.seal);
     assert_eq!(finished.witnesses().get(1), tx.witnesses().get(1));
-    other.transcript.reads.push(Read::Packed { span: Span { offset: lock_start(&tx), length: 1 }, frame: Frame::Raw });
+    packed_plan(&mut other).reads.push(Read::Packed { span: Span { offset: lock_start(&tx), length: 1 }, frame: Frame::Raw });
     assert!(Session::new(&POLICY, &prep, &tx, vec![variable, other]).is_err());
 }
 
@@ -223,7 +238,7 @@ fn explicit_extension_reuses_only_unaffected_authorized_responses() {
     let (tx, p) = prepared(None);
     let (extended, q) = prepared(Some(b"extra"));
     let mut writers = vec![writer(0), writer(1)];
-    writers[1].transcript.reads.push(Read::Packed { span: Span { offset: 0, length: 4 }, frame: Frame::Raw });
+    packed_plan(&mut writers[1]).reads.push(Read::Packed { span: Span { offset: 0, length: 4 }, frame: Frame::Raw });
     let mut original = Session::new(&POLICY, &p, &tx, writers.clone()).unwrap();
     for r in original.ready().unwrap() {
         original.submit(sign(r)).unwrap();
@@ -264,7 +279,7 @@ fn refuse_conflicting_unknown_frozen_and_cyclic_plans() {
     b.after.insert(0);
     refuse(vec![a, b]);
     let mut a = writer(0);
-    a.transcript.reads.push(Read::Packed { span: Span { offset: lock_start(&tx), length: 1 }, frame: Frame::Raw });
+    packed_plan(&mut a).reads.push(Read::Packed { span: Span { offset: lock_start(&tx), length: 1 }, frame: Frame::Raw });
     refuse(vec![a]);
     let mut a = writer(0);
     a.seal.offset = u32::MAX;
@@ -285,7 +300,7 @@ fn logical_reads_reframe_after_growth_and_shrink_in_either_order() {
         writers[1].seal.offset = reserved;
         writers[2].seal.offset = reserved + 64;
         writers[2].seal.placeholder = 32;
-        writers[2].transcript.reads = vec![
+        packed_plan(&mut writers[2]).reads = vec![
             Read::Seal { writer: 1, frame: Frame::Raw },
             Read::Seal { writer: 0, frame: Frame::Raw },
             Read::Seal { writer: 1, frame: Frame::Raw },
@@ -311,7 +326,7 @@ fn logical_reads_reframe_after_growth_and_shrink_in_either_order() {
             ],
             suffix: vec![],
         };
-        assert_eq!(request.transcript.packed().unwrap(), Some(reference.clone()));
+        assert_eq!(request.packed_transcript().unwrap().packed().unwrap(), Some(reference.clone()));
         assert_eq!(request.descriptor, reference.descriptor_hash().unwrap());
         let mut message = vec![2];
         for part in [&second, &first, &second] {
@@ -323,7 +338,7 @@ fn logical_reads_reframe_after_growth_and_shrink_in_either_order() {
         hash.finalize(&mut expected);
         assert_eq!(request.message.digest().unwrap(), expected);
         let mut stale = request.clone();
-        stale.transcript.parts[0].span.offset = base + reserved;
+        packed_request(&mut stale).parts[0].span.offset = base + reserved;
         assert!(live.submit(sign(stale)).is_err());
         let third = sign(request);
         live.submit(third.clone()).unwrap();
@@ -338,13 +353,13 @@ fn direct_signer_reads_final_seal_width_and_framed_packed_bytes_after_growth() {
     let mut writers = vec![writer(0), writer(1)];
     writers[0].seal.placeholder = 1;
     writers[1].seal.offset = 1;
-    writers[1].transcript.mode = Mode::Direct {};
-    writers[1].transcript.reads = vec![
+    packed_plan(&mut writers[1]).mode = Mode::Direct {};
+    packed_plan(&mut writers[1]).reads = vec![
         Read::Packed { span: Span { offset: 12, length: 4 }, frame: Frame::U32Le },
         Read::Seal { writer: 0, frame: Frame::U64Le },
         Read::Packed { span: Span { offset: 16, length: 0 }, frame: Frame::U32Le },
     ];
-    for read in &writers[1].transcript.reads {
+    for read in &packed_plan(&mut writers[1]).reads {
         let mut old = serde_json::to_value(read).unwrap();
         old.as_object_mut().unwrap().remove("frame");
         assert!(serde_json::from_value::<Read>(old).is_err());
@@ -360,7 +375,7 @@ fn direct_signer_reads_final_seal_width_and_framed_packed_bytes_after_growth() {
             .concat();
     assert_eq!(next.message, SigningMessage::Direct { bytes: expected });
     let approval = sign(next);
-    writers[1].transcript.reads[1] = Read::Seal { writer: 0, frame: Frame::Raw };
+    packed_plan(&mut writers[1]).reads[1] = Read::Seal { writer: 0, frame: Frame::Raw };
     assert!(Session::new(&POLICY, &prep, &tx, writers).unwrap().submit(first).is_err());
     session.submit(approval).unwrap();
     session.finish().unwrap();
@@ -371,7 +386,8 @@ fn structural_dependency_moves_a_framed_frozen_witness_without_modifying_it() {
     let (tx, prep) = prepared(Some(b"immutable"));
     let mut writers = vec![writer(0), writer(1)];
     writers[0].seal.placeholder = 1;
-    writers[1].transcript.reads = vec![Read::Witness { slot: 1, frame: Frame::U64Le }, Read::Witness { slot: 1, frame: Frame::Raw }];
+    packed_plan(&mut writers[1]).reads =
+        vec![Read::Witness { slot: 1, frame: Frame::U64Le }, Read::Witness { slot: 1, frame: Frame::Raw }];
     let mut session = Session::new(&POLICY, &prep, &tx, writers).unwrap();
     let wave = session.ready().unwrap();
     assert_eq!(wave.len(), 1);
@@ -379,11 +395,11 @@ fn structural_dependency_moves_a_framed_frozen_witness_without_modifying_it() {
     let request = session.ready().unwrap().remove(0);
     let len = session.candidate().data().as_slice().len();
     assert_eq!(len, tx.data().as_slice().len() + 63);
-    assert_eq!(request.transcript.prefix, [1]);
-    assert_eq!(request.transcript.parts[0].frame, Frame::U64Le);
-    assert_eq!(request.transcript.parts[1].frame, Frame::Raw);
+    assert_eq!(request.packed_transcript().unwrap().prefix, [1]);
+    assert_eq!(request.packed_transcript().unwrap().parts[0].frame, Frame::U64Le);
+    assert_eq!(request.packed_transcript().unwrap().parts[1].frame, Frame::Raw);
     assert_eq!(
-        request.transcript.parts.iter().map(|p| p.span.clone()).collect::<Vec<_>>(),
+        request.packed_transcript().unwrap().parts.iter().map(|p| p.span.clone()).collect::<Vec<_>>(),
         vec![Span { offset: (len - 9) as u32, length: 9 }; 2]
     );
     assert_eq!(request.predecessors.len(), 1);
@@ -396,7 +412,7 @@ fn logical_reads_reject_invalid_layout_and_self_dependencies_before_dispatch() {
     let (tx, prep) = prepared(Some(b"immutable"));
     let reject = |reads| {
         let mut w = writer(0);
-        w.transcript.reads = reads;
+        packed_plan(&mut w).reads = reads;
         assert!(Session::new(&POLICY, &prep, &tx, vec![w]).is_err());
     };
     reject(vec![Read::Witness { slot: 0, frame: Frame::Raw }]);
@@ -405,10 +421,10 @@ fn logical_reads_reject_invalid_layout_and_self_dependencies_before_dispatch() {
     reject(vec![Read::Witness { slot: 2, frame: Frame::Raw }]);
     reject(vec![Read::Witness { slot: 1, frame: Frame::Raw }; 33]);
     let mut w = writer(0);
-    w.transcript.prefix = vec![0; 257];
-    w.transcript.reads = vec![Read::Witness { slot: 1, frame: Frame::U64Le }];
+    packed_plan(&mut w).prefix = vec![0; 257];
+    packed_plan(&mut w).reads = vec![Read::Witness { slot: 1, frame: Frame::U64Le }];
     assert!(Session::new(&POLICY, &prep, &tx, vec![w.clone()]).is_err());
-    w.transcript.prefix.pop();
+    packed_plan(&mut w).prefix.pop();
     assert!(Session::new(&POLICY, &prep, &tx, vec![w.clone()]).is_ok());
     w.seal.placeholder = 32;
     assert!(Session::new(&POLICY, &prep, &tx, vec![w]).is_err());
@@ -419,7 +435,7 @@ fn extension_cannot_reuse_an_unchanged_digest_at_a_changed_witness_coordinate() 
     let (first, p) = prepared_with_width(Some(b"same"), 192);
     let (next, q) = prepared_with_width(Some(b"same"), 193);
     let mut w = writer(0);
-    w.transcript.reads = vec![Read::Witness { slot: 1, frame: Frame::U64Le }];
+    packed_plan(&mut w).reads = vec![Read::Witness { slot: 1, frame: Frame::U64Le }];
     let mut old = Session::new(&POLICY, &p, &first, vec![w.clone()]).unwrap();
     let original = old.ready().unwrap().remove(0);
     old.submit(sign(original.clone())).unwrap();
@@ -431,7 +447,10 @@ fn extension_cannot_reuse_an_unchanged_digest_at_a_changed_witness_coordinate() 
     let current = extended.ready().unwrap().remove(0);
     assert_eq!(current.message, original.message);
     assert_ne!(current.descriptor, original.descriptor);
-    assert_eq!(current.transcript.parts[0].span.offset, original.transcript.parts[0].span.offset + 1);
+    assert_eq!(
+        current.packed_transcript().unwrap().parts[0].span.offset,
+        original.packed_transcript().unwrap().parts[0].span.offset + 1
+    );
 }
 
 #[test]
@@ -455,15 +474,15 @@ fn interleaved_frames_sign_direct_bytes_and_digests_under_distinct_contracts() {
     let mut writers = vec![writer(0), writer(1), writer(2)];
     writers[0].seal.placeholder = 1;
     for w in &mut writers[1..] {
-        w.transcript.reads = vec![
+        packed_plan(w).reads = vec![
             Read::Witness { slot: 2, frame: Frame::U64Le },
             Read::Witness { slot: 1, frame: Frame::U32Le },
             Read::Witness { slot: 2, frame: Frame::U32Le },
         ];
-        w.transcript.prefix = b"begin".to_vec();
-        w.transcript.suffix = b"end".to_vec();
+        packed_plan(w).prefix = b"begin".to_vec();
+        packed_plan(w).suffix = b"end".to_vec();
     }
-    writers[1].transcript.mode = Mode::Direct {};
+    packed_plan(&mut writers[1]).mode = Mode::Direct {};
     let start = || Session::new(&POLICY, &prep, tx, writers.clone()).unwrap();
     let mut live = start();
     let first = live.ready().unwrap();
@@ -488,7 +507,7 @@ fn interleaved_frames_sign_direct_bytes_and_digests_under_distinct_contracts() {
     wrong.seal.clone_from(&hashed.seal);
     assert!(live.submit(wrong).is_err());
     let mut stale = direct.clone();
-    stale.request.transcript.parts[1].frame = Frame::Raw;
+    packed_request(&mut stale.request).parts[1].frame = Frame::Raw;
     assert!(live.submit(stale).is_err());
     let mut confused = direct.clone();
     confused.request.message = SigningMessage::Blake2b256 { digest: expected.try_into().unwrap() };

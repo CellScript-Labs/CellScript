@@ -56,12 +56,12 @@ pub enum Profile {
     ResolvedSegment { personalization: [u8; 16], message: WitnessRange, segment: Segment },
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Source {
     WitnessRange { range: WitnessRange },
-    TransactionHash,
-    RawWithoutCellDeps,
+    TransactionHash {},
+    RawWithoutCellDeps {},
     LockArgs { index: usize, offset: u32, length: u32 },
     Count { column: Column },
     Input { index: usize },
@@ -78,7 +78,7 @@ pub enum Source {
     Extra { slot: usize },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Frame {
     None,
@@ -88,7 +88,8 @@ pub enum Frame {
 
 /// One ordered update, with a commitment to its payload after normalization
 /// and before framing. The length word, when present, immediately precedes it.
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Update {
     pub source: Source,
     pub frame: Frame,
@@ -96,14 +97,16 @@ pub struct Update {
     pub payload_hash: String,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Input {
     pub out_point: String,
     pub output_hash: String,
     pub data_hash: String,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Coverage {
     pub profile: Profile,
     pub lock_hash: String,
@@ -335,7 +338,7 @@ fn review_inner(
     } else if let Profile::ResolvedSegment { segment, .. } = profile {
         stream.segment(tx[0], supplied, &group_inputs, segment)?;
     } else {
-        stream.update(Source::TransactionHash, Frame::None, &ckb_blake2b256(tx[0]))?;
+        stream.update(Source::TransactionHash {}, Frame::None, &ckb_blake2b256(tx[0]))?;
         let frame = if matches!(profile, Profile::SecpSighash {}) {
             Frame::U64Le
         } else {

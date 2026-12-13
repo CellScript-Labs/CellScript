@@ -459,7 +459,8 @@ use test keys and synthetic resolved Cells. Run them with
 1. Prepare the exact unsigned ProtocolBundle transaction after resolving
    inputs and code dependencies. Pass the transaction, preparation, an
    application `Authority` and an ordered list of 1 to 32 writers to
-   `Session::new`. Each writer names an owner, verifier, policy, replay
+   `Session::new` for packed plans or `Session::with_inputs` for a plan
+   containing resolved Lock messages. Each writer names an owner, verifier, policy, replay
    context, interface, executable, message, seal and optional predecessors.
    The authority must authenticate these values and the complete writer set.
 2. Allocate nonempty, zero-filled intervals in canonical `WitnessArgs.lock`
@@ -497,13 +498,52 @@ Use external construction and explicit verification for opaque signers,
 raw-slot writes and unsupported operations. The adapter has no implicit
 authority provider.
 
+### Resolved Lock writers
+
+Session identity uses `cellscript-signing-session-v5`. Rebuild preparations
+and plans together. Both the writer's `SigningPlan` and the request's
+`RequestTranscript` carry a required `kind` and `value`. The two kinds
+are `packed` and `lock`. Responses from earlier sessions cannot be imported.
+
+Use `SigningPlan::Lock { lock_hash, profile }` and call
+`Session::with_inputs(authority, preparation, unsigned, cells, writers)`.
+Supply all live Cells in transaction input order, including inputs owned
+by other groups. The checker resolves the exact Script group by its full
+Lock hash. The adapter checks the OutPoints, capacities, packed outputs
+and data against the preparation. The writer's slot must be the first
+input of that group. The authority must still authenticate the observation
+source, deployment, profile, keys, algorithm and allowed edits.
+
+The [dependency rules](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/lock.rs)
+follow the checker's ordered updates. A group continuation or an extra
+witness waits for all writers in that slot. A range waits for overlapping
+edits and for any writer that can resize the selected witness. A resize can
+change the table header as well as later fields. Selecting a different
+witness by slot survives movement of the entire witness. Self-dependencies
+and cycles reject before the first request.
+
+The secp256k1 profile normalizes one fixed 65-byte Lock field. A resolved
+group message excludes the entire head Lock and reads the input and
+output type fields independently. Disjoint writers can fill this Lock
+in either order even if their proof widths change. Signature verification
+must still enforce the protocol's complete proof encoding and threshold.
+
+For a Lock request, `RequestTranscript::Lock` contains the full ordered
+coverage from the independent checker. Compare it, the descriptor and the
+digest with the generated SDK's `reviewResolvedLockMessage` on the same
+transaction and resolved inputs. The packed transaction hash may change
+when another writer fills an excluded seal. The session replays the
+coverage and digest before accepting that edit, on restoration and at
+completion. A change to recorded input identity or coverage requires a
+new approval even when the digest is equal. The separate segment extension
+review alone cannot authorize importing a signature.
+
 ### Reads across changing witness sizes
 
-Each writer supplies a [Transcript](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/reads.rs).
-The ordered reads are part of the authorized plan. Each request includes
-the concrete transcript for independent replay. The current session
-identity uses `cellscript-packed-signing-session-v4`. Rebuild preparations
-and signing plans for this profile. Earlier session records are rejected.
+A packed writer wraps its [Transcript](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/reads.rs)
+in `SigningPlan::Packed`. The ordered reads are part of the authorized
+plan. Use `request.packed_transcript()?` to obtain the concrete transcript
+for independent replay. A resolved Lock request rejects that operation.
 
 | Read | Bytes and prerequisites |
 | --- | --- |
@@ -650,8 +690,9 @@ tests. These host tests do not establish acceptance by a deployed Type.
 
 The [execution review](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/cpc/execution.rs)
 supports one CPC Type, its ordered child verifiers and a standard
-secp256k1 wallet on the single input. Use `cpc::secp_wallet_transcript(unsigned)`
-for the last writer. The wallet owns the full 65-byte lock in slot zero.
+secp256k1 wallet on the single input. Use `cpc::secp_wallet_plan(unsigned, lock_hash)`
+for the last writer and supply the spent Cell to `Session::with_inputs`.
+The wallet owns the full 65-byte lock in slot zero.
 Its policy identity is the complete input Lock hash. The transcript binds
 the raw transaction hash and the length and bytes of the zeroed head.
 The logical read of slot one includes its final u64 little-endian length.
