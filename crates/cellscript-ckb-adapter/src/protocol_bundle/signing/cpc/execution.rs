@@ -89,7 +89,15 @@ impl Transition<'_> {
         ensure!(
             wallet.policy == lock_hash
                 && wallet.transcript == secp_wallet_plan(session.unsigned(), lock_hash)?
-                && wallet.seal == (Seal { slot: 0, offset: 0, placeholder: 65, minimum: 65, maximum: 65 }),
+                && wallet.seal
+                    == (Seal {
+                        field: crate::signing::SealField::Lock {},
+                        slot: 0,
+                        offset: 0,
+                        placeholder: 65,
+                        minimum: 65,
+                        maximum: 65
+                    }),
             "CPC wallet coverage or placement changed"
         );
 

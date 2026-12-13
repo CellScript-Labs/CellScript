@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Coordination for a prepared ProtocolBundle and explicit lock-field writers.
+//! Coordination for a prepared ProtocolBundle and explicit bounded witness writers.
 //! Only the application can authenticate a signer or authorize a transition.
 //! This module issues no Script-group, signature or chain evidence.
 use super::{
@@ -25,10 +25,12 @@ mod import;
 pub use extension::{RetainedSegment, SegmentExtensionPlan};
 pub use import::{ApprovalStatus, ExtensionPlan, WriterReview};
 mod lock;
+mod raw;
+pub use raw::raw_seal_schema;
 mod reads;
 pub use reads::{Read, Transcript};
 
-pub const SESSION_PROFILE: &str = "cellscript-signing-session-v6";
+pub const SESSION_PROFILE: &str = "cellscript-signing-session-v7";
 
 /// A packed byte program or a checker-defined projection of the resolved transaction.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,11 +52,21 @@ pub enum RequestTranscript {
 const MAX_WRITERS: usize = 32;
 const MAX_SEAL: u32 = 65536;
 
-/// All offsets are relative to the original lock payload. The placeholder
-/// consists entirely of zero bytes. An absent field has no writable range.
+/// The owner authorizes a specific interpretation. Never infer it from
+/// witness bytes. Raw commitments refer to the complete unsigned slot.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum SealField {
+    Lock {},
+    Raw { artifact: String, schema_hash: String, signing_domain: String, commitment: String },
+}
+
+/// Offsets start at the original lock payload or at byte zero of the raw
+/// slot, excluding its outer Bytes count. Placeholders are entirely zero.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Seal {
+    pub field: SealField,
     pub slot: u32,
     pub offset: u32,
     pub placeholder: u32,
@@ -138,6 +150,18 @@ pub struct Session<'a, A: Authority> {
     accepted: Vec<Response>,
 }
 
+impl SealField {
+    fn payload<'b>(&self, raw: &'b [u8]) -> Result<&'b [u8]> {
+        match self {
+            Self::Raw { .. } => Ok(raw),
+            Self::Lock {} => {
+                let args = ckb_types::packed::WitnessArgsReader::from_slice(raw).context("expected canonical WitnessArgs")?;
+                Ok(args.lock().to_opt().context("missing lock payload")?.raw_data())
+            }
+        }
+    }
+}
+
 impl Seal {
     fn can_resize(&self) -> bool {
         self.minimum != self.placeholder || self.maximum != self.placeholder
@@ -169,13 +193,25 @@ fn dependencies(
     let reader = packed.as_reader().witnesses();
     let base = reader.as_slice().as_ptr() as usize;
     let witness_start = base - bytes.as_ptr() as usize;
+    let mut raw_schemas = std::collections::BTreeMap::new();
     let mut positions = Vec::new();
     let mut variable = BTreeSet::new();
     let mut maximum_size = bytes.len();
     for (index, writer) in writers.iter().enumerate() {
         let seal = &writer.seal;
         let slot = seal.slot as usize;
-        ensure!(!prep.frozen_witness_indexes.contains(&slot), "frozen protocol witness");
+        let frozen = prep.frozen_witness_indexes.contains(&slot);
+        match seal.field {
+            SealField::Lock {} => ensure!(!frozen, "frozen protocol witness"),
+            SealField::Raw { .. } => {
+                ensure!(frozen && !seal.can_resize(), "raw seal requires a fixed-width whole-slot reservation");
+                let schema = match raw_schemas.entry(seal.slot) {
+                    std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                    std::collections::btree_map::Entry::Vacant(e) => e.insert(raw_seal_schema(seal.slot, writers)?),
+                };
+                builders::check_raw_writer(prep, writer, schema)?;
+            }
+        }
         ensure!(
             seal.minimum > 0 && seal.minimum <= seal.maximum && seal.maximum <= MAX_SEAL && (1..=MAX_SEAL).contains(&seal.placeholder),
             "invalid seal bounds"
@@ -185,9 +221,8 @@ fn dependencies(
         ensure!(u32::try_from(maximum_size).is_ok(), "packed size exceeds Molecule limits");
         let end = seal.offset.checked_add(seal.placeholder).context("seal range overflow")?;
         let raw = reader.get(slot).context("missing witness slot")?.raw_data();
-        let args = ckb_types::packed::WitnessArgsReader::from_slice(raw).context("expected canonical WitnessArgs")?;
-        let lock = args.lock().to_opt().context("missing lock payload")?.raw_data();
-        let placeholder = lock.get(seal.offset as usize..end as usize).context("seal outside lock")?;
+        let payload = seal.field.payload(raw)?;
+        let placeholder = payload.get(seal.offset as usize..end as usize).context("seal outside declared payload")?;
         ensure!(placeholder.iter().all(|b| *b == 0), "expected zero placeholder");
         let start = placeholder.as_ptr() as usize - bytes.as_ptr() as usize;
         let range = start..start + placeholder.len();
@@ -375,13 +410,19 @@ impl<'a, A: Authority> Session<'a, A> {
         edits.sort_by_key(|(s, _)| (s.slot, std::cmp::Reverse(s.offset)));
         for group in edits.chunk_by(|a, b| a.0.slot == b.0.slot) {
             let slot = group[0].0.slot as usize;
-            let (witness, original) = lock_at(self.unsigned, slot)?;
-            let mut lock = original.to_vec();
+            let field = &group[0].0.field;
+            let raw = self.unsigned.witnesses().get(slot).context("missing witness slot")?.raw_data();
+            let mut payload = field.payload(&raw)?.to_vec();
             for (seal, value) in group {
                 let start = seal.offset as usize;
-                lock.splice(start..start + seal.placeholder as usize, value.iter().copied());
+                payload.splice(start..start + seal.placeholder as usize, value.iter().copied());
             }
-            witnesses[slot] = witness.as_builder().lock(Some(Bytes::from(lock)).pack()).build().as_bytes().pack();
+            witnesses[slot] = match field {
+                SealField::Raw { .. } => Bytes::from(payload).pack(),
+                SealField::Lock {} => {
+                    WitnessArgs::from_slice(&raw)?.as_builder().lock(Some(Bytes::from(payload)).pack()).build().as_bytes().pack()
+                }
+            };
         }
         Ok(self.unsigned.as_advanced_builder().set_witnesses(witnesses).build())
     }

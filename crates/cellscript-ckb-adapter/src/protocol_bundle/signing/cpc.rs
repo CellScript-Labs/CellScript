@@ -273,7 +273,7 @@ impl Transition<'_> {
                         .collect(),
                     suffix: transcript.suffix.clone(),
                 }),
-                seal: Seal { slot: 1, offset, placeholder, minimum, maximum },
+                seal: Seal { field: crate::signing::SealField::Lock {}, slot: 1, offset, placeholder, minimum, maximum },
                 after: BTreeSet::new(),
             });
             offset = offset.checked_add(placeholder).context("CPC seal overflow")?;

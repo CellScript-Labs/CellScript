@@ -11,6 +11,7 @@ use secp256k1::{ecdsa::Signature, Message, PublicKey, Secp256k1, SecretKey};
 
 mod checkpoint;
 mod import;
+mod raw;
 mod resolved;
 mod segments;
 
@@ -99,7 +100,14 @@ fn writer(i: usize) -> Writer {
             reads: vec![Read::Packed { span: Span { offset: 12, length: 32 }, frame: Frame::Raw }],
             suffix: vec![],
         }),
-        seal: Seal { slot: 0, offset: 64 * i as u32, placeholder: 64, minimum: 64, maximum: 64 },
+        seal: Seal {
+            field: crate::signing::SealField::Lock {},
+            slot: 0,
+            offset: 64 * i as u32,
+            placeholder: 64,
+            minimum: 64,
+            maximum: 64,
+        },
         after: BTreeSet::new(),
     }
 }

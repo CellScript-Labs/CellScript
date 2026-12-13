@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: MIT
 //! Resolve authorized logical reads against the current Molecule transaction.
 //! Only the session can edit a witness. Seal offsets in the plan always refer
-//! to the original lock and are adjusted using the accepted response widths.
+//! to the original payload and are adjusted using the accepted response widths.
 use super::{Frame, Mode, SigningTranscript, Writer};
 use anyhow::{ensure, Context, Result};
 use cellscript_artifact_checker::transcript::message::Part;
 use cellscript_artifact_checker::transcript::{Span, MAX_SPANS};
-use ckb_types::{
-    packed::{Transaction, WitnessArgsReader},
-    prelude::*,
-};
+use ckb_types::{packed::Transaction, prelude::*};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,7 +16,7 @@ pub enum Read {
     Packed { span: Span, frame: Frame },
     /// Witness contents with the selected length framing at this position.
     Witness { slot: u32, frame: Frame },
-    /// Exactly one final seal in its author's lock field.
+    /// Exactly one final seal in its author's declared payload.
     Seal { writer: usize, frame: Frame },
 }
 
@@ -59,7 +56,7 @@ impl Transcript {
                 Read::Seal { writer, frame } => {
                     let target = &writers.get(*writer).context("unknown seal reader target")?.seal;
                     let raw = witnesses.get(target.slot as usize).context("missing seal slot")?.raw_data();
-                    let lock = WitnessArgsReader::from_slice(raw)?.lock().to_opt().context("missing seal lock")?.raw_data();
+                    let payload = target.field.payload(raw)?;
                     let mut start = target.offset as usize;
                     for (i, other) in writers.iter().enumerate() {
                         let s = &other.seal;
@@ -72,7 +69,7 @@ impl Transcript {
                         }
                     }
                     let end = start.checked_add(width(*writer)?).context("seal extent overflow")?;
-                    (span(tx, lock.get(start..end).context("resolved seal outside lock")?)?, *frame)
+                    (span(tx, payload.get(start..end).context("resolved seal outside payload")?)?, *frame)
                 }
             };
             parts.push(Part { span, frame });

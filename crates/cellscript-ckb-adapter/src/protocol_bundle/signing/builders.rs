@@ -25,6 +25,7 @@ pub(in crate::protocol_bundle) struct BuilderBinding {
     interface: [u8; 32],
     semantics: [u8; 32],
     manifest: [u8; 32],
+    raw_head: Option<super::super::witness::RawHead>,
 }
 
 pub(in crate::protocol_bundle) fn builder_bindings(
@@ -50,6 +51,7 @@ pub(in crate::protocol_bundle) fn builder_bindings(
             interface: parse_raw_hash32("signing interface", &artifact.interface_hash)?,
             semantics: parse_raw_hash32("signing semantics", &artifact.typed_semantics_hash)?,
             manifest: parse_raw_hash32("signing manifest", manifest)?,
+            raw_head: super::super::witness::raw_head(bundle, group),
         });
     }
     Ok(out)
@@ -189,4 +191,37 @@ impl SigningSites {
         );
         Ok(program.capture(loaded, candidate.data().as_slice(), limit)?)
     }
+}
+
+/// Match the declared write to the direct Lock group and its authenticated
+/// builder. The application still approves the exact signer and interval.
+pub(super) fn check_raw_writer(prep: &ProtocolBundleReadyToSignEvidence, writer: &super::Writer, schema: &str) -> Result<()> {
+    use super::coverage::Profile;
+    let super::SealField::Raw { artifact, signing_domain, commitment, .. } = &writer.seal.field else {
+        anyhow::bail!("missing raw signing scope")
+    };
+    let super::SigningPlan::Lock { lock_hash, profile } = &writer.transcript else {
+        anyhow::bail!("raw seal requires a resolved Lock transcript")
+    };
+    ensure!(
+        matches!(profile, Profile::ResolvedFields { .. } | Profile::ResolvedInputs { .. } | Profile::ResolvedSegment { .. }),
+        "raw seal cannot use a WitnessArgs Lock profile"
+    );
+    ensure!(
+        prep.signing_builders.iter().any(|binding| {
+            binding.bundle_hash == prep.bundle_hash
+                && binding.script == *lock_hash
+                && binding.executable == writer.executable
+                && binding.interface == writer.interface
+                && binding.artifact == *artifact
+                && binding.raw_head.as_ref().is_some_and(|head| {
+                    head.slot == writer.seal.slot
+                        && head.schema == schema
+                        && head.domain == *signing_domain
+                        && head.commitment == *commitment
+                })
+        }),
+        "raw seal differs from the exclusive Lock claim or deployment"
+    );
+    Ok(())
 }

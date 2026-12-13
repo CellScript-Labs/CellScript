@@ -463,11 +463,11 @@ use test keys and synthetic resolved Cells. Run them with
    containing resolved Lock messages. Each writer names an owner, verifier, policy, replay
    context, interface, executable, message, seal and optional predecessors.
    The authority must authenticate these values and the complete writer set.
-2. Allocate nonempty, zero-filled intervals in canonical `WitnessArgs.lock`
-   fields. All offsets are relative to the original lock. Each placeholder
-   and final seal has a limit of 65,536 bytes. Empty and absent lock fields
-   provide no space. Frozen raw slots remain byte-exact even if they happen
-   to parse as WitnessArgs.
+2. Declare the field of every seal. Use `SealField::Lock {}` for a
+   nonempty, zero-filled interval relative to the original
+   `WitnessArgs.lock` payload. Empty and absent fields provide no space.
+   Raw slots require [explicit reservations](#raw-witness-reservations).
+   Each placeholder and final seal has a limit of 65,536 bytes.
 3. Obtain requests from `ready`. Fixed spans reading another seal wait for
    that writer. Self-coverage, cycles, unknown predecessors and overlapping
    writes reject. With variable-length seals, use the logical witness
@@ -480,7 +480,7 @@ use test keys and synthetic resolved Cells. Run them with
    coordination data and confer no cryptographic replay protection by
    themselves. Check each response with `submit`. A failed stage leaves
    the prior candidate intact. Rebuilding applies edits in descending offset
-   order within each lock and rechecks every signature.
+   order within each payload and rechecks every signature.
 5. Save a [checkpoint](#resuming-a-session) and keep its latest commitment
    separately. For an extension, prepare the new
    transaction independently. [Review the proposed import](#reviewing-an-extension)
@@ -493,8 +493,37 @@ use test keys and synthetic resolved Cells. Run them with
    verifier, before claiming node acceptance.
 
 Use external construction and explicit verification for opaque signers,
-raw-slot writes and unsupported operations. The adapter has no implicit
+unreserved writes and unsupported operations. The adapter has no implicit
 authority provider.
+
+### Raw witness reservations
+
+An ordinary SDK unlocker keeps every raw slot frozen. A signing session
+can fill fixed, disjoint, zero-filled ranges in a raw group head. It
+never infers the field from a successful WitnessArgs parse.
+
+1. Give each writer a `SealField::Raw` with the same Lock artifact ID,
+   application layout hash (`schema_hash`), signing domain and hash of the
+   entire unsigned slot (`commitment`). Count offsets from the first payload
+   byte, excluding the outer Molecule Bytes count. Set minimum, maximum and
+   placeholder to the same positive width.
+2. Call `raw_seal_schema(slot, &writers)` with the complete ordered plan.
+   Use its result as both the raw witness schema hash and the exclusive
+   claim ABI. This digest binds the slot, writer indexes, owner, verifier,
+   policy and seal declarations including the exact offsets. A different
+   reservation requires a fresh bundle. The claim must be the only claim
+   on this slot and must belong to the direct Lock group at its first
+   input. A shared read keeps the entire slot frozen.
+3. Use a builder-bound `SigningPlan::Lock` with a resolved fields, inputs
+   or segment profile. Supply live Cells to `Session::with_inputs`. The
+   application must approve the exact transcript and layout, authenticate
+   every response and check execution of the signed candidate. The layout
+   digest alone authorizes no writer. The original commitment continues
+   to identify the unsigned slot.
+
+A logical `Read::Seal` can depend on a raw writer. It selects only the
+final seal, excluding neighboring bytes. See the
+[raw session tests](../crates/cellscript-ckb-adapter/src/protocol_bundle/tests/recovery/signing_sessions/raw.rs).
 
 ### Resuming a session
 
@@ -567,7 +596,7 @@ The serialized proposal alone conveys no permission or chain evidence.
 
 ### Resolved Lock writers
 
-Session identity uses `cellscript-signing-session-v6`. Rebuild preparations
+Session identity uses `cellscript-signing-session-v7`. Rebuild preparations
 and plans together. Both the writer's `SigningPlan` and the request's
 `RequestTranscript` carry a required `kind` and `value`. The two kinds
 are `packed` and `lock`. Responses from earlier sessions cannot be imported.
@@ -636,7 +665,7 @@ extended, extendedCells, lockHash, profile)` in either generated SDK.
 The two returned reviews correspond to the Rust checker's
 `review_segment_extension`. This function cannot approve reuse or edit a
 raw slot. The external driver still owns the codec, signature and final
-execution checks. Prepared sessions only write authorized Lock fields.
+execution checks. Prepared sessions can only fill explicitly authorized ranges.
 
 ### Reads across changing witness sizes
 

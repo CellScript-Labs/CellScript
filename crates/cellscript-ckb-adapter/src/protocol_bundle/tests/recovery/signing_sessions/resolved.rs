@@ -105,9 +105,9 @@ fn standard_lock_waits_for_a_resizing_extra_then_matches_the_sdk() {
     let f = fixture(65, Some(1));
     let prep = prepare(&f);
     let mut wallet = group(&f, 0, Profile::SecpSighash {});
-    wallet.seal = Seal { slot: 0, offset: 0, placeholder: 65, minimum: 65, maximum: 65 };
+    wallet.seal = Seal { field: crate::signing::SealField::Lock {}, slot: 0, offset: 0, placeholder: 65, minimum: 65, maximum: 65 };
     let mut extra = writer(1);
-    extra.seal = Seal { slot: 1, offset: 0, placeholder: 1, minimum: 64, maximum: 64 };
+    extra.seal = Seal { field: crate::signing::SealField::Lock {}, slot: 1, offset: 0, placeholder: 1, minimum: 64, maximum: 64 };
     let start = |a, b| Session::with_inputs(&POLICY, &prep, &f.transaction, &f.cells, vec![a, b]);
     let mut session = start(wallet.clone(), extra.clone()).unwrap();
     let pending = session.ready().unwrap();

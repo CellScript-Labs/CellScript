@@ -98,3 +98,35 @@ pub(super) fn pack_slot(index: usize, witness: &WitnessWire) -> Result<Bytes> {
         }
     }
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct RawHead {
+    pub slot: u32,
+    pub schema: String,
+    pub domain: String,
+    pub commitment: String,
+}
+
+/// A raw head can be staged only when the admitted Lock owns the whole
+/// placeholder and no shared reader relies on its unsigned commitment.
+/// The ordinary SDK unlocker continues to freeze every raw slot.
+pub(super) fn raw_head(bundle: &BundleWire, group: &ProtocolBundleScriptGroupEvidence) -> Option<RawHead> {
+    if group.script_role != "lock" || !group.direct_script_group {
+        return None;
+    }
+    let index = group.input_indexes.iter().find(|input| input.group_index == 0)?.global_index;
+    let WitnessWire::Raw { raw } = bundle.transaction.witnesses.get(index as usize)? else {
+        return None;
+    };
+    let mut claims = bundle.witnesses.iter().filter(|claim| claim.index == index);
+    let owner = claims.next()?;
+    if claims.next().is_some() || owner.ownership != "exclusive-write" || owner.artifact != group.artifact {
+        return None;
+    }
+    Some(RawHead {
+        slot: index,
+        schema: raw.schema_hash.clone(),
+        domain: owner.signing_domain.clone()?,
+        commitment: raw.commitment.clone(),
+    })
+}
