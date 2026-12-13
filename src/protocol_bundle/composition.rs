@@ -1,8 +1,10 @@
 //! Bounded, advisory checks on a concrete assignment of existing ProtocolBundle roles.
 //! Only a fresh independent admission may supply facts to this analysis.
 use super::*;
+mod identity;
 mod producer;
 use cellscript_artifact_checker::effect_facts::{ContextSource, EffectFacts};
+pub use identity::{DerivedTypeId, TypeIdObservation};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
@@ -36,6 +38,8 @@ pub enum Requirement {
         index: u32,
         data: String,
     },
+    /// A concrete output identifier, derived independently of any external code claims.
+    DerivedTypeId(Box<DerivedTypeId>),
     /// A predicate for which this fragment has no decision procedure.
     Opaque {},
 }
@@ -60,6 +64,7 @@ pub struct Analysis {
     pub schema: &'static str,
     pub verdict: Verdict,
     pub rules_hash: String,
+    pub derived_type_ids: BTreeMap<String, TypeIdObservation>,
     pub bundle: ProtocolBundleReport,
     pub conflicts: Vec<ProtocolBundleConflict>,
     pub unknown: Vec<ProtocolBundleConflict>,
@@ -127,7 +132,10 @@ impl ProtocolBundleVerifier {
         let mut conflicts = report.conflicts.clone();
         let bundle = &report.bundle;
         assess_groups(bundle, &mut conflicts, &mut unknown);
-        assess_rules(bundle, rules, &projections, &mut conflicts, &mut unknown)?;
+        let mut derived_type_ids = assess_rules(bundle, rules, &projections, &mut conflicts, &mut unknown)?;
+        if !conflicts.is_empty() || unknown.iter().any(|issue| issue.code != "RC302") {
+            derived_type_ids.clear();
+        }
         conflicts.sort();
         conflicts.dedup();
         unknown.sort();
@@ -140,7 +148,8 @@ impl ProtocolBundleVerifier {
             Verdict::Compatible
         };
         Ok(Analysis {
-            schema: "cellscript-role-analysis-v1",
+            schema: "cellscript-role-analysis-v2",
+            derived_type_ids,
             verdict,
             rules_hash: protocol_json_commitment(rules)?,
             bundle: report,
@@ -246,7 +255,8 @@ fn assess_rules(
     projections: &BTreeMap<String, producer::Projection>,
     conflicts: &mut Vec<ProtocolBundleConflict>,
     unknown: &mut Vec<ProtocolBundleConflict>,
-) -> Result<()> {
+) -> Result<BTreeMap<String, TypeIdObservation>> {
+    let mut derived = BTreeMap::new();
     let roles: BTreeMap<_, _> = bundle.roles.iter().map(|r| ((r.artifact.as_str(), r.name.as_str()), r)).collect();
     let lookup = |role: &ProtocolPhysicalRoleRef| {
         roles
@@ -294,6 +304,18 @@ fn assess_rules(
                 if let Err((code, detail)) = producer::check(bundle, projections, role, cell, &rule.requirement) {
                     let destination = if code == "RC305" { &mut *unknown } else { &mut *conflicts };
                     push_conflict(destination, code, "output-result", key, owner, detail);
+                }
+            }
+            Requirement::DerivedTypeId(request) => {
+                request.validate()?;
+                match request.check(bundle, projections, role, cell) {
+                    Ok(observation) => {
+                        derived.insert(name.clone(), observation);
+                    }
+                    Err((code, detail)) => {
+                        let destination = if code == "RC305" { &mut *unknown } else { &mut *conflicts };
+                        push_conflict(destination, code, "type-id", key, owner, detail);
+                    }
                 }
             }
             Requirement::Capacity { start, amount } => {
@@ -356,5 +378,5 @@ fn assess_rules(
             }
         }
     }
-    Ok(())
+    Ok(derived)
 }

@@ -7,6 +7,8 @@ use cellscript_artifact_checker::effect_facts::{ContextAccess, LifecycleOperatio
 pub(super) struct Projection {
     created: Option<(usize, String)>,
     reads: BTreeSet<(u64, u64)>,
+    pub(super) type_hash_reads: BTreeSet<u64>,
+    pub(super) type_args_reads: BTreeSet<u64>,
 }
 
 impl Projection {
@@ -41,6 +43,27 @@ impl Projection {
                     && let (Some(index), Some(bytes)) = (site.index.value, site.range.length.value)
                 {
                     result.reads.insert((index, bytes));
+                }
+            }
+        }
+        if effects.context_reads().iter().any(|read| read.source == ContextSource::Output && read.access == ContextAccess::TypeScript)
+        {
+            for access in accesses {
+                let site = &access.provenance;
+                if access.syscall == "LOAD_CELL_BY_FIELD"
+                    && site.source.resolved_source == "Output"
+                    && site.index.kind == "static"
+                    && let Some(index) = site.index.value
+                {
+                    match access.operation.as_str() {
+                        "cell-type-hash-read" if site.range.length.kind == "static" && site.range.length.value == Some(32) => {
+                            result.type_hash_reads.insert(index);
+                        }
+                        "cell-type-script-args32-read" => {
+                            result.type_args_reads.insert(index);
+                        }
+                        _ => {}
+                    }
                 }
             }
         }

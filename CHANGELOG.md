@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+[Role analysis v2](docs/CELLSCRIPT_ROLE_ANALYSIS.md#derived-output-identifiers)
+checks creation identifiers against the first CellInput, output position,
+producer deployment and independently admitted reader. Recipe can require
+the exact identifier while the behavior of an external Script stays unknown.
+
 [External Lock review](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#external-lock-message-review)
 reconstructs standard single-signature and resolved-input messages from
 packed transactions and ordered Cell observations. The adapter checks

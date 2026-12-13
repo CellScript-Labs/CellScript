@@ -2491,3 +2491,164 @@ fn check_role_assignment(root: &std::path::Path, manifest: &serde_json::Value) {
         assert!(json.contains(if success { "compatible" } else { "RC202" }), "{json}");
     }
 }
+
+#[test]
+fn protocol_bundle_checks_derived_type_identity_without_trusting_output_data() {
+    use cellscript::protocol_bundle::{
+        composition::{DerivedTypeId, Requirement, RoleRule, Verdict},
+        ProtocolBundleInput, ProtocolBundleVerifier, ProtocolPhysicalRoleRef,
+    };
+    use ckb_testtool::ckb_types::{packed, prelude::*};
+    use serde_json::json;
+    use std::collections::BTreeMap;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("reader.cell"),
+        r#"
+module example::reader;
+pub action accept() {
+    let expected = Hash::from_bytes(ckb::cell_type_args32(source::output(0)));
+    require ckb::cell_type_hash(source::output(1)) == expected;
+}
+"#,
+    )
+    .unwrap();
+    for args in [
+        &[
+            "reader.cell",
+            "--target",
+            "riscv64-elf",
+            "--target-profile",
+            "ckb",
+            "--artifact-assurance",
+            "independent",
+            "-o",
+            "reader.elf",
+        ][..],
+        &[
+            "gen-builder",
+            "--metadata",
+            "reader.elf.meta.json",
+            "--target",
+            "typescript",
+            "--action",
+            "accept",
+            "--output",
+            "builder",
+            "--json",
+        ],
+    ] {
+        let run = Command::new(env!("CARGO_BIN_EXE_cellc")).current_dir(root).args(args).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    }
+    let code = hex::encode(cellscript::ckb_blake2b256(&std::fs::read(root.join("reader.elf")).unwrap()));
+    let network = json!({"chain_id":"ckb-testnet","genesis_hash":format!("0x{}", "0".repeat(64))});
+    let dep = |byte: &str| json!({"dep_type":"code", "out_point":{"tx_hash":format!("0x{}",byte.repeat(64)),"index":1}});
+    let lock = json!({"hash_type":"data1","code_hash":format!("0x{}","3".repeat(64)),"args":"0x"});
+    let first = packed::CellInput::new_builder().since(0x1234u64).previous_output(packed::OutPoint::new([0x44; 32].pack(), 7)).build();
+    let mut preimage = first.as_slice().to_vec();
+    preimage.extend_from_slice(&1u64.to_le_bytes());
+    let hash = cellscript::ckb_blake2b256(&preimage);
+    let mut verifier = ProtocolBundleVerifier::default();
+    for size in [20, 32] {
+        let identifier = format!("0x{}", hex::encode(&hash[..size]));
+        let producer = packed::Script::new_builder()
+            .code_hash([0x88; 32].pack())
+            .hash_type(2u8)
+            .args(ckb_testtool::ckb_types::bytes::Bytes::copy_from_slice(&hash[..size]).pack())
+            .build();
+        let script_hash = format!("0x{}", hex::encode(producer.calc_script_hash().as_slice()));
+        let script = json!({"hash_type":"data1","code_hash":format!("0x{}","8".repeat(64)), "args":identifier});
+        let reader = json!({"hash_type":"data2","code_hash":format!("0x{code}"), "args":script_hash});
+        let input: ProtocolBundleInput = serde_json::from_value(json!({
+            "schema":"cellscript-protocol-bundle-input-v1","network":network,
+            "artifacts":[{"id":"reader","package_coordinate":"example/reader@1.0.0",
+                "lock_node_id":"reader@1.0.0|path:reader|env=default|features=default",
+                "entry":{"kind":"action","name":"accept"},"script_role":"type",
+                "files":{"artifact":"reader.elf","metadata":"reader.elf.meta.json","source_map":"reader.elf.sourcemap.json",
+                    "lowering_record":"reader.elf.lowering.json","builder_manifest":"builder/cellscript-builder-manifest.json"},
+                "deployment":{"network":network,"artifact_hash":code,"script":reader,"code_cell_dep":dep("1")}}],
+            "transaction":{"version":0,
+                "inputs":[{"cell_commitment":format!("0x{}","4".repeat(64)),"capacity":110_000_000_000u64,
+                    "lock":lock,"since":0x1234,"out_point":{"tx_hash":format!("0x{}","4".repeat(64)),"index":7},"data":"0x"}],
+                "outputs":[{"cell_commitment":format!("0x{}","5".repeat(64)),"capacity":50_000_000_000u64,
+                    "lock":lock,"type":reader,"data":"0x"},
+                    {"cell_commitment":format!("0x{}","6".repeat(64)),"capacity":50_000_000_000u64,
+                    "lock":lock,"type":script,"data":"0x"}],
+                "cell_deps":[dep("1"),dep("2")],"witnesses":[{}],"header_deps":[],
+                "fee_policy_hash":format!("0x{}","6".repeat(64)),"change_policy_hash":format!("0x{}","7".repeat(64))},
+            "roles":[{"artifact":"reader","name":"read","location":"output","index":1,"ownership":"shared-read","expected_type":script},
+                {"artifact":"reader","name":"anchor","location":"output","index":0,"ownership":"exclusive","expected_type":reader}],
+            "cell_deps":[{"artifact":"reader","name":"reader-code","index":0,"cell_dep":dep("1")}]
+        })).unwrap();
+        let unbound = verifier.analyze_roles(&input, root, &BTreeMap::new()).unwrap();
+        assert!(unbound.derived_type_ids.is_empty());
+        let reader_handle_hash = unbound.bundle.bundle.artifacts[0].exact_handle_hash.clone().unwrap();
+        let request = DerivedTypeId {
+            producer: serde_json::from_value(
+                json!({"network":network,"artifact_hash":"8".repeat(64),"script":script,"code_cell_dep":dep("2")}),
+            )
+            .unwrap(),
+            reader_handle_hash,
+            index: 1,
+            reader_index: 0,
+        };
+        let rules = |r| {
+            BTreeMap::from([(
+                "id".into(),
+                RoleRule {
+                    role: ProtocolPhysicalRoleRef { artifact: "reader".into(), claim: "read".into() },
+                    requirement: Requirement::DerivedTypeId(Box::new(r)),
+                },
+            )])
+        };
+        let checks = rules(request.clone());
+        let observed = verifier.analyze_roles(&input, root, &checks).unwrap();
+        assert_eq!(observed.verdict, Verdict::Unknown, "{:?}", observed.conflicts);
+        assert!(observed.require_compatible().is_err());
+        assert!(observed.unknown.iter().all(|d| d.code == "RC302"));
+        assert_eq!(observed.derived_type_ids["id"].identifier, identifier);
+        assert_eq!(observed.derived_type_ids["id"].script_hash, script_hash);
+        use cellscript::protocol_bundle::recipe::{Recipe, RecipeDerivedTypeId, RecipeRole};
+        let recipe: Recipe = serde_json::from_value(json!({
+            "roots":["accept"],
+            "actions":{"accept":{"inputs":["funding"],"outputs":["reader","record"],
+                "entry":{"location":"output","port":"reader","entry":{"kind":"action","name":"accept"},
+                    "script_role":"type","script":reader}}}
+        })).unwrap();
+        let plan = recipe.plan().unwrap();
+        let mut requirement = RecipeDerivedTypeId {
+            output: RecipeRole::new("accept", "record"), reader_action: "accept".into(),
+            reader: checks["id"].role.clone(), reader_handle_hash: request.reader_handle_hash.clone(),
+            producer: request.producer.clone(),
+        };
+        let derived = plan.check_derived_type_id(&mut verifier, &input, root, &requirement).unwrap();
+        assert_eq!(derived.derived_type_ids["creation"].identifier,identifier);
+        requirement.output.port = "reader".into();
+        assert!(plan.check_derived_type_id(&mut verifier,&input,root,&requirement).is_err());
+        requirement.output.port = "record".into();
+        let mut incomplete = input.clone();
+        incomplete.transaction.inputs[0].since = None;
+        assert!(plan.check_derived_type_id(&mut verifier,&incomplete,root,&requirement).is_err());
+        let missing = verifier.analyze_roles(&incomplete, root, &checks).unwrap();
+        assert!(missing.derived_type_ids.is_empty() && missing.unknown.iter().any(|d| d.code == "RC305"));
+        for case in ["since", "duplicate", "missing", "code", "reader", "position"] {
+            let mut changed = input.clone();
+            let mut r = request.clone();
+            match case {
+                "since" => changed.transaction.inputs[0].since = Some(0),
+                "duplicate" => changed.transaction.outputs.push(changed.transaction.outputs[1].clone()),
+                "missing" => {
+                    changed.transaction.cell_deps.pop();
+                }
+                "code" => r.producer.artifact_hash = "9".repeat(64),
+                "reader" => r.reader_handle_hash = "9".repeat(64),
+                _ => r.index = 0,
+            }
+            let failure = verifier.analyze_roles(&changed, root, &rules(r)).unwrap();
+            assert_eq!(failure.verdict, Verdict::Conflict, "{case}");
+            assert!(failure.derived_type_ids.is_empty());
+        }
+    }
+}

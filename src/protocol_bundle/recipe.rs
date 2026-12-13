@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod allocation;
 mod results;
 pub use allocation::{RecipeUnitAllocation, RecipeUnitAllocationOutcome, RecipeUnitRequest};
-pub use results::RecipeTypedResult;
+pub use results::{RecipeDerivedTypeId, RecipeTypedResult};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

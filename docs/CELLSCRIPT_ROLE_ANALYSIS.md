@@ -50,6 +50,7 @@ output zero are different slots. Two inputs spending one OutPoint conflict.
 | `capacity` | Allocate a positive output interval from `start` through `start + amount`, excluding the end, in shannons. Reject overflow, excess and overlap across all roles at that output. |
 | `data` | Compare exact bytes at a byte offset. Omit `exact_size` to leave the total length open. Missing data remains unknown. |
 | `produced` | Bind a closed typed result as specified below. |
+| `derived-type-id` | Check an output identifier derived from the actual first input and the absolute output position. |
 | `opaque` | Record an unresolved application predicate. |
 
 An allocation represents an application requirement on physical capacity.
@@ -84,9 +85,48 @@ cannot establish a result from an opaque binary. An application that needs
 a guaranteed result must require the rule and successful execution of all
 participating groups on the same transaction.
 
+## Derived output identifiers
+
+Use `derived-type-id` for a narrowly defined creation result from an
+independently reviewed external Type. It establishes a byte relation that
+can be checked even when the producer has no CellScript artifact.
+
+1. Pin the exact `producer` deployment, including the network, immutable
+   code hash, direct code CellDep and complete Script with arguments.
+   Supply the independently admitted reader's `reader_handle_hash`.
+2. The rule's shared read claim selects output `index` with that exact
+   Type. The reader owns output `reader_index` and expects its own Type
+   there. Each Type must have one output, no inputs and a distinct code
+   dependency. The reader's arguments must equal the producer's complete
+   32-byte Script hash.
+3. The checker hashes the packed first CellInput followed by the absolute
+   output index encoded as little-endian u64. All 20 or 32 producer
+   argument bytes must match the corresponding prefix of that CKB digest.
+   Missing OutPoint or since values leave the result unknown.
+4. The independently admitted reader must have static accesses to the Type
+   hash at the producer output and the 32-byte Type arguments at its own
+   output. A read site does not prove a comparison executed. Review the
+   reader's operation and verify both groups on the same final transaction.
+
+The report records each successful observation under `derived_type_ids`
+by rule name. Any conflict or an unresolved check other than RC302 clears
+these observations. An external Lock or Type retains RC302 even when the
+identifier is known. Resolving the identifier grants no typed data claim,
+payment credit, authorization, evidence of live code or guarantee about
+external program behavior.
+
+In Rust, call `RecipePlan::check_derived_type_id` with a
+[RecipeDerivedTypeId](../src/protocol_bundle/recipe/results.rs) requirement,
+a verifier and the original bundle input and base directory. The method
+derives coordinates from named output ports, rechecks the selected reader
+and all existing typed results, and requires the creation observation.
+A missing or unsupported requirement fails. Inspect the returned analysis
+for all other obligations and require separate execution evidence.
+Use `require_compatible` when the whole assignment must be established.
+
 ## Diagnostics and evidence
 
-The `cellscript-role-analysis-v1` report includes the checked bundle,
+The `cellscript-role-analysis-v2` report includes the checked bundle,
 a commitment to the named rules, a verdict, conflicts and unknowns.
 The ordinary bundle retains claims, entry and source-map hashes, ProofPlan
 validation and checker reports. Each diagnostic points to a physical key or
