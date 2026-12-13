@@ -460,6 +460,37 @@ assurance modes reproduced all 69 operation entries across the twenty
 repositories, including 2,425 ProofPlan records per mode. Each mode reported
 480 SDK passes and 348 conditional skips.
 
+### Selecting a caller after a proof changes
+
+The [two-caller CPC policy](https://github.com/CellScript-Labs/cellscript-cobuild/tree/a80fa3d2a49e7a776e1cf233e2dcd248bf73bdf7/research/branch-review)
+reads four bytes at offset 24 in the second witness. A blank proof and a
+populated proof took different paths to the same digest. Both paths still
+required every approval. The [adapter at f5323133c](https://github.com/CellScript-Labs/CellScript/commit/f5323133c9883b939f29c9a852b5a6f6928468fa)
+requires the application to select a caller from the concrete transaction
+before each execution. It checks the observed call and digest against the
+selected site and policy request, including during wallet signing.
+
+Each of two deployments recorded 22 returns to address 74188 and 76 to
+74824 from entry 76984. Across both trials the adapter rejected 152 probes
+that selected the other caller despite equal digests. It also rejected 44
+signed reviews with missing traces and 44 with traces retained by the
+observer. Separately, the nodes committed ten signed transitions and refused
+44 controls. Offline replay reproduced all ten receipt files byte for byte.
+
+| Four approvals, full reservations and independent assurance | First trial | Repeat |
+| --- | ---: | ---: |
+| Five local Type probes, cycles | 38,926,861 | 38,904,080 |
+| Signed Type group, cycles | 14,999,014 | 14,995,562 |
+| Complete signed transaction, cycles | 16,716,314 | 16,762,310 |
+| Parent instructions | 62,812 | 62,825 |
+| Parent stack, bytes | 17,872 | 17,872 |
+| Touched parent memory, bytes | 45,056 | 45,056 |
+
+For each fixed source, both assurance modes produced identical ELF bytes
+at 4a38eb910 and f5323133c. Adding the branch to the policy increased the
+Type from 23,600 to 24,424 bytes. Fresh deployments changed the outpoints
+and keys. Their cycle counts cannot isolate the cost of the branch.
+
 ## Feedback register
 
 | Observation | Reproduction and disposition |
@@ -522,7 +553,8 @@ Verify resolution and ordered reads inside the guest for every supported
 legacy profile. Extend the observed branch and bounded iteration checks
 to the remaining production candidates. Extend the checked builder binding to the remaining
 signer policies. Extend the execution checks beyond the single-Cell
-unanimous CPC policy and its standard wallet. In particular, demonstrate
-how the signer selects a branch when the policy inspects the seal itself.
+unanimous CPC policy and its standard wallet. Policies that change the
+message or the required authorities based on proof bytes still need
+separate review. The two-caller trial held both fixed.
 Repeat the assurance checks whenever a deployment's executable changes.
 Full backend acceptance and ABI approval remain open.
