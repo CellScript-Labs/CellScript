@@ -421,6 +421,7 @@ impl CodeGenerator {
             | RuntimeHelper::CkbRawTransactionHashWithoutCellDeps
             | RuntimeHelper::CkbTransactionBlake2bGather
             | RuntimeHelper::CkbTransactionBlake2bPersonalized
+            | RuntimeHelper::CkbTransactionBlake2bFramed
             | RuntimeHelper::CkbWitnessBlake2bSelectChunks
             | RuntimeHelper::CkbWitnessBlake2bSpan
             | RuntimeHelper::CkbWitnessBoundedBlake2b
@@ -1387,6 +1388,7 @@ impl CodeGenerator {
             helper,
             RuntimeHelper::CkbTransactionBlake2bGather
                 | RuntimeHelper::CkbTransactionBlake2bPersonalized
+                | RuntimeHelper::CkbTransactionBlake2bFramed
                 | RuntimeHelper::CkbWitnessBlake2bSelectChunks
         ) {
             let select = helper == RuntimeHelper::CkbWitnessBlake2bSelectChunks;
@@ -1396,8 +1398,12 @@ impl CodeGenerator {
             };
             let vector_start = if select { 3 } else { 0 };
             let personalized = helper == RuntimeHelper::CkbTransactionBlake2bPersonalized;
-            let valid = args.len() == if select { 6 } else if personalized { 5 } else { 4 }
+            let framed = helper == RuntimeHelper::CkbTransactionBlake2bFramed;
+            let valid = args.len() == if select || framed { 6 } else if personalized { 5 } else { 4 }
                 && args.iter().enumerate().skip(vector_start).all(|(index, arg)| {
+                    if framed && index == 5 {
+                        return matches!(arg, IrOperand::Const(IrConst::U64(_)));
+                    }
                     let element = if !select && index < 2 { IrType::U64 } else { IrType::U8 };
                     matches!(arg, IrOperand::Var(var) if var.ty.vector_element() == Some(&element) && self.stack_collection_vars.contains(&var.id))
                 });
@@ -1417,7 +1423,7 @@ impl CodeGenerator {
                 self.emit_operand_to_register(&format!("a{index}"), arg);
             }
             self.emit_sp_addi(
-                if select {
+                if select || framed {
                     "a6"
                 } else if personalized {
                     "a5"

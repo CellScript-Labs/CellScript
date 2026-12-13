@@ -735,11 +735,11 @@ pub(super) fn body_ckb_runtime_features(
                     features.insert("ckb-transaction-hash".to_string());
                 }
                 ir::IrInstruction::Call { func, .. }
-                    if matches!(func.runtime_helper(), Some(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbTransactionBlake2bGather | cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbTransactionBlake2bPersonalized | cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbWitnessBlake2bSelectChunks)) =>
+                    if matches!(func.runtime_helper(), Some(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbTransactionBlake2bGather | cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbTransactionBlake2bPersonalized | cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbTransactionBlake2bFramed | cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbWitnessBlake2bSelectChunks)) =>
                 {
                     features.insert("ckb-blake2b".to_string());
                     features.insert("ckb-gather-hash".to_string());
-                    if func.runtime_helper() == Some(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbTransactionBlake2bPersonalized) {
+                    if matches!(func.runtime_helper(), Some(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbTransactionBlake2bPersonalized | cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbTransactionBlake2bFramed)) {
                         features.insert("blake2b-256-personalized".to_string());
                     }
                 }

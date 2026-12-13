@@ -7,6 +7,7 @@ use super::*;
 
 mod gather;
 pub(super) const GATHER: &str = "runtime:__ckb_transaction_blake2b_gather";
+pub(super) const FRAMED: &str = "runtime:__ckb_transaction_blake2b_framed";
 pub(super) const PERSONALIZED: &str = "runtime:__ckb_transaction_blake2b_personalized";
 const PERSONALIZED_SEGMENTS: &str = "runtime:__cellscript_blake2b_personalized_segments";
 const SEGMENTS: &str = "runtime:__cellscript_blake2b_segments";
@@ -24,14 +25,14 @@ pub(super) fn syscall(owner: &str) -> Option<u64> {
 }
 
 pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf, owner: &str) -> Result<(), CheckerError> {
-    let personalized = owner == PERSONALIZED;
+    let personalized = matches!(owner, PERSONALIZED | FRAMED);
     let segmented = personalized || owner == GATHER;
     let words = elf.instructions.iter().map(|word| (word.address, word.word)).collect();
     let targets = elf.control_flow.iter().map(|edge| (edge.address, edge.target)).collect();
     let (start, end) = extent(record, elf, owner)?;
     let mut c = Decoder { pc: start, words: &words, targets: &targets, labels: BTreeMap::new(), branches: Vec::new() };
     if segmented {
-        gather::wrapper(&mut c, record, personalized)?;
+        gather::wrapper(&mut c, record, personalized, owner == FRAMED)?;
     } else if owner == BOUNDED_WITNESS {
         if end - start == 8 {
             c.li(10, 1)?;

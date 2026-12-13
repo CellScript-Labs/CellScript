@@ -76,7 +76,7 @@ function transcriptBlake2b(personalization: Uint8Array, chunks: readonly Uint8Ar
 
 type ByteConstraint = {kind: "dynamic"} | {kind: "literal"; bytes: readonly number[]} | {kind: "width"; length: number};
 type Coordinate = {kind: "dynamic" | "out-of-range"} | {kind: "literal"; value: number}
-  | {kind: "packed-u32-le"; offset: number; subtract: number};
+  | {kind: "packed-u32-le"; offset: number; subtract: number; add: number};
 type ColumnConstraint = {kind: "dynamic"} | {kind: "ordered"; values: readonly Coordinate[]};
 
 function checkTranscriptArguments(index: number, packed: Uint8Array, input: PackedTranscript): void {
@@ -91,8 +91,9 @@ function checkTranscriptArguments(index: number, packed: Uint8Array, input: Pack
         const n = input.spans[i][key];
         if (item.kind === "dynamic") return true;
         if (item.kind === "literal") return n === item.value;
-        return item.kind === "packed-u32-le" && item.offset <= view.byteLength - 4 &&
-          view.getUint32(item.offset, true) - item.subtract === n;
+        if (item.kind !== "packed-u32-le" || item.offset > view.byteLength - 4) return false;
+        const start = view.getUint32(item.offset, true) - item.subtract;
+        return start >= 0 && start + item.add === n;
       }));
   if (!bytes(rules.personalization, input.personalization) || !bytes(rules.prefix, input.prefix) ||
       !bytes(rules.suffix, input.suffix) || !column(rules.offsets, "offset") || !column(rules.lengths, "length")) {
@@ -109,6 +110,10 @@ export function packedTranscriptDigest(index: number, packed: Uint8Array, input:
       !(input.suffix instanceof Uint8Array) || input.suffix.length > 256 ||
       !Array.isArray(input.spans) || input.spans.length > 32) {
     throw new Error("Unknown transcript site or out-of-bounds parameters");
+  }
+  const frames: readonly string[] = signingTranscripts[index].frames;
+  if (frames.length !== 0) {
+    throw new Error("Framed signing operations require reviewSigningSite");
   }
   const kind: string = signingTranscripts[index].personalization.kind;
   if (kind === "ckb-default-hash") {
@@ -152,7 +157,7 @@ export interface PackedTranscriptReview {
  */
 export function reviewPackedTranscript(index: number, packed: Uint8Array, input: PackedTranscript): PackedTranscriptReview {
   const site = signingTranscripts[index];
-  if (!Number.isSafeInteger(index) || !site || site.profile !== "cellscript-packed-transaction-blake2b-256-v1" ||
+  if (!Number.isSafeInteger(index) || !site || String(site.profile) !== "cellscript-packed-transaction-blake2b-256-v1" ||
       !(packed instanceof Uint8Array) || packed.length > 0xffffffff || !Array.isArray(input.spans) || input.spans.length > 32) {
     throw new Error("Unknown transcript site or invalid packed input");
   }
@@ -206,9 +211,23 @@ export type ResolvedSigningMessage =
   | {kind: "direct"; bytes: number[]}
   | {kind: "blake2b256"; digest: number[]};
 
+/** Match the profile, framing and arguments against an admitted builder
+ * site before constructing the descriptor or hashing any signing bytes. */
+export function reviewSigningSite(index: number, packed: Uint8Array, input: ResolvedSigningTranscript) {
+  if (!Number.isSafeInteger(index) || index < 0 || index >= signingTranscripts.length) {
+    throw new Error("Unknown signing site");
+  }
+  return resolveSigningMessage(packed, input, index);
+}
+
 /** Independently reconstruct a session message from the candidate and ordered
  * reads. Check the authenticated plan and verifier separately before signing. */
 export function reviewSigningMessage(packed: Uint8Array, input: ResolvedSigningTranscript):
+    {descriptor: string; message: ResolvedSigningMessage} {
+  return resolveSigningMessage(packed, input);
+}
+
+function resolveSigningMessage(packed: Uint8Array, input: ResolvedSigningTranscript, index?: number):
     {descriptor: string; message: ResolvedSigningMessage} {
   const fields = (value: unknown, ...expected: string[]) => {
     if (!value || typeof value !== "object" || Array.isArray(value) ||
@@ -262,6 +281,23 @@ export function reviewSigningMessage(packed: Uint8Array, input: ResolvedSigningT
   }
   chunks.push(Uint8Array.from(suffix));
   const plain = kind === "blake2b256" && parts.every(p => p.frame === "raw");
+  if (index !== undefined) {
+    const site = signingTranscripts[index];
+    const frames: readonly string[] = site.frames;
+    const profile = plain ? "cellscript-packed-transaction-blake2b-256-v1" : "cellscript-framed-transaction-blake2b-256-v1";
+    if (kind !== "blake2b256" || site.profile !== profile ||
+        (plain ? frames.length !== 0 : frames.length !== parts.length || frames.some((f, i) => f !== parts[i].frame))) {
+      throw new Error("Signing frames differ from the typed hash operation");
+    }
+    if (String(site.personalization.kind) === "ckb-default-hash" &&
+        (!plain || String.fromCharCode(...personalization) !== "ckb-default-hash")) {
+      throw new Error("Incorrect fixed transcript domain");
+    }
+    checkTranscriptArguments(index, packed, {
+      personalization: Uint8Array.from(personalization), prefix: Uint8Array.from(prefix),
+      suffix: Uint8Array.from(suffix), spans: parts.map(p => p.span)
+    });
+  }
   const mode = kind === "direct" ? {kind} : {kind, personalization};
   const profile = plain ? "cellscript-packed-transaction-blake2b-256-v1" : "cellscript-resolved-signing-message-v1";
   const value = plain ? {personalization, prefix, spans: parts.map(p => p.span), suffix} : {mode, parts, prefix, suffix};

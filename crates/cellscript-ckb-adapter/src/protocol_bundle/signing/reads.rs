@@ -16,11 +16,11 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Read {
     /// Absolute range. When any seal can resize, this must precede the witness vector.
-    Packed(Span),
+    Packed { span: Span, frame: Frame },
     /// Witness contents with the selected length framing at this position.
     Witness { slot: u32, frame: Frame },
     /// Exactly one final seal in its author's lock field.
-    Seal { writer: usize },
+    Seal { writer: usize, frame: Frame },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,15 +50,13 @@ impl Transcript {
         let mut parts = Vec::with_capacity(self.reads.len());
         let witnesses = tx.as_reader().witnesses();
         for read in &self.reads {
-            let mut frame = Frame::Raw;
-            let span = match read {
-                Read::Packed(s) => s.clone(),
-                Read::Witness { slot, frame: framing } => {
-                    frame = *framing;
+            let (span, frame) = match read {
+                Read::Packed { span, frame } => (span.clone(), *frame),
+                Read::Witness { slot, frame } => {
                     let raw = witnesses.get(*slot as usize).context("missing transcript witness")?.raw_data();
-                    span(tx, raw)?
+                    (span(tx, raw)?, *frame)
                 }
-                Read::Seal { writer } => {
+                Read::Seal { writer, frame } => {
                     let target = &writers.get(*writer).context("unknown seal reader target")?.seal;
                     let raw = witnesses.get(target.slot as usize).context("missing seal slot")?.raw_data();
                     let lock = WitnessArgsReader::from_slice(raw)?.lock().to_opt().context("missing seal lock")?.raw_data();
@@ -74,7 +72,7 @@ impl Transcript {
                         }
                     }
                     let end = start.checked_add(width(*writer)?).context("seal extent overflow")?;
-                    span(tx, lock.get(start..end).context("resolved seal outside lock")?)?
+                    (span(tx, lock.get(start..end).context("resolved seal outside lock")?)?, *frame)
                 }
             };
             parts.push(Part { span, frame });

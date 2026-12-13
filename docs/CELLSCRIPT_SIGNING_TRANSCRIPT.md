@@ -31,7 +31,7 @@ This test vector hashes `abc` under `ckb-tcob-sighash`. The expected digest is
    available to the executing script, including witnesses. There are no
    implicit lengths, separators, substitutions, input Cell resolutions or
    witness exclusions. Repeated and overlapping reads retain multiplicity.
-3. Use at most 32 offset and length pairs. Each local byte string other than
+3. Use at most 32 ranges. Each local byte string other than
    the domain is limited to 256 bytes. Counts must match. An empty range may
    begin at the end of the transaction. Invalid ranges, arithmetic overflow,
    unavailable data and oversize vectors fail closed.
@@ -60,26 +60,56 @@ byte vectors. Use `bytes::concat` for static message components and
 framing is explicit. `ckb::transaction_blake2b_gather(ranges, prefix, suffix)`
 uses the fixed `ckb-default-hash` parameter.
 
+### Length prefixes on individual reads
+
+The personalized call also accepts inline triples. For example, if the
+packed bytes at offset 16 are `abc`, the following code hashes the local
+prefix, `03 00 00 00 61 62 63`, eight zero bytes, `61` and the local suffix.
+
+```cell
+fn framed_digest() -> Hash {
+    return ckb::transaction_blake2b_personalized(
+        [(16, 3, "u32-le"), (19, 0, "u64-le"), (16, 1, "raw")],
+        b"prefix", b"suffix", b"CellScript-v1",
+    );
+}
+```
+
+Use one literal per read. `"raw"` adds no bytes, `"u32-le"` adds four and
+`"u64-le"` adds eight. Lengths count only the original payload bytes.
+Tuple arities cannot be mixed. A list containing only raw reads uses
+the same executable path as pairs. Runtime columns support raw reads only.
+
+The framed operation has profile `cellscript-framed-transaction-blake2b-256-v1`.
+Its sixth operand packs the frames into one u64, starting at the low
+two bits. Values 1, 2 and 3 select raw, u32 and u64 respectively. The
+runtime rejects a missing or extra frame and rejects lengths outside
+the u32 coordinate space. It streams up to 66 descriptors, including
+prefix and suffix. The 1,712-byte wrapper frame holds descriptors and
+local state. It does not hold a copy of the message. This size excludes
+the caller, hash engine and other active frames.
+
 ## Review and replay
 
 The compiler records typed local IDs for offsets, lengths, prefix, suffix
 and result at each entry, block and operation. A personalized operation
 also names its domain local with `{"kind":"local","id":n}`. The fixed gather
 binds `{"kind":"ckb-default-hash"}` and has four operands. The independent
-checker reconstructs both forms, checks their respective runtime accesses
+checker reconstructs these calls, checks their respective runtime accesses
 and verifies the streaming machine contract. ProofPlan records how the
 domain is initialized.
 
-Each site carries required `constraints` reconstructed from the typed
-operations in the same block. Rebuild the metadata and generated SDK
-together. An older site missing this record fails validation.
+Each site carries mandatory `frames` and `constraints` derived from the typed
+operations. The frames list is empty on the plain profile. A framed
+site records every tag in order, including raw reads. Rebuild the metadata
+and generated SDK together. Sites missing either field fail validation.
 
 | Constraint | Checked by the Rust and generated TypeScript evaluators |
 | --- | --- |
 | Literal bytes | Exact value and declared length, including trailing zeros in personalization. |
 | Width | Exact byte count when fixed-width components have dynamic contents. |
 | Ordered column | Exact number of coordinates, preserving their order, repeats and zero-length reads. |
-| Packed u32 | Read four little-endian bytes at a literal offset, then apply a checked subtraction. A short read or underflow rejects. |
+| Packed u32 | Read four little-endian bytes at a literal offset, then apply checked subtraction and addition in that order. A short read, intermediate underflow or final overflow rejects. |
 | Dynamic | The application resolves the value and authenticates its source. Profile limits and span checks still apply. |
 
 For the `policy_digest` helper above, the SDK checks a single span
@@ -99,14 +129,16 @@ vector and its writes. Shared vectors, short or different domains,
 intervening operations and bodies with tracked borrows keep the original
 path. No span reads are merged or reordered.
 
-Use `Site::digest(&input, packed)` to evaluate an admitted site in Rust.
-This method and both generated TypeScript evaluators reject any other
-domain at a fixed gather. For a prepared session, call
-`Request::check_packed_site` with the admitted site and current candidate
-before wallet dispatch and during revalidation. This also checks the
-descriptor and digest. A direct message or an interleaved frame cannot
-be compared to a plain packed hash site. Use `reviewSigningMessage` to
-replay such host messages under their own contracts.
+For a plain site, use `Site::digest(&input, packed)` or the generated
+`packedTranscriptDigest`. These APIs reject framed sites. For either
+hash profile, use `Site::signing_digest(&transcript, packed)` in Rust or
+`reviewSigningSite(index, packed, transcript)` in TypeScript. Both check
+the profile, domain, ordered frames and argument constraints. Compare
+the descriptor and the tagged digest with the authorized request.
+For a prepared session call `Request::check_packed_site` before wallet
+dispatch and again during revalidation. A direct message cannot match
+a hash site. `reviewSigningMessage` replays a host message independently
+and makes no claim about the selected executable.
 
 The Rust `cellscript_artifact_checker::transcript::PackedTranscript` exposes
 `chunks`, `descriptor_hash` and `digest`. Descriptors use u32 packed byte
@@ -128,7 +160,7 @@ of their union in the packed transaction. Bytes outside those reads may
 still affect prefix or suffix computation or another signer's message.
 The summary grants no write permission.
 
-The descriptor hash uses CKB BLAKE2b-256 over the profile name in UTF-8,
+The plain descriptor hash uses CKB BLAKE2b-256 over the profile name in UTF-8,
 one zero byte and compact JSON. Field order is `personalization`, `prefix`,
 `spans`, `suffix`. Local bytes are unsigned decimal arrays. Each span
 contains `offset` followed by `length`. The checker hashes the typed Rust
@@ -280,19 +312,21 @@ authority provider.
 Each writer supplies a [Transcript](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/reads.rs).
 The ordered reads are part of the authorized plan. Each request includes
 the concrete transcript for independent replay. The current session
-identity uses `cellscript-packed-signing-session-v3`. Rebuild preparations
+identity uses `cellscript-packed-signing-session-v4`. Rebuild preparations
 and signing plans for this profile. Earlier session records are rejected.
 
 | Read | Bytes and prerequisites |
 | --- | --- |
-| `Packed` | An absolute range. When a seal can resize, the range must end before or at the witness vector start. |
+| `Packed { span, frame }` | An absolute range. When a seal can resize, the range must end before or at the witness vector start. |
 | `Witness { slot, frame }` | A complete witness payload without its Molecule Bytes count. Wait for all writers in it and earlier slots that can move its start. |
-| `Seal` | A named writer's final lock bytes. Wait for that writer and any preceding variable-width seals that can shift its position. |
+| `Seal { writer, frame }` | A named writer's final lock bytes. Wait for that writer and any preceding variable-width seals that can shift its position. |
 
-For each witness, `Frame::Raw` emits only the payload. `Frame::U32Le`
+For each read, `Frame::Raw` emits only the payload. `Frame::U32Le`
 and `Frame::U64Le` emit the current payload size in the named width
 immediately before that payload. Every read retains its own frame,
-including repeated and present-empty witnesses. A missing witness rejects.
+including repeated and present-empty witnesses. A seal length uses
+the final response width even when the placeholder was shorter. A
+missing witness or omitted frame rejects.
 A standard wallet can supply the transaction hash and the framed,
 zero-normalized group head as a prefix and select each extra witness in
 order with `Frame::U64Le`. The application verifies the exact group,

@@ -88,7 +88,7 @@ fn writer(i: usize) -> Writer {
         transcript: Transcript {
             mode: Mode::Blake2b256 { personalization: b"test-domain".to_vec() },
             prefix: vec![i as u8],
-            reads: vec![Read::Packed(Span { offset: 12, length: 32 })],
+            reads: vec![Read::Packed { span: Span { offset: 12, length: 32 }, frame: Frame::Raw }],
             suffix: vec![],
         },
         seal: Seal { slot: 0, offset: 64 * i as u32, placeholder: 64, minimum: 64, maximum: 64 },
@@ -112,6 +112,7 @@ fn packed_site_checks_the_declaration_in_addition_to_the_message_and_descriptor(
     let request = live.ready().unwrap().remove(0);
     let mut site = Site {
         profile: cellscript_artifact_checker::transcript::PROFILE.into(),
+        frames: vec![],
         entry: "action:check".into(),
         block: 0,
         operation: 1,
@@ -154,7 +155,7 @@ fn packed_site_checks_the_declaration_in_addition_to_the_message_and_descriptor(
 fn parallel_disjoint_seals_then_covered_writer_resume_and_rollback() {
     let (tx, prep) = prepared(Some(b"legacy"));
     let mut writers = vec![writer(0), writer(1), writer(2)];
-    writers[2].transcript.reads.push(Read::Packed(Span { offset: lock_start(&tx), length: 128 }));
+    writers[2].transcript.reads.push(Read::Packed { span: Span { offset: lock_start(&tx), length: 128 }, frame: Frame::Raw });
     let start = || Session::new(&POLICY, &prep, &tx, writers.clone()).unwrap();
     let mut live = start();
     let wave = live.ready().unwrap();
@@ -194,7 +195,7 @@ fn bounded_resize_preserves_original_coordinates_and_orders_size_reader() {
     variable.seal.minimum = 60;
     variable.seal.maximum = 72;
     let mut other = writer(1);
-    other.transcript.reads.push(Read::Packed(Span { offset: 0, length: 4 }));
+    other.transcript.reads.push(Read::Packed { span: Span { offset: 0, length: 4 }, frame: Frame::Raw });
     let mut live = Session::new(&POLICY, &prep, &tx, vec![variable.clone(), other.clone()]).unwrap();
     let requests = live.ready().unwrap();
     assert_eq!(requests.len(), 1);
@@ -213,7 +214,7 @@ fn bounded_resize_preserves_original_coordinates_and_orders_size_reader() {
     assert_eq!(&bytes[0..64], first.seal);
     assert_eq!(&bytes[96..160], second.seal);
     assert_eq!(finished.witnesses().get(1), tx.witnesses().get(1));
-    other.transcript.reads.push(Read::Packed(Span { offset: lock_start(&tx), length: 1 }));
+    other.transcript.reads.push(Read::Packed { span: Span { offset: lock_start(&tx), length: 1 }, frame: Frame::Raw });
     assert!(Session::new(&POLICY, &prep, &tx, vec![variable, other]).is_err());
 }
 
@@ -222,7 +223,7 @@ fn explicit_extension_reuses_only_unaffected_authorized_responses() {
     let (tx, p) = prepared(None);
     let (extended, q) = prepared(Some(b"extra"));
     let mut writers = vec![writer(0), writer(1)];
-    writers[1].transcript.reads.push(Read::Packed(Span { offset: 0, length: 4 }));
+    writers[1].transcript.reads.push(Read::Packed { span: Span { offset: 0, length: 4 }, frame: Frame::Raw });
     let mut original = Session::new(&POLICY, &p, &tx, writers.clone()).unwrap();
     for r in original.ready().unwrap() {
         original.submit(sign(r)).unwrap();
@@ -263,7 +264,7 @@ fn refuse_conflicting_unknown_frozen_and_cyclic_plans() {
     b.after.insert(0);
     refuse(vec![a, b]);
     let mut a = writer(0);
-    a.transcript.reads.push(Read::Packed(Span { offset: lock_start(&tx), length: 1 }));
+    a.transcript.reads.push(Read::Packed { span: Span { offset: lock_start(&tx), length: 1 }, frame: Frame::Raw });
     refuse(vec![a]);
     let mut a = writer(0);
     a.seal.offset = u32::MAX;
@@ -284,7 +285,11 @@ fn logical_reads_reframe_after_growth_and_shrink_in_either_order() {
         writers[1].seal.offset = reserved;
         writers[2].seal.offset = reserved + 64;
         writers[2].seal.placeholder = 32;
-        writers[2].transcript.reads = vec![Read::Seal { writer: 1 }, Read::Seal { writer: 0 }, Read::Seal { writer: 1 }];
+        writers[2].transcript.reads = vec![
+            Read::Seal { writer: 1, frame: Frame::Raw },
+            Read::Seal { writer: 0, frame: Frame::Raw },
+            Read::Seal { writer: 1, frame: Frame::Raw },
+        ];
         // The reader cannot change its own earlier coordinates. Its final
         // seal lies after every range it reads, so resizing it is safe.
         let writers: Vec<Writer> = serde_json::from_slice(&serde_json::to_vec(&writers).unwrap()).unwrap();
@@ -328,6 +333,40 @@ fn logical_reads_reframe_after_growth_and_shrink_in_either_order() {
 }
 
 #[test]
+fn direct_signer_reads_final_seal_width_and_framed_packed_bytes_after_growth() {
+    let (tx, prep) = prepared(None);
+    let mut writers = vec![writer(0), writer(1)];
+    writers[0].seal.placeholder = 1;
+    writers[1].seal.offset = 1;
+    writers[1].transcript.mode = Mode::Direct {};
+    writers[1].transcript.reads = vec![
+        Read::Packed { span: Span { offset: 12, length: 4 }, frame: Frame::U32Le },
+        Read::Seal { writer: 0, frame: Frame::U64Le },
+        Read::Packed { span: Span { offset: 16, length: 0 }, frame: Frame::U32Le },
+    ];
+    for read in &writers[1].transcript.reads {
+        let mut old = serde_json::to_value(read).unwrap();
+        old.as_object_mut().unwrap().remove("frame");
+        assert!(serde_json::from_value::<Read>(old).is_err());
+    }
+    let mut session = Session::new(&POLICY, &prep, &tx, writers.clone()).unwrap();
+    let wave = session.ready().unwrap();
+    assert_eq!(wave.len(), 1);
+    let first = sign(wave[0].clone());
+    session.submit(first.clone()).unwrap();
+    let next = session.ready().unwrap().remove(0);
+    let expected =
+        [&[1u8][..], &4u32.to_le_bytes(), &tx.data().as_slice()[12..16], &64u64.to_le_bytes(), &first.seal, &0u32.to_le_bytes()]
+            .concat();
+    assert_eq!(next.message, SigningMessage::Direct { bytes: expected });
+    let approval = sign(next);
+    writers[1].transcript.reads[1] = Read::Seal { writer: 0, frame: Frame::Raw };
+    assert!(Session::new(&POLICY, &prep, &tx, writers).unwrap().submit(first).is_err());
+    session.submit(approval).unwrap();
+    session.finish().unwrap();
+}
+
+#[test]
 fn structural_dependency_moves_a_framed_frozen_witness_without_modifying_it() {
     let (tx, prep) = prepared(Some(b"immutable"));
     let mut writers = vec![writer(0), writer(1)];
@@ -361,8 +400,8 @@ fn logical_reads_reject_invalid_layout_and_self_dependencies_before_dispatch() {
         assert!(Session::new(&POLICY, &prep, &tx, vec![w]).is_err());
     };
     reject(vec![Read::Witness { slot: 0, frame: Frame::Raw }]);
-    reject(vec![Read::Seal { writer: 0 }]);
-    reject(vec![Read::Seal { writer: 1 }]);
+    reject(vec![Read::Seal { writer: 0, frame: Frame::Raw }]);
+    reject(vec![Read::Seal { writer: 1, frame: Frame::Raw }]);
     reject(vec![Read::Witness { slot: 2, frame: Frame::Raw }]);
     reject(vec![Read::Witness { slot: 1, frame: Frame::Raw }; 33]);
     let mut w = writer(0);
@@ -470,6 +509,7 @@ fn prepared_builder_cannot_substitute_sites_or_move_between_transactions() {
     use cellscript_artifact_checker::transcript::{ByteConstraint, ColumnConstraint, Constraints, Personalization, Site};
     let site = Site {
         profile: cellscript_artifact_checker::transcript::PROFILE.into(),
+        frames: vec![],
         entry: "helper:hash".into(),
         block: 0,
         operation: 2,

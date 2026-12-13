@@ -205,9 +205,9 @@ impl CodeGenerator {
 
     /// t0=pointer/offset, t1=length, t2=kind. Clobbers t3..t6, preserves
     /// t0..t2. Only checked wrapper code can append these descriptors.
-    fn emit_gather_descriptor(&mut self, failed: &str) {
+    fn emit_gather_descriptor(&mut self, capacity: usize, failed: &str) {
         self.emit_stack_load("t3", 104);
-        self.emit("li t4, 258");
+        self.emit(format!("li t4, {capacity}"));
         self.emit(format!("bgeu t3, t4, {failed}"));
         self.emit("li t4, 24");
         self.emit("mul t4, t3, t4");
@@ -229,15 +229,16 @@ impl CodeGenerator {
     /// Personalized transaction gather adds a4=domain Vec<u8>, a5=out[32].
     /// Witness selection ABI: a0=view, a1=start, a2=stride, a3=selection
     /// Vec<u8>, a4=prefix Vec<u8>, a5=suffix Vec<u8>, a6=out[32].
-    pub(super) fn emit_runtime_gather_hash(&mut self, enabled: bool, select: bool, personalized: bool) {
-        const FRAME: i64 = 6320; // 128 header + 258 descriptors * 24
-        let symbol = if select {
-            "__ckb_witness_blake2b_select_chunks"
-        } else if personalized {
-            "__ckb_transaction_blake2b_personalized"
-        } else {
-            "__ckb_transaction_blake2b_gather"
-        };
+    /// Framed transaction gather adds a5=two-bit formats and a6=out[32].
+    pub(super) fn emit_runtime_gather_hash(&mut self, enabled: bool, helper: runtime_contract::SurfaceHelper) {
+        use runtime_contract::SurfaceHelper as S;
+        let select = helper == S::CkbWitnessBlake2bSelectChunks;
+        let framed = helper == S::CkbTransactionBlake2bFramed;
+        let personalized = framed || helper == S::CkbTransactionBlake2bPersonalized;
+        // Two local byte vectors plus at most one length and one span per read.
+        let capacity = if framed { 66 } else { 258 };
+        let frame = 128 + 24 * capacity as i64;
+        let symbol = helper.symbol();
         self.emit_global(symbol);
         self.emit_label(symbol);
         if !enabled {
@@ -251,7 +252,7 @@ impl CodeGenerator {
         let skip = self.fresh_label("gather_prepare_skip");
         let scanned = self.fresh_label("gather_prepare_scanned");
         let done = self.fresh_label("gather_done");
-        self.emit_large_addi("sp", "sp", -FRAME);
+        self.emit_large_addi("sp", "sp", -frame);
         for (i, reg) in ["a0", "a1", "a2", "a3", "a4", "a5", "a6"].iter().enumerate() {
             self.emit_stack_store(reg, i * 8);
         }
@@ -297,7 +298,7 @@ impl CodeGenerator {
         self.emit("li t2, 256");
         self.emit(format!("bltu t2, t1, {failed}"));
         self.emit("li t2, 0");
-        self.emit_gather_descriptor(&failed);
+        self.emit_gather_descriptor(capacity, &failed);
         // Keep the vector count in slot 88 now that probing is finished.
         self.emit_stack_load("t0", if select { 24 } else { 0 });
         self.emit_load(LoadOp::Double, "t1", "t0", -8);
@@ -339,7 +340,32 @@ impl CodeGenerator {
             self.emit("slli t0, t0, 3");
             self.emit_stack_load("t1", 8);
             self.emit("add t1, t1, t0");
+            if framed {
+                // t1 is the address of this read's u64 length. Reference its
+                // low 4 or 8 little-endian bytes directly in the descriptor.
+                // No pointer is taken from transaction or witness bytes.
+                let raw = self.fresh_label("gather_raw");
+                self.emit_stack_load("t2", 40);
+                self.emit("andi t3, t2, 3");
+                self.emit(format!("beqz t3, {failed}"));
+                self.emit("srli t2, t2, 2");
+                self.emit_stack_store("t2", 40);
+                self.emit_add_immediate("t3", "t3", -1);
+                self.emit(format!("beqz t3, {raw}"));
+                self.emit("mv t0, t1");
+                self.emit("slli t1, t3, 2");
+                self.emit("li t2, 0");
+                self.emit_gather_descriptor(capacity, &failed);
+                self.emit("mv t1, t0");
+                self.emit_stack_load("t0", 120);
+                self.emit("slli t0, t0, 3");
+                self.emit_label(&raw);
+            }
             self.emit_load(LoadOp::Double, "t1", "t1", 0);
+            if framed {
+                self.emit("srli t2, t1, 32");
+                self.emit(format!("bnez t2, {failed}"));
+            }
             self.emit_stack_load("t2", 0);
             self.emit("add t0, t0, t2");
             self.emit_load(LoadOp::Double, "t0", "t0", 0);
@@ -349,19 +375,23 @@ impl CodeGenerator {
             self.emit(format!("bltu t2, t1, {failed}"));
         }
         self.emit("li t2, 1");
-        self.emit_gather_descriptor(&failed);
+        self.emit_gather_descriptor(capacity, &failed);
         self.emit_label(&skip);
         self.emit_stack_load("t0", 120);
         self.emit_add_immediate("t0", "t0", 1);
         self.emit_stack_store("t0", 120);
         self.emit(format!("j {scan}"));
         self.emit_label(&scanned);
+        if framed {
+            self.emit_stack_load("t2", 40);
+            self.emit(format!("bnez t2, {failed}"));
+        }
         self.emit_stack_load("t0", if select { 40 } else { 24 });
         self.emit_load(LoadOp::Double, "t1", "t0", -8);
         self.emit("li t2, 256");
         self.emit(format!("bltu t2, t1, {failed}"));
         self.emit("li t2, 0");
-        self.emit_gather_descriptor(&failed);
+        self.emit_gather_descriptor(capacity, &failed);
         if personalized {
             // Offset and length pointers are dead after the scan. Reuse the
             // first two slots for an aligned, zero-padded BLAKE2 parameter.
@@ -392,7 +422,7 @@ impl CodeGenerator {
         self.emit_stack_load("a4", 80);
         self.emit_stack_load(
             "a5",
-            if select {
+            if select || framed {
                 48
             } else if personalized {
                 40
@@ -410,7 +440,7 @@ impl CodeGenerator {
         self.emit(format!("li a0, {}", CellScriptRuntimeError::SyscallFailed.code()));
         self.emit_label(&done);
         self.emit_stack_load("ra", 56);
-        self.emit_large_addi("sp", "sp", FRAME);
+        self.emit_large_addi("sp", "sp", frame);
         self.emit("ret");
     }
 

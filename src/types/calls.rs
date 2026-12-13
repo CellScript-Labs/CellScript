@@ -465,7 +465,10 @@ impl TypeChecker<'_> {
                             self.validate_builtin_arity(name, if personalized { 4 } else { 3 }, arg_types, call.span)?;
                             let valid_ranges = match (&call.args[0], &arg_types[0]) {
                                 (Expr::Array(_), Type::Array(pair, count)) => {
-                                    *count <= 32 && **pair == Type::Tuple(vec![Type::U64, Type::U64])
+                                    *count <= 32
+                                        && (**pair == Type::Tuple(vec![Type::U64, Type::U64])
+                                            || (personalized
+                                                && **pair == Type::Tuple(vec![Type::U64, Type::U64, Type::Named("String".into())])))
                                 }
                                 (Expr::Tuple(_), Type::Tuple(columns)) => {
                                     columns == &[Type::vector(Type::U64), Type::vector(Type::U64)]

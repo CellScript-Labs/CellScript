@@ -23,7 +23,7 @@ pub enum ByteConstraint {
 pub enum Coordinate {
     Dynamic,
     Literal { value: u32 },
-    PackedU32Le { offset: u32, subtract: u32 },
+    PackedU32Le { offset: u32, subtract: u32, add: u32 },
     OutOfRange,
 }
 
@@ -60,11 +60,12 @@ impl Coordinate {
             Self::Dynamic => true,
             Self::Literal { value } => input == value,
             Self::OutOfRange => false,
-            Self::PackedU32Le { offset, subtract } => {
+            Self::PackedU32Le { offset, subtract, add } => {
                 packed
                     .get(offset as usize..)
                     .and_then(|b| b.first_chunk::<4>())
                     .and_then(|n| u32::from_le_bytes(*n).checked_sub(subtract))
+                    .and_then(|n| n.checked_add(add))
                     == Some(input)
             }
         }
@@ -161,11 +162,17 @@ impl Block {
                 if call.target != "__ckb_transaction_u32_le" || call.contract != "versioned-runtime-helper" {
                     return None;
                 }
-                Some(Coordinate::PackedU32Le { offset: literal(at)?.try_into().ok()?, subtract: 0 })
+                Some(Coordinate::PackedU32Le { offset: literal(at)?.try_into().ok()?, subtract: 0, add: 0 })
             }
             ("binary", [lhs, rhs], Detail::BinaryOperator { operator }) if operator == "sub" => {
-                let Coordinate::PackedU32Le { offset, subtract } = self.coordinate(lhs) else { return None };
-                Some(Coordinate::PackedU32Le { offset, subtract: subtract.checked_add(literal(rhs)?.try_into().ok()?)? })
+                let Coordinate::PackedU32Le { offset, subtract, add: 0 } = self.coordinate(lhs) else { return None };
+                Some(Coordinate::PackedU32Le { offset, subtract: subtract.checked_add(literal(rhs)?.try_into().ok()?)?, add: 0 })
+            }
+            // Retain the intermediate subtraction. Cancelling it with the
+            // later addition could turn a failed read into a valid offset.
+            ("binary", [lhs, rhs], Detail::BinaryOperator { operator }) if operator == "add" => {
+                let Coordinate::PackedU32Le { offset, subtract, add } = self.coordinate(lhs) else { return None };
+                Some(Coordinate::PackedU32Le { offset, subtract, add: add.checked_add(literal(rhs)?.try_into().ok()?)? })
             }
             _ => None,
         }

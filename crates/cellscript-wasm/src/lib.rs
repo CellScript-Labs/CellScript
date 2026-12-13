@@ -1288,6 +1288,16 @@ pub action inspect() -> bool {
     }
 
     #[test]
+    fn wasm_framed_reads_check_literals_without_exporting_signing_sites() {
+        let source = include_str!("../../../tests/syntax_combo/seeds/framed-transaction.cell");
+        let metadata = cellscript::compile_metadata(source, cellscript::CURRENT_EDITION, None).unwrap();
+        assert!(metadata.runtime.signing_transcripts.is_empty());
+        let rejected = include_str!("../../../tests/syntax_combo/seeds/framed-transaction-reject.cell");
+        let error = cellscript::compile_metadata(rejected, cellscript::CURRENT_EDITION, None).unwrap_err();
+        assert!(error.message.contains("literal raw, u32-le or u64-le frame"), "{error}");
+    }
+
+    #[test]
     fn wasm_summary_rejects_native_proof_and_provenance_records() {
         let source = "module boundary;\npub action inspect() -> u64 {  return 0; }";
         let base = cellscript::compile_metadata(source, cellscript::CURRENT_EDITION, None).unwrap();
@@ -1319,7 +1329,7 @@ pub action inspect() -> bool {
             claimed.runtime.signing_transcripts.push(
                 serde_json::from_value(serde_json::json!({
                     "profile":"cellscript-packed-transaction-blake2b-256-v1","entry":"inspect","block":0,"operation":1,
-                    "offsets":1,"lengths":2,"prefix":3,"suffix":4,"personalization":domain,"digest":6,
+                    "offsets":1,"lengths":2,"prefix":3,"suffix":4,"personalization":domain,"digest":6,"frames":[],
                     "constraints":{
                         "offsets":{"kind":"dynamic"},"lengths":{"kind":"dynamic"},
                         "prefix":{"kind":"dynamic"},"suffix":{"kind":"dynamic"},"personalization":{"kind":"dynamic"}

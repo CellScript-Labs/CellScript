@@ -37,7 +37,7 @@ impl IrGenerator<'_> {
                 let mut pending = initializers.into_iter();
                 for pair in pairs {
                     let Expr::Tuple(fields) = pair else { return None };
-                    if fields.len() != columns.len() {
+                    if fields.len() != columns.len() && pair.transaction_span_frame().is_none() {
                         return None;
                     }
                     for (value, column) in fields.iter().zip(&columns) {
@@ -105,6 +105,21 @@ impl IrGenerator<'_> {
             } else {
                 lowered_args.push(lowered.operand);
             }
+        }
+        // A framed gather passes one immediate after its five vectors.
+        // Two bits per read fit every admitted list. The low bits are first.
+        // Explicit all-raw lists take the same path as unframed pairs.
+        let mut func = func;
+        if func == "__ckb_transaction_blake2b_personalized"
+            && let Expr::Array(spans) = &args[0]
+            && spans.iter().any(|s| matches!(s.transaction_span_frame(), Some(2 | 3)))
+        {
+            let mut formats = 0u64;
+            for (index, span) in spans.iter().enumerate() {
+                formats |= span.transaction_span_frame()?.checked_shl((index * 2) as u32)?;
+            }
+            func = "__ckb_transaction_blake2b_framed";
+            lowered_args.push(IrOperand::Const(IrConst::U64(formats)));
         }
         let dest = self.new_var(dest_name, return_ty);
         self.block_mut(blocks, active).instructions.push(IrInstruction::Call {

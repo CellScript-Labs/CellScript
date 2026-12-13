@@ -361,7 +361,11 @@ conversion or hashing. For variable-length content, use a bounded
 For [packed transaction transcripts](CELLSCRIPT_SIGNING_TRANSCRIPT.md#authoring-ranges),
 pass `[(offset, length), ...]` as one argument, followed by the message
 prefix and suffix. The personalized call takes a final domain of up to
-16 bytes. Ranges are evaluated in source order.
+16 bytes. Ranges are evaluated in source order. Only the personalized
+call also accepts an inline list of triples. Each third item must be
+a string literal, either `"raw"`, `"u32-le"` or `"u64-le"`. Use the same tuple
+arity for the entire list. The last two forms put the little-endian
+byte length immediately before that read, including a zero-length read.
 
 ### Named unsigned bounds
 

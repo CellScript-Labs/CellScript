@@ -335,6 +335,7 @@ pub(super) fn validate(
         cache_borrowers: BTreeSet::new(),
         fixed_reads: BTreeMap::new(),
         script_hash_calls: memory_hashes::calls(record, elf, memory_hashes::SCRIPT)?,
+        frame_words: memory_hashes::calls(record, elf, streaming_hashes::FRAMED)?,
         memory_hash_calls: memory_hashes::calls(record, elf, memory_hashes::MEMORY)?,
         bounded_witness_calls: witness_bounded_bytes::calls(record, elf, terminal_sink)?,
         returning_syscalls: BTreeMap::new(),
@@ -458,6 +459,7 @@ struct Proof<'a> {
     cache_borrowers: BTreeSet<String>,
     fixed_reads: BTreeMap<String, BTreeMap<u32, i64>>,
     script_hash_calls: BTreeMap<u64, Option<i64>>,
+    frame_words: BTreeMap<u64, Option<i64>>,
     memory_hash_calls: BTreeMap<u64, Option<i64>>,
     bounded_witness_calls: BTreeMap<u64, witness_bounded_bytes::Call>,
     // All analyzed states at a site must prove a returning observation with
@@ -1054,6 +1056,20 @@ impl Proof<'_> {
                 }
                 match word & 0x7f {
                     0x13 if kind == 0 => state.registers[rd] = state.registers[rs1].add(Value::Constant(immediate)),
+                    // A framing word may occupy all 64 bits. Only carry a
+                    // decoded shift of an already known integer, never an address.
+                    0x13 if matches!(kind, 1 | 5) && rd == rs1 => {
+                        state.registers[rd] = match state.registers[rs1] {
+                            Value::Constant(value) => crate::machine::constant_step(
+                                word,
+                                rd as u32,
+                                Some(value as u64),
+                                crate::machine::ConstantInstructions::LogicalShifts,
+                            )
+                            .map_or(Value::Unknown, |v| Value::Constant(v as i64)),
+                            _ => Value::Unknown,
+                        };
+                    }
                     0x1b if kind == 0 => {
                         state.registers[rd] = match state.registers[rs1].add(Value::Constant(immediate)) {
                             Value::Constant(value) => Value::Constant(i64::from(value as i32)),
@@ -1284,17 +1300,32 @@ impl Proof<'_> {
                         } else if callee == witness_bytes::OWNER {
                             let buffer = write(state.registers[13], 32, 0, frame - 16, &protected, pc)?;
                             state.forget(buffer, 32);
-                        } else if matches!(callee.as_str(), streaming_hashes::GATHER | streaming_hashes::PERSONALIZED) {
+                        } else if matches!(
+                            callee.as_str(),
+                            streaming_hashes::GATHER | streaming_hashes::PERSONALIZED | streaming_hashes::FRAMED
+                        ) {
                             if !self.done.contains(&callee) {
                                 streaming_hashes::validate(self.record, self.elf, &callee)?;
                                 self.done.insert(callee.clone());
                             }
-                            let out = if callee == streaming_hashes::PERSONALIZED { 15 } else { 14 };
+                            let out = if callee == streaming_hashes::FRAMED {
+                                let Some(Some(word)) = self.frame_words.get(&pc) else {
+                                    return Err(invalid("missing typed framing word"));
+                                };
+                                if state.registers[15] != Value::Constant(*word) {
+                                    return Err(invalid("gather formats differ from the typed framing word"));
+                                }
+                                16
+                            } else if callee == streaming_hashes::PERSONALIZED {
+                                15
+                            } else {
+                                14
+                            };
                             let buffer = write(state.registers[out], 32, 0, frame - 16, &protected, pc)?;
                             // The descriptor builder bounds each vector payload to 256 bytes,
                             // with the length word immediately preceding the payload. Inputs
                             // can alias each other, but the result must be private.
-                            for &pointer in &state.registers[10..out] {
+                            for &pointer in &state.registers[10..out.min(15)] {
                                 let Value::Stack(start) = pointer else {
                                     return Err(invalid("gather requires caller-owned vector storage"));
                                 };

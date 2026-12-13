@@ -851,6 +851,9 @@ fn test_ckb_namespace_completions() {
     assert!(hash.iter().any(|item| item.label == "from_bytes"));
 
     let ckb = server.member_completions("file:///test.cell", "ckb");
+    let transcript = ckb.iter().find(|item| item.label == "transaction_blake2b_personalized").unwrap();
+    let help = transcript.documentation.as_deref().unwrap();
+    assert!(["raw", "u32-le", "u64-le"].iter().all(|tag| help.contains(tag)));
     assert!(ckb.iter().any(|item| item.label == "cell_data_hash_field"));
     assert!(!ckb.iter().any(|item| item.label == "cell_data_hash"));
     assert!(ckb.iter().any(|item| item.label == "cell_data_bytes32"));

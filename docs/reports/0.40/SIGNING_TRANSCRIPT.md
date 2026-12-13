@@ -130,7 +130,15 @@ defines the implemented scope.
   review modes checked the wallet descriptors. The Rust and TypeScript
   tests distinguish a direct 32-byte message from a digest and bind
   framing, presence and order. The node study uses the CPC prehash
-  profile. Direct-message and interleaved-frame tests are host evidence.
+  profile. Direct-message and interleaved-frame tests in that study
+  exercise the host.
+* The [typed argument](https://github.com/CellScript-Labs/cellscript-cobuild/tree/81c06b42d9ecef0d3ee6ff3b17a323c2e5b6340a/research/typed-arguments)
+  and [admitted builder](https://github.com/CellScript-Labs/cellscript-cobuild/tree/2135f81dc98e23fdb9422567d2577fdea4bcc837/research/bound-builder)
+  studies each add two fresh CPC deployments, ten commits and 32
+  refusals. They check the packed transaction length expression,
+  personalization and policy identity against the prepared request.
+  The latter binds the manifest to the admitted executable and assurance
+  mode. Historical replay is counted separately in both studies.
 * The [browser compiler](https://github.com/CellScript-Labs/cellscript-website/commit/3d449e1252707405adebbe610bb77ff06e6166f7)
   built at 0669ae95e passes 61 browser tests including the paired call
   and rejected old spelling. It occupies 990,264 bytes compressed.

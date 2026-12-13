@@ -21,6 +21,10 @@ fn script_operation(operation: &crate::TypedSemanticOperation) -> bool {
     helper(operation) == Some(RuntimeHelper::CkbScriptHash)
 }
 
+fn framed_operation(operation: &crate::TypedSemanticOperation) -> bool {
+    helper(operation) == Some(RuntimeHelper::CkbTransactionBlake2bFramed)
+}
+
 fn transcript_operation(operation: &crate::TypedSemanticOperation) -> bool {
     helper(operation) == Some(RuntimeHelper::CkbTransactionBlake2bPersonalized)
 }
@@ -50,7 +54,12 @@ pub(super) fn callers(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> BTree
         .filter(|entry| {
             matches!(
                 entry.id.as_str(),
-                SCRIPT | MEMORY | streaming_hashes::PERSONALIZED | header_hash::OWNER | header_hash::CREATION_OWNER
+                SCRIPT
+                    | MEMORY
+                    | streaming_hashes::PERSONALIZED
+                    | streaming_hashes::FRAMED
+                    | header_hash::OWNER
+                    | header_hash::CREATION_OWNER
             )
         })
         .filter_map(|entry| record.blocks.iter().find(|block| block.id == entry.entry_block).map(|block| block.range.start))
@@ -63,6 +72,7 @@ pub(super) fn callers(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> BTree
             entry.blocks.iter().flat_map(|block| &block.operations).any(|operation| {
                 script_operation(operation)
                     || transcript_operation(operation)
+                    || framed_operation(operation)
                     || memory_operation(operation)
                     || header_operation(operation)
                     || creation_header_operation(operation)
@@ -92,6 +102,7 @@ pub(super) fn calls(
     let expected_operation: fn(&crate::TypedSemanticOperation) -> bool = match owner {
         SCRIPT => script_operation,
         streaming_hashes::PERSONALIZED => transcript_operation,
+        streaming_hashes::FRAMED => framed_operation,
         MEMORY => memory_operation,
         header_hash::OWNER => header_operation,
         header_hash::CREATION_OWNER => creation_header_operation,
@@ -126,7 +137,10 @@ pub(super) fn calls(
             current.insert(block.owner_entry.as_str(), id);
         }
         for &address in addresses.range(block.range.start..block.range.end) {
-            if matches!(owner, header_hash::OWNER | header_hash::CREATION_OWNER | streaming_hashes::PERSONALIZED) {
+            if matches!(
+                owner,
+                header_hash::OWNER | header_hash::CREATION_OWNER | streaming_hashes::PERSONALIZED | streaming_hashes::FRAMED
+            ) {
                 let position = elf
                     .instructions
                     .binary_search_by_key(&address, |instruction| instruction.address)
@@ -139,7 +153,10 @@ pub(super) fn calls(
             if typed.contains(block.owner_entry.as_str()) {
                 let id = *current.get(block.owner_entry.as_str()).ok_or_else(|| invalid("hash call has no typed body block"))?;
                 actual.entry((&block.owner_entry, id)).or_default().push(address);
-            } else if matches!(owner, header_hash::OWNER | header_hash::CREATION_OWNER | streaming_hashes::PERSONALIZED) {
+            } else if matches!(
+                owner,
+                header_hash::OWNER | header_hash::CREATION_OWNER | streaming_hashes::PERSONALIZED | streaming_hashes::FRAMED
+            ) {
                 return Err(invalid("hash call has no typed owner"));
             }
         }
@@ -155,7 +172,9 @@ pub(super) fn calls(
             for (operation, address) in expected.into_iter().zip(addresses) {
                 let data = helper(operation) == Some(RuntimeHelper::CkbHashDataPacked);
                 let script = owner == SCRIPT;
-                let width = if script || data {
+                let width = if owner == streaming_hashes::FRAMED {
+                    Some(crate::transcript::frame_word(operation)? as i64)
+                } else if script || data {
                     let operand = operation
                         .operands
                         .get(if script { 2 } else { 0 })

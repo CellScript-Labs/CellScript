@@ -890,7 +890,9 @@ impl LspServer {
                         label: name.to_string(),
                         kind: CompletionItemKind::Function,
                         detail: Some(format!("ckb::{}", name)),
-                        documentation: None,
+                        documentation: (name == "transaction_blake2b_personalized").then(|| {
+                            "Use up to 32 (offset, length) pairs, a pair of Vec<u64> columns, or inline (offset, length, frame) triples. The frame literal is \"raw\", \"u32-le\" or \"u64-le\". Each framed read includes its byte length, even when empty.".into()
+                        }),
                         insert_text: Some(insert.to_string()),
                     });
                 }

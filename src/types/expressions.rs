@@ -551,10 +551,19 @@ impl TypeChecker<'_> {
                         && let Expr::Array(spans) = arg
                     {
                         let span = call.arg_spans.first().copied().unwrap_or(call.span);
-                        if spans.len() > 32 || spans.iter().any(|pair| !matches!(pair, Expr::Tuple(fields) if fields.len() == 2)) {
+                        let mut fields = vec![Type::U64, Type::U64];
+                        if spans.len() > 32 {
                             return Err(CompileError::new("expected up to 32 (offset, length) pairs", span));
                         }
-                        let pair = Type::Tuple(vec![Type::U64, Type::U64]);
+                        if spans.iter().any(|pair| !matches!(pair, Expr::Tuple(items) if items.len() == 2)) {
+                            if !matches!(call.func.as_ref(), Expr::Identifier(name) if name == "ckb::transaction_blake2b_personalized")
+                                || spans.iter().any(|s| s.transaction_span_frame().is_none())
+                            {
+                                return Err(CompileError::new("expected up to 32 (offset, length) pairs or personalized triples with a literal raw, u32-le or u64-le frame", span));
+                            }
+                            fields.push(Type::Named("String".into()));
+                        }
+                        let pair = Type::Tuple(fields);
                         let expected = Type::Array(Box::new(pair), spans.len());
                         arg_types.push(self.infer_expr_with_expected_type(env, arg, &expected, span)?);
                     } else {

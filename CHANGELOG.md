@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+[Packed signing operations](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#length-prefixes-on-individual-reads)
+can stream raw reads interleaved with u32 and u64 little-endian byte
+lengths. The guest, independent artifact checker, Rust session and
+generated TypeScript review preserve repeated and empty ranges.
+Rebuild signing metadata and builders. Every hash site now requires
+an ordered `frames` list, empty for a plain gather. Signing sessions use
+v4 and require a frame for every packed read, witness and seal. Packed
+coordinates preserve checked subtraction followed by addition.
+
 The [CPC adapter](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md) now requires
 the signing sites of the exact admitted builder. Resolving a policy
 transition rejects another preparation, assurance mode, deployed Type,

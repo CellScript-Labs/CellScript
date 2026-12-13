@@ -27,7 +27,7 @@ fn message_constraints() -> Constraints {
         suffix: ByteConstraint::Literal { bytes: vec![] },
         personalization: ByteConstraint::Literal { bytes: DOMAIN.to_vec() },
         offsets: ColumnConstraint::Ordered { values: vec![Coordinate::Literal { value: 12 }] },
-        lengths: ColumnConstraint::Ordered { values: vec![Coordinate::PackedU32Le { offset: 8, subtract: 12 }] },
+        lengths: ColumnConstraint::Ordered { values: vec![Coordinate::PackedU32Le { offset: 8, subtract: 12, add: 0 }] },
     }
 }
 
@@ -234,7 +234,12 @@ impl Transition<'_> {
                 transcript: super::Transcript {
                     mode: super::Mode::Blake2b256 { personalization: transcript.personalization.clone() },
                     prefix: transcript.prefix.clone(),
-                    reads: transcript.spans.iter().cloned().map(super::Read::Packed).collect(),
+                    reads: transcript
+                        .spans
+                        .iter()
+                        .cloned()
+                        .map(|span| super::Read::Packed { span, frame: super::Frame::Raw })
+                        .collect(),
                     suffix: transcript.suffix.clone(),
                 },
                 seal: Seal { slot: 1, offset, placeholder, minimum: n, maximum: n },

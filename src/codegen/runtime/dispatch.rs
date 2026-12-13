@@ -365,9 +365,10 @@ impl CodeGenerator {
                 S::CkbCurrentRole => self.emit_runtime_current_role_helper(enabled),
                 S::CkbTransactionU32Le => self.emit_runtime_transaction_u32(enabled),
                 S::CkbWitnessBytes32 => self.emit_runtime_witness_bytes32(enabled),
-                S::CkbTransactionBlake2bGather => self.emit_runtime_gather_hash(enabled, false, false),
-                S::CkbTransactionBlake2bPersonalized => self.emit_runtime_gather_hash(enabled, false, true),
-                S::CkbWitnessBlake2bSelectChunks => self.emit_runtime_gather_hash(enabled, true, false),
+                S::CkbTransactionBlake2bGather
+                | S::CkbTransactionBlake2bPersonalized
+                | S::CkbTransactionBlake2bFramed
+                | S::CkbWitnessBlake2bSelectChunks => self.emit_runtime_gather_hash(enabled, helper),
                 S::CkbCurrentScriptHash => self.emit_runtime_current_script_hash_helper(enabled),
                 S::CkbTransactionHash => self.emit_runtime_transaction_hash_helper(enabled),
                 S::CkbScriptHash => self.emit_runtime_script_hash_helper(enabled),
@@ -763,6 +764,7 @@ impl CodeGenerator {
                     | "__ckb_raw_transaction_hash_without_cell_deps"
                     | "__ckb_transaction_blake2b_gather"
                     | "__ckb_transaction_blake2b_personalized"
+                    | "__ckb_transaction_blake2b_framed"
                     | "__ckb_witness_blake2b_select_chunks"
                     | "__ckb_sighash_all_zero_lock"
                     | "__ckb_require_cell_lock_exact_handle"
@@ -843,7 +845,9 @@ impl CodeGenerator {
         if referenced_helpers.contains("__ckb_raw_transaction_hash_without_cell_deps") {
             self.emit_runtime_blake2b_hash_var(enabled, RuntimeHashInput::PrefixedTransaction);
         }
-        if referenced_helpers.contains("__ckb_transaction_blake2b_personalized") {
+        if referenced_helpers.contains("__ckb_transaction_blake2b_personalized")
+            || referenced_helpers.contains("__ckb_transaction_blake2b_framed")
+        {
             self.emit_runtime_blake2b_hash_var(enabled, RuntimeHashInput::PersonalizedSegments);
         }
         if referenced_helpers.contains("__ckb_transaction_blake2b_gather")

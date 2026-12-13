@@ -57,7 +57,9 @@ test("exported policy action routing is explicit and never authenticates", () =>
       assert.throws(() => builder.policyWitnessRequest(inherited));
     }
   }
-  for (const name of builder.policyArtifact.declaration.common_checks) {
+  // ArtifactDeclaration omits the list when the policy has no common checks.
+  const { common_checks = [] } = builder.policyArtifact.declaration;
+  for (const name of common_checks) {
     assert.throws(() => builder.createPolicyWitnessRecord(name, new Uint8Array(32), new Uint8Array()));
   }
   for (const [name, fn] of Object.entries(builder)) {

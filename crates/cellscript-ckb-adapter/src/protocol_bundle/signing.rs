@@ -60,13 +60,15 @@ pub struct Request {
 }
 
 impl Request {
-    /// Compare a plain hash request to a site from the admitted executable.
+    /// Compare a plain or framed hash request to a site from the admitted executable.
     /// The caller authenticates the site, session and remaining dynamic
     /// arguments. This check does not authorize a signer or seal.
     pub fn check_packed_site(&self, site: &cellscript_artifact_checker::transcript::Site, candidate: &TransactionView) -> Result<()> {
-        let input = self.transcript.packed()?.context("signing mode or frames differ from a packed hash site")?;
-        ensure!(self.descriptor == input.descriptor_hash()?, "stale signing transcript descriptor");
-        ensure!(self.message.digest()? == site.digest(&input, candidate.data().as_slice())?, "stale packed signing digest");
+        ensure!(self.descriptor == self.transcript.descriptor_hash()?, "stale signing transcript descriptor");
+        ensure!(
+            self.message.digest()? == site.signing_digest(&self.transcript, candidate.data().as_slice())?,
+            "stale packed signing digest"
+        );
         Ok(())
     }
 }
@@ -162,7 +164,7 @@ fn dependencies(tx: &TransactionView, prep: &ProtocolBundleReadyToSignEvidence, 
             let span = &part.span;
             let range = span.offset as usize..span.offset as usize + span.length as usize;
             match read {
-                Read::Packed(_) if !variable.is_empty() => {
+                Read::Packed { .. } if !variable.is_empty() => {
                     ensure!(range.end <= witness_start, "use a logical witness or seal read when a seal can resize");
                     if overlaps(&range, &(0..4)) {
                         reads.extend(&variable);
@@ -172,7 +174,7 @@ fn dependencies(tx: &TransactionView, prep: &ProtocolBundleReadyToSignEvidence, 
                     // Earlier variable slots affect this descriptor's coordinates.
                     reads.extend(variable.iter().filter(|&&i| writers[i].seal.slot < *slot));
                 }
-                Read::Seal { writer } => {
+                Read::Seal { writer, .. } => {
                     // The initial resolution checked that the named writer exists.
                     let target = &writers[*writer].seal;
                     reads.extend(variable.iter().filter(|&&i| {
@@ -180,7 +182,7 @@ fn dependencies(tx: &TransactionView, prep: &ProtocolBundleReadyToSignEvidence, 
                         (seal.slot, seal.offset) < (target.slot, target.offset)
                     }));
                 }
-                Read::Packed(_) => {}
+                Read::Packed { .. } => {}
             }
             // Initial overlap identifies the owner of each selected seal, even
             // if an earlier writer later shifts the owner's packed position.
@@ -210,7 +212,7 @@ impl<'a, A: Authority> Session<'a, A> {
         validate_prepared_unsigned_transaction(unsigned, preparation)?;
         let dependencies = dependencies(unsigned, preparation, &writers)?;
         authority.authorize(preparation, unsigned, &writers)?;
-        let id = canonical_hash("cellscript-packed-signing-session-v3", &(PROFILE, preparation, &writers))?;
+        let id = canonical_hash("cellscript-packed-signing-session-v4", &(PROFILE, preparation, &writers))?;
         Ok(Self { authority, preparation, unsigned, writers, dependencies, id, candidate: unsigned.clone(), accepted: Vec::new() })
     }
 

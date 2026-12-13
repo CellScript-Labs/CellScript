@@ -13,6 +13,7 @@ impl RuntimeHelper {
             H::CkbTransactionU32Le
             | H::CkbTransactionBlake2bGather
             | H::CkbTransactionBlake2bPersonalized
+            | H::CkbTransactionBlake2bFramed
             | H::CkbTransactionHash
             | H::CkbRawTransactionHashWithoutCellDeps => RuntimeEffectTemplate {
                 reads: &[RuntimeRead::Field { source: R::Fixed(S::Transaction), access: A::Transaction }],

@@ -2,6 +2,21 @@
 use super::*;
 use std::collections::HashSet;
 
+impl Expr {
+    /// An optional third span element is a literal format attached to
+    /// that read. A zero tag is reserved for the end of the format list.
+    pub(crate) fn transaction_span_frame(&self) -> Option<u64> {
+        let Expr::Tuple(fields) = self else { return None };
+        let [_, _, Expr::String(label)] = fields.as_slice() else { return None };
+        match label.as_str() {
+            "raw" => Some(1),
+            "u32-le" => Some(2),
+            "u64-le" => Some(3),
+            _ => None,
+        }
+    }
+}
+
 pub(crate) fn replace_relation_inner_exprs(relation: &ReplaceRelation) -> Vec<&Expr> {
     let mut inner = Vec::new();
     if let ReplaceLockTreatment::Exact(lock) | ReplaceLockTreatment::ExactHash(lock) = &relation.lock {

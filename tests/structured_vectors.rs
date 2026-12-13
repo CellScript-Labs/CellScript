@@ -848,7 +848,7 @@ pub action verify(witness identity: Hash, witness expected: Hash) {
         assert_eq!(site.constraints.prefix, ByteConstraint::Width { length: 32 });
         assert_eq!(
             site.constraints.lengths,
-            ColumnConstraint::Ordered { values: vec![Coordinate::PackedU32Le { offset: 8, subtract: 12 }] }
+            ColumnConstraint::Ordered { values: vec![Coordinate::PackedU32Le { offset: 8, subtract: 12, add: 0 }] }
         );
         let mut request = PackedTranscript {
             personalization: b"test-domain".to_vec(),
@@ -873,6 +873,31 @@ pub action verify(witness identity: Hash, witness expected: Hash) {
         assert!(site.digest(&request, &tx).is_err());
         tx[8] = 90;
     }
+}
+
+#[test]
+fn empty_signing_reads_preserve_the_intermediate_subtraction() {
+    use cellscript_artifact_checker::transcript::{PackedTranscript, Span};
+    let source = r#"module split;
+pub action verify(witness expected: Hash) {
+    let start = ckb::transaction_u32_le(8) - 12;
+    require ckb::transaction_blake2b_personalized([(start + 5, 0)], b"", b"", b"policy") == expected;
+}"#;
+    let result = cellscript::compile(source, CompileOptions { target: Some("riscv64-elf".into()), ..Default::default() }).unwrap();
+    result.validate().unwrap();
+    let site = &result.metadata.runtime.signing_transcripts[0];
+    let mut tx = vec![0; 100];
+    let request = |offset| PackedTranscript {
+        personalization: b"policy".to_vec(),
+        prefix: vec![],
+        suffix: vec![],
+        spans: vec![Span { offset, length: 0 }],
+    };
+    tx[8] = 90;
+    assert!(site.digest(&request(83), &tx).is_ok());
+    assert!(site.digest(&request(84), &tx).is_err());
+    tx[8] = 11;
+    assert!(site.digest(&request(4), &tx).is_err());
 }
 
 #[test]
@@ -1148,6 +1173,9 @@ pub action verify(witness start: u64, witness size: u64, witness expected: Hash)
     let inline = build(source);
     assert_eq!(inline.metadata.runtime.signing_transcripts, control.metadata.runtime.signing_transcripts);
     assert!(inline.artifact_bytes == control.artifact_bytes, "extra span initialization work");
+    let raw = build(&source.replace("(start, size)", r#"(start, size, "raw")"#));
+    assert_eq!(raw.metadata.runtime.signing_transcripts, control.metadata.runtime.signing_transcripts);
+    assert!(raw.artifact_bytes == control.artifact_bytes, "all-raw triples added framing code");
 }
 
 #[test]
@@ -1181,4 +1209,108 @@ pub action verify(witness digest: Hash) {
     require payload[40] == 104 as u8;
 }"#;
     execute(source, &[EntryWitnessArg::Hash(std::array::from_fn(|i| i as u8))]);
+}
+
+#[test]
+fn interleaved_frames_bind_zero_lengths_repeated_ranges_and_order() {
+    use cellscript_artifact_checker::transcript::{
+        message::{Frame, Mode, Part, SigningTranscript},
+        Span, FRAMED_PROFILE,
+    };
+    let source = r#"module framed;
+pub action verify(witness expected: Hash) {
+    let digest = ckb::transaction_blake2b_personalized(
+        [(16, 131, "u32-le"), (0, 12, "raw"), (16, 131, "u64-le"), (37, 0, "u32-le")],
+        b"request", b"end", b"CellScript-v1",
+    );
+    require digest == expected;
+}"#;
+    let plan = SigningTranscript {
+        mode: Mode::Blake2b256 { personalization: b"CellScript-v1".to_vec() },
+        prefix: b"request".to_vec(),
+        suffix: b"end".to_vec(),
+        parts: [(16, 131, Frame::U32Le), (0, 12, Frame::Raw), (16, 131, Frame::U64Le), (37, 0, Frame::U32Le)]
+            .into_iter()
+            .map(|(offset, length, frame)| Part { frame, span: Span { offset, length } })
+            .collect(),
+    };
+    for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+        let result = cellscript::compile_with_executable_surface_policy(
+            source,
+            CompileOptions {
+                target: Some("riscv64-elf".into()),
+                target_profile: Some("ckb".into()),
+                diagnostics,
+                ..Default::default()
+            },
+            ExecutableSurfacePolicy::DenyFailClosed,
+        )
+        .unwrap();
+        result.validate().unwrap();
+        cellscript::proof_plan::soundness::validate_metadata(&result.metadata, true).unwrap();
+        let runtime = &result.metadata.runtime;
+        let site = &runtime.signing_transcripts[0];
+        assert_eq!(site.profile, FRAMED_PROFILE);
+        assert_eq!(site.frames, [Frame::U32Le, Frame::Raw, Frame::U64Le, Frame::U32Le]);
+        assert!(runtime.proof_plan.iter().any(|p| p.feature == FRAMED_PROFILE));
+        let mut changed = result.metadata.clone();
+        changed.runtime.signing_transcripts[0].frames.swap(0, 2);
+        assert!(cellscript::validate_compile_metadata(&changed, result.artifact_format).is_err());
+        let witness = |value| {
+            let payload = result.metadata.actions[0].entry_witness_args(&[EntryWitnessArg::Hash(value)]).unwrap();
+            packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build().as_bytes()
+        };
+        let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+        fixture.witnesses = vec![witness([0; 32])];
+        for variation in 0..4 {
+            let execution =
+                ckb_script_runner::execute_cellscript_script_with_transaction_transform(&result.artifact_bytes, &fixture, |tx, _| {
+                    let packed = tx.data();
+                    let bytes = packed.as_slice();
+                    let ordered = [
+                        b"request".as_slice(),
+                        &131u32.to_le_bytes(),
+                        &bytes[16..147],
+                        &bytes[..12],
+                        &131u64.to_le_bytes(),
+                        &bytes[16..147],
+                        &0u32.to_le_bytes(),
+                        b"end",
+                    ]
+                    .concat();
+                    let independent = blake2b_simd::Params::new().hash_length(32).personal(b"CellScript-v1").hash(&ordered);
+                    assert_eq!(site.signing_digest(&plan, bytes).unwrap().as_slice(), independent.as_bytes());
+                    let mut proposed = plan.clone();
+                    match variation {
+                        1 => proposed.parts.swap(0, 2),
+                        2 => proposed.parts[3].frame = Frame::Raw,
+                        3 => proposed.parts[1].frame = Frame::U32Le,
+                        _ => (),
+                    }
+                    assert_eq!(site.signing_digest(&proposed, bytes).is_ok(), variation == 0);
+                    let expected = proposed.evaluate(bytes).unwrap().digest().unwrap();
+                    let mut witnesses: Vec<packed::Bytes> = tx.witnesses().into_iter().collect();
+                    witnesses[0] = witness(expected).pack();
+                    tx.as_advanced_builder().set_witnesses(witnesses).build()
+                });
+            assert_eq!(execution.exit_code, if variation == 0 { 0 } else { 5 }, "{variation}: {execution:?}");
+        }
+    }
+}
+
+#[test]
+fn interleaved_frames_require_closed_formats_and_cover_all_32_tags() {
+    let source = r#"module framing;
+pub action verify(witness expected: Hash) {
+    require ckb::transaction_blake2b_personalized([READS], b"", b"", b"") == expected;
+}"#;
+    for bad in [r#"(0,0,"u16-le")"#, r#"(0,0,"raw"), (0,0)"#, r#"(true,0,"raw")"#, r#"(0,0,"u32-le"), (0,0,1)"#] {
+        assert!(cellscript::compile(&source.replace("READS", bad), CompileOptions::default()).is_err());
+    }
+    let mixed = r#"(0, 0, "u64-le"), (0, 0, "u32-le"),"#.repeat(16);
+    let digest = blake2b_simd::Params::new().hash_length(32).hash(&[0; 192]);
+    execute(&source.replace("READS", &mixed), &[EntryWitnessArg::Hash(digest.as_bytes().try_into().unwrap())]);
+    let reads = r#"(0, 0, "u64-le"),"#.repeat(32);
+    let digest = blake2b_simd::Params::new().hash_length(32).hash(&[0; 256]);
+    execute(&source.replace("READS", &reads), &[EntryWitnessArg::Hash(digest.as_bytes().try_into().unwrap())]);
 }

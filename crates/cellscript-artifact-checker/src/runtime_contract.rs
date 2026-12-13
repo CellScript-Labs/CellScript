@@ -197,6 +197,7 @@ helpers! {
         CkbWitnessBytes32 => ("__ckb_witness_bytes32", "exact 32 raw witness bytes as [u8; 32], without hashing", BufferStatusA0, RuntimeAvailability::Implemented),
         CkbTransactionBlake2bGather => ("__ckb_transaction_blake2b_gather", "CKB hash over ordered transaction spans with local prefix/suffix", BufferStatusA0, RuntimeAvailability::Implemented),
         CkbTransactionBlake2bPersonalized => ("__ckb_transaction_blake2b_personalized", "BLAKE2b-256 over ordered transaction spans with explicit personalization", BufferStatusA0, RuntimeAvailability::Implemented),
+        CkbTransactionBlake2bFramed => ("__ckb_transaction_blake2b_framed", "personalized BLAKE2b-256 over ordered transaction spans with explicit length framing", BufferStatusA0, RuntimeAvailability::Implemented),
         CkbWitnessBlake2bSelectChunks => ("__ckb_witness_blake2b_select_chunks", "CKB hash over selected fixed-width witness chunks with local prefix/suffix", BufferStatusA0, RuntimeAvailability::Implemented),
         CkbSpawnWaitCellDepNoArgs => ("__ckb_spawn_wait_cell_dep_no_args", "checked status-only SPAWN and WAIT with zero arguments", StatusA0, RuntimeAvailability::Implemented),
         CkbSpawnWaitCellDepHex4 => ("__ckb_spawn_wait_cell_dep_hex4", "checked returning SPAWN and WAIT with four hexadecimal arguments", StatusA0, RuntimeAvailability::Implemented),
@@ -507,7 +508,7 @@ mod coverage_tests {
             );
             assert_eq!(document.matches(&row).count(), 1, "helper coverage index drift: {row}");
         }
-        assert_eq!(RuntimeHelper::ALL.len(), 230, "review coverage when helper inventory changes");
+        assert_eq!(RuntimeHelper::ALL.len(), 231, "review coverage when helper inventory changes");
         assert_eq!(RuntimeHelper::ALL.iter().filter(|helper| !helper.has_standalone_symbol()).count(), 8);
     }
 }

@@ -1,0 +1,7 @@
+// audit: phase=reject_compile
+// audit: contains=literal raw, u32-le or u64-le frame
+module authoring::invalid_frame;
+
+pub action verify(witness expected: Hash) {
+    require ckb::transaction_blake2b_personalized([(0, 4, "u16-le")], b"", b"", b"test") == expected;
+}

@@ -188,16 +188,24 @@ pub fn build_for_body(
         for (index, instruction) in block.instructions.iter().enumerate() {
             let IrInstruction::Call { func, .. } = instruction else { continue };
             let initialization = match func.runtime_helper() {
-                Some(RuntimeHelper::CkbTransactionBlake2bPersonalized) => "initialization:personalization[0..16]",
+                Some(RuntimeHelper::CkbTransactionBlake2bPersonalized | RuntimeHelper::CkbTransactionBlake2bFramed) => {
+                    "initialization:personalization[0..16]"
+                }
                 Some(RuntimeHelper::CkbTransactionBlake2bGather) => "initialization:ckb-default-hash",
                 _ => continue,
+            };
+            let framed = func.runtime_helper() == Some(RuntimeHelper::CkbTransactionBlake2bFramed);
+            let profile = if framed {
+                cellscript_artifact_checker::transcript::FRAMED_PROFILE
+            } else {
+                cellscript_artifact_checker::transcript::PROFILE
             };
             let identity = format!("transaction-transcript-{}-{index}", block.id.0);
             plans.push(ProofPlanMetadata {
                 name: format!("{name}#{identity}"),
                 origin: format!("{origin}#{identity}"),
                 category: "transaction-transcript".into(),
-                feature: cellscript_artifact_checker::transcript::PROFILE.into(),
+                feature: profile.into(),
                 evidence_tier: EvidenceTier::CheckedRuntime,
                 source_span: None,
                 trigger: trigger_for_scope_kind(scope_kind).into(),
@@ -206,7 +214,11 @@ pub fn build_for_body(
                 coverage: vec![
                     initialization.into(),
                     "prefix".into(),
-                    "packed-transaction:ordered-spans[0..32]".into(),
+                    if framed {
+                        "packed-transaction:ordered-spans[1..32]:raw|u32-le|u64-le".into()
+                    } else {
+                        "packed-transaction:ordered-spans[0..32]".into()
+                    },
                     "suffix".into(),
                 ],
                 input_output_relation_checks: Vec::new(),
@@ -217,7 +229,7 @@ pub fn build_for_body(
                 lock_args_fields: Vec::new(),
                 on_chain_checked: true,
                 on_chain_checked_obligations: vec![
-                    format!("transaction-transcript:{}=checked-runtime", cellscript_artifact_checker::transcript::PROFILE),
+                    format!("transaction-transcript:{profile}=checked-runtime"),
                     "bounded-framing".into(),
                     "span-bounds".into(),
                     "ordered-blake2b-256".into(),

@@ -10,6 +10,9 @@ pub mod message;
 pub mod resolved;
 
 pub const PROFILE: &str = "cellscript-packed-transaction-blake2b-256-v1";
+pub const FRAMED_PROFILE: &str = "cellscript-framed-transaction-blake2b-256-v1";
+pub const FRAMED_HELPER: &str = "__ckb_transaction_blake2b_framed";
+pub const FRAMED_ACCESS: &str = "transaction-blake2b-framed";
 pub const HELPER: &str = "__ckb_transaction_blake2b_personalized";
 pub const ACCESS: &str = "transaction-blake2b-personalized";
 pub const GATHER_HELPER: &str = "__ckb_transaction_blake2b_gather";
@@ -44,6 +47,8 @@ pub struct Site {
     pub prefix: u32,
     pub suffix: u32,
     pub personalization: Personalization,
+    /// Empty for plain gathers. Otherwise one explicit format per span.
+    pub frames: Vec<message::Frame>,
     pub constraints: Constraints,
     pub digest: u32,
 }
@@ -52,7 +57,8 @@ impl Site {
     /// Check the site constraint before evaluating already resolved bytes.
     /// Callers still establish the values of dynamic locals.
     pub fn digest(&self, input: &PackedTranscript, packed: &[u8]) -> Result<[u8; 32], CheckerError> {
-        if self.profile != PROFILE
+        if !self.frames.is_empty()
+            || self.profile != PROFILE
             || (self.personalization == Personalization::CkbDefaultHash && input.personalization != b"ckb-default-hash")
         {
             return Err(invalid("incorrect packed transcript profile or fixed domain"));
@@ -60,19 +66,78 @@ impl Site {
         self.constraints.check(input, packed)?;
         input.digest(packed)
     }
+
+    /// Match both the resolved bytes and the interleaving specified by the
+    /// admitted operation. Empty and repeated spans have independent frames.
+    pub fn signing_digest(&self, input: &message::SigningTranscript, packed: &[u8]) -> Result<[u8; 32], CheckerError> {
+        if let Some(plain) = input.packed()? {
+            return self.digest(&plain, packed);
+        }
+        let message::Mode::Blake2b256 { personalization } = &input.mode else {
+            return Err(invalid("direct message cannot match a hash operation"));
+        };
+        if self.profile != FRAMED_PROFILE
+            || !matches!(self.personalization, Personalization::Local { .. })
+            || !self.frames.iter().copied().eq(input.parts.iter().map(|part| part.frame))
+        {
+            return Err(invalid("signing frames differ from the typed hash operation"));
+        }
+        self.constraints.check(
+            &PackedTranscript {
+                personalization: personalization.clone(),
+                prefix: input.prefix.clone(),
+                suffix: input.suffix.clone(),
+                spans: input.parts.iter().map(|part| part.span.clone()).collect(),
+            },
+            packed,
+        )?;
+        input.evaluate(packed)?.digest()
+    }
 }
 
 pub fn accesses_agree<'a>(sites: &[Site], operations: impl Iterator<Item = &'a str>) -> bool {
     let fixed = sites.iter().filter(|s| s.personalization == Personalization::CkbDefaultHash).count();
-    let mut counts = [0usize; 2];
+    let framed = sites.iter().filter(|s| s.profile == FRAMED_PROFILE).count();
+    let mut counts = [0usize; 3];
     for operation in operations {
         match operation {
             GATHER_ACCESS => counts[0] += 1,
             ACCESS => counts[1] += 1,
+            FRAMED_ACCESS => counts[2] += 1,
             _ => {}
         }
     }
-    counts == [fixed, sites.len() - fixed]
+    sites.len().checked_sub(fixed + framed).is_some_and(|ordinary| counts == [fixed, ordinary, framed])
+}
+
+pub(crate) fn frame_word(op: &crate::TypedSemanticOperation) -> Result<u64, CheckerError> {
+    let Some(operand) = op.operands.get(5) else { return Err(invalid("missing typed framing word")) };
+    let Some(crate::TypedSemanticConstant::U64(n)) = &operand.constant else {
+        return Err(invalid("framing word must be an unsigned constant"));
+    };
+    let word: u64 = n.parse().map_err(|_| invalid("framing word exceeds u64"))?;
+    if operand.ty != "u64" || operand.local.is_some() || word.to_string() != *n {
+        return Err(invalid("invalid framing word operand"));
+    }
+    Ok(word)
+}
+
+fn frame_list(mut word: u64) -> Result<Vec<message::Frame>, CheckerError> {
+    use message::Frame;
+    let mut frames = Vec::new();
+    while word != 0 {
+        frames.push(match word & 3 {
+            1 => Frame::Raw,
+            2 => Frame::U32Le,
+            3 => Frame::U64Le,
+            _ => return Err(invalid("missing intermediate span frame")),
+        });
+        word >>= 2;
+    }
+    if frames.iter().all(|f| *f == Frame::Raw) {
+        return Err(invalid("unframed spans require a plain gather"));
+    }
+    Ok(frames)
 }
 
 pub fn sites(typed: &TypedSemanticRecord) -> Result<Vec<Site>, CheckerError> {
@@ -82,7 +147,7 @@ pub fn sites(typed: &TypedSemanticRecord) -> Result<Vec<Site>, CheckerError> {
             if !block
                 .operations
                 .iter()
-                .any(|op| op.call.as_ref().is_some_and(|call| matches!(call.target.as_str(), GATHER_HELPER | HELPER)))
+                .any(|op| op.call.as_ref().is_some_and(|call| matches!(call.target.as_str(), GATHER_HELPER | HELPER | FRAMED_HELPER)))
             {
                 continue;
             }
@@ -91,12 +156,13 @@ pub fn sites(typed: &TypedSemanticRecord) -> Result<Vec<Site>, CheckerError> {
                 let (call, arity) = match &op.call {
                     Some(call) if call.target == GATHER_HELPER => (call, 4),
                     Some(call) if call.target == HELPER => (call, 5),
+                    Some(call) if call.target == FRAMED_HELPER => (call, 6),
                     _ => {
                         facts.observe(op);
                         continue;
                     }
                 };
-                let signature = ["Vec<u64>", "Vec<u64>", "Vec<u8>", "Vec<u8>", "Vec<u8>"];
+                let signature = ["Vec<u64>", "Vec<u64>", "Vec<u8>", "Vec<u8>", "Vec<u8>", "u64"];
                 let signature = &signature[..arity];
                 if call.contract != "versioned-runtime-helper"
                     || op.opcode != "call"
@@ -115,7 +181,8 @@ pub fn sites(typed: &TypedSemanticRecord) -> Result<Vec<Site>, CheckerError> {
                     *id = operand.local.ok_or_else(|| invalid("missing packed transaction transcript local"))?;
                 }
                 result.push(Site {
-                    profile: PROFILE.into(),
+                    profile: if arity == 6 { FRAMED_PROFILE } else { PROFILE }.into(),
+                    frames: if arity == 6 { frame_list(frame_word(op)?)? } else { vec![] },
                     entry: entry.id.clone(),
                     block: block.id,
                     operation: op.index,

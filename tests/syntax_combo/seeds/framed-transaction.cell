@@ -1,0 +1,11 @@
+module authoring::framed_transaction;
+
+pub action verify(witness expected: Hash) {
+    let digest = ckb::transaction_blake2b_personalized(
+        [(0, 4, "raw"), (12, 0, "u32-le"), (0, 4, "u64-le")],
+        b"prefix",
+        b"",
+        b"framing",
+    );
+    require digest == expected;
+}

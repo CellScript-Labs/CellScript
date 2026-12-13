@@ -1,14 +1,15 @@
 //! Machine contracts for the transaction gather wrapper and segmented block
 //! reader. Only the wrapper can supply descriptors in this proof. Its table
 //! holds at most 258 records of 24 bytes at offset 128 in a 6320-byte frame.
-//! Only kinds 0 (bounded prefix/suffix) and 1 (transaction) are produced here.
+//! The framed wrapper has at most 66 descriptors in 1712 bytes.
+//! Only kinds 0 (bounded prefix, suffix or length word) and 1 (transaction) are produced here.
 //! The common reader is checked in full, including its other dispatch arms.
 use super::*;
 use Label::*;
 
-fn descriptor(c: &mut Decoder<'_>) -> Result<(), CheckerError> {
+fn descriptor(c: &mut Decoder<'_>, capacity: u32) -> Result<(), CheckerError> {
     c.immediate(3, 3, 28, 2, 104)?;
-    c.li(29, 258)?;
+    c.li(29, capacity)?;
     c.branch(7, 28, 29, HashFailed)?;
     c.li(29, 24)?;
     c.register(0, 1, 29, 28, 29)?;
@@ -25,18 +26,28 @@ fn descriptor(c: &mut Decoder<'_>) -> Result<(), CheckerError> {
     c.hash_store(31, 2, 112, false)
 }
 
-fn local_bytes(c: &mut Decoder<'_>, slot: i32) -> Result<(), CheckerError> {
+fn local_bytes(c: &mut Decoder<'_>, slot: i32, capacity: u32) -> Result<(), CheckerError> {
     c.immediate(3, 3, 5, 2, slot)?;
     c.immediate(3, 3, 6, 5, -8)?;
     c.li(7, 256)?;
     c.branch(6, 7, 6, HashFailed)?;
     c.li(7, 0)?;
-    descriptor(c)
+    descriptor(c, capacity)
 }
 
-pub(super) fn wrapper(c: &mut Decoder<'_>, record: &VerifiedLoweringRecord, personalized: bool) -> Result<(), CheckerError> {
-    c.constant(31, (-6320_i64) as u64)?;
-    c.add(2, 2, 31)?;
+pub(super) fn wrapper(
+    c: &mut Decoder<'_>,
+    record: &VerifiedLoweringRecord,
+    personalized: bool,
+    framed: bool,
+) -> Result<(), CheckerError> {
+    let capacity = if framed { 66 } else { 258 };
+    if framed {
+        c.addi(2, 2, -1712)?;
+    } else {
+        c.constant(31, (-6320_i64) as u64)?;
+        c.add(2, 2, 31)?;
+    }
     for i in 0..7 {
         c.hash_store(10 + i, 2, i * 8, false)?;
     }
@@ -59,7 +70,7 @@ pub(super) fn wrapper(c: &mut Decoder<'_>, record: &VerifiedLoweringRecord, pers
     for slot in [104, 112, 120] {
         c.hash_store(0, 2, slot, false)?;
     }
-    local_bytes(c, 16)?;
+    local_bytes(c, 16, capacity)?;
     // The two word vectors use the same element count, at most 256 / 8.
     c.immediate(3, 3, 5, 2, 0)?;
     c.immediate(3, 3, 6, 5, -8)?;
@@ -76,7 +87,30 @@ pub(super) fn wrapper(c: &mut Decoder<'_>, record: &VerifiedLoweringRecord, pers
     c.immediate(0x13, 1, 5, 5, 3)?;
     c.immediate(3, 3, 6, 2, 8)?;
     c.add(6, 6, 5)?;
+    if framed {
+        // Consume one nonzero tag per read. The only local address
+        // admitted here is the current element of the length vector.
+        c.immediate(3, 3, 7, 2, 40)?;
+        c.immediate(0x13, 7, 28, 7, 3)?;
+        c.branch(0, 28, 0, HashFailed)?;
+        c.immediate(0x13, 5, 7, 7, 2)?;
+        c.hash_store(7, 2, 40, false)?;
+        c.addi(28, 28, -1)?;
+        c.branch(0, 28, 0, Cache(22))?;
+        c.addi(5, 6, 0)?;
+        c.immediate(0x13, 1, 6, 28, 2)?;
+        c.li(7, 0)?;
+        descriptor(c, capacity)?;
+        c.addi(6, 5, 0)?;
+        c.immediate(3, 3, 5, 2, 120)?;
+        c.immediate(0x13, 1, 5, 5, 3)?;
+        c.label(Cache(22));
+    }
     c.immediate(3, 3, 6, 6, 0)?;
+    if framed {
+        c.immediate(0x13, 5, 7, 6, 32)?;
+        c.branch(1, 7, 0, HashFailed)?;
+    }
     c.immediate(3, 3, 7, 2, 0)?;
     c.add(5, 5, 7)?;
     c.immediate(3, 3, 5, 5, 0)?;
@@ -86,13 +120,17 @@ pub(super) fn wrapper(c: &mut Decoder<'_>, record: &VerifiedLoweringRecord, pers
     c.sub(7, 7, 5)?;
     c.branch(6, 7, 6, HashFailed)?;
     c.li(7, 1)?;
-    descriptor(c)?;
+    descriptor(c, capacity)?;
     c.immediate(3, 3, 5, 2, 120)?;
     c.addi(5, 5, 1)?;
     c.hash_store(5, 2, 120, false)?;
     c.hash_jump(Item)?;
     c.label(EndReady);
-    local_bytes(c, 24)?;
+    if framed {
+        c.immediate(3, 3, 7, 2, 40)?;
+        c.branch(1, 7, 0, HashFailed)?;
+    }
+    local_bytes(c, 24, capacity)?;
     if personalized {
         // The first two saved pointers are dead. Check every instruction
         // of the bounded copy into these two freshly cleared words.
@@ -115,7 +153,23 @@ pub(super) fn wrapper(c: &mut Decoder<'_>, record: &VerifiedLoweringRecord, pers
         c.addi(17, 2, 0)?;
     }
     c.addi(10, 2, 128)?;
-    for (reg, offset) in [(11, 104), (12, 64), (13, 72), (14, 80), (15, if personalized { 40 } else { 32 }), (16, 112)] {
+    for (reg, offset) in [
+        (11, 104),
+        (12, 64),
+        (13, 72),
+        (14, 80),
+        (
+            15,
+            if framed {
+                48
+            } else if personalized {
+                40
+            } else {
+                32
+            },
+        ),
+        (16, 112),
+    ] {
         c.immediate(3, 3, reg, 2, offset)?;
     }
     call(c, record, if personalized { PERSONALIZED_SEGMENTS } else { SEGMENTS })?;
@@ -126,8 +180,12 @@ pub(super) fn wrapper(c: &mut Decoder<'_>, record: &VerifiedLoweringRecord, pers
     c.li(10, 1)?;
     c.label(Done);
     c.immediate(3, 3, 1, 2, 56)?;
-    c.constant(31, 6320)?;
-    c.add(2, 2, 31)?;
+    if framed {
+        c.addi(2, 2, 1712)?;
+    } else {
+        c.constant(31, 6320)?;
+        c.add(2, 2, 31)?;
+    }
     c.exact(0x8067)
 }
 

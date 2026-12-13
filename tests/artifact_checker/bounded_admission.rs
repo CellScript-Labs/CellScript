@@ -813,3 +813,53 @@ pub action inspect() -> u64 {
         }
     }
 }
+
+#[test]
+fn framed_hash_binds_format_word_and_length_source_independently() {
+    let source = r#"
+module framed_hash;
+pub action verify(witness expected: Hash) {
+    let digest = ckb::transaction_blake2b_personalized([(16, 12, "u32-le"), (0, 0, "u64-le")], b"", b"", b"domain");
+    require digest == expected;
+}
+"#;
+    let wrapper = "runtime:__ckb_transaction_blake2b_framed";
+    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        let valid = Fixture::from_result(
+            compile(
+                source,
+                CompileOptions {
+                    diagnostics,
+                    target: Some("riscv64-elf".into()),
+                    target_profile: Some("ckb".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap(),
+        );
+        valid.check().unwrap();
+        let mut reordered = valid.clone();
+        reordered.metadata["runtime"]["signing_transcripts"][0]["frames"] = serde_json::json!(["u64-le", "u32-le"]);
+        assert_code(&reordered, CheckerRejectionCode::V2410MetadataBindingMismatch);
+        let elf = parse_elf(&valid.artifact, CheckerBudgets::default().instructions).unwrap();
+        for (owner, expected, flip) in [
+            ("action:verify", 0x00e00793, 1 << 20), // immediate order at dispatch
+            (wrapper, 0x0033fe13, 1 << 20),         // frame selector mask
+            (wrapper, 0x0023d393, 1 << 20),         // number of consumed bits
+            (wrapper, 0x002e1313, 1 << 20),         // selected length width
+            (wrapper, 0x02035393, 1 << 20),         // u32 length guard
+            (wrapper, 0x04200e93, 1 << 20),         // descriptor capacity
+            (wrapper, 0x03013783, 8 << 20),         // output pointer
+        ] {
+            let ranges = valid.record.blocks.iter().filter(|b| b.owner_entry == owner).map(|b| b.range).collect::<Vec<_>>();
+            let word = elf
+                .instructions
+                .iter()
+                .find(|w| ranges.iter().any(|r| r.contains(w.address)) && w.word == expected)
+                .unwrap_or_else(|| panic!("missing {expected:#x} in {owner}"));
+            let mut changed = valid.clone();
+            changed.replace_machine_word(word.address, word.word ^ flip);
+            assert_code(&changed, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
+        }
+    }
+}

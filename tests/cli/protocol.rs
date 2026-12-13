@@ -2262,6 +2262,36 @@ pub action second(witness amount: u128) {
 }
 
 #[test]
+fn cellc_generated_builder_typechecks_when_every_site_is_framed() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let sdk = temp.path().join("sdk");
+    let source = temp.path().join("framed.cell");
+    std::fs::copy(root.join("tests/syntax_combo/seeds/framed-transaction.cell"), &source).unwrap();
+    let generated = Command::new(env!("CARGO_BIN_EXE_cellc"))
+        .args(["gen-builder", "--target", "typescript", "--target-profile", "ckb"])
+        .arg(source)
+        .arg("--output")
+        .arg(&sdk)
+        .output()
+        .unwrap();
+    assert!(generated.status.success(), "{}", String::from_utf8_lossy(&generated.stderr));
+    let tsc = root.join("website/node_modules/typescript/bin/tsc");
+    if !tsc.is_file() {
+        assert!(std::env::var_os("CELLSCRIPT_REQUIRE_TYPESCRIPT").is_none(), "local TypeScript compiler is required");
+        eprintln!("TypeScript check unavailable because the website dependency is absent");
+        return;
+    }
+    let checked = Command::new("node").arg(tsc).args(["-p", "tsconfig.json"]).current_dir(&sdk).output().unwrap();
+    assert!(
+        checked.status.success(),
+        "TypeScript: {}{}",
+        String::from_utf8_lossy(&checked.stdout),
+        String::from_utf8_lossy(&checked.stderr)
+    );
+}
+
+#[test]
 fn cellc_generated_builder_replays_personalized_transaction_chunks() {
     let temp = tempfile::tempdir().unwrap();
     let source = temp.path().join("transcript.cell");
@@ -2277,6 +2307,12 @@ pub action verify(witness expected: Hash) -> u64 {
     require ckb::transaction_blake2b_gather([(7, 4), (0, 20), (20, 180)], prefix, suffix) != expected;
     require ckb::transaction_blake2b_gather([(200, 0)], prefix, suffix) != expected;
     require ckb::transaction_blake2b_gather([], prefix, suffix) != expected;
+    require ckb::transaction_blake2b_personalized(
+        [(16, 131, "u64-le"), (200, 0, "u32-le"), (0, 12, "u32-le"), (16, 131, "u64-le")],
+        b"a", b"bc", b"ckb",
+    ) != expected;
+    let start = ckb::transaction_u32_le(8) - 12;
+    require ckb::transaction_blake2b_personalized([(start + 5, 0)], b"", b"", b"policy") != expected;
     return 0;
 }
 "#).unwrap();
@@ -2319,9 +2355,9 @@ pub action verify(witness expected: Hash) -> u64 {
     let program = r#"
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {signingTranscripts,packedTranscriptDigest,reviewPackedTranscript,reviewSigningMessage} from './src/index.ts'
+import {signingTranscripts,packedTranscriptDigest,reviewPackedTranscript,reviewSigningMessage,reviewSigningSite} from './src/index.ts'
 const manifest = JSON.parse(readFileSync(new URL('./cellscript-builder-manifest.json',import.meta.url)))
-assert.equal(signingTranscripts.length,6)
+assert.equal(signingTranscripts.length,8)
 assert.equal(signingTranscripts[0].personalization.kind,'local')
 assert.deepEqual(signingTranscripts[1].personalization,{kind:'ckb-default-hash'})
 assert.deepEqual(manifest.signing_transcripts,signingTranscripts)
@@ -2373,7 +2409,11 @@ const check = params => reviewPackedTranscript(2,tx,{...policy,...params})
 assert.deepEqual(check({}).reads,policy.spans)
 for(const change of [{prefix:bytes('x')},{suffix:bytes('x')},{personalization:bytes('Policy')},
   {spans:[span(11,100)]},{spans:[span(12,99)]}]) assert.throws(()=>check(change),/typed hash operation/)
+const emptyAt = offset => reviewPackedTranscript(7,tx,{...policy,prefix:bytes(''),spans:[span(offset,0)]})
+assert.deepEqual(emptyAt(105).reads,[span(105,0)])
+assert.throws(()=>emptyAt(104),/typed hash operation/)
 tx[8]=11
+assert.throws(()=>emptyAt(4),/typed hash operation/)
 assert.throws(()=>check({}),/typed hash operation/)
 assert.throws(()=>reviewPackedTranscript(2,tx.subarray(0,11),policy))
 request.spans[0].offset = 1
@@ -2381,6 +2421,8 @@ assert.equal(report.reads[0].offset,16)
 assert.throws(()=>reviewPackedTranscript(1,packed,request),/fixed transcript domain/)
 assert.throws(()=>digest({...fixed,personalization:bytes('ckb-default-hasX')},1),/fixed transcript domain/)
 assert.throws(()=>reviewPackedTranscript(6,packed,request))
+assert.throws(()=>reviewPackedTranscript(8,packed,request))
+assert.throws(()=>packedTranscriptDigest(6,packed,request),/Framed/)
 assert.throws(()=>review({...base,spans:[span(199,2)]}))
 for (const [size, hash] of JSON.parse(process.argv[3])) {
   const spans = [span(0,Math.min(200,size)),span(0,Math.max(0,size-200))]
@@ -2394,6 +2436,17 @@ assert.throws(()=>digest(base,2))
 const reviews = JSON.parse(process.argv[5])
 for (const [wire,expected] of reviews) assert.deepEqual(reviewSigningMessage(packed,wire),expected)
 assert.equal(reviews[0][1].descriptor,process.argv[4])
+assert.deepEqual(reviewSigningSite(0,packed,reviews[0][0]),reviews[0][1])
+const framed = reviews[1][0]
+assert.deepEqual(reviewSigningSite(6,packed,framed), reviews[1][1])
+assert.throws(()=>reviewSigningSite(6,packed,reviews[3][0]),/frames/)
+assert.throws(()=>reviewSigningSite(0,packed,framed),/frames/)
+assert.throws(()=>reviewSigningSite(6,packed,reviews[0][0]),/frames/)
+for (const edit of [v=>v.parts[1].frame='raw',v=>v.parts[2].span.offset++,v=>v.parts.pop(),v=>v.mode.personalization.push(0)]) {
+  const v = structuredClone(framed)
+  edit(v)
+  assert.throws(()=>reviewSigningSite(6,packed,v),/typed hash operation/)
+}
 const direct = reviews[3][0]
 const part = (frame,offset,length) => ({frame, span:{offset,length}})
 for (const invalid of [
