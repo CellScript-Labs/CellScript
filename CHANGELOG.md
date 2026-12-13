@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+[External Lock review](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#external-lock-message-review)
+reconstructs standard single-signature and resolved-input messages from
+packed transactions and ordered Cell observations. The adapter checks
+materialized input commitments and binds coverage to the exact transaction,
+chain, bundle and assurance mode. Frozen witnesses remain read-only.
+
 [Transaction transcripts](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#authoring-ranges)
 take ordered pairs of offsets and lengths. Fixed byte arrays can supply
 message parts and personalization. Bounded byte-vector appends use a

@@ -12,6 +12,7 @@ mod finance_client;
 use finance_client::FinanceJournal;
 use finance_client::{AmountEncoding, AssetAmountBound, FinanceIntent, FinanceIntentParameters, FinanceRecovery};
 mod real_pool;
+mod signing_coverage;
 mod signing_sessions;
 use std::{
     fs,

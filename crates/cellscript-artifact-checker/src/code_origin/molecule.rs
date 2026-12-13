@@ -4,7 +4,7 @@ use super::invalid;
 use crate::CheckerError;
 use std::collections::BTreeSet;
 
-pub(super) const MAX_CELLS: usize = 256;
+pub(crate) const MAX_CELLS: usize = 256;
 const MAX_DEPS: usize = 64;
 
 fn u32_at(bytes: &[u8], offset: usize) -> Result<usize, CheckerError> {
@@ -118,4 +118,14 @@ pub(super) fn transaction(bytes: &[u8]) -> Result<Transaction<'_>, CheckerError>
         return Err(invalid("output and output-data cardinalities differ"));
     }
     Ok(Transaction { cells, data, inputs, deps })
+}
+
+/// Validate the complete canonical containers before exposing these borrowed
+/// signing inputs. Other transaction and Cell internals stay local to code_origin.
+pub(crate) fn raw_inputs(bytes: &[u8]) -> Result<&[u8], CheckerError> {
+    Ok(transaction(bytes)?.inputs)
+}
+
+pub(crate) fn output_lock(bytes: &[u8]) -> Result<&[u8], CheckerError> {
+    Ok(cell(bytes)?.lock.bytes)
 }

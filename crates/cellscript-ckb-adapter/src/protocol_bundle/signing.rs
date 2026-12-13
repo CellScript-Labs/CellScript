@@ -9,6 +9,7 @@ use ckb_types::{bytes::Bytes, core::TransactionView, packed::WitnessArgs, prelud
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, ops::Range};
 
+pub mod coverage;
 pub mod cpc;
 mod reads;
 pub use reads::{Read, Transcript};

@@ -4,6 +4,8 @@
 use crate::{canonical_hash, CheckerError, CheckerRejectionCode, TypedSemanticRecord};
 use serde::{Deserialize, Serialize};
 
+pub mod resolved;
+
 pub const PROFILE: &str = "cellscript-packed-transaction-blake2b-256-v1";
 pub const HELPER: &str = "__ckb_transaction_blake2b_personalized";
 pub const ACCESS: &str = "transaction-blake2b-personalized";

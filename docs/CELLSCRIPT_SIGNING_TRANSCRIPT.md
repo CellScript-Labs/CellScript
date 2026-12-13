@@ -114,6 +114,59 @@ or a complete Co-Build, channel or post-quantum signing scheme. Preserve
 opaque protocol bytes and use the protocol's signer and final transaction
 verification when the required scope cannot be reproduced.
 
+## External Lock message review
+
+The read-only [checker](../crates/cellscript-artifact-checker/src/transcript/resolved.rs)
+implements `cellscript-resolved-lock-message-v1`. It reconstructs the input
+group from the full Lock Script hash, validates the canonical transaction
+and pairs every observed Cell with its actual OutPoint in raw input order.
+It accepts up to 256 inputs and 256 witnesses, subject to the
+[RawTransaction limits](../crates/cellscript-artifact-checker/src/code_origin/molecule.rs).
+The complete transaction, observed outputs and input data together may
+occupy at most 16 MiB. The first group witness must exist.
+
+Select one reviewed profile explicitly. No witness parsing heuristic
+selects a profile or a domain.
+
+* `SecpSighash {}` uses CKB's default BLAKE2b-256 parameters. It hashes the
+  raw transaction hash, the normalized group head, subsequent present
+  group witnesses and all extras. Every witness carries its little-endian
+  u64 payload length. Only the 65 bytes of a present, exact-width
+  `WitnessArgs.lock` become zeros. The other fields keep their exact
+  representation. A subsequent missing group witness is recorded separately
+  from a present empty one, which contributes eight zero bytes.
+* `ResolvedInputs` accepts a 16-byte personalization and an optional
+  unframed range within a named witness. It streams that range first,
+  followed by the raw transaction hash, each packed input CellOutput and
+  its data, then every extra witness. Input data and extras carry
+  little-endian u32 lengths. The caller must establish the external
+  message layout, uniqueness and scope. An empty selected range and an
+  omitted range have distinct descriptors even when the digests coincide.
+
+For already assembled transactions use
+[signing::coverage::review](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/coverage.rs).
+Pass a trusted materialization, the exact transaction, ordered observations,
+the Lock hash and the profile. The adapter compares output and data
+commitments, capacity and OutPoint before returning the review. An unsigned
+materialization cannot be reused for different signed bytes. Rebuild from
+the exact final transaction and verify signatures and active groups separately.
+
+| Value | Meaning |
+| --- | --- |
+| `message.digest` | The 32 bytes produced by the selected external message construction. |
+| `message.coverage` | Ordered source ranges, frame widths, lengths, normalized payload hashes, input fingerprints and omitted or absent slots. |
+| `message.descriptor` | Canonical hash of coverage under the resolved profile. Signer-owned seal bytes can change without changing this hash. |
+| `message.packed_hash` | CKB hash of every serialized transaction byte including omitted and normalized fields. |
+| `binding` | Canonical hash under `cellscript-bundle-lock-review-v1` of the bundle hash, assurance, chain ID, genesis hash, packed hash, descriptor and digest in that order. |
+
+The observed inputs require independent authentication. Review does not
+grant write access, prove signature validity or promote a host check into
+a Type rule. When intent occurs in an extra and a native entry, the
+application must compare the copies unless a deployed program enforces
+the relation. OTX, alternative seal normalizations and other unsupported
+formats retain external verification. The two profiles describe external
+interoperability and add no new on-chain instruction or authoring syntax.
+
 ## Prepared signing sessions
 
 The optional Rust API lives in `cellscript_ckb_adapter::signing`. The
