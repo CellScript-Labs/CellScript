@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: MIT
+//! Recover an ordered list of typed hash operations from the exact action
+//! builder admitted by the application. A serialized report cannot establish
+//! trust in its own bundle hash. Compare that hash to local admission first.
+use super::super::{
+    parse_raw_hash32, require_hash32, BundleWire, ProtocolBundleReadyToSignEvidence, ProtocolBundleScriptGroupEvidence,
+    MAX_PROTOCOL_BUNDLE_REPORT_BYTES,
+};
+use anyhow::{ensure, Context, Result};
+use cellscript_artifact_checker::{canonical_hash, transcript::Site};
+use serde_json::Value;
+
+const BUILDER: &str = "cellscript-generated-action-builder-v1";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::protocol_bundle) struct BuilderBinding {
+    bundle_hash: String,
+    artifact: String,
+    role: String,
+    script: [u8; 32],
+    executable: [u8; 32],
+    interface: [u8; 32],
+    semantics: [u8; 32],
+    manifest: [u8; 32],
+}
+
+pub(in crate::protocol_bundle) fn builder_bindings(
+    bundle_hash: &str,
+    bundle: &BundleWire,
+    groups: &[ProtocolBundleScriptGroupEvidence],
+) -> Result<Vec<BuilderBinding>> {
+    let mut out = Vec::new();
+    for artifact in &bundle.artifacts {
+        let Some(manifest) = &artifact.builder_manifest_hash else { continue };
+        let group = groups.iter().find(|g| g.artifact == artifact.id).context("missing builder Script group")?;
+        if !group.direct_script_group || group.entry_kind != "action" {
+            continue;
+        }
+        out.push(BuilderBinding {
+            bundle_hash: bundle_hash.to_owned(),
+            artifact: artifact.id.clone(),
+            role: group.script_role.clone(),
+            script: require_hash32("signing Script", &group.script_hash)?,
+            executable: parse_raw_hash32("signing executable", &artifact.artifact_hash)?,
+            interface: parse_raw_hash32("signing interface", &artifact.interface_hash)?,
+            semantics: parse_raw_hash32("signing semantics", &artifact.typed_semantics_hash)?,
+            manifest: parse_raw_hash32("signing manifest", manifest)?,
+        });
+    }
+    Ok(out)
+}
+
+/// An application-authenticated bundle and its checked builder projection.
+/// No execution, branch selection or authorization evidence is implied.
+#[derive(Debug)]
+pub struct SigningSites {
+    binding: BuilderBinding,
+    sites: Vec<Site>,
+}
+
+impl ProtocolBundleReadyToSignEvidence {
+    /// Supply the hash returned by trusted local admission and the matching
+    /// generated builder. The two assurance modes have distinct manifests.
+    pub fn signing_sites(&self, admitted_bundle_hash: &str, artifact: &str, manifest: &[u8]) -> Result<SigningSites> {
+        let binding = self.signing_builders.iter().find(|b| b.artifact == artifact).context("missing direct action builder")?;
+        ensure!(self.bundle_hash == admitted_bundle_hash && binding.bundle_hash == admitted_bundle_hash, "stale signing bundle");
+        ensure!(manifest.len() <= MAX_PROTOCOL_BUNDLE_REPORT_BYTES, "oversize signing builder");
+        let mut value: Value = serde_json::from_slice(manifest)?;
+        ensure!(
+            value["schema"] == BUILDER && canonical_hash(BUILDER, &value)? == hex::encode(binding.manifest),
+            "signing builder differs from admitted manifest"
+        );
+        ensure!(
+            value["artifact_hash"] == hex::encode(binding.executable)
+                && value["interface_hash"] == hex::encode(binding.interface)
+                && value["typed_semantics_hash"] == hex::encode(binding.semantics),
+            "signing builder does not match the selected executable, interface and typed semantics"
+        );
+        let sites: Vec<Site> = serde_json::from_value(value["signing_transcripts"].take())?;
+        ensure!(!sites.is_empty(), "no signing sites in selected action builder");
+        Ok(SigningSites { binding: binding.clone(), sites })
+    }
+}
+
+impl SigningSites {
+    /// Preserve operation order and repeated reads. Never select a site by
+    /// matching a requested digest or by finding a convenient domain.
+    pub fn sites(&self) -> &[Site] {
+        &self.sites
+    }
+
+    /// Match one Type group against the expected deployment, public
+    /// interface and active preparation. Ambiguous operations fail closed.
+    pub fn single_type_site(
+        &self,
+        prep: &ProtocolBundleReadyToSignEvidence,
+        identity: [u8; 32],
+        executable: [u8; 32],
+        interface: [u8; 32],
+    ) -> Result<&Site> {
+        let binding = &self.binding;
+        ensure!(
+            binding.bundle_hash == prep.bundle_hash
+                && prep.signing_builders.contains(binding)
+                && binding.role == "type"
+                && binding.script == identity
+                && binding.executable == executable
+                && binding.interface == interface,
+            "signing builder belongs to another preparation, Type or interface"
+        );
+        let [site] = self.sites() else { anyhow::bail!("expected exactly one signing operation") };
+        Ok(site)
+    }
+}

@@ -346,7 +346,19 @@ extra witness after the CPC writers finish. Each verifier must explicitly
 support this exact 32-byte prehash. Use a different contract for a direct
 message, a different prehash or a historical signing convention.
 
-1. Authenticate the deployment and input. Pass a materialization, original
+1. Authenticate the deployment and input. Call
+   `preparation.signing_sites(&admitted_bundle_hash, artifact_id, manifest_bytes)`
+   with the hash from local bundle admission and the generated manifest
+   for that assurance mode. The report cannot supply its own trust root.
+   The adapter checks the manifest commitment and matches the executable,
+   interface and typed semantics. Pass the result as
+   `Transition::signing_sites`. The policy requires a single packed hash
+   site in the selected Type action with the exact raw transaction span,
+   prefix width, empty suffix and domain above. A dynamic argument cannot
+   replace a checked literal. The application still verifies that the
+   deployed policy enforces the prefix value and uses the digest.
+   Each new preparation, including a change of witness reservations,
+   needs its own binding. Pass a materialization, original
    policy Type, interface identity, live Cell observation and any pinned
    one-way algorithm replacement to `Transition::resolve`. The adapter
    checks the prepared transaction, bundle, mode, network, input OutPoint,

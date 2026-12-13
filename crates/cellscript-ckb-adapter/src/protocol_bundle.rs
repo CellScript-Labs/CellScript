@@ -109,6 +109,10 @@ pub struct ProtocolBundleDeploymentLineCellExpectation {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProtocolBundleMaterializationEvidence {
+    // Private projection of the bundle hash preimage. Never accept these
+    // identities from a serialized preparation or a wallet response.
+    #[serde(skip)]
+    signing_builders: Vec<signing::BuilderBinding>,
     /// Whole-slot protocol bytes must survive SDK signing unchanged.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     frozen_witness_indexes: BTreeSet<usize>,
@@ -258,6 +262,8 @@ pub struct ProtocolBundleDependencyResolutionEvidence {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProtocolBundleReadyToSignEvidence {
+    #[serde(skip)]
+    signing_builders: Vec<signing::BuilderBinding>,
     /// Whole-slot protocol bytes must survive SDK signing unchanged.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     frozen_witness_indexes: BTreeSet<usize>,
@@ -449,6 +455,9 @@ struct ArtifactWire {
     script_role: ScriptRoleWire,
     deployment: DeploymentWire,
     artifact_hash: String,
+    interface_hash: String,
+    typed_semantics_hash: String,
+    builder_manifest_hash: Option<String>,
     target_profile: String,
 }
 
@@ -664,6 +673,7 @@ fn materialize_bundle_report(
     Ok((
         tx,
         ProtocolBundleMaterializationEvidence {
+            signing_builders: signing::builder_bindings(&report.bundle_hash, &bundle, &script_groups)?,
             frozen_witness_indexes,
             exact_role_selections,
             schema: PROTOCOL_BUNDLE_MATERIALIZATION_SCHEMA,
@@ -1201,6 +1211,7 @@ pub fn protocol_bundle_ready_to_sign_evidence(
     validate_live_resolution_binding(materialization, live_resolution)?;
     validate_dependency_resolution_binding(materialization, dependency_resolution)?;
     Ok(ProtocolBundleReadyToSignEvidence {
+        signing_builders: materialization.signing_builders.clone(),
         frozen_witness_indexes: materialization.frozen_witness_indexes.clone(),
         schema: "cellscript-protocol-bundle-ready-to-sign-v1",
         state: "ReadyToSignProtocolBundleTx",

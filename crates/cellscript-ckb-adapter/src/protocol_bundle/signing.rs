@@ -10,6 +10,9 @@ use ckb_types::{bytes::Bytes, core::TransactionView, packed::WitnessArgs, prelud
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, ops::Range};
 
+mod builders;
+pub use builders::SigningSites;
+pub(super) use builders::{builder_bindings, BuilderBinding};
 pub mod coverage;
 pub mod cpc;
 mod reads;

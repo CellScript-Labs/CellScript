@@ -464,3 +464,83 @@ fn interleaved_frames_sign_direct_bytes_and_digests_under_distinct_contracts() {
         assert_eq!(signed.witnesses().get(slot), tx.witnesses().get(slot));
     }
 }
+
+#[test]
+fn prepared_builder_cannot_substitute_sites_or_move_between_transactions() {
+    use cellscript_artifact_checker::transcript::{ByteConstraint, ColumnConstraint, Constraints, Personalization, Site};
+    let site = Site {
+        profile: cellscript_artifact_checker::transcript::PROFILE.into(),
+        entry: "helper:hash".into(),
+        block: 0,
+        operation: 2,
+        offsets: 0,
+        lengths: 1,
+        prefix: 2,
+        suffix: 3,
+        personalization: Personalization::Local { id: 4 },
+        digest: 5,
+        constraints: Constraints {
+            prefix: ByteConstraint::Width { length: 32 },
+            suffix: ByteConstraint::Literal { bytes: vec![] },
+            personalization: ByteConstraint::Literal { bytes: b"test".to_vec() },
+            offsets: ColumnConstraint::Dynamic,
+            lengths: ColumnConstraint::Dynamic,
+        },
+    };
+    let executable = blake2b_256(b"recovery-token-code");
+    let schema = "cellscript-generated-action-builder-v1";
+    let builder = serde_json::json!({
+        "schema":schema, "artifact_hash":hex::encode(executable), "typed_semantics_hash":"b".repeat(64),
+        "interface_hash":"e".repeat(64), "signing_transcripts":[site],
+    });
+    let prepare = |nonce, manifest: &Value| {
+        let fixture = Fixture::with_witnesses(nonce, 900, 100, 1_000_000_000, false, 70_000_000_000, |report| {
+            report["bundle"]["artifacts"][1]["builder_manifest_hash"] = canonical_hash(schema, manifest).unwrap().into();
+        });
+        let prep = protocol_bundle_ready_to_sign_evidence(
+            &fixture.transaction,
+            &fixture.materialization,
+            &fixture.live,
+            &fixture.dependencies,
+        )
+        .unwrap();
+        let script = fixture.transaction.outputs().get(0).unwrap().type_().to_opt().unwrap();
+        (prep, script.calc_script_hash().unpack())
+    };
+    let (prep, identity) = prepare(51, &builder);
+    let bytes = serde_json::to_vec(&builder).unwrap();
+    let sites = prep.signing_sites(&prep.bundle_hash, "token", &bytes).unwrap();
+    assert_eq!(sites.sites(), &[site]);
+    let interface = [0xee; 32];
+    assert!(sites.single_type_site(&prep, identity, executable, interface).is_ok());
+    assert!(sites.single_type_site(&prep, [0; 32], executable, interface).is_err());
+    assert!(sites.single_type_site(&prep, identity, [0; 32], interface).is_err());
+    assert!(sites.single_type_site(&prep, identity, executable, [1; 32]).is_err());
+    assert!(prep.signing_sites(&prep.bundle_hash, "auth", &bytes).is_err());
+    assert!(prep.signing_sites("other", "token", &bytes).is_err());
+    let (mut other, _) = prepare(52, &builder);
+    assert!(sites.single_type_site(&other, identity, executable, interface).is_err());
+    other.bundle_hash.clone_from(&prep.bundle_hash);
+    assert!(other.signing_sites(&prep.bundle_hash, "token", &bytes).is_err());
+    assert!(sites.single_type_site(&other, identity, executable, interface).is_err());
+    for field in ["interface_hash", "artifact_hash", "typed_semantics_hash"] {
+        let mut altered = builder.clone();
+        altered[field] = "a".repeat(64).into();
+        let (rebound, _) = prepare(51, &altered);
+        let changed = serde_json::to_vec(&altered).unwrap();
+        assert!(rebound.signing_sites(&rebound.bundle_hash, "token", &changed).is_err(), "{field}");
+    }
+    let mut changed = builder;
+    changed["signing_transcripts"][0]["constraints"]["prefix"]["length"] = 31.into();
+    assert!(prep.signing_sites(&prep.bundle_hash, "token", &serde_json::to_vec(&changed).unwrap()).is_err());
+    for n in [0, 2] {
+        changed["signing_transcripts"] = serde_json::to_value(vec![&sites.sites()[0]; n]).unwrap();
+        let (rebound, _) = prepare(51, &changed);
+        let checked = rebound.signing_sites(&rebound.bundle_hash, "token", &serde_json::to_vec(&changed).unwrap());
+        if n == 0 {
+            assert!(checked.is_err());
+        } else {
+            assert!(checked.unwrap().single_type_site(&rebound, identity, executable, interface).is_err());
+        }
+    }
+}

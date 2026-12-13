@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+The [CPC adapter](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md) now requires
+the signing sites of the exact admitted builder. Resolving a policy
+transition rejects another preparation, assurance mode, deployed Type,
+interface, unbound length expression or ambiguous hash operation.
+The manifest and its digest come from the same local bundle admission.
+
 Packed signing sites now require [argument constraints](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#review-and-replay)
 derived from typed operations. Rust and generated TypeScript reject
 changes to bound literals, fixed widths, ordered coordinates and
