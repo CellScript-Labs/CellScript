@@ -6,6 +6,16 @@ defines the implemented scope.
 
 ## Evidence by layer
 
+* [Dual-role iCKB Logic](https://github.com/CellScript-Labs/cellscript-ickb/tree/b6d7aa78a2c3deeec99588034d17a630c607d5e5/research/logic-admission/pc-relative)
+  at b36b56f88 passed independent checking and two paired deployments.
+  Deposit, mint and withdrawal request invoked Logic. Both modes rejected
+  native admission for the external-only transfer. The historical cost
+  matrix remains a separate obligation.
+* Run `cargo test --locked -p cellscript --test structured_vectors personalized_default_hash`
+  to compare the optimized 16-byte default literal with a direct gather.
+  The test requires identical ELF bytes and typed sites. It keeps the
+  original helper for shared locals, adjacent domain values and disabled
+  passes. This comparison excludes other domains and signature verification.
 * [99f05c375](https://github.com/CellScript-Labs/CellScript/commit/99f05c3753516c0dd2d7020bfcc36b8b8d6aa1b6)
   adds personalized BLAKE2b-256 for bounded ranges of the packed transaction.
   The typed record identifies its operands. Signer policy must authenticate

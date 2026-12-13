@@ -43,12 +43,25 @@ This test vector hashes `abc` under `ckb-tcob-sighash`. The expected digest is
 
 ## Review and replay
 
-The compiler records typed local IDs for the five operands and result at
-each entry, block and operation. The independent checker reconstructs the
-sites, checks runtime access attribution and checks the streaming machine
-contract including personalization padding and initialization. ProofPlan
-reports the runtime operation. Neither review can infer the intended scope
-of a signature from a dynamic offset.
+The compiler records typed local IDs for offsets, lengths, prefix, suffix
+and result at each entry, block and operation. A personalized operation
+also names its domain local with `{"kind":"local","id":n}`. The fixed gather
+binds `{"kind":"ckb-default-hash"}` and has four operands. The independent
+checker reconstructs both forms, checks their respective runtime accesses
+and verifies the streaming machine contract. ProofPlan records how the
+domain is initialized. Dynamic offsets still require application review.
+
+With constant folding and dead-code elimination enabled, a private
+16-byte literal equal to `ckb-default-hash` immediately preceding the
+personalized call can use the fixed gather. This removes the temporary
+vector and its writes. Shared vectors, short or different domains,
+intervening operations and bodies with tracked borrows keep the original
+path. No span reads are merged or reordered.
+
+Use `Site::digest(&input, packed)` to evaluate an admitted site in Rust.
+This method and both generated TypeScript evaluators reject any other
+domain at a fixed gather. Rebuild metadata and builders together. The
+previous numeric domain field is no longer accepted.
 
 The Rust `cellscript_artifact_checker::transcript::PackedTranscript` exposes
 `chunks`, `descriptor_hash` and `digest`. Descriptors use u32 packed byte

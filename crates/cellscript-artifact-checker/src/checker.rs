@@ -747,7 +747,7 @@ fn validate_runtime_access_provenance_metadata(
     validate_script_hash_runtime_accesses(&module_accesses, typed_semantics)?;
     let expected = crate::transcript::sites(typed_semantics)?;
     let supplied = metadata.pointer("/runtime/signing_transcripts");
-    if module_accesses.iter().filter(|access| access.operation == crate::transcript::ACCESS).count() != expected.len()
+    if !crate::transcript::accesses_agree(&expected, module_accesses.iter().map(|access| access.operation.as_str()))
         || (if expected.is_empty() { supplied.is_some() } else { supplied != Some(&serde_json::json!(expected)) })
     {
         return Err(metadata_binding_error("packed transaction transcripts differ from typed calls or accesses"));

@@ -2273,6 +2273,7 @@ action verify(witness expected: Hash) -> u64 {
     let suffix: Vec<u8> = [98, 99];
     let domain: Vec<u8> = [99, 107, 98];
     require ckb::transaction_blake2b_personalized(offsets, sizes, prefix, suffix, domain) == expected;
+    require ckb::transaction_blake2b_gather(offsets, sizes, prefix, suffix) != expected;
     return 0;
 }
 "#).unwrap();
@@ -2300,7 +2301,9 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {signingTranscripts,packedTranscriptDigest,reviewPackedTranscript} from './src/index.ts'
 const manifest = JSON.parse(readFileSync(new URL('./cellscript-builder-manifest.json',import.meta.url)))
-assert.equal(signingTranscripts.length,1)
+assert.equal(signingTranscripts.length,2)
+assert.equal(signingTranscripts[0].personalization.kind,'local')
+assert.deepEqual(signingTranscripts[1].personalization,{kind:'ckb-default-hash'})
 assert.deepEqual(manifest.signing_transcripts,signingTranscripts)
 const bytes = text => new TextEncoder().encode(text)
 const packed = Uint8Array.from({length:200},(_,i)=>i)
@@ -2333,7 +2336,12 @@ assert.deepEqual(review({...base,spans:[span(200,0)]}).excluded,[span(0,200)])
 assert.deepEqual(review(base).excluded,[span(0,200)])
 request.spans[0].offset = 1
 assert.equal(report.reads[0].offset,16)
-assert.throws(()=>reviewPackedTranscript(1,packed,request))
+assert.throws(()=>reviewPackedTranscript(1,packed,request),/fixed transcript domain/)
+const fixed = {...base,personalization:bytes('ckb-default-hash')}
+assert.equal(digest(fixed,1),digest(fixed))
+assert.equal(reviewPackedTranscript(1,packed,fixed).descriptorHash,review(fixed).descriptorHash)
+assert.throws(()=>digest({...fixed,personalization:bytes('ckb-default-hasX')},1),/fixed transcript domain/)
+assert.throws(()=>reviewPackedTranscript(2,packed,request))
 assert.throws(()=>review({...base,spans:[span(199,2)]}))
 for (const [size, hash] of JSON.parse(process.argv[3])) {
   const spans = [span(0,Math.min(200,size)),span(0,Math.max(0,size-200))]
@@ -2342,7 +2350,8 @@ for (const [size, hash] of JSON.parse(process.argv[3])) {
 for(const bad of [{personalization:new Uint8Array(17)}, {prefix:new Uint8Array(257)},
   {spans:[span(201,0)]}, {spans:[span(199,2)]}, {spans:[span(-1,1)]},
   {spans:[span(0,0.5)]}, {spans:Array(33).fill(span(0,0))}]) assert.throws(()=>digest({...base,...bad}))
-assert.throws(()=>digest(base,1))
+assert.throws(()=>digest(base,1),/fixed transcript domain/)
+assert.throws(()=>digest(base,2))
 "#;
     let smoke = package.join("transcript.mjs");
     std::fs::write(&smoke,program).unwrap();

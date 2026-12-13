@@ -7,12 +7,22 @@ use serde::{Deserialize, Serialize};
 pub const PROFILE: &str = "cellscript-packed-transaction-blake2b-256-v1";
 pub const HELPER: &str = "__ckb_transaction_blake2b_personalized";
 pub const ACCESS: &str = "transaction-blake2b-personalized";
+pub const GATHER_HELPER: &str = "__ckb_transaction_blake2b_gather";
+pub const GATHER_ACCESS: &str = "transaction-blake2b-gather";
 pub const MAX_SPANS: usize = 32;
 pub const MAX_LOCAL_BYTES: usize = 256;
 pub const MAX_DOMAIN: usize = 16;
 
 fn invalid(reason: &str) -> CheckerError {
     CheckerError::new(CheckerRejectionCode::V2410MetadataBindingMismatch, reason)
+}
+
+/// A fixed gather has no fifth local. Keep its domain explicit for wallets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Personalization {
+    CkbDefaultHash,
+    Local { id: u32 },
 }
 
 /// Operand identities belong to the typed function's local namespace.
@@ -28,8 +38,34 @@ pub struct Site {
     pub lengths: u32,
     pub prefix: u32,
     pub suffix: u32,
-    pub personalization: u32,
+    pub personalization: Personalization,
     pub digest: u32,
+}
+
+impl Site {
+    /// Check the site constraint before evaluating already resolved bytes.
+    /// Callers still establish the values of dynamic locals.
+    pub fn digest(&self, input: &PackedTranscript, packed: &[u8]) -> Result<[u8; 32], CheckerError> {
+        if self.profile != PROFILE
+            || (self.personalization == Personalization::CkbDefaultHash && input.personalization != b"ckb-default-hash")
+        {
+            return Err(invalid("incorrect packed transcript profile or fixed domain"));
+        }
+        input.digest(packed)
+    }
+}
+
+pub fn accesses_agree<'a>(sites: &[Site], operations: impl Iterator<Item = &'a str>) -> bool {
+    let fixed = sites.iter().filter(|s| s.personalization == Personalization::CkbDefaultHash).count();
+    let mut counts = [0usize; 2];
+    for operation in operations {
+        match operation {
+            GATHER_ACCESS => counts[0] += 1,
+            ACCESS => counts[1] += 1,
+            _ => {}
+        }
+    }
+    counts == [fixed, sites.len() - fixed]
 }
 
 pub fn sites(typed: &TypedSemanticRecord) -> Result<Vec<Site>, CheckerError> {
@@ -37,8 +73,14 @@ pub fn sites(typed: &TypedSemanticRecord) -> Result<Vec<Site>, CheckerError> {
     for entry in &typed.entries {
         for block in &entry.blocks {
             for op in &block.operations {
-                let Some(call) = op.call.as_ref().filter(|call| call.target == HELPER) else { continue };
+                let Some(call) = op.call.as_ref() else { continue };
+                let arity = match call.target.as_str() {
+                    GATHER_HELPER => 4,
+                    HELPER => 5,
+                    _ => continue,
+                };
                 let signature = ["Vec<u64>", "Vec<u64>", "Vec<u8>", "Vec<u8>", "Vec<u8>"];
+                let signature = &signature[..arity];
                 if call.contract != "versioned-runtime-helper"
                     || op.opcode != "call"
                     || call.params != signature
@@ -46,10 +88,10 @@ pub fn sites(typed: &TypedSemanticRecord) -> Result<Vec<Site>, CheckerError> {
                     || op.operands.len() != signature.len()
                     || op.destinations.len() != 1
                 {
-                    return Err(invalid("invalid personalized transaction hash signature"));
+                    return Err(invalid("invalid packed transaction hash signature"));
                 }
                 let mut ids = [0; 5];
-                for ((id, operand), expected) in ids.iter_mut().zip(&op.operands).zip(signature) {
+                for ((id, operand), expected) in ids.iter_mut().zip(&op.operands).zip(signature.iter().copied()) {
                     if operand.ty != expected || operand.constant.is_some() {
                         return Err(invalid("incorrect packed transaction transcript operand type"));
                     }
@@ -64,7 +106,7 @@ pub fn sites(typed: &TypedSemanticRecord) -> Result<Vec<Site>, CheckerError> {
                     lengths: ids[1],
                     prefix: ids[2],
                     suffix: ids[3],
-                    personalization: ids[4],
+                    personalization: if arity == 4 { Personalization::CkbDefaultHash } else { Personalization::Local { id: ids[4] } },
                     digest: op.destinations[0],
                 });
             }

@@ -606,13 +606,10 @@ pub(super) fn validate_ckb_signing_message_domain_metadata(metadata: &CompileMet
         .map_err(|e| CompileError::without_span(e.to_string()))?;
     if metadata.runtime.signing_transcripts != sites
         || (!browser_summary
-            && metadata
-                .runtime
-                .ckb_runtime_accesses
-                .iter()
-                .filter(|a| a.operation == cellscript_artifact_checker::transcript::ACCESS)
-                .count()
-                != sites.len())
+            && !cellscript_artifact_checker::transcript::accesses_agree(
+                &sites,
+                metadata.runtime.ckb_runtime_accesses.iter().map(|access| access.operation.as_str()),
+            ))
     {
         return Err(CompileError::without_span("packed transaction transcripts differ from typed calls or accesses"));
     }

@@ -493,6 +493,13 @@ action inspect() -> u64 {
             .unwrap(),
         );
         valid.check().unwrap();
+        let site = &valid.metadata["runtime"]["signing_transcripts"][0];
+        assert_eq!(site["personalization"], serde_json::json!({"kind":"ckb-default-hash"}));
+        for replacement in [serde_json::json!({"kind":"local","id":site["prefix"]}), serde_json::json!(0), Value::Null] {
+            let mut changed = valid.clone();
+            changed.metadata["runtime"]["signing_transcripts"][0]["personalization"] = replacement;
+            assert_code(&changed, CheckerRejectionCode::V2410MetadataBindingMismatch);
+        }
         let elf = parse_elf(&valid.artifact, CheckerBudgets::default().instructions).unwrap();
         for (owner, expected, mask, flip) in [
             (wrapper, 0x10200e93, u32::MAX, 1 << 20),    // descriptor count bound

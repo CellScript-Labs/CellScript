@@ -187,9 +187,11 @@ pub fn build_for_body(
     for block in &body.blocks {
         for (index, instruction) in block.instructions.iter().enumerate() {
             let IrInstruction::Call { func, .. } = instruction else { continue };
-            if func.runtime_helper() != Some(RuntimeHelper::CkbTransactionBlake2bPersonalized) {
-                continue;
-            }
+            let initialization = match func.runtime_helper() {
+                Some(RuntimeHelper::CkbTransactionBlake2bPersonalized) => "initialization:personalization[0..16]",
+                Some(RuntimeHelper::CkbTransactionBlake2bGather) => "initialization:ckb-default-hash",
+                _ => continue,
+            };
             let identity = format!("transaction-transcript-{}-{index}", block.id.0);
             plans.push(ProofPlanMetadata {
                 name: format!("{name}#{identity}"),
@@ -202,7 +204,7 @@ pub fn build_for_body(
                 scope: "packed-transaction".into(),
                 reads: vec!["LOAD_TRANSACTION".into()],
                 coverage: vec![
-                    "initialization:personalization[0..16]".into(),
+                    initialization.into(),
                     "prefix".into(),
                     "packed-transaction:ordered-spans[0..32]".into(),
                     "suffix".into(),

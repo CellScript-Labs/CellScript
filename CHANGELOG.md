@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+The compiler folds a private, immediately preceding `ckb-default-hash`
+literal into the existing transaction gather. [Signing sites](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md)
+distinguish fixed and local domains across the compiler, independent
+checker and generated SDK. Regenerate artifacts and builders together
+with cache generation v366.
+
 The independent checker evaluates PC-relative addresses at the original
 ELF instruction after branch relaxation. This corrects a false V2420 on
 a literal Script code hash while preserving exact read-only bounds. Cache

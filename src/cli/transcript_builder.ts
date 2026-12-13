@@ -84,6 +84,15 @@ export function packedTranscriptDigest(index: number, packed: Uint8Array, input:
       !Array.isArray(input.spans) || input.spans.length > 32) {
     throw new Error("Unknown transcript site or out-of-bounds parameters");
   }
+  const kind: string = signingTranscripts[index].personalization.kind;
+  if (kind === "ckb-default-hash") {
+    const domain = new TextEncoder().encode("ckb-default-hash");
+    if (input.personalization.length !== domain.length || domain.some((b, i) => input.personalization[i] !== b)) {
+      throw new Error("Incorrect fixed transcript domain");
+    }
+  } else if (kind !== "local") {
+    throw new Error("Unknown transcript domain binding");
+  }
   const chunks = [input.prefix];
   for (const {offset, length} of input.spans) {
     if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) ||
