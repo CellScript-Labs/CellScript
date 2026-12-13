@@ -2279,7 +2279,7 @@ fn cellc_generated_builder_reviews_messages_without_a_guest_hash() {
     let program = r#"
 import assert from 'node:assert/strict'
 import * as sdk from './src/index.ts'
-for (const name of ['signingTranscripts','reviewSigningSite','reviewPackedTranscript','packedTranscriptDigest']) {
+for (const name of ['signingTranscripts','reviewSigningSite','reviewPackedTranscript','packedTranscriptDigest','reviewCpcTransition']) {
   assert.ok(!(name in sdk))
 }
 const input = {mode:{kind:'direct'},parts:[{frame:'u32-le',span:{offset:1,length:2}}],prefix:[7],suffix:[9]}
@@ -2295,6 +2295,41 @@ assert.notEqual(hash.descriptor,review.descriptor)
     std::fs::write(sdk.join("review.mjs"), program).unwrap();
     let run = Command::new("node").args(["--experimental-strip-types", "review.mjs"]).current_dir(&sdk).output().unwrap();
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+}
+
+#[test]
+fn cellc_generated_builder_checks_unanimous_cpc_transitions() {
+    for (assurance, mode) in [("compiled", "compiled-source"), ("independent", "independent"), ("compiled", "misplaced")] {
+        let temp = tempfile::tempdir().unwrap();
+        let sdk = temp.path().join("sdk");
+        let source = r#"
+module review;
+pub action verify(witness identity: Hash) {
+    require identity == ckb::current_script_hash();
+    let digest = ckb::transaction_blake2b_personalized(
+        [(12, ckb::transaction_u32_le(8) - 12)], identity.0, b"", b"cs-cpc-auth-v1"
+    );
+    require digest != identity;
+}
+"#;
+        let source = if mode == "misplaced" { source.replace("12", "13") } else { source.to_owned() };
+        std::fs::write(temp.path().join("review.cell"), source).unwrap();
+        for args in [
+            &["review.cell", "--entry-action", "verify", "--target", "riscv64-elf", "--target-profile", "ckb",
+              "--artifact-assurance", assurance, "-o", "review.elf"][..],
+            &["gen-builder", "--target", "typescript", "--metadata", "review.elf.meta.json", "-o", "sdk"],
+        ] {
+            let run = Command::new(env!("CARGO_BIN_EXE_cellc")).args(args).current_dir(temp.path()).output().unwrap();
+            assert!(run.status.success(), "{mode}: {}", String::from_utf8_lossy(&run.stderr));
+        }
+        std::fs::write(sdk.join("review.mjs"), include_str!("cpc_review.mjs")).unwrap();
+        let run = Command::new("node")
+            .args(["--experimental-strip-types", "review.mjs", mode])
+            .current_dir(&sdk)
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{mode}: {}", String::from_utf8_lossy(&run.stderr));
+    }
 }
 
 #[test]

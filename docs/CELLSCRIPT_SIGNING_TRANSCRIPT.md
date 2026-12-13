@@ -815,6 +815,46 @@ The session limit includes the additional Lock writer. Use
 `cargo test --locked -p cellscript-ckb-adapter` for the policy and session
 tests. These host tests do not establish acceptance by a deployed Type.
 
+### Reviewing CPC transitions in a generated wallet
+
+A TypeScript builder generated from ELF metadata for one action with no
+Lock entries exports `reviewCpcTransition` when every signing operation
+uses the literal CPC personalization. The review checks the complete
+raw span, prefix width, empty suffix and framing on **every** path.
+A matching domain alone cannot authorize a different message.
+
+```ts
+const deployment = {chainId, genesisHash, typeHash, rotation: {from: 0, to: 7}}
+const pending = reviewCpcTransition(proposal, spent, deployment, decodePolicy,
+                                    {kind: "reservations", widths})
+const final = reviewCpcTransition(signed, spent, deployment, decodePolicy,
+                                  {kind: "assembled"})
+```
+
+Pin the generated SDK, network, full Type Script hash, live input and
+decoder independently of the proposal. Supply lower-case 32-byte hex
+hashes with a `0x` prefix. Use `rotation: null` to forbid retiring an
+algorithm. The input contains packed `out_point` and `output` bytes and
+the raw Cell `data`. The deployment-specific decoder must check the
+entire wire format and return a `bigint` revision and ordered members
+with their algorithm, key, verifier hash and proof encoding. Authenticate
+the initial policy and the permitted verifier interfaces separately.
+
+Review `members` in approval order. Each `ranges` offset starts at the
+second witness Lock payload. Reservation widths describe zero-filled
+space. Assembled ranges use each fixed or length-prefixed proof. Each
+stage returns the raw transaction hash, message descriptor, digest and
+rotation context for comparison with the Rust adapter. The context
+also commits to network, interface, predecessor and decoded policies.
+Keep the reviewed context and compare it again after assembly. The
+CPC digest excludes witnesses. Review the final standard wallet message
+separately after filling all proofs.
+
+This review accepts one input, one successor and two witnesses. It
+uses the resolved Lock reader's transaction and Script limits. It
+does not authenticate the decoder, verify signatures, admit a bundle,
+execute Scripts or grant a writer permission to change the transaction.
+
 ### Reviewing CPC execution before dispatch
 
 The [execution review](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/cpc/execution.rs)

@@ -425,6 +425,31 @@ pub(super) fn typescript_builder_index(
         let sites = json_string_pretty("signing transcripts", &metadata.runtime.signing_transcripts)?;
         ts.push_str(&format!("export const signingTranscripts = {sites} as const;\n"));
         ts.push_str(include_str!("../transcript_builder.ts"));
+        // Only a selected Type action with the unanimous CPC domain can
+        // offer this review. The SDK checks the exact shape of every site.
+        if actions.len() == 1
+            && metadata.locks.is_empty()
+            && metadata.artifact_hash.is_some()
+            && metadata.verified_artifact.state != crate::VerifiedArtifactState::NotEmittedNonElf
+            && metadata.runtime.signing_transcripts.iter().all(|op| {
+                use cellscript_artifact_checker::transcript::ByteConstraint;
+                op.packed().is_some_and(|site| {
+                    matches!(&site.constraints.personalization, ByteConstraint::Literal { bytes } if bytes == b"cs-cpc-auth-v1")
+                })
+            })
+        {
+            let mode = if metadata.verified_artifact.state == crate::VerifiedArtifactState::Emitted {
+                "independent"
+            } else {
+                "compiled-source"
+            };
+            ts.push_str(&format!(
+                "const cpcInterface = {};\nconst cpcMode = {};\n",
+                typescript_string_literal(&metadata.interface_hash),
+                typescript_string_literal(mode)
+            ));
+            ts.push_str(include_str!("../cpc_transition.ts"));
+        }
     }
     ts.push_str(
         "export type HexString = `0x${string}`;\n\

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+[Generated TypeScript wallets](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#reviewing-cpc-transitions-in-a-generated-wallet)
+can derive unanimous CPC approvals, proof ranges, signing digests and
+rotation contexts from resolved inputs and packed transactions. Review
+covers the proposal and assembled proofs in both ELF assurance modes.
+
 [Script argument checks](docs/CELLSCRIPT_BYTE_ACCESS.md#checking-script-arguments)
 let authors distinguish empty and wrong-width arguments with one size
 read, or compare a digest prefix after proving Type Script presence.
