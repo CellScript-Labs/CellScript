@@ -127,7 +127,7 @@ fn interface_inspection_recomputes_inner_digests_and_profile_bindings_after_rebi
 fn interface_layout_cannot_be_forged_by_rebinding_its_inner_and_outer_hashes() {
     let baseline = Fixture::new(CellScriptEdition::Edition2027);
     baseline.assert_interface_inspection();
-    for mutation in ["offset", "encoded_size", "omit", "duplicate", "rename", "kind", "same-width-type"] {
+    for mutation in ["offset", "encoded_size", "omit", "duplicate", "rename", "shared", "receipt", "same-width-type"] {
         let mut changed = baseline.clone();
         let ty = &mut changed.metadata["public_interface"]["types"][0];
         match mutation {
@@ -138,12 +138,7 @@ fn interface_layout_cannot_be_forged_by_rebinding_its_inner_and_outer_hashes() {
                 ty["fields"].as_array_mut().unwrap().push(field);
             }
             "rename" => ty["fields"][0]["name"] = serde_json::json!("forged"),
-            "kind" => {
-                // Both kinds admit the same Cell policies in interface v7.
-                // Keep those policies intact so the forgery reaches the
-                // independent concrete-layout kind comparison.
-                ty["kind"] = serde_json::json!("shared");
-            }
+            "shared" | "receipt" => ty["kind"] = serde_json::json!(mutation),
             "same-width-type" => ty["fields"][0]["type"] = serde_json::json!("[u8; 8]"),
             _ => unreachable!(),
         }
@@ -164,7 +159,11 @@ fn interface_layout_cannot_be_forged_by_rebinding_its_inner_and_outer_hashes() {
         )
         .unwrap_err();
         assert_eq!(error.code, CheckerRejectionCode::V2410MetadataBindingMismatch);
-        assert!(error.message.contains("checked concrete layout"), "{mutation}: {error}");
+        let reason = match mutation {
+            "shared" | "receipt" => "missing, invalid or out-of-domain Cell policies",
+            _ => "checked concrete layout",
+        };
+        assert!(error.message.contains(reason), "{mutation}: {error}");
     }
 }
 

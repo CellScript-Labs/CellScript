@@ -4144,11 +4144,11 @@
   "schema": "cellscript-selection-business-resources-v1",
   "scope": "O3 named complete-program local ProtocolBundle transactions; finite fixture ceilings, not a proof of global worst-case cost",
   "sources": {
-    "examples/language/batches/mixed_settlement.cell": "d520273641879e84adfbee2e96b15f8d59e1c1c4a7046abe42a5a6be8c8f1f2b",
-    "examples/language/batches/nested_migration.cell": "b41c8435600326c9a3803f47a45c2b6749f062c6b360b5110fda6e56e2c235ad",
-    "examples/language/batches/record_migration.cell": "48a672cb4c5eb63562300f0ed965348951408982c2abee5f62201c7238d24941",
-    "tests/fixtures/mixed_settlement_asset.cell": "64da888cb1c68fc9aa8d465a754343a19d1750cdbe35e36fe15b7dc6849b8f42",
-    "tests/fixtures/nested_migration_registry.cell": "9a08fc3318f9040ee8e7fcbf08428e2801cd33c011e66c15920576b7eca52fe2"
+    "examples/language/batches/mixed_settlement.cell": "987d97e930ea42da456aa386f67a3f869fb2c63e186759ed02551d9484db1893",
+    "examples/language/batches/nested_migration.cell": "e070e1d1212024c36ac96ccb72695ef53226ea5cdf450e3c70bacc5aa9916fba",
+    "examples/language/batches/record_migration.cell": "3cbecf6be4cda1e84df2bdd2e834a7bcfc3a30a66096d7368e0ddea404c86b98",
+    "tests/fixtures/mixed_settlement_asset.cell": "9cab42614c8becf3977277a1322d1b0175370695817fbbd87c3191e5c5132c09",
+    "tests/fixtures/nested_migration_registry.cell": "65473fbda54a798794f037d31b1247a8d86970b6414484d5387d078726eda197"
   },
   "stack_baseline": "entry-sp-after-argv-before-first-instruction-per-vm-generation"
 }

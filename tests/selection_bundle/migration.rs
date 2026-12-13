@@ -30,17 +30,13 @@ fn message(shape: Shape, revision: u64, payload: Vec<u8>) -> Message {
 }
 
 pub(super) fn package_sources(source: &str, shape: Shape) -> (String, String) {
-    let schemas = source.find(if shape == Shape::Records { "struct Message" } else { "data_shape Messages" }).unwrap();
+    let schemas = source.find(if shape == Shape::Records { "pub struct Message" } else { "data_shape Messages" }).unwrap();
     let data_shape = source.find("data_shape Messages").unwrap();
-    let resource = source.find("resource Document").unwrap();
+    let resource = source.find("pub resource Document").unwrap();
     let catalog = source.find("cell_roles Migration").unwrap();
-    let helpers = source.find(if shape == Shape::Records { "fn same_payload" } else { "fn same_message" }).unwrap();
-    let action = source.find("action migrate").unwrap();
-    let library = format!(
-        "module shared::rules;\n{}\n{}",
-        source[schemas..catalog].replace("resource ", "pub resource ").replace("struct ", "pub struct "),
-        source[helpers..action].replace("fn ", "pub fn ")
-    );
+    let helpers = source.find(if shape == Shape::Records { "pub fn same_payload" } else { "pub fn same_message" }).unwrap();
+    let action = source.find("pub action migrate").unwrap();
+    let library = format!("module shared::rules;\n{}\n{}", &source[schemas..catalog], &source[helpers..action]);
     let imports = if shape == Shape::Records { "use shared::rules::Message;\n" } else { "" };
     let application = format!(
         "{}\nuse shared::rules::Document;\nuse shared::rules::Registry;\nuse shared::rules::migrate_document;\n{imports}{}\n{}\n{}",

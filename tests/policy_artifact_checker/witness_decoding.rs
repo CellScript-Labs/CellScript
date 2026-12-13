@@ -360,7 +360,7 @@ fn fixed_policy_receipts_compare_directionally_without_predicate_or_deployment_e
             let narrowed = fixed_policy_receipt(&external_fixture(&source, opt), vec![1]).unwrap();
             assert!(required.check_required_contracts(&narrowed).is_err());
         }
-        let source = format!("{EXTERNAL_SOURCE}\naction audit(input token: Token, witness value: u64) {{ require token.amount > 0; require value > 0; consume token; }}");
+        let source = format!("{EXTERNAL_SOURCE}\npub action audit(input token: Token, witness value: u64) {{ require token.amount > 0; require value > 0; consume token; }}");
         let mut declaration = declaration();
         declaration.actions.retain(|action| action.action == "burn");
         declaration.actions.push(ArtifactAction { tag: 55, action: "audit".into() });

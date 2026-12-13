@@ -9,15 +9,11 @@ const IDS: [&str; 4] = ["settlement", "base", "quote", "auth"];
 #[test]
 fn mixed_settlement_cross_package_helpers_preserve_transaction_and_authority() {
     let source = include_str!("../../examples/language/batches/mixed_settlement.cell");
-    let schemas = source.find("resource Order").unwrap();
+    let schemas = source.find("pub resource Order").unwrap();
     let catalog = source.find("cell_roles Settlement").unwrap();
-    let helpers = source.find("fn full_fill").unwrap();
-    let action = source.find("action settle").unwrap();
-    let library = format!(
-        "module shared::rules;\n{}\n{}",
-        source[schemas..catalog].replace("resource ", "pub resource "),
-        source[helpers..action].replace("fn ", "pub fn ")
-    );
+    let helpers = source.find("pub fn full_fill").unwrap();
+    let action = source.find("pub action settle").unwrap();
+    let library = format!("module shared::rules;\n{}\n{}", &source[schemas..catalog], &source[helpers..action]);
     let mut application = format!(
         "{}\nuse shared::rules::Order;\nuse shared::rules::Balance;\nuse shared::rules::full_fill;\nuse shared::rules::transfer_leg;\n{}\n{}",
         &source[..schemas], &source[catalog..helpers], &source[action..]

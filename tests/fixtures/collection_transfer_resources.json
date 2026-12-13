@@ -1729,8 +1729,8 @@
   "schema": "cellscript-collection-transfer-resources-v1",
   "scope": "O3 paired transfer programs in independent local resolvers; identical packed transactions and fixture Type-ID coordinates, different resolved ELF; finite corpus ceilings, not global worst-case proof",
   "sources": {
-    "examples/language/batches/multi_asset_transfer.cell": "639d723f76a64fefa2686f8a8ca44a1eb4c0fb3f875b968286923db6bdf84478",
-    "tests/selection_bundle/fixtures/multi_asset_transfer_stack.cell": "e0da144f1123fe2af6f008bf475fb4ee72ec458e0b430651dc9065680a76886a"
+    "examples/language/batches/multi_asset_transfer.cell": "e88fd039307066b17b6c78d6be7f36cc38a0156c2ebb87d8bf7d0c19df8f95b7",
+    "tests/selection_bundle/fixtures/multi_asset_transfer_stack.cell": "e7d7f3399499c1f8825349cb93335e86ddd39871b23ed87b7d8635d1de45662a"
   },
   "stack_baseline": "entry-sp-after-argv-before-first-instruction-per-vm-generation"
 }

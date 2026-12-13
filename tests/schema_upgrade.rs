@@ -505,7 +505,7 @@ fn imported_generic_layout_changes_are_visible_through_a_same_except_field() {
 }
 
 #[test]
-fn imported_resource_aliases_and_other_cell_schema_kinds_cannot_disappear_from_review() {
+fn imported_resource_aliases_and_claimable_resources_cannot_disappear_from_review() {
     let directory = tempfile::tempdir().unwrap();
     let library = directory.path().join("library");
     let app = directory.path().join("app");
@@ -529,13 +529,19 @@ fn imported_resource_aliases_and_other_cell_schema_kinds_cannot_disappear_from_r
     let plan = build_schema_change_plan(&old, &new, selector()).unwrap();
     assert!(plan.requires_acknowledgement);
     assert!(plan.blockers.is_empty());
-    for kind in ["shared", "receipt"] {
-        let old_source = OLD.replace("resource Token", &format!("{kind} Token"));
-        let new_source = added_source("approval_nonce = 0").replace("resource Token", &format!("{kind} Token"));
+    for capabilities in ["store, replace, relock", "store, replace, relock, consume claim_to(Credit)"] {
+        let with_policy = |source: &str| {
+            source.replace(
+                "pub resource Token has store, replace, relock",
+                &format!("pub resource Credit has store {{ amount: u64, }}\npub resource Token has {capabilities}"),
+            )
+        };
+        let old_source = with_policy(OLD);
+        let new_source = with_policy(&added_source("approval_nonce = 0"));
         let old = compile(&old_source);
         let new = compile(&new_source);
         let plan = build_schema_change_plan(&old, &new, selector()).unwrap();
-        assert!(plan.requires_acknowledgement, "{kind}");
+        assert!(plan.requires_acknowledgement, "{capabilities}");
     }
 }
 

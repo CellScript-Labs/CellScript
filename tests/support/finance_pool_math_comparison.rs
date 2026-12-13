@@ -57,8 +57,8 @@ fn relation_variant(programs: &Programs) -> (Program, Value) {
             "let amounts = new WitnessAmounts { a_max, b_max, shares, min_a, min_b, quotient: 0, remainder: 0 }; check_pool_lifecycle",
         ),
         (
-            "private fn verify_swap_leg(sold: SwapSide, bought: SwapSide, exact_input: bool, fee: u64)",
-            "private fn verify_swap_leg(sold: SwapSide, bought: SwapSide, exact_input: bool, fee: u64, proof: WitnessAmounts)",
+            "fn verify_swap_leg(sold: SwapSide, bought: SwapSide, exact_input: bool, fee: u64)",
+            "fn verify_swap_leg(sold: SwapSide, bought: SwapSide, exact_input: bool, fee: u64, proof: WitnessAmounts)",
         ),
         (
             "verify_swap_leg(sold: sold, bought: bought, exact_input: exact_input, fee: charges.bps)",
@@ -71,7 +71,7 @@ fn relation_variant(programs: &Programs) -> (Program, Value) {
         (
             "return mul_div_floor(reserve_out, scaled, denominator); }",
             "return mul_div_floor(reserve_out, scaled, denominator); }\n\
-             private fn quote_exact_input_relation(reserve_in: u128, reserve_out: u128, amount_in: u128, fee: u64, quotient: u128, remainder: u128) -> u128 {\n\
+             fn quote_exact_input_relation(reserve_in: u128, reserve_out: u128, amount_in: u128, fee: u64, quotient: u128, remainder: u128) -> u128 {\n\
                  let scaled = amount_in * (FEE_DENOMINATOR - fee) as u128;\n\
                  let denominator = reserve_in * FEE_DENOMINATOR as u128 + scaled;\n\
                  return if verify_mul_div_floor(reserve_out, scaled, denominator, quotient, remainder) { quotient } else { 0 };\n\

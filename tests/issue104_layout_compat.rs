@@ -107,7 +107,9 @@ const REMOVED_TYPE_DESCRIPTORS: [(&str, u64, &str); 9] = [
 
 // Dropping unused scratch changes prologues and epilogues. Only the cache
 // forwarding diagnostic profile crosses the signed immediate boundary.
-const COMPACT_RUNTIME_TAILS: [(&str, u64, &str); 8] = [
+const COMPACT_RUNTIME_TAILS: [(&str, u64, &str); 9] = [
+    // Optimized Boolean forwarding shares the short-circuit return slot.
+    ("typed_cell_predicate/default", 40, "a348a655331a2f6d19d07d6b771442e4cc09eae75c52b2996245c1e2ae3e3ea9"),
     ("document_cache_scalar_forwarding/unoptimized", 72, "f217c68cc31367dde089990508ab083b29ca0b02ee0142c9eee79cd176bf8738"),
     ("document_product_sum_relation/unoptimized", 0, "fbc9417f76ec96afdc8edb87d33d7de385a86c53749b69e10432d115e36ba579"),
     ("nested_migration/default", 0, "d0aafe56574ff5372e1d5d7d6daaec1fbf8cd8bb527dddd08dd7bbf2bc76f316"),

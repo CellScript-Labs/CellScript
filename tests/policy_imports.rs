@@ -54,7 +54,7 @@ fn sources() -> Vec<InMemorySource> {
 }
 
 fn named_field_sources(operation: &str, fields: &str, route: &str) -> (Vec<InMemorySource>, ArtifactDeclaration) {
-    let schema = "resource Token has store, create, consume { a: u64, b: u64, }";
+    let schema = "pub resource Token has store, create, consume { a: u64, b: u64, }";
     let (declarations, ty) = match route {
         "local" => (schema.to_string(), "Token"),
         "import" => ("use fields::schema::Token;".into(), "Token"),
@@ -816,7 +816,7 @@ fn imported_marker_sources(class: cellscript::ast::OpenHandleClass, placement: &
         source: main.replace("ScriptHandle", class.constructor()),
         role: None,
     });
-    let token = TEMPLATE_TOKEN.replace("resource Token", "pub resource Token");
+    let token = TEMPLATE_TOKEN.to_owned();
     if owner == "qual::types" {
         sources.push(InMemorySource { path: "src/types.cell".into(), source: format!("{token}\n{wrapper}{make}"), role: None });
     } else {

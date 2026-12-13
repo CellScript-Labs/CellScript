@@ -3,10 +3,10 @@ use cellscript::{compile, compile_metadata, CellScriptEdition, CompileOptions, C
 
 #[test]
 fn public_generics_require_explicit_fixed_layout_bounds() {
-    for declaration in
-        ["struct Box<T: copy> has copy { value: T }", "struct Box<T> { value: T }", "pub struct Box<T: copy> has copy { value: T }"]
-    {
+    for declaration in ["pub struct Box<T> { value: T }", "pub struct Box<T: copy> has copy { value: T }"] {
         let source = format!("module public_layout;\n{declaration}\npub action main() -> u64 {{ let value: Box<u64> = new Box<u64> {{ value: 7 }}; return value.value; }}");
+        let local = source.replace("pub struct", "struct");
+        compile_metadata(&local, CURRENT_EDITION, None).unwrap();
         let error = compile(&source, CompileOptions::default()).unwrap_err();
         assert_eq!(error.code.as_deref(), Some("E2110"));
         assert!(error.message.contains("fixed value layout boundary"), "{error}");
@@ -18,7 +18,7 @@ fn public_generics_require_explicit_fixed_layout_bounds() {
     let source =
         "module public_layout;\npub enum Choice<T: copy> has copy { Some(T), None, }\npub action main() -> u64 {  return 0; }";
     assert!(compile_metadata(source, CURRENT_EDITION, None).unwrap_err().message.contains("fixed value layout boundary"));
-    let private = source.replace("enum Choice", "private enum Choice");
+    let private = source.replace("pub enum Choice", "enum Choice");
     compile_metadata(&private, CURRENT_EDITION, None).unwrap();
 }
 
