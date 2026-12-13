@@ -462,15 +462,24 @@ impl TypeChecker<'_> {
                         }
                         ("ckb", "transaction_blake2b_personalized" | "transaction_blake2b_gather") => {
                             let personalized = suffix == "transaction_blake2b_personalized";
-                            self.validate_builtin_arity(name, if personalized { 5 } else { 4 }, arg_types, call.span)?;
-                            if arg_types[..2].iter().any(|ty| *ty != Type::vector(Type::U64)) {
+                            self.validate_builtin_arity(name, if personalized { 4 } else { 3 }, arg_types, call.span)?;
+                            let valid_ranges = match (&call.args[0], &arg_types[0]) {
+                                (Expr::Array(_), Type::Array(pair, count)) => {
+                                    *count <= 32 && **pair == Type::Tuple(vec![Type::U64, Type::U64])
+                                }
+                                (Expr::Tuple(_), Type::Tuple(columns)) => {
+                                    columns == &[Type::vector(Type::U64), Type::vector(Type::U64)]
+                                }
+                                _ => false,
+                            };
+                            if !valid_ranges {
                                 return Err(CompileError::new(
-                                    format!("{name} expects offsets and lengths of type Vec<u64>"),
-                                    call.span,
+                                    format!("{name} expects [(offset, length), ...] or a pair of Vec<u64> columns"),
+                                    call.arg_spans.first().copied().unwrap_or(call.span),
                                 ));
                             }
-                            for (index, ty) in arg_types.iter().enumerate().skip(2) {
-                                let limit = if index == 4 { 16 } else { 256 };
+                            for (index, ty) in arg_types.iter().enumerate().skip(1) {
+                                let limit = if index == 3 { 16 } else { 256 };
                                 if *ty != Type::vector(Type::U8)
                                     && !matches!(ty,Type::Array(item,n) if **item == Type::U8 && *n<=limit)
                                 {

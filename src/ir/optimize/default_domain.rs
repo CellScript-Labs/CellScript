@@ -19,7 +19,8 @@ pub(super) fn fold(module: &mut IrModule) {
     }
 }
 
-const SETUP: usize = 1 + DOMAIN.len();
+const PUSH_SETUP: usize = 1 + DOMAIN.len();
+const EXTEND_SETUP: usize = 2;
 
 fn literal(setup: &[IrInstruction], call: &IrInstruction) -> Option<usize> {
     let IrInstruction::Call { func: IrCallTarget::Runtime(RuntimeHelper::CkbTransactionBlake2bPersonalized), args, .. } = call else {
@@ -31,7 +32,17 @@ fn literal(setup: &[IrInstruction], call: &IrInstruction) -> Option<usize> {
     else {
         return None;
     };
-    if dest != domain || dest.ty != IrType::vector(IrType::U8) || *n != DOMAIN.len() as u64 || pushes.len() != DOMAIN.len() {
+    if dest != domain || dest.ty != IrType::vector(IrType::U8) || *n != DOMAIN.len() as u64 {
+        return None;
+    }
+    if let [IrInstruction::CollectionExtend { collection: IrOperand::Var(v), slice: IrOperand::Const(IrConst::Array(bytes)) }] = pushes
+    {
+        return (v == domain
+            && bytes.len() == DOMAIN.len()
+            && bytes.iter().zip(DOMAIN).all(|(b, expected)| matches!(b, IrConst::U8(byte) if byte == expected)))
+        .then_some(domain.id);
+    }
+    if pushes.len() != DOMAIN.len() {
         return None;
     }
     pushes
@@ -54,10 +65,15 @@ fn fold_body(body: &mut IrBody, params: &[IrParam]) {
     let mut uses = HashMap::new();
     let mut candidates = Vec::new();
     for (block_id, block) in body.blocks.iter().enumerate() {
-        for (index, inst) in block.instructions.iter().enumerate().skip(SETUP) {
-            if let Some(id) = literal(&block.instructions[index - SETUP..index], inst) {
-                uses.insert(id, 0usize);
-                candidates.push((block_id, index, id));
+        for (index, inst) in block.instructions.iter().enumerate().skip(EXTEND_SETUP) {
+            for size in [EXTEND_SETUP, PUSH_SETUP] {
+                if index >= size
+                    && let Some(id) = literal(&block.instructions[index - size..index], inst)
+                {
+                    uses.insert(id, (0usize, size + 1));
+                    candidates.push((block_id, index, id, size));
+                    break;
+                }
             }
         }
     }
@@ -81,7 +97,7 @@ fn fold_body(body: &mut IrBody, params: &[IrParam]) {
                 return;
             }
             let Ok(()) = visit_instruction_variables::<Infallible>(inst, |v| {
-                if let Some(count) = uses.get_mut(&v.id) {
+                if let Some((count, _)) = uses.get_mut(&v.id) {
                     *count += 1;
                 }
                 Ok(())
@@ -92,7 +108,7 @@ fn fold_body(body: &mut IrBody, params: &[IrParam]) {
             uses.remove(&v.id);
         }
     }
-    uses.retain(|_, n| *n == SETUP + 1);
+    uses.retain(|_, (count, expected)| *count == *expected);
     if uses.is_empty() {
         return;
     }
@@ -101,14 +117,14 @@ fn fold_body(body: &mut IrBody, params: &[IrParam]) {
     for group in candidates.chunk_by(|a, b| a.0 == b.0) {
         let instructions = &mut body.blocks[group[0].0].instructions;
         let mut erase = vec![false; instructions.len()];
-        for &(_, index, id) in group {
+        for &(_, index, id, size) in group {
             if !uses.contains_key(&id) {
                 continue;
             }
             let IrInstruction::Call { func, args, .. } = &mut instructions[index] else { unreachable!() };
             *func = IrCallTarget::Runtime(RuntimeHelper::CkbTransactionBlake2bGather);
             args.pop();
-            erase[index - SETUP..index].fill(true);
+            erase[index - size..index].fill(true);
         }
         let mut erase = erase.into_iter();
         instructions.retain(|_| !erase.next().expect("one flag per instruction"));

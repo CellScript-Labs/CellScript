@@ -13,13 +13,8 @@ twenty signing profiles, signed node evidence and measured costs.
 
 ```cell
 module native_message;
-action verify(witness expected: Hash) -> u64 {
-    let offsets: Vec<u64> = [];
-    let sizes: Vec<u64> = [];
-    let prefix: Vec<u8> = [97];
-    let suffix: Vec<u8> = [98, 99];
-    let domain: Vec<u8> = [99, 107, 98, 45, 116, 99, 111, 98, 45, 115, 105, 103, 104, 97, 115, 104];
-    let digest = ckb::transaction_blake2b_personalized(offsets, sizes, prefix, suffix, domain);
+pub action verify(witness expected: Hash) -> u64 {
+    let digest = ckb::transaction_blake2b_personalized([], b"a", b"bc", b"ckb-tcob-sighash");
     require digest == expected;
     return 0;
 }
@@ -40,6 +35,30 @@ This test vector hashes `abc` under `ckb-tcob-sighash`. The expected digest is
    the domain is limited to 256 bytes. Counts must match. An empty range may
    begin at the end of the transaction. Invalid ranges, arithmetic overflow,
    unavailable data and oversize vectors fail closed.
+
+## Authoring ranges
+
+Write a bounded array of inline `(offset, length)` pairs. Each component
+has type `u64`. The compiler evaluates the offset and length once in that
+order before the next pair. The empty array selects no transaction bytes.
+
+```cell
+fn policy_digest(identity: Hash) -> Hash {
+    return ckb::transaction_blake2b_personalized(
+        [(12, ckb::transaction_u32_le(8) - 12)], identity.0, b"", b"cs-cpc-auth-v1",
+    );
+}
+```
+
+For a runtime count, pass the two already constructed vectors together as
+`(offsets, lengths)`, both of type `Vec<u64>`. Their counts are checked
+at runtime. Both source forms use the same ordered columns in the checked
+transcript record. A call with separate offset and length arguments is
+rejected. Prefix, suffix and domain accept fixed byte arrays or bounded
+byte vectors. Use `bytes::concat` for static message components and
+`extend_from_slice` for a fixed part of a dynamic message. Any required
+framing is explicit. `ckb::transaction_blake2b_gather(ranges, prefix, suffix)`
+uses the fixed `ckb-default-hash` parameter.
 
 ## Review and replay
 

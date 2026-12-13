@@ -562,7 +562,7 @@ pub action verify(witness expected: Hash) -> u64 {
     let lengths: Vec<u64> = [];
     let prefix: Vec<u8> = [97, 98];
     let suffix: Vec<u8> = [99, 100];
-    require ckb::transaction_blake2b_gather(offsets, lengths, prefix, suffix) == expected;
+    require ckb::transaction_blake2b_gather((offsets, lengths), prefix, suffix) == expected;
     let selection: Vec<u8> = [];
     let view = witness::args(0);
     require witness::blake2b_select_chunks(view, 0, 1, selection, prefix, suffix) == expected;
@@ -632,7 +632,7 @@ pub action verify(witness expected: Hash) -> u64 {{
     let prefix: Vec<u8> = {prefix:?};
     let suffix: Vec<u8> = {suffix:?};
     let domain: Vec<u8> = {personal:?};
-    let digest = ckb::transaction_blake2b_personalized(offsets, sizes, prefix, suffix, domain);
+    let digest = ckb::transaction_blake2b_personalized((offsets, sizes), prefix, suffix, domain);
     require digest == expected;
     return 0;
 }}
@@ -654,7 +654,7 @@ pub action verify(witness expected: Hash) {
         lengths.push(0);
     }
     let empty: Vec<u8> = [];
-    require ckb::transaction_blake2b_personalized(offsets, lengths, prefix, empty, empty) == expected;
+    require ckb::transaction_blake2b_personalized((offsets, lengths), prefix, empty, empty) == expected;
 }
 "#;
     let bytes = (0..=255u8).collect::<Vec<_>>();
@@ -753,9 +753,15 @@ fn personalized_transaction_uses_packed_order_including_repeated_spans() {
         ],
         suffix: b"end".to_vec(),
     };
-    let source = personalized_source(&plan.personalization, &plan.prefix, &plan.suffix, &[16, 0, 16, 37], &[131, 12, 131, 0]);
+    let source = r#"module message_pairs;
+pub action verify(witness expected: Hash) {
+    let digest = ckb::transaction_blake2b_personalized(
+        [(16, 131), (0, 12), (16, 131), (37, 0)], b"request", b"end", b"CellScript-v1",
+    );
+    require digest == expected;
+}"#;
     let result = cellscript::compile_with_executable_surface_policy(
-        &source,
+        source,
         CompileOptions { target: Some("riscv64-elf".into()), target_profile: Some("ckb".into()), ..Default::default() },
         ExecutableSurfacePolicy::DenyFailClosed,
     )
@@ -807,8 +813,8 @@ fn personalized_default_hash_folds_only_a_private_complete_literal() {
     let domain = cellscript::CKB_DEFAULT_HASH_PERSONALIZATION;
     let source = personalized_source(domain, b"pre", b"post", &[16, 0, 16], &[3, 0, 3]);
     let fixed = source.lines().filter(|line| !line.contains("let domain:")).collect::<Vec<_>>().join("\n").replace(
-        "transaction_blake2b_personalized(offsets, sizes, prefix, suffix, domain)",
-        "transaction_blake2b_gather(offsets, sizes, prefix, suffix)",
+        "transaction_blake2b_personalized((offsets, sizes), prefix, suffix, domain)",
+        "transaction_blake2b_gather((offsets, sizes), prefix, suffix)",
     );
     let build = |text: &str, diagnostics| {
         let result = cellscript::compile_with_executable_surface_policy(
@@ -872,8 +878,7 @@ fn personalized_fixed_bytes_match_the_host_hash_and_keep_the_default_domain() {
         let source = format!(
             r#"module fixed_bytes;
 pub action verify(witness identity: Hash, witness expected: Hash) {{
-    let spans: Vec<u64> = [];
-    let digest = ckb::transaction_blake2b_personalized(spans, spans, identity.0, b"\x00end", b"{domain}");
+    let digest = ckb::transaction_blake2b_personalized([], identity.0, b"\x00end", b"{domain}");
     require digest == expected;
 }}"#
         );
@@ -964,4 +969,37 @@ pub action verify() {{
         let error = cellscript::compile(&bad, CompileOptions::default()).unwrap_err();
         assert!(error.message.contains(reason), "{error:?}");
     }
+}
+
+#[test]
+fn transaction_span_pairs_require_explicit_columns_or_inline_u64_pairs() {
+    let source = r#"module fixed_spans;
+pub action verify(witness expected: Hash) {
+    require ckb::transaction_blake2b_personalized(RANGES, b"", b"", b"") == expected;
+}"#;
+    let full = format!("[{}]", "(0, 0),".repeat(32));
+    let digest = blake2b_simd::Params::new().hash_length(32).hash(&[]);
+    execute(&source.replace("RANGES", &full), &[EntryWitnessArg::Hash(digest.as_bytes().try_into().unwrap())]);
+    let excess = format!("[{}]", "(0, 0),".repeat(33));
+    for invalid in ["[(0, 0, 1)]", "[(0, true)]", "[(false, 1)]", "[1]", "(0, 1)", "0, 1", &excess] {
+        let error = cellscript::compile(&source.replace("RANGES", invalid), CompileOptions::default()).unwrap_err();
+        assert!(error.span.line > 0, "{invalid}: {error:?}");
+    }
+}
+
+#[test]
+fn bounded_byte_bulk_append_copies_exactly_the_admitted_span() {
+    let source = r#"module bulk_append;
+pub action verify(witness digest: Hash) {
+    let mut payload: Vec<u8> = Vec::new();
+    payload.push(7 as u8);
+    payload.extend_from_slice(digest.0);
+    payload.extend_from_slice(b"abcdefgh");
+    require payload.len() == 41;
+    require payload[0] == 7 as u8;
+    for i in 0..32 { require payload[i + 1] == i as u8; }
+    require payload[33] == 97 as u8;
+    require payload[40] == 104 as u8;
+}"#;
+    execute(source, &[EntryWitnessArg::Hash(std::array::from_fn(|i| i as u8))]);
 }

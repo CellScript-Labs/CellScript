@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+[Transaction transcripts](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#authoring-ranges)
+take ordered pairs of offsets and lengths. Fixed byte arrays can supply
+message parts and personalization. Bounded byte-vector appends use a
+checked copy loop. Rebuild generated artifacts with cache generation v370.
+
 Edition 2027 now uses [authoring-v15](docs/CELLSCRIPT_AUTHORING_GRAMMAR.md).
 Declarations default to private. Export with `pub` or `pub(package)`.
 Cell declarations use `resource`, with explicit `contention(shared)` and

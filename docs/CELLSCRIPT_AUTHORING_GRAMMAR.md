@@ -355,6 +355,11 @@ result owns a copy of the bytes. There is no length prefix, padding, endian
 conversion or hashing. For variable-length content, use a bounded
 `Vec<u8>` and append fixed pieces with `extend_from_slice`.
 
+For [packed transaction transcripts](CELLSCRIPT_SIGNING_TRANSCRIPT.md#authoring-ranges),
+pass `[(offset, length), ...]` as one argument, followed by the message
+prefix and suffix. The personalized call takes a final domain of up to
+16 bytes. Ranges are evaluated in source order.
+
 ### Named unsigned bounds
 
 Unsigned bounds accept integer literals, constant paths and parenthesized

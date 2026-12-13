@@ -883,6 +883,36 @@ impl CodeGenerator {
 
         self.emit_prepare_fixed_byte_source(&source, width, "stack collection extend");
         self.emit(format!("# cellscript abi: stack collection extend copy fixed bytes size={}", width));
+        if width >= 8
+            && element_width == 1
+            && let Some(failure) = self.shared_failure_label(CellScriptRuntimeError::CollectionBoundsInvalid)
+            && self.emit_fixed_byte_source_pointer_or_const_to("t3", &source)
+        {
+            // t3 addresses the validated fixed input. Keep it live across
+            // large-frame pointer loads. t4 and t0 retain base and old length
+            // until every byte is copied, t2 advances through the append area.
+            self.emit_stack_load_with_avoid("t4", self.scalar_slot_offset(collection.id), &["t3"]);
+            self.emit_load(LoadOp::Double, "t0", "t4", -8);
+            self.emit("add t2, t4, t0");
+            self.emit(format!("li t1, {}", width));
+            // The caller may have built a dynamic prefix in a loop. The
+            // length check covers the complete append. Keep an independent
+            // address interval in t4..=t6 for each store at the loop join.
+            self.emit_add_immediate("t6", "t4", (RUNTIME_COLLECTION_BUFFER_SIZE - 1) as i64);
+            let copy = self.fresh_label("stack_collection_extend_bytes");
+            self.emit_label(&copy);
+            self.emit_load(LoadOp::ByteUnsigned, "t5", "t3", 0);
+            self.emit(format!("bltu t2, t4, {failure}"));
+            self.emit(format!("bltu t6, t2, {failure}"));
+            self.emit_store(StoreOp::Byte, "t5", "t2", 0);
+            self.emit_add_immediate("t3", "t3", 1);
+            self.emit_add_immediate("t2", "t2", 1);
+            self.emit_add_immediate("t1", "t1", -1);
+            self.emit(format!("bnez t1, {}", copy));
+            self.emit_add_immediate("t0", "t0", width as i64);
+            self.emit_store(StoreOp::Double, "t0", "t4", -8);
+            return true;
+        }
         for byte_index in 0..width {
             self.emit_fixed_byte_source_byte_to("t1", "t6", &source, byte_index);
             self.emit_stack_load("t4", self.scalar_slot_offset(collection.id));

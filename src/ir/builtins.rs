@@ -751,7 +751,7 @@ impl IrGenerator<'_> {
                     blocks,
                     vars,
                 ),
-                "ckb::transaction_blake2b_gather" if call.args.len() == 4 => self.lower_simple_runtime_call(
+                "ckb::transaction_blake2b_gather" if call.args.len() == 3 => self.lower_simple_runtime_call(
                     "__ckb_transaction_blake2b_gather",
                     "transaction_blake2b_gather",
                     IrType::Hash,
@@ -760,7 +760,7 @@ impl IrGenerator<'_> {
                     blocks,
                     vars,
                 ),
-                "ckb::transaction_blake2b_personalized" if call.args.len() == 5 => self.lower_simple_runtime_call(
+                "ckb::transaction_blake2b_personalized" if call.args.len() == 4 => self.lower_simple_runtime_call(
                     "__ckb_transaction_blake2b_personalized",
                     "transaction_blake2b_personalized",
                     IrType::Hash,

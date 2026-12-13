@@ -3,6 +3,51 @@ use crate::ast::Expr;
 use std::collections::HashMap;
 
 impl IrGenerator<'_> {
+    /// Build the two columns consumed by the existing checked gather. Inline
+    /// pairs evaluate offset then length for each range, including empty and
+    /// repeated ranges. A vector pair supplies already computed columns.
+    fn lower_transaction_spans(
+        &mut self,
+        ranges: &Expr,
+        mut active: BlockId,
+        blocks: &mut Vec<IrBlock>,
+        vars: &mut HashMap<String, IrVar>,
+    ) -> Option<(BlockId, Vec<IrOperand>)> {
+        let mut columns = Vec::with_capacity(2);
+        match ranges {
+            Expr::Tuple(values) if values.len() == 2 => {
+                for value in values {
+                    let lowered = self.lower_expr(value, active, blocks, vars);
+                    active = lowered.current?;
+                    columns.push(lowered.operand);
+                }
+            }
+            Expr::Array(pairs) => {
+                for name in ["span_offsets", "span_lengths"] {
+                    let dest = self.new_var(name, IrType::vector(IrType::U64));
+                    columns.push(IrOperand::Var(dest.clone()));
+                    self.block_mut(blocks, active).instructions.push(IrInstruction::CollectionNew {
+                        dest,
+                        ty: IrType::Vector(None),
+                        capacity: (!pairs.is_empty()).then_some(IrOperand::Const(IrConst::U64(pairs.len() as u64))),
+                    });
+                }
+                for pair in pairs {
+                    let Expr::Tuple(fields) = pair else { return None };
+                    for (value, column) in fields.iter().zip(&columns) {
+                        let lowered = self.lower_expr_with_expected_type(value, &IrType::U64, active, blocks, vars);
+                        active = lowered.current?;
+                        self.block_mut(blocks, active)
+                            .instructions
+                            .push(IrInstruction::CollectionPush { collection: column.clone(), value: lowered.operand });
+                    }
+                }
+            }
+            _ => return None,
+        }
+        Some((active, columns))
+    }
+
     pub(super) fn lower_simple_runtime_call(
         &mut self,
         func: &str,
@@ -13,17 +58,20 @@ impl IrGenerator<'_> {
         blocks: &mut Vec<IrBlock>,
         vars: &mut HashMap<String, IrVar>,
     ) -> Option<LoweredExpr> {
-        let mut active = current;
-        let mut lowered_args = Vec::with_capacity(args.len());
-        for arg in args {
+        let transcript = matches!(func, "__ckb_transaction_blake2b_personalized" | "__ckb_transaction_blake2b_gather");
+        let (mut active, mut lowered_args, rest) = if transcript {
+            let (spans, rest) = args.split_first()?;
+            let (active, columns) = self.lower_transaction_spans(spans, current, blocks, vars)?;
+            (active, columns, rest)
+        } else {
+            (current, Vec::with_capacity(args.len()), args)
+        };
+        for arg in rest {
             let lowered = self.lower_expr(arg, active, blocks, vars);
             active = lowered.current?;
             // Materialize a private bounded vector only at the gather ABI.
             // Preserve left-to-right evaluation and take a single snapshot of each array.
-            if lowered_args.len() >= 2
-                && matches!(func, "__ckb_transaction_blake2b_personalized" | "__ckb_transaction_blake2b_gather")
-                && let IrType::Array(_, width) = self.operand_type(&lowered.operand)
-            {
+            if transcript && let IrType::Array(_, width) = self.operand_type(&lowered.operand) {
                 let dest = self.new_var("gather_bytes", IrType::vector(IrType::U8));
                 let block = self.block_mut(blocks, active);
                 let collection = IrOperand::Var(dest.clone());
@@ -33,7 +81,7 @@ impl IrGenerator<'_> {
                     capacity: (width > 0).then_some(IrOperand::Const(IrConst::U64(width as u64))),
                 });
                 match lowered.operand {
-                    IrOperand::Const(IrConst::Array(values)) => {
+                    IrOperand::Const(IrConst::Array(values)) if width < 8 => {
                         for byte in values {
                             block
                                 .instructions

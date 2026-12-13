@@ -468,7 +468,7 @@ pub fn digest() -> Hash {
     let offsets: Vec<u64> = [ckb::cell_count(source::input(0)), 8];
     let sizes: Vec<u64> = [ckb::cell_count(source::input(0)), 4];
     let empty: Vec<u8> = [];
-    return ckb::transaction_blake2b_gather(offsets, sizes, empty, empty);
+    return ckb::transaction_blake2b_gather((offsets, sizes), empty, empty);
 }
 pub action inspect() -> u64 {
     let item = ckb::input::<Record>(0);
@@ -751,7 +751,7 @@ pub fn digest() -> Hash {
     let prefix: Vec<u8> = [65];
     let suffix: Vec<u8> = [66];
     let domain: Vec<u8> = [99, 107, 98];
-    return ckb::transaction_blake2b_personalized(offsets, sizes, prefix, suffix, domain);
+    return ckb::transaction_blake2b_personalized((offsets, sizes), prefix, suffix, domain);
 }
 pub action inspect() -> u64 {
     let item = ckb::input::<Record>(0);
@@ -764,8 +764,8 @@ pub action inspect() -> u64 {
     let wrapper = "runtime:__ckb_transaction_blake2b_personalized";
     let core = "runtime:__cellscript_blake2b_personalized_segments";
     let direct = source.replace("fn digest() -> Hash", "action digest(witness expected: Hash) -> u64").replace(
-        "return ckb::transaction_blake2b_personalized(offsets, sizes, prefix, suffix, domain);",
-        "require ckb::transaction_blake2b_personalized(offsets, sizes, prefix, suffix, domain) == expected; return 0;",
+        "return ckb::transaction_blake2b_personalized((offsets, sizes), prefix, suffix, domain);",
+        "require ckb::transaction_blake2b_personalized((offsets, sizes), prefix, suffix, domain) == expected; return 0;",
     );
     let direct = direct.split_once("pub action inspect").unwrap().0;
     for source in [source, direct] {

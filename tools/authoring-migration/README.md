@@ -32,7 +32,9 @@ input root uses `.` as its only package argument. Every package must pass
 frozen checking in both epochs. The old AST determines which implicit exports
 need `pub`. A shared declaration gains explicit contention. Only an explicit
 Cell claim result can produce a claim policy. Examine any failed claim site
-before changing it. A scalar claim has no automatic conversion.
+before changing it. A scalar claim has no automatic conversion. Two named transcript columns
+become a single pair of vectors. For computed argument expressions, review
+the evaluation order and use inline offset and length pairs where appropriate.
 
 The tool permits changes to source hashes in locks and rejects other graph
 changes. Inspect `.authoring-v15.json` for before and after file digests and

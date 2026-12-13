@@ -2267,13 +2267,11 @@ fn cellc_generated_builder_replays_personalized_transaction_chunks() {
     std::fs::write(&source, r#"
 module signing;
 pub action verify(witness expected: Hash) -> u64 {
-    let offsets: Vec<u64> = [16, 0, 16];
-    let sizes: Vec<u64> = [131, 12, 131];
     let prefix: Vec<u8> = [97];
     let suffix: Vec<u8> = [98, 99];
     let domain: Vec<u8> = [99, 107, 98];
-    require ckb::transaction_blake2b_personalized(offsets, sizes, prefix, suffix, domain) == expected;
-    require ckb::transaction_blake2b_gather(offsets, sizes, prefix, suffix) != expected;
+    require ckb::transaction_blake2b_personalized([(16, 131), (0, 12), (16, 131)], prefix, suffix, domain) == expected;
+    require ckb::transaction_blake2b_gather([(16, 131), (0, 12), (16, 131)], prefix, suffix) != expected;
     return 0;
 }
 "#).unwrap();

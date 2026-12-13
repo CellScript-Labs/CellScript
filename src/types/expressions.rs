@@ -94,7 +94,8 @@ impl TypeChecker<'_> {
                     return Err(CompileError::new("tuple literal arity differs from its expected type", span));
                 }
                 for (elem, ty) in elems.iter().zip(expected) {
-                    let actual = self.infer_expr_with_expected_type(env, elem, ty, expr_span(elem))?;
+                    let field = expr_span(elem);
+                    let actual = self.infer_expr_with_expected_type(env, elem, ty, if field.line == 0 { span } else { field })?;
                     if !self.initializer_types_equal(&actual, ty) {
                         return Err(CompileError::new("tuple literal field differs from its expected type", span));
                     }
@@ -256,7 +257,9 @@ impl TypeChecker<'_> {
     ) -> Result<Type> {
         if let Some(item_ty) = expected_ty.vector_element() {
             for elem in elems {
-                let actual_ty = self.infer_expr_with_expected_type(env, elem, item_ty, expr_span(elem))?;
+                let element = expr_span(elem);
+                let actual_ty =
+                    self.infer_expr_with_expected_type(env, elem, item_ty, if element.line == 0 { span } else { element })?;
                 if self.type_contains_reference(&actual_ty) {
                     return Err(CompileError::new(
                         format!(
@@ -290,7 +293,9 @@ impl TypeChecker<'_> {
                 ));
             }
             for elem in elems {
-                let actual_ty = self.infer_expr_with_expected_type(env, elem, item_ty, expr_span(elem))?;
+                let element = expr_span(elem);
+                let actual_ty =
+                    self.infer_expr_with_expected_type(env, elem, item_ty, if element.line == 0 { span } else { element })?;
                 if !self.types_equal(&actual_ty, item_ty) {
                     return Err(CompileError::new(
                         format!("array literal type mismatch: expected {:?}, found {:?}", item_ty, actual_ty),
@@ -537,8 +542,24 @@ impl TypeChecker<'_> {
                 }
                 self.reject_forbidden_consensus_call(call)?;
                 let mut arg_types = Vec::with_capacity(call.args.len());
-                for arg in &call.args {
-                    arg_types.push(self.infer_value_expr(env, arg)?);
+                let transcript = source_signature.is_none()
+                    && matches!(call.func.as_ref(), Expr::Identifier(name)
+                        if matches!(name.as_str(), "ckb::transaction_blake2b_personalized" | "ckb::transaction_blake2b_gather"));
+                for (index, arg) in call.args.iter().enumerate() {
+                    if transcript
+                        && index == 0
+                        && let Expr::Array(spans) = arg
+                    {
+                        let span = call.arg_spans.first().copied().unwrap_or(call.span);
+                        if spans.len() > 32 || spans.iter().any(|pair| !matches!(pair, Expr::Tuple(fields) if fields.len() == 2)) {
+                            return Err(CompileError::new("expected up to 32 (offset, length) pairs", span));
+                        }
+                        let pair = Type::Tuple(vec![Type::U64, Type::U64]);
+                        let expected = Type::Array(Box::new(pair), spans.len());
+                        arg_types.push(self.infer_expr_with_expected_type(env, arg, &expected, span)?);
+                    } else {
+                        arg_types.push(self.infer_value_expr(env, arg)?);
+                    }
                 }
                 if arg_types.iter().any(|ty| self.contains_collection_owner(ty)) {
                     return Err(CompileError::new(

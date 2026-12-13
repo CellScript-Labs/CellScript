@@ -120,6 +120,30 @@ fn migrate(path: &str, source: &str) -> Result<String, String> {
             edits.push((keyword.span.start, keyword.span.start, prefix.into()));
         }
     }
+    // Preserve the evaluation order of already materialized transcript
+    // columns. More complex arguments require manual review of first failure.
+    let tokens = doc.syntax.tokens.iter().filter(|t| t.kind != K::Newline).collect::<Vec<_>>();
+    for (i, token) in tokens.iter().enumerate() {
+        if !matches!(token.text.as_str(), "transaction_blake2b_personalized" | "transaction_blake2b_gather")
+            || i < 2
+            || tokens[i - 2].text != "ckb"
+            || tokens[i - 1].kind != K::ColonColon
+            || tokens.get(i + 1).is_none_or(|t| t.kind != K::LParen)
+        {
+            continue;
+        }
+        let args = tokens.get(i + 2..i + 6).ok_or("incomplete transcript call")?;
+        if !matches!(args[0].kind, K::Identifier(_))
+            || args[1].kind != K::Comma
+            || !matches!(args[2].kind, K::Identifier(_))
+            || args[3].kind != K::Comma
+            || i >= 3 && tokens[i - 3].kind == K::ColonColon
+        {
+            return Err(format!("review transcript span expressions at line {}", token.span.line));
+        }
+        edits.push((args[0].span.start, args[0].span.start, "(".into()));
+        edits.push((args[2].span.end, args[2].span.end, ")".into()));
+    }
     edits.sort();
     let mut output = source.to_string();
     let mut last = source.len();
