@@ -6,6 +6,9 @@ The application still has to check the signer, policy, replay context and
 coverage of every business input. A digest comparison against a value supplied
 by the same caller provides no authorization on its own.
 
+The [acceptance record](reports/0.40/SIGNING_TRANSCRIPT.md) links the
+twenty signing profiles, signed node evidence and measured costs.
+
 ## Byte contract
 
 ```cell

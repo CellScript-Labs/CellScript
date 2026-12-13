@@ -1,0 +1,77 @@
+# Signing transcript acceptance record
+
+This is a research checkpoint for [#145](https://github.com/CellScript-Labs/CellScript/issues/145).
+The [native operation and signing session guide](../../CELLSCRIPT_SIGNING_TRANSCRIPT.md)
+defines the implemented scope.
+
+## Evidence by layer
+
+* [99f05c375](https://github.com/CellScript-Labs/CellScript/commit/99f05c3753516c0dd2d7020bfcc36b8b8d6aa1b6)
+  adds personalized BLAKE2b-256 for bounded ranges of the packed transaction.
+  The typed record identifies its operands. Signer policy must authenticate
+  their concrete values.
+* [5f47d0dbf](https://github.com/CellScript-Labs/CellScript/commit/5f47d0dbff8c6b6ca066f1cf95e5d26cfd7d6310)
+  adds prepared sessions. The adapter tests exercise three ECDSA signers,
+  two parallel requests, one dependent request, resize, rollback, partial
+  replay and an explicitly permitted extension on synthetic resolved Cells.
+  Application callbacks retain authority over scope and verification.
+* [Historical message replay](https://github.com/CellScript-Labs/cellscript-cobuild/tree/e5932c83ad684b2ae5feee1f0eb87646b1762d3f/research/signing-transcript)
+  covers 98 distinct messages across ten original studies, plus 54 controls.
+  The host recovers the original preimages. A neutral CKB-VM fixture checks
+  the resulting bytes. Rust and generated TypeScript reproduce all digests.
+  This evidence stops at digest parity.
+* [Signed policy](https://github.com/CellScript-Labs/cellscript-cobuild/blob/e5932c83ad684b2ae5feee1f0eb87646b1762d3f/research/signing-transcript/receipt.cell)
+  checks the last 8,193 bytes under an experimental domain. Two independent
+  deployments each committed mint, rotate and burn on CKB 0.207.0. The
+  standard wallet signs the native table and the extra. A stale signature
+  fails at the Lock with −31. A fresh signature over incorrect material
+  fails at the Type with 5. The two groups in rotation share one 255-byte
+  WitnessArgs. This experiment uses the ordinary wallet path.
+
+## Feedback register
+
+| Observation | Reproduction and disposition |
+| --- | --- |
+| Explicit default domain cost, medium | [Matched probes](https://github.com/CellScript-Labs/cellscript-cobuild/blob/e5932c83ad684b2ae5feee1f0eb87646b1762d3f/research/signing-transcript/measurements.json) at 99f05c375 show 995 more fixture cycles and 1,112 extra ELF bytes in every one of 62 default-domain cases. Keep the fixed gather for that domain. Any compiler specialization must retain descriptor identity, failure order and independent machine verification. |
+| Browser build, blocking | At 731a4af52 the deployment metadata path needed a failure identity conversion compiled only for native targets. The first change shares the conversion. The second updates a stale selector fixture and requires the removed vector constructor to produce the current diagnostic. Run `cargo test --locked -p cellscript-wasm --features wasm`. All 36 tests passed. |
+| Generated SDK multi-block hashing, resolved before push | Split updates exposed two incorrect message permutation rows during development. The corrected SDK matches the independent vectors. Run `cargo test --locked -p cellscript --test cli personalized -- --test-threads=1` with Node 22. |
+| Historical iCKB matrix, blocking backend acceptance | At 5f47d0dbf run `cargo test --locked -p cellscript --test ickb_diff -- --test-threads=1` with the pinned benchmark submodule. 51 passed, 173 failed, one ignored. Each failed case retains both the expected and measured execution values seen at 731a4af52. The historical archive and strict assertions remain intact. |
+
+## Signing responsibilities across twenty projects
+
+Each link pins the implementation that supplied the classification.
+The signing paths below are an inventory. Fresh node revalidation on a
+single compiler and SDK revision is outstanding across the set.
+
+| Project | Required signing and verification boundary |
+| --- | --- |
+| [Bitcoin SPV](https://github.com/CellScript-Labs/cellscript-bitcoin-spv/blob/2d7037d79d5d94bcee631fb5fca95273b4dbb894/docs/SIGNED_NODE.md) | A wallet covers the input group and proof or update in output_type. Bitcoin proof verification remains separate. |
+| [Cells Contracts](https://github.com/CellScript-Labs/cellscript-cells-contracts/blob/92d5bbce728dfcca05aac91dab42a4d30dc044b3/docs/SIGNED.md) | The secp group signs registration and namespace activity. Type IDs, relative time and listing rules require application checks. |
+| [Co-Build](https://github.com/CellScript-Labs/cellscript-cobuild/blob/e5932c83ad684b2ae5feee1f0eb87646b1762d3f/research/signing-transcript/README.md) | Ordinary and OTX preimages have distinct framing and coverage. A new standard wallet signs the extra and CSPOL in the receipt study. The original demonstration Locks remain external. |
+| [Combine Lock](https://github.com/CellScript-Labs/cellscript-combine-lock/blob/2b64173fe95381df3b321cf68bba132cff7d80ad/docs/SIGNED.md) | The example child zeros a nested 65-byte seal and checks a committed configuration. Keep child dispatch and its authentication program. |
+| [DID Contracts](https://github.com/CellScript-Labs/cellscript-did-contracts/blob/3255bcb5ebbb2f23f256f0347e7228682a7f603a/docs/SIGNED.md) | An ordinary wallet authorizes updates. The DID Type and Type ID bind the application state. |
+| [Fiber](https://github.com/CellScript-Labs/cellscript-fiber/blob/d4c62e882d9a5c3063cc7ab8869f3eeeb8013b60/docs/SIGNED_NODE.md) | Funding excludes CellDeps. Revocation uses output data, argument bytes and a big-endian version. Individual and aggregate signatures require distinct verification. |
+| [Force Bridge ETH](https://github.com/CellScript-Labs/cellscript-force-bridge-eth/blob/536ce94fe95c0f9882987787e0fee2773763099f/docs/METHOD.md) | An owner Lock covers management. The bridge checks an Ethereum proof with the original external verifier. |
+| [iCKB](https://github.com/CellScript-Labs/cellscript-ickb/blob/b6cba6018e5290660dbe2d13edef7608f7fb1cef/docs/SIGNED_LOGIC.md) | Wallet groups cover orders and DAO operations. Issuer identity, DAO maturity and xUDT authorization remain independent. |
+| [ML-DSA and Falcon](https://github.com/CellScript-Labs/cellscript-mldsa-falcon/blob/7fbf0acceacda539ebfa859c73babf232fa3fa68/docs/SIGNED_NODE.md) | MessageAll includes framed resolved inputs and group-specific fields. Preserve empty versus absent options and the selected external verifier. |
+| [Nervina DEX](https://github.com/CellScript-Labs/cellscript-nervina-dex/blob/17ed4bb214600a721d0b74e8046444570d7a9f3e/docs/SIGNED_NODE.md) | Wallet signatures cover order creation, payment or cancellation. Order fulfillment also checks settlement without a seller signature. |
+| [NFT Scripts](https://github.com/CellScript-Labs/cellscript-nft-scripts/blob/b3edb3b5918eef62de9bc504672ad33a0995eaa7/docs/SIGNED.md) | Issuer and owner wallets sign different lifecycle steps. The signed rejection controls still require Type validation. |
+| [Nostr Binding](https://github.com/CellScript-Labs/cellscript-nostr-binding/blob/a4ae145bdad50fe2263b7011cea9c19c2850a547/docs/SIGNED.md) | BIP340 signs event IDs. The Lock event includes the CKB digest and follows output event construction. JSON byte identity matters. |
+| [Perun](https://github.com/CellScript-Labs/cellscript-perun/blob/2c1332a4526f9d4f64eb37ea3ea57a98e5b825c3/docs/SIGNED_NODE.md) | The wallet and the original Channel Type verify different commitments. Transaction-level digest coverage excludes participant state signatures. |
+| [Proxy Locks](https://github.com/CellScript-Labs/cellscript-proxy-locks/blob/4363f27d9ad9803320ebbebeed812f0755071167/docs/SIGNED.md) | The translated controls rely on other groups. An independent secp Lock signs the transaction. |
+| [SLH-DSA](https://github.com/CellScript-Labs/cellscript-quantum-resistant-lock/blob/2850a8ade268af3e1a48cb8e4ae4bbba9ed0d040/docs/SIGNED_NODE.md) | Separate MessageAll from the policy commitment. Keep the original verification algorithm and large witnesses. |
+| [RGB++](https://github.com/CellScript-Labs/cellscript-rgbpp/blob/cc1e2e89e7e915d546fbaa186c431d5e7401d2b7/docs/SIGNED_NODE.md) | Sponsor and recipient wallet messages differ. Bitcoin time and release proof checks belong to the external protocol. |
+| [Session Kit](https://github.com/CellScript-Labs/cellscript-session-kit/blob/e80427bcad46dcb7eec312311077d1a578a7935e/docs/VERIFICATION.md) | The session Lock checks owner, delegation and deadline conditions. A separate wallet signs. No session signature is consumed. |
+| [Spore](https://github.com/CellScript-Labs/cellscript-spore/blob/1331c2f3499f65299a60c92286ba21a1c2b760ab/docs/SIGNED_NODE.md) | An ordinary wallet covers the extra action bytes. Keep the seal-first layout distinct from message-first Co-Build. |
+| [Time Scripts](https://github.com/CellScript-Labs/cellscript-time-scripts/blob/daf3d0c35473ddfdff2e986f44f8e4dd81f754f3/docs/SIGNED.md) | Wallet coverage includes the extra and, on update, an empty group continuation. Time and successor checks remain with the Types. |
+| [Unique Cell](https://github.com/CellScript-Labs/cellscript-unique-cell/blob/afde0a14d901460d745f4a1d554b1aac26eb00b1/docs/SIGNED.md) | A standard secp wallet signs creation. The Type enforces its first-input identity separately. |
+
+## Remaining acceptance work
+
+Verify resolution and ordered reads inside the guest for every supported
+legacy profile. Bind resolved arguments to a checked executable and signer
+policy. Exercise the prepared session API on fresh multi-owner transactions
+with independent group execution. Include direct messages, CPC rotation and
+hybrid authorization under an agreed policy specification. Measure matched
+instruction and stack costs and run both assurance modes on the final pins.
+Full backend acceptance and ABI approval remain open.
