@@ -411,10 +411,12 @@ pub(super) fn body_mutable_cell_state_obligations(
         if !(param.is_mut || matches!(param.ty, ir::IrType::MutRef(_))) {
             continue;
         }
+        if !resource_policies.contains_key(type_name) {
+            continue;
+        }
         let mutated_fields = mutate_set_field_summary(body, type_name, &param.name, type_layouts);
         let obligation_status = mutate_set_obligation_status(body, type_name, &param.name, type_layouts);
-        match resource_policies.get(type_name).copied() {
-            Some(_) => obligations.push(TransactionResourceObligation {
+        obligations.push(TransactionResourceObligation {
                 category: "cell-state",
                 feature: format!("mutable-cell:{}", type_name),
                 status: obligation_status,
@@ -422,9 +424,7 @@ pub(super) fn body_mutable_cell_state_obligations(
                     "Runtime verifier must bind mutable cell parameter '{}' to the consumed '{}' cell and proposed output, preserve type/lock identity, and prove the allowed field transition; current lowering exposes mutate_set field summary ({})",
                     param.name, type_name, mutated_fields
                 ),
-            }),
-            None => {}
-        }
+        });
     }
     obligations
 }

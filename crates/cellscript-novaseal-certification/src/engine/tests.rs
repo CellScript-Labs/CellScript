@@ -51,3 +51,17 @@ include!("tests/stateful_and_fiber.rs");
 include!("tests/security_audit.rs");
 include!("tests/readiness.rs");
 include!("tests/bitcoin_and_report_origins.rs");
+
+#[test]
+fn action_inventory_recognizes_current_visibilities_only() {
+    let source = r#"
+pub action exported() {}
+pub(package) action local() {}
+private action internal() {}
+action entry() {}
+public action retired() {}
+// pub action commented() {}
+"#;
+    let actions = find_actions(source);
+    assert_eq!(actions.iter().map(|item| item.name.as_str()).collect::<Vec<_>>(), ["exported", "local", "internal", "entry"]);
+}

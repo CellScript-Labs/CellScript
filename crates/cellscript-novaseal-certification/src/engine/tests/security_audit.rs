@@ -9,7 +9,7 @@ fn security_audit_coverage_requires_docs_tcb_and_live_negative_evidence() {
     std::fs::create_dir_all(&riscv_src).unwrap();
     std::fs::write(
         agreement_docs.join("SECURITY.md"),
-        "## Implemented Guards\npublic/shared CellDep\npub BTC SPV\nRWA legal/registry review evidence\nexternal BIP340\n## Not Implemented\n## Risk Posture\n",
+        "## Implemented Guards\npublic/shared CellDep\npublic BTC SPV\nRWA legal/registry review evidence\nexternal BIP340\n## Not Implemented\n## Risk Posture\n",
     )
     .unwrap();
     std::fs::write(

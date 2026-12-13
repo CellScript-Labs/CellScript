@@ -1330,7 +1330,7 @@ fn find_actions(source: &str) -> Vec<ActionSurface> {
         .match_indices("action ")
         .filter_map(|(start, keyword)| {
             let line_start = source[..start].rfind('\n').map_or(0, |newline| newline + 1);
-            if !source[line_start..start].trim().is_empty() {
+            if !matches!(source[line_start..start].trim(), "" | "pub" | "pub(package)" | "private") {
                 return None;
             }
             let (signature, _) = source[start + keyword.len()..].split_once('{')?;
