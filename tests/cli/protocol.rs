@@ -344,6 +344,7 @@ pub lock authorize(witness approved: bool) {
     manifest = serde_json::to_value(draft).unwrap();
     let manifest_path = root.join("protocol-bundle.json");
     check_role_assignment(root, &manifest);
+    check_witness_assignment(root, &manifest);
     std::fs::write(&manifest_path, serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
 
     let first = Command::new(env!("CARGO_BIN_EXE_cellc"))
@@ -2793,4 +2794,102 @@ pub action accept() {
             assert!(failure.derived_type_ids.is_empty());
         }
     }
+}
+
+fn check_witness_assignment(root: &std::path::Path, manifest: &serde_json::Value) {
+    use cellscript::protocol_bundle::{
+        composition::{RoleRule, Verdict},
+        ProtocolBundleInput, ProtocolBundleVerifier,
+    };
+    use serde_json::json;
+    use std::collections::BTreeMap;
+    let mut verifier = ProtocolBundleVerifier::default();
+    let mut candidate = manifest.clone();
+    let hash = |raw: &[u8]| format!("0x{}", hex::encode(cellscript::ckb_blake2b256(raw)));
+    let commitment = hash(&[1, 2, 3, 4]);
+    candidate["transaction"]["witnesses"] = json!([{"input_type":commitment,"input_type_bytes":"0x01020304"}]);
+    let claim =
+        |id: &str| json!({"name":"view","artifact":id,"index":0,"field":"input_type","ownership":"shared-read","abi":"physical"});
+    candidate["witnesses"] = json!([claim("order"), claim("auth")]);
+    let read = |id: &str, field: &str, expect: serde_json::Value| {
+        serde_json::from_value::<RoleRule>(json!({
+            "role":{"artifact":id,"claim":"view"},
+            "requirement":{"kind":"witness-read","index":0,"field":field,"expect":expect}
+        }))
+        .unwrap()
+    };
+    let prefix = json!({"kind":"bytes","offset":0,"bytes":"0x0102","exact_size":4});
+    let suffix = json!({"kind":"bytes","offset":1,"bytes":"0x020304"});
+    let rules = |field: &str| {
+        BTreeMap::from([
+            ("prefix".to_string(), read("order", field, prefix.clone())),
+            ("suffix".to_string(), read("auth", field, suffix.clone())),
+        ])
+    };
+    let check = |v: &serde_json::Value, rules: &BTreeMap<String, RoleRule>, verifier: &mut ProtocolBundleVerifier| {
+        let input: ProtocolBundleInput = serde_json::from_value(v.clone()).unwrap();
+        verifier.analyze_roles(&input, root, rules)
+    };
+    let field = "input_type";
+    let mut both = rules(field);
+    let report = check(&candidate, &both, &mut verifier).unwrap();
+    report.require_compatible().unwrap();
+    for invalid in [
+        json!({"kind":"bytes","offset":1,"bytes":"0x01"}),
+        json!({"kind":"bytes","offset":0,"bytes":"0x01","exact_size":3}),
+        json!({"kind":"bytes","offset":4294967295u32,"bytes":"0x"}),
+        json!({"kind":"absent"}),
+    ] {
+        both.insert("suffix".into(), read("auth", field, invalid));
+        let report = check(&candidate, &both, &mut verifier).unwrap();
+        assert_eq!(report.verdict, Verdict::Conflict);
+        assert!(report.conflicts.iter().any(|i| i.code == "RC213" && i.key.contains("suffix:auth:view@witness[0]")));
+    }
+    both.insert("suffix".into(), read("auth", field, json!({"kind":"bytes","offset":0,"bytes":"0xaB"})));
+    assert!(check(&candidate, &both, &mut verifier).is_err());
+    assert!(check(&candidate, &rules("lock"), &mut verifier).unwrap().conflicts.iter().any(|i| i.code == "RC212"));
+    let mut omitted = candidate.clone();
+    omitted["transaction"]["witnesses"][0] = json!({"input_type":commitment});
+    let report = check(&omitted, &rules(field), &mut verifier).unwrap();
+    assert_eq!(report.verdict, Verdict::Unknown);
+    assert_eq!(report.unknown.iter().filter(|i| i.code == "RC307").count(), 2);
+    for invalid in [
+        json!({"kind":"bytes","offset":1,"bytes":"0x0304"}),
+        json!({"kind":"bytes","offset":0,"bytes":"0x01","exact_size":5}),
+        json!({"kind":"bytes","offset":4,"bytes":"0x00"}),
+    ] {
+        let mut impossible = rules(field);
+        impossible.insert("suffix".into(), read("auth", field, invalid));
+        let conflict = check(&omitted, &impossible, &mut verifier).unwrap();
+        assert_eq!(conflict.verdict, Verdict::Conflict);
+        assert_eq!(conflict.conflicts[0].code, "RC214");
+        assert_eq!(conflict.unknown.len(), 2);
+    }
+    let single = |expect| BTreeMap::from([("optional".into(), read("order", field, expect))]);
+    let empty = single(json!({"kind":"bytes","offset":0,"bytes":"0x","exact_size":0}));
+    let absent = single(json!({"kind":"absent"}));
+    assert_eq!(check(&omitted, &absent, &mut verifier).unwrap().verdict, Verdict::Conflict);
+    omitted["transaction"]["witnesses"][0] = json!({});
+    check(&omitted, &absent, &mut verifier).unwrap().require_compatible().unwrap();
+    assert_eq!(check(&omitted, &empty, &mut verifier).unwrap().verdict, Verdict::Conflict);
+    omitted["transaction"]["witnesses"][0] = json!({"input_type_bytes":"0x"});
+    check(&omitted, &empty, &mut verifier).unwrap().require_compatible().unwrap();
+    assert_eq!(check(&omitted, &absent, &mut verifier).unwrap().verdict, Verdict::Conflict);
+    let schema = hash(b"one frozen slot");
+    candidate["transaction"]["witnesses"] = json!([{"raw":{"bytes":"0x01020304","schema_hash":schema,"commitment":commitment}}]);
+    candidate["witnesses"] = json!([claim("order"), claim("auth"), claim("token")]);
+    for claim in candidate["witnesses"].as_array_mut().unwrap() {
+        claim["field"] = json!("raw");
+        claim["abi"] = json!(schema);
+        claim["value_commitment"] = json!(commitment);
+        claim["signing_domain"] = json!("frozen");
+    }
+    candidate["witnesses"][2]["ownership"] = json!("exclusive-write");
+    check(&candidate, &rules("raw"), &mut verifier).unwrap().require_compatible().unwrap();
+    let writer = BTreeMap::from([("writer".into(), read("token", "raw", prefix.clone()))]);
+    assert!(check(&candidate, &writer, &mut verifier).unwrap().conflicts.iter().any(|i| i.code == "RC212"));
+    candidate["witnesses"][0]["signing_domain"] = json!("changed");
+    assert!(check(&candidate, &rules("raw"), &mut verifier).unwrap().conflicts.iter().any(|i| i.code == "PB210"));
+    candidate["witnesses"][1]["ownership"] = json!("exclusive-write");
+    assert!(check(&candidate, &rules("raw"), &mut verifier).is_err());
 }

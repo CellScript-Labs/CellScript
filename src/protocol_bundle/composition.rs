@@ -3,8 +3,10 @@
 use super::*;
 mod identity;
 mod producer;
+mod witness;
 use cellscript_artifact_checker::effect_facts::{ContextSource, EffectFacts};
 pub use identity::{DerivedTypeId, TypeIdObservation};
+pub use witness::{WitnessExpectation, WitnessRead};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
@@ -30,6 +32,8 @@ pub enum Requirement {
         bytes: String,
         exact_size: Option<u32>,
     },
+    /// Independent byte constraints on an existing read-only witness claim.
+    WitnessRead(WitnessRead),
     /// Exact typed result of a separately executing, single-output Type group.
     Produced {
         closed_role: String,
@@ -249,6 +253,13 @@ fn assess_groups(
     }
 }
 
+// Both operands have already passed canonical hex validation.
+fn matches_bytes(data: &str, offset: u32, bytes: &str, exact_size: Option<u32>) -> bool {
+    let raw = &data[2..];
+    exact_size.is_none_or(|size| size as usize == raw.len() / 2)
+        && (offset as usize).checked_mul(2).and_then(|index| raw.get(index..)).is_some_and(|rest| rest.starts_with(&bytes[2..]))
+}
+
 fn assess_rules(
     bundle: &ResolvedProtocolBundle,
     rules: &BTreeMap<String, RoleRule>,
@@ -257,6 +268,7 @@ fn assess_rules(
     unknown: &mut Vec<ProtocolBundleConflict>,
 ) -> Result<BTreeMap<String, TypeIdObservation>> {
     let mut derived = BTreeMap::new();
+    let witnesses: BTreeMap<_, _> = bundle.witnesses.iter().map(|w| ((w.artifact.as_str(), w.name.as_str()), w)).collect();
     let roles: BTreeMap<_, _> = bundle.roles.iter().map(|r| ((r.artifact.as_str(), r.name.as_str()), r)).collect();
     let lookup = |role: &ProtocolPhysicalRoleRef| {
         roles
@@ -265,8 +277,17 @@ fn assess_rules(
             .ok_or_else(|| CompileError::without_span(format!("unknown Cell role '{}:{}'", role.artifact, role.claim)))
     };
     let mut credits = BTreeMap::<u32, Vec<(u64, u64, &str, &str)>>::new();
+    let mut pending = witness::PendingReads::default();
     for (name, rule) in rules {
         validate_name(name, "composition rule")?;
+        if let Requirement::WitnessRead(read) = &rule.requirement {
+            let key = (rule.role.artifact.as_str(), rule.role.claim.as_str());
+            let claim = witnesses
+                .get(&key)
+                .ok_or_else(|| CompileError::without_span(format!("unknown witness role '{}:{}'", key.0, key.1)))?;
+            read.assess(name, claim, &bundle.transaction.witnesses, conflicts, unknown, &mut pending)?;
+            continue;
+        }
         let role = lookup(&rule.role)?;
         let slot = (role.location, role.index);
         let key = format!("{name}:{}:{}@{:?}[{}]", role.artifact, role.name, role.location, role.index);
@@ -341,26 +362,24 @@ fn assess_rules(
                     push_conflict(unknown, "RC303", "data", key, owner, "Cell data is unavailable");
                     continue;
                 };
-                let raw = &data[2..];
-                let cut = (*offset as usize).checked_mul(2).and_then(|index| raw.get(index..));
-                if exact_size.is_some_and(|size| size as usize != raw.len() / 2)
-                    || cut.is_none_or(|rest| !rest.starts_with(&bytes[2..]))
-                {
+                if !matches_bytes(data, *offset, bytes, *exact_size) {
                     push_conflict(
                         conflicts,
                         "RC205",
                         "data",
                         key,
                         owner,
-                        format!("byte predicate failed at offset {offset} for {} bytes of Cell data", raw.len() / 2),
+                        format!("byte predicate failed at offset {offset} for {} bytes of Cell data", data.len() / 2 - 1),
                     );
                 }
             }
+            Requirement::WitnessRead(_) => unreachable!("witness rules are dispatched before Cell lookup"),
             Requirement::Opaque {} => {
                 push_conflict(unknown, "RC304", "predicate", key, owner, "application predicate is outside the supported fragment")
             }
         }
     }
+    pending.check(conflicts);
     for (index, mut ranges) in credits {
         ranges.sort_unstable();
         for pair in ranges.windows(2) {

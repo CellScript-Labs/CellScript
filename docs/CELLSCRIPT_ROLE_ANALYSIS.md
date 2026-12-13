@@ -37,7 +37,8 @@ layout. Only the bytes each reader actually requires must agree.
 
 ## What the checker decides
 
-A rule names an existing artifact and Cell claim. Rule names must be unique.
+Each rule names an existing artifact and a claim. Witness rules use
+the witness claim namespace. Other rules use Cell claims. Rule names must be unique.
 The bundle limits apply, including 64 artifacts and 4,096 role bindings.
 A rule file may contain up to 4,096 rules within the 8 MiB file limit.
 The materialized source and absolute index identify each Cell. Input and
@@ -49,6 +50,7 @@ output zero are different slots. Two inputs spending one OutPoint conflict.
 | `position` | Match `location` and `index` exactly. |
 | `capacity` | Allocate a positive output interval from `start` through `start + amount`, excluding the end, in shannons. Reject overflow, excess and overlap across all roles at that output. |
 | `data` | Compare exact bytes at a byte offset. Omit `exact_size` to leave the total length open. Missing data remains unknown. |
+| `witness-read` | Require a shared reader at an absolute slot and field, then check presence or a byte range. |
 | `produced` | Bind a closed typed result as specified below. |
 | `derived-type-id` | Check an output identifier derived from the actual first input and the absolute output position. |
 | `opaque` | Record an unresolved application predicate. |
@@ -57,6 +59,50 @@ An allocation represents an application requirement on physical capacity.
 It grants no token credit, authority to sign or proof of payment.
 Recipe unit partitions retain their existing separate rules. Explicit
 application predicates add no new effects to a validator.
+
+## Independent readers of one witness
+
+Two applications can require overlapping ranges from a single physical
+slot. Each rule pins an existing `shared-read` claim by name, index and
+field. For example, one reader checks a four-byte header and total size.
+Another reads a version byte inside that header and a four-byte counter.
+
+```json
+[
+  {
+    "name": "header",
+    "role": {"artifact": "publisher", "claim": "tag"},
+    "requirement": {
+      "kind": "witness-read", "index": 1, "field": "raw",
+      "expect": {"kind": "bytes", "offset": 0, "bytes": "0x4e545331", "exact_size": 8}
+    }
+  },
+  {
+    "name": "counter",
+    "role": {"artifact": "reader", "claim": "sequence"},
+    "requirement": {
+      "kind": "witness-read", "index": 1, "field": "raw",
+      "expect": {"kind": "bytes", "offset": 3, "bytes": "0x3101000000"}
+    }
+  }
+]
+```
+
+For `raw`, offsets start at byte zero of the slot. For `lock`, `input_type`
+and `output_type`, they start at byte zero of the field payload. Lengths
+exclude the outer framing. A zero-length read requires a present field
+and an offset at or before its end. Use `"exact_size": 0` for present
+empty and `"expect": {"kind": "absent"}` for an absent optional field.
+A commitment establishes presence. Without the payload, a byte predicate
+remains unknown. If two byte requirements specify different values
+for the same position or inconsistent lengths, their combination still
+conflicts. A missing slot conflicts even for an absence check.
+
+These are application checks over the concrete transaction. They establish
+no guest control flow, common interpretation, signer coverage or authority
+to change bytes. The physical ABI, commitment, signing domain, whole-slot
+writer, closed roles and all independent artifact checks remain in force.
+Any failed read blocks a required assignment and suppresses derived results.
 
 ## Produced data
 
@@ -138,7 +184,9 @@ such as a forged sidecar fail before any verdict.
 | PB series | Existing ProtocolBundle identity, ownership, ABI or builder conflicts |
 | RC201–RC207 | Group attribution, role relation, position, credit, data, overlap or dependency conflict |
 | RC208–RC211 | Result identity, producer group, stale output bytes or a repeated input |
+| RC212–RC214 | Wrong witness reader or coordinate, unexpected presence, incompatible length or bytes |
 | RC301–RC306 | Unsupported effects or selectors, opaque group, absent data, opaque predicate, unresolved result or absent input identity |
+| RC307 | A witness byte predicate needs the payload behind a commitment |
 
 A conflict wins even when there are unknowns. The CLI exits successfully
 only for `compatible`. Use `Analysis::require_compatible` for the same
