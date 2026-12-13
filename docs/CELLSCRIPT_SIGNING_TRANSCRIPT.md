@@ -481,8 +481,8 @@ use test keys and synthetic resolved Cells. Run them with
    themselves. Check each response with `submit`. A failed stage leaves
    the prior candidate intact. Rebuilding applies edits in descending offset
    order within each lock and rechecks every signature.
-5. Save responses in acceptance order. Pass them to `resume` on the same
-   prepared session to replay all checks. For an extension, prepare the new
+5. Save a [checkpoint](#resuming-a-session) and keep its latest commitment
+   separately. For an extension, prepare the new
    transaction independently. [Review the proposed import](#reviewing-an-extension)
    before asking for permission to reuse specific responses. The application
    must check the old and new transactions and reject unauthorized extensions.
@@ -495,6 +495,36 @@ use test keys and synthetic resolved Cells. Run them with
 Use external construction and explicit verification for opaque signers,
 raw-slot writes and unsupported operations. The adapter has no implicit
 authority provider.
+
+### Resuming a session
+
+Use `session.progress()?` to recheck authorization, accepted signatures and
+outstanding requests. The result describes the packed candidate, including
+its witnesses. Each writer is waiting for predecessors, ready or accepted.
+The session is unsigned, partially authorized or awaiting final verification.
+A failed recheck returns an error. Only `finish` runs the application's final
+verifier. Externally constructed transactions stay outside this workflow.
+
+Save `session.checkpoint()?` after a successful submission. Store its
+`bytes` privately. They include signatures. Protect the latest `commitment`
+in an independent authenticated store with rollback protection. Accepting a
+hash from the same untrusted file would allow an older valid checkpoint
+to replace a later one.
+
+Rebuild the original preparation, writer plan and live observations.
+Call `fresh.resume(&bytes, &expected_commitment)?` on that empty session.
+The adapter checks the byte budget and commitment before decoding. It
+reconstructs each request from the evolving transaction in acceptance
+order, compares its commitment, verifies the seal through `submit` and
+checks the final packed candidate hash. No progress flag grants approval.
+The checkpoint format rejects bare response arrays.
+
+The [checkpoint record](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/checkpoint.rs)
+uses compact JSON and lowercase hex seals. The checker hashes the exact
+record bytes under `cellscript-signing-checkpoint-v1` and each complete
+request under `cellscript-checkpoint-request-v1`. Both use the checker's
+domain separator followed by a zero byte and the serialized value. A
+change to the session identity requires a new preparation and approvals.
 
 ### Reviewing an extension
 
@@ -537,7 +567,7 @@ The serialized proposal alone conveys no permission or chain evidence.
 
 ### Resolved Lock writers
 
-Session identity uses `cellscript-signing-session-v5`. Rebuild preparations
+Session identity uses `cellscript-signing-session-v6`. Rebuild preparations
 and plans together. Both the writer's `SigningPlan` and the request's
 `RequestTranscript` carry a required `kind` and `value`. The two kinds
 are `packed` and `lock`. Responses from earlier sessions cannot be imported.

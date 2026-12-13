@@ -14,8 +14,10 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, ops::Range};
 
 mod builders;
+mod checkpoint;
 pub use builders::SigningSites;
 pub(super) use builders::{builder_bindings, BuilderBinding};
+pub use checkpoint::{Checkpoint, Progress, Stage, WriterStage, CHECKPOINT_PROFILE};
 pub mod coverage;
 pub mod cpc;
 mod extension;
@@ -26,7 +28,7 @@ mod lock;
 mod reads;
 pub use reads::{Read, Transcript};
 
-pub const SESSION_PROFILE: &str = "cellscript-signing-session-v5";
+pub const SESSION_PROFILE: &str = "cellscript-signing-session-v6";
 
 /// A packed byte program or a checker-defined projection of the resolved transaction.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -405,15 +407,6 @@ impl<'a, A: Authority> Session<'a, A> {
         self.candidate = next;
         self.accepted.push(response);
         Ok(())
-    }
-
-    /// Reconstruct from the prepared transaction. Never accept saved progress
-    /// flags, signatures or a serialized candidate without replaying each stage.
-    pub fn resume(mut self, responses: impl IntoIterator<Item = Response>) -> Result<Self> {
-        for response in responses {
-            self.submit(response)?;
-        }
-        Ok(self)
     }
 
     /// Return only a transaction. The application must independently verify

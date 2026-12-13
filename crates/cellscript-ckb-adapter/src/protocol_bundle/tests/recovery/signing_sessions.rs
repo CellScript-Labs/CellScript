@@ -9,6 +9,7 @@ use anyhow::ensure;
 use cellscript_artifact_checker::transcript::{PackedTranscript, Span};
 use secp256k1::{ecdsa::Signature, Message, PublicKey, Secp256k1, SecretKey};
 
+mod checkpoint;
 mod import;
 mod resolved;
 mod segments;
@@ -187,21 +188,26 @@ fn parallel_disjoint_seals_then_covered_writer_resume_and_rollback() {
     wrong.seal = second.seal.clone();
     assert!(live.submit(wrong).is_err());
     assert_eq!(live.candidate().data().as_slice(), bytes.as_slice());
-    let partial: Vec<Response> = serde_json::from_slice(&serde_json::to_vec(live.responses()).unwrap()).unwrap();
-    assert!(start().resume(partial.clone()).unwrap().finish().is_err());
-    let mut resumed = start().resume(partial).unwrap();
+    let partial = live.checkpoint().unwrap();
+    assert!(start().resume(&partial.bytes, &partial.commitment).unwrap().finish().is_err());
+    let mut resumed = start().resume(&partial.bytes, &partial.commitment).unwrap();
     resumed.submit(first.clone()).unwrap();
     let third = sign(resumed.ready().unwrap().remove(0));
     assert_eq!(third.request.predecessors.len(), 2);
     assert!(live.submit(third.clone()).is_err());
     resumed.submit(third.clone()).unwrap();
     let signed = resumed.finish().unwrap();
-    let other = start().resume([first.clone(), second.clone(), third.clone()]).unwrap().finish().unwrap();
+    let mut forward = start();
+    for response in [first, second, third] {
+        forward.submit(response).unwrap();
+    }
+    let saved = forward.checkpoint().unwrap();
+    let other = forward.finish().unwrap();
     assert_eq!(signed.data().as_slice(), other.data().as_slice());
     assert_eq!(signed.witnesses().get(1).unwrap().raw_data().as_ref(), b"legacy");
     assert_eq!(tx.hash(), signed.hash());
     let denied = TestPolicy { reject_final: true };
-    assert!(Session::new(&denied, &prep, &tx, writers).unwrap().resume([first, second, third]).unwrap().finish().is_err());
+    assert!(Session::new(&denied, &prep, &tx, writers).unwrap().resume(&saved.bytes, &saved.commitment).unwrap().finish().is_err());
 }
 
 #[test]
@@ -247,7 +253,8 @@ fn explicit_extension_reuses_only_unaffected_authorized_responses() {
     }
     let start = || Session::new(&POLICY, &q, &extended, writers.clone()).unwrap();
     assert!(Session::new(&POLICY, &p, &extended, writers.clone()).is_err());
-    assert!(start().resume(original.responses().to_vec()).is_err());
+    let saved = original.checkpoint().unwrap();
+    assert!(start().resume(&saved.bytes, &saved.commitment).is_err());
     let plan = start().preview_extension(&original).unwrap();
     assert_eq!(plan.writers[0].status, ApprovalStatus::Eligible);
     assert_eq!(plan.writers[1].status, ApprovalStatus::MessageChanged);
@@ -322,7 +329,11 @@ fn logical_reads_reframe_after_growth_and_shrink_in_either_order() {
         assert_eq!(wave.len(), 2);
         let first = sign(wave[0].clone());
         let second = sign(wave[1].clone());
-        let mut live = start().resume([second.clone(), first.clone()]).unwrap();
+        let mut reverse = start();
+        reverse.submit(second.clone()).unwrap();
+        reverse.submit(first.clone()).unwrap();
+        let saved = reverse.checkpoint().unwrap();
+        let mut live = start().resume(&saved.bytes, &saved.commitment).unwrap();
         let request = live.ready().unwrap().remove(0);
         let base = lock_start(&tx);
         let reference = PackedTranscript {
@@ -351,7 +362,11 @@ fn logical_reads_reframe_after_growth_and_shrink_in_either_order() {
         assert!(live.submit(sign(stale)).is_err());
         let third = sign(request);
         live.submit(third.clone()).unwrap();
-        let other = start().resume([first, second, third]).unwrap().finish().unwrap();
+        let mut forward = start();
+        for response in [first, second, third] {
+            forward.submit(response).unwrap();
+        }
+        let other = forward.finish().unwrap();
         assert_eq!(live.finish().unwrap().data().as_slice(), other.data().as_slice());
     }
 }
@@ -524,7 +539,8 @@ fn interleaved_frames_sign_direct_bytes_and_digests_under_distinct_contracts() {
     assert_eq!(live.responses().len(), 1);
     live.submit(hashed).unwrap();
     live.submit(direct).unwrap();
-    let resumed = start().resume(live.responses().to_vec()).unwrap().finish().unwrap();
+    let saved = live.checkpoint().unwrap();
+    let resumed = start().resume(&saved.bytes, &saved.commitment).unwrap().finish().unwrap();
     let signed = live.finish().unwrap();
     assert_eq!(resumed.data().as_slice(), signed.data().as_slice());
     for slot in [1, 2] {

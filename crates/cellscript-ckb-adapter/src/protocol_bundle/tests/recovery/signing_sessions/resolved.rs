@@ -52,7 +52,10 @@ fn two_resolved_approvals_survive_resizing_and_resume_in_either_order() {
     let second = sign(ready[1].clone());
     let saved = serde_json::to_vec(&second).unwrap();
     let restored = serde_json::from_slice::<Response>(&saved).unwrap();
-    let mut resumed = start().resume([restored]).unwrap();
+    let mut partial = start();
+    partial.submit(restored).unwrap();
+    let saved = partial.checkpoint().unwrap();
+    let mut resumed = start().resume(&saved.bytes, &saved.commitment).unwrap();
     assert_eq!(resumed.ready().unwrap(), std::slice::from_ref(&first.request));
     let mut altered = first.clone();
     let RequestTranscript::Lock(coverage) = &mut altered.request.transcript else { unreachable!() };
@@ -61,7 +64,10 @@ fn two_resolved_approvals_survive_resizing_and_resume_in_either_order() {
     assert!(resumed.submit(altered).is_err());
     assert_eq!(resumed.candidate().data().as_slice(), pending.as_slice());
     resumed.submit(first.clone()).unwrap();
-    let forward = start().resume([first, second]).unwrap().finish().unwrap();
+    let mut forward = start();
+    forward.submit(first).unwrap();
+    forward.submit(second).unwrap();
+    let forward = forward.finish().unwrap();
     assert_eq!(resumed.finish().unwrap().data().as_slice(), forward.data().as_slice());
     assert_eq!(forward.data().as_slice().len(), f.transaction.data().as_slice().len() + 32);
     assert_eq!(forward.witnesses().get(1), f.transaction.witnesses().get(1));

@@ -132,7 +132,8 @@ fn preview_rebind_and_restore_only_after_exact_signed_prefix_and_permission() {
     assert_eq!(preview.retained.len(), 1);
     assert_ne!(preview.retained[0].prior_descriptor, preview.retained[0].next_descriptor);
     assert_eq!(preview.retained[0].digest, old.request.message.digest().unwrap());
-    assert!(next.start().resume([old.clone()]).is_err());
+    let saved = before.checkpoint().unwrap();
+    assert!(next.start().resume(&saved.bytes, &saved.commitment).is_err());
     assert!(next.start().extend_segments_from(&before, |_, _, _| Ok(false)).is_err());
     let mut staged = next.start().extend_segments_from(&before, |_, _, plan| Ok(*plan == preview)).unwrap();
     assert_eq!(staged.responses()[0].seal, old.seal);
@@ -142,8 +143,8 @@ fn preview_rebind_and_restore_only_after_exact_signed_prefix_and_permission() {
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].writer, 1);
     staged.submit(sign(pending[0].clone())).unwrap();
-    let restored: Vec<Response> = serde_json::from_slice(&serde_json::to_vec(staged.responses()).unwrap()).unwrap();
-    let signed = next.start().resume(restored).unwrap().finish().unwrap();
+    let restored = staged.checkpoint().unwrap();
+    let signed = next.start().resume(&restored.bytes, &restored.commitment).unwrap().finish().unwrap();
     assert_eq!(signed.witnesses().get(0), before.candidate().witnesses().get(0));
     assert_eq!(signed.data().as_slice(), staged.finish().unwrap().data().as_slice());
 }
