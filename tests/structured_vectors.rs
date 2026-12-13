@@ -641,6 +641,52 @@ action verify(witness expected: Hash) -> u64 {{
 }
 
 #[test]
+fn personalized_transaction_accepts_loop_built_prefix_and_span_vectors() {
+    let source = r#"
+module dynamic_prefix;
+public action verify(witness expected: Hash) {
+    let mut prefix: Vec<u8> = Vec::new();
+    for i in 0..256 { prefix.push(i as u8); }
+    let mut offsets: Vec<u64> = Vec::new();
+    let mut lengths: Vec<u64> = Vec::new();
+    for i in 0..32 {
+        offsets.push(i);
+        lengths.push(0);
+    }
+    let empty: Vec<u8> = [];
+    require ckb::transaction_blake2b_personalized(offsets, lengths, prefix, empty, empty) == expected;
+}
+"#;
+    let bytes = (0..=255u8).collect::<Vec<_>>();
+    let expected = blake2b_simd::Params::new().hash_length(32).hash(&bytes);
+    execute(source, &[EntryWitnessArg::Hash(expected.as_bytes().try_into().unwrap())]);
+}
+
+#[test]
+fn scalar_push_refuses_the_first_element_outside_its_private_buffer() {
+    for (ty, count) in [("u8", 256), ("u16", 128), ("u32", 64), ("u64", 32)] {
+        let source = format!(
+            "module full; action verify() {{ let mut values: Vec<{ty}> = Vec::new();
+             for i in 0..{count} {{ values.push(i as {ty}); }}
+             require values.len() == {count};
+             values.push(0 as {ty}); }}"
+        );
+        for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+            let result = cellscript::compile_with_executable_surface_policy(
+                &source,
+                CompileOptions { target: Some("riscv64-elf".into()), diagnostics, ..Default::default() },
+                ExecutableSurfacePolicy::DenyFailClosed,
+            )
+            .unwrap();
+            result.validate().unwrap();
+            let fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+            let execution = ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, &fixture);
+            assert_eq!(execution.exit_code, 21, "{ty}: {execution:?}");
+        }
+    }
+}
+
+#[test]
 fn personalized_transaction_domains_match_independent_cobuild_vectors() {
     for (domain, expected) in [
         (b"ckb-tcob-sighash", "ab981f884d40f582e525d7ff161a581dadcfc766634c4ae410a63be993c99849"),

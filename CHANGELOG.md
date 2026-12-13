@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Stack vectors can build scalar transcript inputs in loops. When control
+flow can merge different lengths, the backend now emits explicit address
+bounds that the independent checker can verify. Existing capacity limits
+and the collection failure code remain unchanged.
+
 The CKB adapter coordinates [explicit signing stages](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#prepared-signing-sessions)
 for disjoint lock ranges. Applications supply authorization, signature and
 final transaction checks. The adapter can replay saved responses and recheck

@@ -27,11 +27,20 @@ defines the implemented scope.
   fails at the Lock with −31. A fresh signature over incorrect material
   fails at the Type with 5. The two groups in rotation share one 255-byte
   WitnessArgs. This experiment uses the ordinary wallet path.
+* [Three-party signing sessions](https://github.com/CellScript-Labs/cellscript-cobuild/tree/ddc41ca18eb532e9754eb542b9c1e4cea9cbed7a/research/signing-stages)
+  use the adapter at 94d1d21b4 on two local CKB 0.207.0 deployments.
+  The approver signs the raw transaction. Two independent standard wallets
+  then cover that extra witness. Both assurance modes produce identical
+  signed bytes. Each holder burns alone. Four transactions committed and
+  twelve controls failed at their expected groups. Separate VM runs matched
+  the node totals including the external verification child. This receipt
+  uses fixed seals and singleton input groups.
 
 ## Feedback register
 
 | Observation | Reproduction and disposition |
 | --- | --- |
+| Loop-built vectors, high | [Minimal prefix](https://github.com/CellScript-Labs/cellscript-cobuild/blob/ddc41ca18eb532e9754eb542b9c1e4cea9cbed7a/research/signing-stages/dynamic-prefix.cell) at 94d1d21b4 failed V2420. A loop join lost the exact scalar write address. The backend emits lower and upper address checks for scalar pushes in functions with control-flow joins. The independent lifetime checker remains unchanged. Run `cargo test --locked -p cellscript --test structured_vectors` for the full 256-byte prefix, 32 spans and first excess element at each scalar width. |
 | Explicit default domain cost, medium | [Matched probes](https://github.com/CellScript-Labs/cellscript-cobuild/blob/e5932c83ad684b2ae5feee1f0eb87646b1762d3f/research/signing-transcript/measurements.json) at 99f05c375 show 995 more fixture cycles and 1,112 extra ELF bytes in every one of 62 default-domain cases. Keep the fixed gather for that domain. Any compiler specialization must retain descriptor identity, failure order and independent machine verification. |
 | Browser build, blocking | At 731a4af52 the deployment metadata path needed a failure identity conversion compiled only for native targets. The first change shares the conversion. The second updates a stale selector fixture and requires the removed vector constructor to produce the current diagnostic. Run `cargo test --locked -p cellscript-wasm --features wasm`. All 36 tests passed. |
 | Generated SDK multi-block hashing, resolved before push | Split updates exposed two incorrect message permutation rows during development. The corrected SDK matches the independent vectors. Run `cargo test --locked -p cellscript --test cli personalized -- --test-threads=1` with Node 22. |
@@ -70,8 +79,8 @@ single compiler and SDK revision is outstanding across the set.
 
 Verify resolution and ordered reads inside the guest for every supported
 legacy profile. Bind resolved arguments to a checked executable and signer
-policy. Exercise the prepared session API on fresh multi-owner transactions
-with independent group execution. Include direct messages, CPC rotation and
+policy. Extend the three-party session evidence to variable framing and
+authorized fragment extension. Include direct messages, CPC rotation and
 hybrid authorization under an agreed policy specification. Measure matched
 instruction and stack costs and run both assurance modes on the final pins.
 Full backend acceptance and ABI approval remain open.
