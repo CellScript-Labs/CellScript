@@ -8,6 +8,7 @@ pub enum ContextView<T> {
     Output(T),
     CellData(T),
     CellDepData(T),
+    Source,
     CellDep,
     HeaderDep,
     WitnessArgs,
@@ -21,6 +22,7 @@ impl<T> ContextView<T> {
             Self::Output(_) => "OutputView",
             Self::CellData(_) => "CellDataView",
             Self::CellDepData(_) => "CellDepDataView",
+            Self::Source => "SourceView",
             Self::CellDep => "CellDepView",
             Self::HeaderDep => "HeaderDepView",
             Self::WitnessArgs => "WitnessArgsView",
@@ -31,7 +33,7 @@ impl<T> ContextView<T> {
     pub fn schema(&self) -> Option<&T> {
         match self {
             Self::Input(schema) | Self::Output(schema) | Self::CellData(schema) | Self::CellDepData(schema) => Some(schema),
-            Self::CellDep | Self::HeaderDep | Self::WitnessArgs | Self::Script => None,
+            Self::Source | Self::CellDep | Self::HeaderDep | Self::WitnessArgs | Self::Script => None,
         }
     }
 
@@ -41,6 +43,7 @@ impl<T> ContextView<T> {
             Self::Output(schema) => ContextView::Output(map(schema)),
             Self::CellData(schema) => ContextView::CellData(map(schema)),
             Self::CellDepData(schema) => ContextView::CellDepData(map(schema)),
+            Self::Source => ContextView::Source,
             Self::CellDep => ContextView::CellDep,
             Self::HeaderDep => ContextView::HeaderDep,
             Self::WitnessArgs => ContextView::WitnessArgs,
@@ -64,7 +67,9 @@ impl Type {
             | ContextView::Output(schema)
             | ContextView::CellData(schema)
             | ContextView::CellDepData(schema) => Self::applied(name, vec![TypeArgument::Type(schema)]),
-            ContextView::CellDep | ContextView::HeaderDep | ContextView::WitnessArgs | ContextView::Script => Self::Named(name.into()),
+            ContextView::Source | ContextView::CellDep | ContextView::HeaderDep | ContextView::WitnessArgs | ContextView::Script => {
+                Self::Named(name.into())
+            }
         }
     }
 
@@ -78,6 +83,7 @@ impl Type {
                 _ => None,
             },
             Self::Named(name) => match name.as_str() {
+                "SourceView" => Some(ContextView::Source),
                 "CellDepView" => Some(ContextView::CellDep),
                 "HeaderDepView" => Some(ContextView::HeaderDep),
                 "WitnessArgsView" => Some(ContextView::WitnessArgs),

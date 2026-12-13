@@ -4,15 +4,68 @@ use super::*;
 use crate::error::{Result, Span};
 use std::hash::{Hash, Hasher};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BoundOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+}
+
+impl BoundOp {
+    pub(crate) fn checked(self, a: u128, b: u128) -> Option<u128> {
+        match self {
+            Self::Add => a.checked_add(b),
+            Self::Sub => a.checked_sub(b),
+            Self::Mul => a.checked_mul(b),
+            Self::Div => a.checked_div(b),
+            Self::Rem => a.checked_rem(b),
+        }
+    }
+    pub(crate) fn precedence(self) -> u8 {
+        match self {
+            Self::Add | Self::Sub => 1,
+            Self::Mul | Self::Div | Self::Rem => 2,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum BoundExpr {
+    Literal(u128),
+    Name(String),
+    Binary(BoundOp, Box<BoundExpr>, Box<BoundExpr>),
+}
+
+impl std::fmt::Display for BoundExpr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Literal(value) => value.fmt(f),
+            Self::Name(path) => path.fmt(f),
+            Self::Binary(op, left, right) => {
+                let token = match op {
+                    BoundOp::Add => "+",
+                    BoundOp::Sub => "-",
+                    BoundOp::Mul => "*",
+                    BoundOp::Div => "/",
+                    BoundOp::Rem => "%",
+                };
+                write!(f, "({left} {token} {right})")
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoundReference {
-    pub path: String,
+    pub expr: BoundExpr,
     pub span: Span,
 }
 
 impl Hash for BoundReference {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.path.hash(state);
+        self.expr.hash(state);
         self.span.start.hash(state);
         self.span.end.hash(state);
         self.span.line.hash(state);
@@ -30,7 +83,7 @@ impl std::fmt::Display for UnsignedBound {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Literal(value) => value.fmt(f),
-            Self::Reference(reference) => reference.path.fmt(f),
+            Self::Reference(reference) => reference.expr.fmt(f),
         }
     }
 }

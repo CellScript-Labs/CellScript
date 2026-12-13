@@ -350,7 +350,7 @@ impl ViewIndex {
                     self.match_bindings(item, site, scope);
                 }
             }
-            MatchPattern::Wildcard => {}
+            MatchPattern::Integer(_) | MatchPattern::Wildcard => {}
         }
     }
 

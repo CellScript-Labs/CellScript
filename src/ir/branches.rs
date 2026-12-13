@@ -249,6 +249,14 @@ impl IrGenerator<'_> {
         span: Span,
     ) -> Option<IrOperand> {
         match pattern {
+            MatchPattern::Integer(value) => {
+                let ty = self.operand_type(&operand);
+                let Some(literal) = self.integer_operand_for_expected_type(*value, &ty, self.block_mut(blocks, current)) else {
+                    self.record_error("invalid integer pattern type or range", span);
+                    return None;
+                };
+                Some(self.lower_match_equality(operand, literal, current, blocks))
+            }
             MatchPattern::Wildcard | MatchPattern::Binding(_) => Some(IrOperand::Const(IrConst::Bool(true))),
             MatchPattern::Tuple(items) => {
                 let conditions = items
@@ -412,7 +420,7 @@ impl IrGenerator<'_> {
         span: Span,
     ) -> bool {
         match pattern {
-            MatchPattern::Wildcard => true,
+            MatchPattern::Integer(_) | MatchPattern::Wildcard => true,
             MatchPattern::Binding(name) => {
                 let var = match operand {
                     IrOperand::Var(var) => var,

@@ -255,6 +255,7 @@ fn carries(ty: &str, record: &TypedSemanticRecord) -> bool {
         Some(
             "InputView"
                 | "OutputView"
+                | "SourceView"
                 | "CellDepView"
                 | "HeaderDepView"
                 | "CellDataView"
@@ -304,6 +305,8 @@ fn evaluate(
     record: &TypedSemanticRecord,
     entry: &TypedSemanticEntry,
     contracts: &BTreeMap<&str, Contract>,
+    selectors: &BTreeMap<String, BTreeSet<u32>>,
+    reached: &mut BTreeMap<String, BTreeSet<u32>>,
     strict: bool,
     work: &mut usize,
 ) -> Result<Contract, CheckerError> {
@@ -320,7 +323,14 @@ fn evaluate(
         borrow_starts.entry((borrow.start_block, borrow.start_operation)).or_default().push(borrow);
     }
     for param in &entry.params {
-        let mut value = if carries(&param.ty, record) {
+        if param.ty == "SourceView" && (entry.kind != "helper" || param.reference || param.mutable) {
+            return Err(reject("SourceView requires an immutable helper slot"));
+        }
+        let mut value = if carries(&param.ty, record)
+            || (entry.kind == "helper"
+                && param.ty == "u64"
+                && selectors.get(&entry.name).is_some_and(|slots| slots.contains(&param.index)))
+        {
             Value::source(Source::Parameter { index: u16::try_from(param.index).map_err(reject)? })
         } else {
             Value::plain()
@@ -418,7 +428,12 @@ fn evaluate(
                     };
                     env.bindings.insert(name.clone(), arg(0)?);
                 }
-                "move" | "unary" => output = arg(0)?,
+                "move" => output = arg(0)?,
+                "unary" => {
+                    if matches!(&operation.detail, Detail::UnaryOperator { operator } if matches!(operator.as_str(),"ref"|"deref")) {
+                        output = arg(0)?;
+                    }
+                }
                 "field-access" | "index" => {
                     let value = arg(0)?;
                     if !value.sources.is_empty() {
@@ -459,6 +474,13 @@ fn evaluate(
                             let callee = contracts
                                 .get(call.target.as_str())
                                 .ok_or_else(|| reject(format!("effect callee '{}' is absent", call.target)))?;
+                            // Discover incoming coordinates from operations independently of
+                            // declared effects. The final pass substitutes every actual argument.
+                            for (slot, (arg, operand)) in args.iter().zip(&operation.operands).enumerate() {
+                                if operand.ty == "u64" && !arg.plain && !arg.sources.is_empty() {
+                                    reached.entry(call.target.clone()).or_default().insert(u32::try_from(slot).map_err(reject)?);
+                                }
+                            }
                             include_call(&mut contract.facts, &callee.facts, &args, strict)?;
                             if !callee.returned.returns() {
                                 terminated = true;
@@ -710,11 +732,13 @@ pub(crate) fn infer_checked_effects(record: &TypedSemanticRecord) -> Result<Chec
     if contracts.len() != record.entries.len() {
         return Err(reject("duplicate effect callable"));
     }
+    let mut selectors = BTreeMap::new();
     let mut work = 0;
     loop {
+        let mut reached = selectors.clone();
         let mut changed = false;
         for entry in &record.entries {
-            let next = evaluate(record, entry, &contracts, false, &mut work)?;
+            let next = evaluate(record, entry, &contracts, &selectors, &mut reached, false, &mut work)?;
             let previous = contracts.get_mut(entry.name.as_str()).ok_or_else(|| reject("missing effect accumulator"))?;
             let facts = previous.facts.union(&next.facts).map_err(reject)?;
             let before = previous.clone();
@@ -722,13 +746,16 @@ pub(crate) fn infer_checked_effects(record: &TypedSemanticRecord) -> Result<Chec
             previous.returned.join(&next.returned)?;
             changed |= *previous != before;
         }
-        if !changed {
+        if selectors != reached {
+            selectors = reached;
+            contracts.values_mut().for_each(|contract| *contract = Contract::default());
+        } else if !changed {
             break;
         }
     }
     let mut witness_reads = Vec::new();
     for entry in &record.entries {
-        let reconstructed = evaluate(record, entry, &contracts, true, &mut work)?;
+        let reconstructed = evaluate(record, entry, &contracts, &selectors, &mut BTreeMap::new(), true, &mut work)?;
         let fixed_point = &contracts[entry.name.as_str()];
         if reconstructed.facts != fixed_point.facts || reconstructed.returned != fixed_point.returned {
             return Err(reject("effect reconstruction did not converge exactly"));

@@ -2707,6 +2707,7 @@ mod tests {
             binding: binding.clone(),
         }];
         let body = IrBody {
+            parameter_spans: Vec::new(),
             source_bindings: Vec::new(),
             cell_bindings: Vec::new(),
             consume_set: vec![CellPattern {
@@ -3336,6 +3337,7 @@ mod tests {
                 effects: EffectFacts::empty(),
                 scheduler_hints: SchedulerHints::default(),
                 body: IrBody {
+                    parameter_spans: Vec::new(),
                     source_bindings: Vec::new(),
                     cell_bindings: Vec::new(),
                     consume_set: vec![],

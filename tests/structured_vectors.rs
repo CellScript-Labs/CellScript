@@ -865,3 +865,40 @@ fn personalized_default_hash_folds_only_a_private_complete_literal() {
         assert!(matches!(result.metadata.runtime.signing_transcripts[0].personalization, Personalization::Local { .. }), "{text}");
     }
 }
+
+#[test]
+fn personalized_fixed_bytes_match_the_host_hash_and_keep_the_default_domain() {
+    for domain in ["cs-cpc-auth-v1", "ckb-default-hash", ""] {
+        let source = format!(
+            r#"module fixed_bytes;
+action verify(witness identity: Hash, witness expected: Hash) {{
+    let spans: Vec<u64> = [];
+    let digest = ckb::transaction_blake2b_personalized(spans, spans, identity.0, b"\x00end", b"{domain}");
+    require digest == expected;
+}}"#
+        );
+        let id = [0xa5u8; 32];
+        let mut hash = blake2b_simd::Params::new().hash_length(32).personal(domain.as_bytes()).to_state();
+        let expected = hash.update(&id).update(b"\0end").finalize();
+        execute(&source, &[EntryWitnessArg::Hash(id), EntryWitnessArg::Hash(expected.as_bytes().try_into().unwrap())]);
+    }
+}
+
+#[test]
+fn integer_patterns_dispatch_by_width_and_preserve_the_fallback() {
+    let source = r#"module integer_switch;
+action verify(witness mode: u8, witness expected: u64) {
+    let result: u64 = match mode { 0 => 11, 1 | 0xff => 12, _ => 13, };
+    require result == expected;
+}"#;
+    for (mode, expected) in [(0, 11), (1, 12), (255, 12), (2, 13)] {
+        execute(source, &[EntryWitnessArg::U8(mode), EntryWitnessArg::U64(expected)]);
+    }
+    for (cases, diagnostic) in
+        [("256 => 1, _ => 0,", "does not fit"), ("0 | 1 => 1, 1 => 2, _ => 0,", "duplicate integer"), ("0 => 1,", "irrefutable")]
+    {
+        let bad = source.replace("0 => 11, 1 | 0xff => 12, _ => 13,", cases);
+        let error = cellscript::compile(&bad, CompileOptions::default()).unwrap_err();
+        assert!(error.message.contains(diagnostic), "{error:?}");
+    }
+}

@@ -1821,6 +1821,7 @@ impl SemanticEq for MatchArm {
 impl SemanticEq for MatchPattern {
     fn same_semantics(&self, other: &Self) -> bool {
         match self {
+            Self::Integer(n) => matches!(other, Self::Integer(m) if m==n),
             Self::Wildcard => matches!(other, Self::Wildcard),
             Self::Binding(a0) => {
                 if let Self::Binding(b0) = other {
@@ -1973,8 +1974,8 @@ impl<T: SemanticEq> SemanticEq for TypeArgument<T> {
 
 impl SemanticEq for BoundReference {
     fn same_semantics(&self, other: &Self) -> bool {
-        let Self { path: _, span: _ } = self;
-        self.path.same_semantics(&other.path) && self.span.same_semantics(&other.span)
+        let Self { expr, span: _ } = self;
+        expr == &other.expr
     }
 }
 

@@ -1,6 +1,8 @@
-//! Closed unsigned scalar resolution for source bounds. This admits literal
-//! constants and references to such constants, not general constant evaluation.
-use crate::ast::{BoundReference, CallExpr, ConstDef, Expr, Item, Module, Type, TypeArgument, UnsignedBound, ValueCollectionKind};
+//! Checked unsigned arithmetic for source bounds and named scalar constants.
+use crate::ast::{
+    BinaryOp, BoundExpr, BoundOp, BoundReference, CallExpr, ConstDef, Expr, Item, Module, Type, TypeArgument, UnsignedBound,
+    ValueCollectionKind,
+};
 use crate::error::{CompileError, DiagnosticCode, Result, Span};
 use crate::resolve::{ConstantDef, ModuleResolver};
 use std::collections::HashMap;
@@ -103,7 +105,7 @@ fn unsigned_argument(
                 }
                 resolver?.resolve_constant_with_module(scope, path)
             };
-            let reference = BoundReference { path: path.clone(), span: call.span };
+            let reference = BoundReference { expr: BoundExpr::Name(path.clone()), span: call.span };
             let (ty, value) = resolve_reference(&reference, module, &lookup, &mut Vec::new())
                 .map_err(|cause| error(format!("{name} {label}: {}", cause.message), call.span))?;
             if ty != Type::U64 {
@@ -125,48 +127,114 @@ fn resolve_reference(
     lookup: &impl Fn(&str, &str) -> Option<(String, ConstantDef)>,
     active: &mut Vec<(String, String)>,
 ) -> Result<(Type, u128)> {
-    if active.len() >= MAX_BOUND_REFERENCE_DEPTH {
-        return Err(error(format!("unsigned bound references exceed the depth limit of {MAX_BOUND_REFERENCE_DEPTH}"), reference.span));
+    let mut evaluator = Evaluator { lookup, active, span: reference.span, remaining: 4096 };
+    evaluator.evaluate(&reference.expr, module, u128::MAX, 0)
+}
+
+pub(crate) fn unsigned_constant(
+    name: &str,
+    module: &str,
+    span: Span,
+    lookup: impl Fn(&str, &str) -> Option<(String, ConstantDef)>,
+) -> Result<u128> {
+    let reference = BoundReference { expr: BoundExpr::Name(name.into()), span };
+    resolve_reference(&reference, module, &lookup, &mut Vec::new()).map(|(_, n)| n)
+}
+
+struct Evaluator<'a, F> {
+    lookup: &'a F,
+    active: &'a mut Vec<(String, String)>,
+    span: Span,
+    remaining: usize,
+}
+
+fn constant_expr(value: &Expr, span: Span, depth: usize) -> Result<BoundExpr> {
+    if depth > 64 {
+        return Err(error("unsigned constant expression exceeds its depth limit", span));
     }
-    let (owner, constant) = lookup(module, &reference.path)
-        .ok_or_else(|| error(format!("unsigned bound '{}' must name an accessible constant", reference.path), reference.span))?;
-    let identity = (owner.clone(), constant.name.clone());
-    if active.contains(&identity) {
-        return Err(error(format!("cyclic unsigned bound reference to '{}::{}'", owner, constant.name), reference.span));
-    }
-    let maximum = match constant.ty {
-        Type::U8 => u8::MAX as u128,
-        Type::U16 => u16::MAX as u128,
-        Type::U32 => u32::MAX as u128,
-        Type::U64 => u64::MAX as u128,
-        Type::U128 => u128::MAX,
-        _ => {
-            return Err(error(
-                format!("unsigned bound '{}::{}' requires an unsigned scalar constant", owner, constant.name),
-                reference.span,
-            ))
+    let unsupported = || error("only unsigned arithmetic is supported. Other expressions are not evaluated", span);
+    Ok(match value {
+        Expr::Integer(value) => BoundExpr::Literal(*value),
+        Expr::Identifier(name) => BoundExpr::Name(name.clone()),
+        Expr::Binary(binary) => {
+            let op = match binary.op {
+                BinaryOp::Add => BoundOp::Add,
+                BinaryOp::Sub => BoundOp::Sub,
+                BinaryOp::Mul => BoundOp::Mul,
+                BinaryOp::Div => BoundOp::Div,
+                BinaryOp::Mod => BoundOp::Rem,
+                _ => return Err(unsupported()),
+            };
+            BoundExpr::Binary(
+                op,
+                Box::new(constant_expr(&binary.left, span, depth + 1)?),
+                Box::new(constant_expr(&binary.right, span, depth + 1)?),
+            )
         }
-    };
-    active.push(identity);
-    let value = match constant.value {
-        Expr::Integer(value) => Ok(value),
-        Expr::Identifier(path) => {
-            resolve_reference(&BoundReference { path, span: reference.span }, &owner, lookup, active).map(|(_, value)| value)
+        _ => return Err(unsupported()),
+    })
+}
+
+impl<F: Fn(&str, &str) -> Option<(String, ConstantDef)>> Evaluator<'_, F> {
+    fn evaluate(&mut self, expr: &BoundExpr, module: &str, limit: u128, depth: usize) -> Result<(Type, u128)> {
+        if depth > 96 || self.remaining == 0 {
+            return Err(error("unsigned bound arithmetic exceeds its evaluation budget", self.span));
         }
-        _ => Err(error(
-            format!(
-                "unsigned bound '{}::{}' requires an integer literal or constant reference; expressions are not evaluated",
-                owner, constant.name
-            ),
-            reference.span,
-        )),
-    };
-    active.pop();
-    let value = value?;
-    if value > maximum {
-        return Err(error(format!("unsigned bound '{}::{}' exceeds its declared scalar type", owner, constant.name), reference.span));
+        self.remaining -= 1;
+        let pair = match expr {
+            BoundExpr::Literal(n) => (Type::U128, *n),
+            BoundExpr::Name(path) => self.named(path, module, depth)?,
+            BoundExpr::Binary(op, left, right) => {
+                let (_, a) = self.evaluate(left, module, limit, depth + 1)?;
+                let (_, b) = self.evaluate(right, module, limit, depth + 1)?;
+                let value = op.checked(a, b).ok_or_else(|| {
+                    error(
+                        match op {
+                            BoundOp::Div | BoundOp::Rem => "division or remainder by zero in unsigned bound",
+                            BoundOp::Sub => "unsigned bound subtraction underflow",
+                            _ => "unsigned bound arithmetic overflow",
+                        },
+                        self.span,
+                    )
+                })?;
+                (Type::U128, value)
+            }
+        };
+        if pair.1 > limit {
+            return Err(error("unsigned bound exceeds its declared scalar type", self.span));
+        }
+        Ok(pair)
     }
-    Ok((constant.ty, value))
+
+    fn named(&mut self, path: &str, module: &str, depth: usize) -> Result<(Type, u128)> {
+        if self.active.len() >= MAX_BOUND_REFERENCE_DEPTH {
+            return Err(error(format!("unsigned bound references exceed the depth limit of {MAX_BOUND_REFERENCE_DEPTH}"), self.span));
+        }
+        let (owner, constant) = (self.lookup)(module, path)
+            .ok_or_else(|| error(format!("unsigned bound '{path}' must name an accessible constant"), self.span))?;
+        let identity = (owner.clone(), constant.name.clone());
+        if self.active.contains(&identity) {
+            return Err(error(format!("cyclic unsigned bound reference to '{}::{}'", owner, constant.name), self.span));
+        }
+        let maximum = match constant.ty {
+            Type::U8 => u8::MAX as u128,
+            Type::U16 => u16::MAX as u128,
+            Type::U32 => u32::MAX as u128,
+            Type::U64 => u64::MAX as u128,
+            Type::U128 => u128::MAX,
+            _ => {
+                return Err(error(
+                    format!("unsigned bound '{owner}::{}' requires an unsigned scalar constant", constant.name),
+                    self.span,
+                ))
+            }
+        };
+        let value = constant_expr(&constant.value, self.span, 0)?;
+        self.active.push(identity);
+        let result = self.evaluate(&value, &owner, maximum, depth + 1);
+        self.active.pop();
+        Ok((constant.ty, result?.1))
+    }
 }
 
 /// The constructor owns its argument kinds. Ordinary nominal applications
@@ -398,6 +466,23 @@ mod tests {
     }
 
     #[test]
+    fn checked_layout_arithmetic_preserves_precedence_and_literal_identity() {
+        let source = "module widths; const HEADER: u64 = 2; const BODY: u64 = 3 * 2;
+            action inspect(witness bytes: [u8; HEADER + BODY / 2 * (4 - 2) % 5]) {
+                require bytes.len() == BODY - 3;
+            }";
+        let parsed = frontend::parse(source, EDITION).unwrap();
+        let formatted = crate::fmt::format_default(&parsed).unwrap();
+        let reparsed = frontend::parse(&formatted, EDITION).unwrap();
+        assert!(crate::ast::semantic_shape::SemanticEq::same_semantics(&parsed, &reparsed));
+        let checked = crate::compile(source, options()).unwrap();
+        let literal = crate::compile(&source.replace("HEADER + BODY / 2 * (4 - 2) % 5", "3"), options()).unwrap();
+        checked.validate().unwrap();
+        assert_eq!(checked.artifact_bytes, literal.artifact_bytes);
+        assert_eq!(checked.metadata.interface_hash, literal.metadata.interface_hash);
+    }
+
+    #[test]
     fn named_unsigned_bounds_arrays_preserve_normalized_types_and_executable_bytes() {
         for scalar in ["u8", "u16", "u32", "u64", "u128"] {
             let source = format!(
@@ -498,7 +583,11 @@ mod tests {
             ("const N: bool = true;", "N", "unsigned scalar"),
             ("const N: i32 = 4;", "N", "unsigned scalar"),
             ("const N: u8 = 256;", "N", "declared scalar type"),
-            ("const N: u32 = 2 + 2;", "N", "expressions are not evaluated"),
+            ("const N: u8 = 255 + 1 - 1;", "N", "declared scalar type"),
+            ("", "1 - 2", "underflow"),
+            ("", "3 / (1 - 1)", "zero"),
+            ("", "4 % 0", "zero"),
+            ("", "340282366920938463463374607431768211455 + 1", "overflow"),
             ("const N: u32 = f(); fn f() -> u32 { return 4; }", "N", "expressions are not evaluated"),
             ("const N: u32 = M; const M: u32 = N;", "N", "cyclic"),
             ("", "MISSING", "accessible constant"),
@@ -508,7 +597,7 @@ mod tests {
             let error = crate::compile(&source, options()).unwrap_err();
             assert!(error.message.contains(expected), "{source}: {error:?}");
         }
-        for expression in ["N + 1", "-1", "f()"] {
+        for expression in ["N << 1", "-1", "f()"] {
             let source = format!("module invalid; const N: u32 = 4; action inspect(witness bytes: [u8; {expression}]) {{}} ");
             assert!(frontend::parse(&source, EDITION).is_err(), "{source}");
         }
@@ -523,7 +612,9 @@ mod tests {
         ] {
             resolver.register_module(frontend::parse(source, EDITION).unwrap()).unwrap();
         }
-        let reference = |path: &str| UnsignedBound::Reference(BoundReference { path: path.into(), span: Span::new(20, 25, 2, 1) });
+        let reference = |path: &str| {
+            UnsignedBound::Reference(BoundReference { expr: BoundExpr::Name(path.into()), span: Span::new(20, 25, 2, 1) })
+        };
         assert_eq!(resolve(&reference("IMPORTED"), "consumer", &resolver).unwrap(), 4);
         assert_eq!(resolve(&reference("library::WIDTH"), "consumer", &resolver).unwrap(), 4);
         assert!(resolve(&reference("library::PRIVATE"), "consumer", &resolver).is_err());
@@ -591,7 +682,8 @@ mod tests {
             let mut resolver = ModuleResolver::new();
             resolver.register_module(frontend::parse(&source, EDITION).unwrap()).unwrap();
             let span = Span::new(10, 12, 1, 11);
-            let result = resolve(&UnsignedBound::Reference(BoundReference { path: "N0".into(), span }), "depth", &resolver);
+            let result =
+                resolve(&UnsignedBound::Reference(BoundReference { expr: BoundExpr::Name("N0".into()), span }), "depth", &resolver);
             if accepted {
                 assert_eq!(result.unwrap(), 4);
             } else {

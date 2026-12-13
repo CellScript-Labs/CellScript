@@ -1,5 +1,5 @@
 use super::{Parser, MAX_PARSE_RECURSION_DEPTH};
-use crate::ast::{BoundPolicy, BoundReference, Item, Type, TypeArgument, UnsignedBound};
+use crate::ast::{BoundExpr, BoundOp, BoundPolicy, BoundReference, Item, Type, TypeArgument, UnsignedBound};
 use crate::error::{CompileError, Result};
 use crate::lexer::token::TokenKind;
 use crate::syntax::SyntaxKind;
@@ -172,17 +172,57 @@ impl Parser<'_> {
 
     pub(super) fn parse_unsigned_bound(&mut self) -> Result<UnsignedBound> {
         let start = self.current().span;
-        match self.current().kind {
+        let expr = self.parse_bound_expression(1, &mut 64)?;
+        Ok(match expr {
+            BoundExpr::Literal(n) => UnsignedBound::Literal(n),
+            expr => UnsignedBound::Reference(BoundReference { expr, span: start.combine(&self.previous_non_newline().span) }),
+        })
+    }
+
+    // Keep policy ranges and closing type brackets outside the expression.
+    // Share a node budget across all parentheses and both sides of each operator.
+    fn parse_bound_expression(&mut self, minimum: u8, remaining: &mut usize) -> Result<BoundExpr> {
+        *remaining = remaining
+            .checked_sub(1)
+            .ok_or_else(|| CompileError::new("unsigned bound expression exceeds 64 terms", self.current().span))?;
+        self.skip_newlines();
+        let mut left = match self.current().kind {
             TokenKind::Integer(value) => {
                 self.advance();
-                Ok(UnsignedBound::Literal(value))
+                BoundExpr::Literal(value)
             }
-            _ if self.ident_like_name().is_some() => {
-                let path = self.parse_name_path()?;
-                Ok(UnsignedBound::Reference(BoundReference { path, span: start.combine(&self.previous_non_newline().span) }))
+            TokenKind::LParen => {
+                self.advance();
+                let nested = self.parse_bound_expression(1, remaining)?;
+                self.skip_newlines();
+                self.expect(TokenKind::RParen)?;
+                nested
             }
-            _ => Err(CompileError::new("expected an unsigned integer literal or constant name for this bound", start)),
+            _ if self.ident_like_name().is_some() => BoundExpr::Name(self.parse_name_path()?),
+            _ => {
+                return Err(CompileError::new(
+                    "expected an unsigned integer literal or constant name for this bound",
+                    self.current().span,
+                ))
+            }
+        };
+        loop {
+            let op = match self.current().kind {
+                TokenKind::Plus => BoundOp::Add,
+                TokenKind::Minus => BoundOp::Sub,
+                TokenKind::Star => BoundOp::Mul,
+                TokenKind::Slash => BoundOp::Div,
+                TokenKind::Percent => BoundOp::Rem,
+                _ => break,
+            };
+            if op.precedence() < minimum {
+                break;
+            }
+            self.advance();
+            let right = self.parse_bound_expression(op.precedence() + 1, remaining)?;
+            left = BoundExpr::Binary(op, Box::new(left), Box::new(right));
         }
+        Ok(left)
     }
 
     pub(super) fn parse_u32_bound(&mut self) -> Result<UnsignedBound> {

@@ -203,7 +203,9 @@ impl TypeChecker<'_> {
                 self.reject_direct_borrow_escape(&let_stmt.value, let_stmt.span)?;
                 let ty = self.infer_let_value_type(env, let_stmt)?;
                 if crate::cell_data_view::invocation_local(&ty)
-                    && !(matches!(&ty, Type::Selection(_)) || crate::cell_data_view::ast_schema(&ty).is_some())
+                    && !(matches!(&ty, Type::Selection(_))
+                        || matches!(ty.as_context_view(), Some(crate::ast::ContextView::Source))
+                        || crate::cell_data_view::ast_schema(&ty).is_some())
                 {
                     return Err(CompileError::new(
                         "ExactCellSelection and CellDataView cannot be wrapped in a reference or container",

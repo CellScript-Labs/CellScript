@@ -1225,6 +1225,25 @@ impl IrGenerator<'_> {
                 "ckb::type_script" if call.args.len() == 1 => {
                     self.lower_transparent_view_wrapper(call, CKB_TYPE_SCRIPT_REF_TYPE, current, blocks, vars)
                 }
+                "source::input_view" | "source::output_view" | "source::group_input_view" | "source::group_output_view"
+                    if call.args.len() == 1 =>
+                {
+                    let (helper, dest) = match name.as_str() {
+                        "source::input_view" => ("__ckb_source_input", "source_input"),
+                        "source::output_view" => ("__ckb_source_output", "source_output"),
+                        "source::group_input_view" => ("__ckb_source_group_input", "source_group_input"),
+                        _ => ("__ckb_source_group_output", "source_group_output"),
+                    };
+                    self.lower_simple_runtime_call(
+                        helper,
+                        dest,
+                        IrType::context(crate::ast::ContextView::Source),
+                        &call.args,
+                        current,
+                        blocks,
+                        vars,
+                    )
+                }
                 "source::input" if call.args.len() == 1 => self.lower_simple_runtime_call(
                     "__ckb_source_input",
                     "source_input",

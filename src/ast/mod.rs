@@ -20,7 +20,7 @@ pub use open_handle::{OpenHandleClass, OpenHandleType};
 pub use specialization::{DefinitionOrigin, SpecializationKind, SpecializationOrigin};
 pub(crate) use type_application::render_type_designation;
 pub use type_application::{TypeApplication, TypeArgument};
-pub use unsigned_bound::{BoundPolicy, BoundReference, UnsignedBound};
+pub use unsigned_bound::{BoundExpr, BoundOp, BoundPolicy, BoundReference, UnsignedBound};
 pub(crate) use witness_view::MAX_WITNESS_BYTES_VIEW;
 
 use crate::error::Span;
@@ -1883,6 +1883,7 @@ pub struct MatchArm {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MatchPattern {
+    Integer(u128),
     Wildcard,
     Binding(String),
     Tuple(Vec<MatchPattern>),
@@ -1894,6 +1895,7 @@ pub enum MatchPattern {
 impl fmt::Display for MatchPattern {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Integer(value) => value.fmt(formatter),
             Self::Wildcard => formatter.write_str("_"),
             Self::Binding(name) => formatter.write_str(name),
             Self::Tuple(items) => write!(formatter, "({})", items.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")),

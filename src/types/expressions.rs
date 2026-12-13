@@ -546,7 +546,10 @@ impl TypeChecker<'_> {
                         call.span,
                     ));
                 }
-                if arg_types.iter().any(crate::cell_data_view::invocation_local) {
+                if arg_types.iter().any(|ty| {
+                    crate::cell_data_view::invocation_local(ty)
+                        && !matches!(ty.as_context_view(), Some(crate::ast::ContextView::Source))
+                }) {
                     return Err(CompileError::new(
                         "ExactCellSelection and CellDataView cannot cross a call boundary; read their fields in the owning invocation",
                         call.span,

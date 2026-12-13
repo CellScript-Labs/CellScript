@@ -471,6 +471,7 @@ impl TypeChecker<'_> {
             | "isize"
             | CKB_SCRIPT_ARGS_TYPE
             | CKB_SCRIPT_VALUE_TYPE
+            | "SourceView"
             | CKB_CELL_DEP_VIEW_TYPE
             | CKB_HEADER_DEP_VIEW_TYPE
             | CKB_WITNESS_ARGS_VIEW_TYPE

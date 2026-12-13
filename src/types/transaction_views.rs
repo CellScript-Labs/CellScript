@@ -10,12 +10,18 @@ impl TypeChecker<'_> {
         matches!(ty, Type::U64)
             || matches!(
                 ty.as_context_view(),
-                Some(crate::ast::ContextView::Input(_) | crate::ast::ContextView::Output(_) | crate::ast::ContextView::CellDep)
+                Some(
+                    crate::ast::ContextView::Source
+                        | crate::ast::ContextView::Input(_)
+                        | crate::ast::ContextView::Output(_)
+                        | crate::ast::ContextView::CellDep
+                )
             )
     }
 
     pub(super) fn is_witness_args_view_type(ty: &Type) -> bool {
-        matches!(ty, Type::U64) || matches!(ty, Type::Named(name) if name == CKB_WITNESS_ARGS_VIEW_TYPE)
+        matches!(ty, Type::U64)
+            || matches!(ty.as_context_view(), Some(crate::ast::ContextView::Source | crate::ast::ContextView::WitnessArgs))
     }
 
     pub(super) fn witness_bytes_view_parts(ty: &Type) -> Option<(String, u64)> {

@@ -234,7 +234,7 @@ mod tests {
             (SOURCE.replace("selected_per_side: 32", "selected_per_side: 33"), "1..=32"),
             (SOURCE.replace("aggregate_bytes: 32768", "aggregate_bytes: 32769"), "1..=32768"),
             (SOURCE.replace("input_scan: 64", "input_scan: 4294967296"), "fit in u32"),
-            (SOURCE.replace("input_scan: 64", "input_scan: 32 + 32"), "expected `,`"),
+            (SOURCE.replace("input_scan: 64", "input_scan: 32 << 1"), "expected `,`"),
             (SOURCE.replace("input_scan:", "inpt_scan:"), "unknown cell_roles limit"),
             (SOURCE.replace("identity: id", "identity: id, identity: amount"), "duplicate policy"),
             (SOURCE.replace("identity: id,", ""), "requires 'identity'"),
@@ -252,6 +252,7 @@ mod tests {
             assert!(error.message.contains(expected), "expected {expected}: {error}");
             assert_ne!(error.span, Span::default());
         }
+        parse(&SOURCE.replace("input_scan: 64", "input_scan: 32 + 32")).unwrap();
         let unresolved = SOURCE.replace("input_scan: 64", "input_scan: requested");
         parse(&unresolved).unwrap();
         let error = crate::compile(&unresolved, crate::CompileOptions::default()).unwrap_err();

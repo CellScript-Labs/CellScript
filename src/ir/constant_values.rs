@@ -30,6 +30,17 @@ impl IrGenerator<'_> {
                     );
                     None
                 }),
+            Expr::Binary(_) if matches!(expected_ty, IrType::U8 | IrType::U16 | IrType::U32 | IrType::U64 | IrType::U128) => {
+                match crate::source_bounds::unsigned_constant(name, &self.module.name, span, |scope, path| {
+                    self.constant_definition(scope, path)
+                }) {
+                    Ok(value) => self.integer_operand_for_expected_type(value, &expected_ty, block),
+                    Err(error) => {
+                        self.errors.borrow_mut().push(error);
+                        None
+                    }
+                }
+            }
             Expr::Bool(b) => Some(IrOperand::Const(IrConst::Bool(b))),
             Expr::ByteString(bytes) => {
                 let items = bytes.into_iter().map(IrConst::U8).collect::<Vec<_>>();

@@ -119,9 +119,14 @@ impl TypeChecker<'_> {
                 param.span,
             ));
         }
-        if crate::cell_data_view::invocation_local(&param.ty) {
+        let source_helper = matches!(param.ty.as_context_view(), Some(crate::ast::ContextView::Source))
+            && callable_kind == "function"
+            && param.source == ParamSource::Default
+            && !param.is_ref
+            && !param.is_mut;
+        if !source_helper && crate::cell_data_view::invocation_local(&param.ty) {
             return Err(CompileError::new(
-                "ExactCellSelection and CellDataView must be constructed locally, never supplied through a callable parameter",
+                "ExactCellSelection and CellDataView must be constructed locally. SourceView requires an immutable helper parameter",
                 param.span,
             ));
         }

@@ -79,7 +79,11 @@ impl Bindings {
                 | ContextView::Output(inner)
                 | ContextView::CellData(inner)
                 | ContextView::CellDepData(inner) => self.ty(inner)?,
-                ContextView::CellDep | ContextView::HeaderDep | ContextView::WitnessArgs | ContextView::Script => {}
+                ContextView::Source
+                | ContextView::CellDep
+                | ContextView::HeaderDep
+                | ContextView::WitnessArgs
+                | ContextView::Script => {}
             },
             IrType::Bounded(collection) => self.ty(&mut collection.element_type)?,
             IrType::Applied(application) => {

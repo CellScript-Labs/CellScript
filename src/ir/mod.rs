@@ -851,6 +851,8 @@ pub struct IrParam {
 
 #[derive(Debug, Clone)]
 pub struct IrBody {
+    /// Diagnostic locations only. Excluded from ABI and decoder sharing.
+    pub parameter_spans: Vec<Span>,
     /// Source aliases locate editor/report views of actual locals. These hints
     /// are neither serialized semantic evidence nor inputs to code generation.
     pub source_bindings: Vec<IrSourceBinding>,
@@ -2171,6 +2173,7 @@ impl<'scope> IrGenerator<'scope> {
         (
             ir_params,
             IrBody {
+                parameter_spans: params.iter().map(|p| p.span).chain(outputs.iter().map(|p| p.span)).collect(),
                 source_bindings: std::mem::take(&mut self.source_bindings),
                 cell_bindings: Vec::new(),
                 consume_set,

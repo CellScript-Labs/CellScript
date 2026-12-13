@@ -430,20 +430,24 @@ impl TypeChecker<'_> {
                             }
                             Type::U64
                         }
-                        ("ckb", "transaction_blake2b_personalized") => {
-                            self.validate_builtin_arity(name, 5, arg_types, call.span)?;
-                            for (ty, expected) in arg_types.iter().zip([Type::U64, Type::U64, Type::U8, Type::U8, Type::U8]) {
-                                if *ty != Type::vector(expected) {
-                                    return Err(CompileError::new("transaction_blake2b_personalized expects (offsets: Vec<u64>, lengths: Vec<u64>, prefix: Vec<u8>, suffix: Vec<u8>, personalization: Vec<u8>)", call.span));
-                                }
+                        ("ckb", "transaction_blake2b_personalized" | "transaction_blake2b_gather") => {
+                            let personalized = suffix == "transaction_blake2b_personalized";
+                            self.validate_builtin_arity(name, if personalized { 5 } else { 4 }, arg_types, call.span)?;
+                            if arg_types[..2].iter().any(|ty| *ty != Type::vector(Type::U64)) {
+                                return Err(CompileError::new(
+                                    format!("{name} expects offsets and lengths of type Vec<u64>"),
+                                    call.span,
+                                ));
                             }
-                            Type::Hash
-                        }
-                        ("ckb", "transaction_blake2b_gather") => {
-                            self.validate_builtin_arity(name, 4, arg_types, call.span)?;
-                            for (ty, expected) in arg_types.iter().zip([Type::U64, Type::U64, Type::U8, Type::U8]) {
-                                if *ty != Type::vector(expected) {
-                                    return Err(CompileError::new("transaction_blake2b_gather expects (offsets: Vec<u64>, lengths: Vec<u64>, prefix: Vec<u8>, suffix: Vec<u8>)", call.span));
+                            for (index, ty) in arg_types.iter().enumerate().skip(2) {
+                                let limit = if index == 4 { 16 } else { 256 };
+                                if *ty != Type::vector(Type::U8)
+                                    && !matches!(ty,Type::Array(item,n) if **item == Type::U8 && *n<=limit)
+                                {
+                                    return Err(CompileError::new(
+                                        format!("{name} expects Vec<u8> or [u8; N] with N <= {limit} for argument {}", index + 1),
+                                        call.arg_spans.get(index).copied().unwrap_or(call.span),
+                                    ));
                                 }
                             }
                             Type::Hash
@@ -985,6 +989,13 @@ impl TypeChecker<'_> {
                                 ));
                             }
                             Type::Unit
+                        }
+                        ("source", "input_view" | "output_view" | "group_input_view" | "group_output_view") => {
+                            self.validate_builtin_arity(name, 1, arg_types, call.span)?;
+                            if arg_types[0] != Type::U64 {
+                                return Err(CompileError::new(format!("{} expects a u64 index", name), call.span));
+                            }
+                            Type::context_view(crate::ast::ContextView::Source)
                         }
                         ("source", "input" | "output" | "cell_dep" | "header_dep" | "group_input" | "group_output") => {
                             self.validate_builtin_arity(name, 1, arg_types, call.span)?;

@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: MIT
+module cellscript::checked_bytes;
+
+public enum ByteStatus {
+    Absent,
+    Empty,
+    WrongLength,
+    Malformed,
+    Ready,
+}
+
+private const SCRIPT_HEADER: u64 = 53;
+
+private fn exact_args(total: u64, expected: u64) -> ByteStatus {
+    if total < SCRIPT_HEADER { return ByteStatus::Malformed; }
+    let length = total - SCRIPT_HEADER;
+    if length == 0 { return ByteStatus::Empty; }
+    if length != expected { return ByteStatus::WrongLength; }
+    return ByteStatus::Ready;
+}
+
+public fn lock_args(cell: SourceView, expected: u64) -> ByteStatus {
+    return exact_args(ckb::cell_lock_size(cell), expected);
+}
+
+public fn type_args(cell: SourceView, expected: u64) -> ByteStatus {
+    if !ckb::cell_has_type(cell) { return ByteStatus::Absent; }
+    return exact_args(ckb::cell_type_size(cell), expected);
+}
+
+public fn type_args_equal(cell: SourceView, digest: [u8; 32], width: u64) -> bool {
+    if width == 0 || width > 32 { return false; }
+    if type_args(cell, width) != ByteStatus::Ready { return false; }
+    for i in 0..width {
+        if ckb::cell_type_u8(cell, SCRIPT_HEADER + i) != digest[i] as u64 { return false; }
+    }
+    return true;
+}
+
+// A canonical WitnessArgs table has three optional Bytes fields. An empty
+// interval is absent. A four-byte interval with a zero count is present.
+public enum WitnessField {
+    Lock,
+    InputType,
+    OutputType,
+}
+
+private fn well_formed(slot: SourceView, start: u64, end: u64) -> bool {
+    if start == end { return true; }
+    return end - start >= 4 && witness::u32_le(slot, start) == end - start - 4;
+}
+
+private fn classify(start: u64, end: u64, width: u64) -> ByteStatus {
+    if start == end { return ByteStatus::Absent; }
+    let size = end - start - 4;
+    if size == 0 { return ByteStatus::Empty; }
+    if size != width { return ByteStatus::WrongLength; }
+    return ByteStatus::Ready;
+}
+
+// Check the complete container before returning any field. The caller owns
+// the source coordinate. Transport failures retain their native failure code.
+public fn witness_field(slot: SourceView, field: WitnessField, width: u64) -> ByteStatus {
+    let n = witness::size(slot);
+    if n < 16 || witness::u32_le(slot, 0) != n || witness::u32_le(slot, 4) != 16 {
+        return ByteStatus::Malformed;
+    }
+    let a = witness::u32_le(slot, 8);
+    let b = witness::u32_le(slot, 12);
+    if a < 16 || a > b || b > n { return ByteStatus::Malformed; }
+    if !well_formed(slot, 16, a) || !well_formed(slot, a, b) || !well_formed(slot, b, n) {
+        return ByteStatus::Malformed;
+    }
+    if field == WitnessField::Lock { return classify(16, a, width); }
+    if field == WitnessField::InputType { return classify(a, b, width); }
+    return classify(b, n, width);
+}
+
+public fn lock_at(index: u64, width: u64) -> ByteStatus {
+    if index >= witness::count() { return ByteStatus::Absent; }
+    return witness_field(source::input_view(index), WitnessField::Lock, width);
+}
+
+// Reject extra fields for protocols whose entire witness is a single lock.
+public fn only_lock(slot: SourceView, width: u64) -> bool {
+    let n = witness::size(slot);
+    return n >= 20 && n - 20 == width && witness::u32_le(slot, 0) == n &&
+        witness::u32_le(slot, 4) == 16 && witness::u32_le(slot, 8) == n &&
+        witness::u32_le(slot, 12) == n && witness::u32_le(slot, 16) == width;
+}
+
+public enum CheckedWord {
+    WrongLength,
+    Value(u64),
+}
+
+// Byte widths from one through eight include non-native protocol integers.
+// Subtract only after ordering the endpoints, including at u64::MAX.
+public fn data_word(cell: SourceView, offset: u64, width: u64, big_endian: bool) -> CheckedWord {
+    let size = ckb::cell_data_size(cell);
+    if width == 0 || width > 8 || offset > size || width > size - offset {
+        return CheckedWord::WrongLength;
+    }
+    let mut value: u64 = 0;
+    for i in 0..width {
+        let j: u64 = if big_endian { i } else { width - 1 - i };
+        value = value * 256 + ckb::cell_data_u8(cell, offset + j);
+    }
+    return CheckedWord::Value(value);
+}

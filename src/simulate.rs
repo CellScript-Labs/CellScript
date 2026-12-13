@@ -1231,6 +1231,8 @@ impl SimulateInterpreter {
     fn match_value(pattern: &MatchPattern, value: &SimValue) -> Option<Vec<(String, SimValue)>> {
         let mut bindings = Vec::new();
         match (pattern, value) {
+            (MatchPattern::Integer(n), SimValue::Integer(value)) if n == value => {}
+            (MatchPattern::Integer(n), SimValue::I32(value)) if u128::try_from(*value) == Ok(*n) => {}
             (MatchPattern::Wildcard, _) => {}
             (MatchPattern::Binding(name), value) => bindings.push((name.clone(), value.clone())),
             (MatchPattern::Tuple(patterns), SimValue::Tuple(values)) if patterns.len() == values.len() => {

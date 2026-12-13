@@ -552,7 +552,18 @@ impl LspServer {
                 return items;
             }
             "source" => {
-                for name in ["input", "output", "cell_dep", "header_dep", "group_input", "group_output"] {
+                for name in [
+                    "input",
+                    "output",
+                    "cell_dep",
+                    "header_dep",
+                    "group_input",
+                    "group_output",
+                    "input_view",
+                    "output_view",
+                    "group_input_view",
+                    "group_output_view",
+                ] {
                     items.push(CompletionItem {
                         label: name.to_string(),
                         kind: CompletionItemKind::Function,

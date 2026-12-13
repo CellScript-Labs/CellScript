@@ -650,6 +650,7 @@ fn validate_transaction_view_handle_metadata(metadata: &CompileMetadata) -> Resu
                 | "OutputView"
                 | "CellDataView"
                 | "CellDepDataView"
+                | "SourceView"
                 | "CellDepView"
                 | "HeaderDepView"
                 | "WitnessArgsView"

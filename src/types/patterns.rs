@@ -7,6 +7,21 @@ use crate::error::{CompileError, Result, Span};
 use crate::resolve::TypeDef;
 use std::collections::{HashMap, HashSet};
 
+// Only unguarded whole-value literals cover subsequent integer cases.
+// A literal nested in a tuple or variant is qualified by its siblings.
+fn check_integer_coverage(pattern: &MatchPattern, seen: &mut HashSet<u128>, span: Span) -> Result<()> {
+    match pattern {
+        MatchPattern::Integer(n) if !seen.insert(*n) => return Err(CompileError::new(format!("duplicate integer pattern {n}"), span)),
+        MatchPattern::Or(items) => {
+            for item in items {
+                check_integer_coverage(item, seen, span)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 impl TypeChecker<'_> {
     pub(super) fn check_match_patterns(&self, scrutinee_ty: &Type, match_expr: &MatchExpr) -> Result<Vec<MatchPayloadBindings>> {
         let enum_shape = if let Type::Named(enum_name) = scrutinee_ty {
@@ -14,6 +29,7 @@ impl TypeChecker<'_> {
         } else {
             None
         };
+        let mut integers = HashSet::new();
         let mut seen = HashSet::new();
         let mut has_catch_all = false;
         let mut payloads = Vec::with_capacity(match_expr.arms.len());
@@ -27,6 +43,7 @@ impl TypeChecker<'_> {
                 ));
             }
             let analysis = self.analyze_match_pattern(scrutinee_ty, &arm.pattern, arm.span)?;
+            check_integer_coverage(&arm.pattern, &mut integers, arm.span)?;
             for variant in &analysis.covered_variants {
                 if !seen.insert(variant.clone()) {
                     return Err(CompileError::new(
@@ -64,6 +81,15 @@ impl TypeChecker<'_> {
 
     pub(super) fn analyze_match_pattern(&self, expected: &Type, pattern: &MatchPattern, span: Span) -> Result<MatchPatternAnalysis> {
         let mut analysis = match pattern {
+            MatchPattern::Integer(value) => {
+                if Self::integer_literal_type_for_expected(*value, expected, span)?.is_none() {
+                    return Err(CompileError::new(
+                        format!("integer pattern requires an integer scrutinee, found {}", type_repr(expected)),
+                        span,
+                    ));
+                }
+                MatchPatternAnalysis { bindings: Vec::new(), covered_variants: Vec::new(), irrefutable: false }
+            }
             MatchPattern::Wildcard => {
                 if self.is_linear_type(expected) {
                     return Err(CompileError::new(

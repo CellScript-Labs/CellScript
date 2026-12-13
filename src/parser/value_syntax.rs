@@ -247,6 +247,10 @@ impl Parser<'_> {
     }
 
     fn parse_match_pattern_primary_inner(&mut self) -> Result<MatchPattern> {
+        if let TokenKind::Integer(value) = self.current().kind {
+            self.advance();
+            return Ok(MatchPattern::Integer(value));
+        }
         if self.check(&TokenKind::Underscore) || matches!(&self.current().kind, TokenKind::Identifier(name) if name == "_") {
             self.advance();
             return Ok(MatchPattern::Wildcard);

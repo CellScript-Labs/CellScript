@@ -380,6 +380,7 @@ mod tests {
 
     fn empty_body() -> IrBody {
         IrBody {
+            parameter_spans: Vec::new(),
             source_bindings: Vec::new(),
             cell_bindings: Vec::new(),
             consume_set: Vec::new(),

@@ -922,6 +922,7 @@ fn validate_runtime_transaction_view_handle(prefix: &str, handle: &RuntimeTransa
             | "OutputView"
             | "CellDataView"
             | "CellDepDataView"
+            | "SourceView"
             | "CellDepView"
             | "HeaderDepView"
             | "WitnessArgsView"

@@ -175,7 +175,7 @@ impl<T> TypeApplication<T> {
                 .map(|arg| match arg {
                     TypeArgument::Type(ty) => render_type(ty),
                     TypeArgument::UnsignedConstant(value) => value.to_string(),
-                    TypeArgument::UnsignedReference(reference) => reference.path.clone(),
+                    TypeArgument::UnsignedReference(reference) => reference.expr.to_string(),
                 })
                 .collect::<Vec<_>>()
                 .join(separator)

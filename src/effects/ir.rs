@@ -186,13 +186,16 @@ fn analyze(
     module: &IrModule,
     callable: &Callable<'_>,
     returns: &BTreeMap<String, Origin>,
+    selectors: &BTreeMap<String, BTreeSet<usize>>,
     strict: bool,
     steps: &mut usize,
 ) -> Result<Analysis> {
     let mut facts = EffectFacts::empty();
     let mut initial = State::default();
     for (index, param) in callable.params.iter().enumerate() {
-        let mut origin = if carries_source(&param.ty, module) {
+        let mut origin = if carries_source(&param.ty, module)
+            || (param.ty == IrType::U64 && selectors.get(callable.name).is_some_and(|set| set.contains(&index)))
+        {
             Origin::source(S::Parameter { index: u16::try_from(index).map_err(invalid)? })?
         } else {
             Origin::value()
@@ -259,7 +262,13 @@ fn analyze(
                     state.names.insert(name.clone(), state.operand(src));
                 }
                 IrInstruction::Move { dest, src } => state.bind(dest, state.operand(src)),
-                IrInstruction::Unary { dest, operand, .. } => state.bind(dest, state.operand(operand)),
+                IrInstruction::Unary { dest, operand, op } => state.bind(
+                    dest,
+                    match op {
+                        crate::ast::UnaryOp::Ref | crate::ast::UnaryOp::Deref => state.operand(operand),
+                        _ => Origin::value(),
+                    },
+                ),
                 IrInstruction::FieldAccess { dest, obj, .. } => {
                     let origin = state.operand(obj);
                     if !origin.sources.is_empty() {
@@ -331,7 +340,21 @@ fn analyze(
                                 }
                                 match template.instantiate(&bound) {
                                     Ok(effect) => facts = facts.union(&effect).map_err(invalid)?,
-                                    Err(error) if strict => return Err(invalid(format!("{func}: {error}"))),
+                                    Err(error) if strict => {
+                                        if let cellscript_artifact_checker::effect_facts::runtime::RuntimeFactError::MissingSource(i) =
+                                            &error
+                                            && let Some(IrOperand::Var(v)) = args.get(usize::from(*i))
+                                            && let Some(param) = callable.params.iter().find(|param| param.binding.id == v.id)
+                                        {
+                                            return Err(selector_error(
+                                                param,
+                                                callable.params,
+                                                callable.body,
+                                                format!("{func}: {error}"),
+                                            ));
+                                        }
+                                        return Err(invalid(format!("{func}: {error}")));
+                                    }
                                     Err(_) => {}
                                 }
                                 if helper.return_abi() == cellscript_artifact_checker::runtime_contract::RuntimeReturnAbi::NoReturn {
@@ -504,6 +527,21 @@ fn analyze(
     }
     Ok(Analysis { direct: facts, calls: calls.into_values().collect(), returns: result })
 }
+fn selector_error(param: &IrParam, params: &[IrParam], body: &IrBody, detail: impl std::fmt::Display) -> CompileError {
+    SourceDiagnosticCode::UnresolvedEffect.error(
+        format!(
+            "{detail}. Parameter '{}'. Pass an unmodified source::* selector on every call or use a typed transaction view",
+            param.name
+        ),
+        params
+            .iter()
+            .position(|p| p.binding.id == param.binding.id)
+            .and_then(|index| body.parameter_spans.get(index))
+            .copied()
+            .unwrap_or_default(),
+    )
+}
+
 pub(super) fn infer(module: &IrModule) -> Result<BTreeMap<String, EffectFacts>> {
     let callables = callables(module);
     if callables.len() > 4096 {
@@ -513,23 +551,50 @@ pub(super) fn infer(module: &IrModule) -> Result<BTreeMap<String, EffectFacts>> 
     if returns.len() != callables.len() {
         return Err(invalid("duplicate lowered effect callable"));
     }
+    // A raw helper slot obtains a symbolic parameter only from a reached
+    // call with actual source evidence. Substitution below still checks
+    // every edge. Never seed an entry, an uncalled helper or a scalar cycle.
+    let helpers = module
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            IrItem::Function(f) => Some((f.name.as_str(), f)),
+            _ => None,
+        })
+        .collect::<BTreeMap<_, _>>();
+    let mut selectors = BTreeMap::<String, BTreeSet<usize>>::new();
     let mut steps = 0;
     loop {
+        let mut added_selector = false;
         let mut changed = false;
         for callable in &callables {
-            let analyzed = analyze(module, callable, &returns, false, &mut steps)?;
+            let analyzed = analyze(module, callable, &returns, &selectors, false, &mut steps)?;
+            for call in &analyzed.calls {
+                let Some(helper) = helpers.get(call.target.name.as_str()) else { continue };
+                for (index, (arg, param)) in call.arguments.iter().zip(helper.params.iter()).enumerate() {
+                    if param.ty == IrType::U64
+                        && matches!(arg, ArgumentSources::Sources(_))
+                        && selectors.entry(call.target.name.clone()).or_default().insert(index)
+                    {
+                        // Previously summarized returns may include this slot as an ordinary value.
+                        added_selector = true;
+                    }
+                }
+            }
             let current = returns.get_mut(callable.name).ok_or_else(|| invalid("missing return-source accumulator"))?;
             let before = current.clone();
             current.merge(&analyzed.returns)?;
             changed |= *current != before;
         }
-        if !changed {
+        if added_selector {
+            returns.values_mut().for_each(|origin| *origin = Origin::default());
+        } else if !changed {
             break;
         }
     }
     let mut graph = ResolvedFactGraph::default();
     for callable in &callables {
-        let analyzed = analyze(module, callable, &returns, true, &mut steps)?;
+        let analyzed = analyze(module, callable, &returns, &selectors, true, &mut steps)?;
         graph
             .insert(ResolvedCallable {
                 id: CallableId { owner: module.name.clone(), name: callable.name.into() },
@@ -539,7 +604,15 @@ pub(super) fn infer(module: &IrModule) -> Result<BTreeMap<String, EffectFacts>> 
             })
             .map_err(invalid)?;
     }
-    let inferred = resolved::infer(&graph, &InferenceBudgets::default()).map_err(invalid)?;
+    let inferred = resolved::infer(&graph, &InferenceBudgets::default()).map_err(|error| {
+        if let resolved::InferenceError::MissingSource { target, parameter, .. } = &error
+            && let Some(helper) = helpers.get(target.name.as_str())
+            && let Some(param) = helper.params.get(usize::from(*parameter))
+        {
+            return selector_error(param, &helper.params, &helper.body, error);
+        }
+        invalid(error)
+    })?;
     callables
         .into_iter()
         .map(|callable| {

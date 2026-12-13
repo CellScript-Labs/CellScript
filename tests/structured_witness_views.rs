@@ -258,3 +258,88 @@ fn structured_witness_arguments_reject_wrong_roles_extents_and_owner_conversion(
         }
     }
 }
+
+#[test]
+fn source_helpers_bind_every_reached_edge_and_reject_plain_numbers() {
+    let source = "module selectors;
+private fn read(loc: u64) -> u64 { return ckb::cell_data_u8(loc, 0); }
+private fn pass(loc: u64) -> u64 { return read(loc); }
+public action verify() { require pass(source::group_input(0)) == pass(source::group_output(0)); }";
+    for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+        let options = CompileOptions { target: Some("riscv64-elf".into()), diagnostics, ..Default::default() };
+        let result = cellscript::compile(source, options.clone()).unwrap();
+        result.validate().unwrap();
+        let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+        fixture.current_type_script_input_indices = vec![0];
+        fixture.inputs[0].data = Bytes::from_static(&[7]);
+        for byte in [7, 8] {
+            fixture.outputs[0].data = Bytes::from(vec![byte]);
+            let result = ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, &fixture);
+            assert_eq!(result.exit_code == 0, byte == 7);
+        }
+        for bad in ["1", "source::input(0) + 1"] {
+            let error = cellscript::compile(&source.replace("source::group_output(0)", bad), options.clone()).unwrap_err();
+            assert!(error.message.contains("source evidence") && error.span.line > 0, "{error:?}");
+        }
+        let forged = "module bad; action verify(witness loc: SourceView) { require ckb::cell_data_size(loc) == 1; }";
+        assert!(cellscript::compile(forged, options).unwrap_err().message.contains("SourceView"));
+    }
+}
+
+#[test]
+fn checked_fields_distinguish_presence_length_and_malformed_neighbors() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("checked.cell"), include_str!("../examples/checked-bytes/checked.cell")).unwrap();
+    let entry = root.path().join("main.cell");
+    std::fs::write(
+        &entry,
+        r#"module inspect;
+error Layout { Missing = 11, Empty = 12, Length = 13, Encoding = 14, Mismatch = 15, }
+use cellscript::checked_bytes::{ByteStatus, CheckedWord, lock_at, data_word, type_args_equal};
+action verify() {
+    let status = lock_at(0, 2);
+    require status != ByteStatus::Absent else Layout::Missing;
+    require status != ByteStatus::Empty else Layout::Empty;
+    require status != ByteStatus::WrongLength else Layout::Length;
+    require status == ByteStatus::Ready else Layout::Encoding;
+    let cell = source::group_output_view(0);
+    let digest = Hash::from_bytes(b"abcdefghijklmnopqrstuvwx12345678");
+    require type_args_equal(cell, digest.0, 20) else Layout::Mismatch;
+    let little = match data_word(cell, 1, 4, false) { CheckedWord::Value(word) => word, _ => 0, };
+    let big = match data_word(cell, 1, 4, true) { CheckedWord::Value(word) => word, _ => 0, };
+    let outside = match data_word(cell, 18446744073709551615, 1, true) { CheckedWord::WrongLength => true, _ => false, };
+    require little == 0x04030201 && big == 0x01020304 && outside;
+}"#,
+    )
+    .unwrap();
+    let options = CompileOptions { target: Some("riscv64-elf".into()), ..Default::default() };
+    let result = cellscript::compile_file(entry.to_str().unwrap(), options).unwrap();
+    result.validate().unwrap();
+    let witness = |lock: Option<Bytes>| {
+        packed::WitnessArgs::new_builder().lock(lock.pack()).input_type(Some(Bytes::from_static(b"test")).pack()).build().as_bytes()
+    };
+    let good = witness(Some(Bytes::from_static(b"ok")));
+    let mut broken = good.to_vec();
+    broken[22] = 10;
+    let mut reversed = good.to_vec();
+    reversed[12] = 17;
+    for (raw, exit) in [
+        (Bytes::from_static(b"x"), 14),
+        (witness(None), 11),
+        (witness(Some(Bytes::new())), 12),
+        (witness(Some(Bytes::from_static(b"x"))), 13),
+        (broken.into(), 14),
+        (reversed.into(), 14),
+        (good, 0),
+    ] {
+        for (args, mismatch) in
+            [(&b"abcdefghijklmnopqrst"[..], 0), (&b"abcdefghijklmnopqrs!"[..], 15), (&b"abcdefghijklmnopqrs"[..], 15)]
+        {
+            let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::copy_from_slice(args), 1, 1);
+            fixture.witnesses = vec![raw.clone()];
+            fixture.outputs[0].data = Bytes::from_static(&[0, 1, 2, 3, 4]);
+            let observed = ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, &fixture);
+            assert_eq!(observed.exit_code, if exit == 0 { mismatch } else { exit }, "{raw:?}: {observed:?}");
+        }
+    }
+}

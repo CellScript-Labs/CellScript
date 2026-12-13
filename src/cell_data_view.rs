@@ -52,6 +52,7 @@ pub(crate) fn contains(ty: &Type) -> bool {
             matches!(ty.as_context_view(), Some(ContextView::CellData(_) | ContextView::CellDepData(_)))
                 || application.arguments.iter().filter_map(crate::ast::TypeArgument::as_type).any(contains)
         }
+        Type::Named(name) if name == "SourceView" => true,
         Type::Named(name) => name.split('<').next().is_some_and(|base| matches!(base.trim(), "CellDataView" | "CellDepDataView")),
         Type::Ref(inner) | Type::MutRef(inner) | Type::Array(inner, _) => contains(inner),
         Type::Tuple(items) => items.iter().any(contains),

@@ -1951,7 +1951,7 @@ impl<'bounds> Monomorphizer<'bounds> {
 
     fn rewrite_match_pattern(&self, pattern: &mut MatchPattern, context: &RewriteContext, span: Span) -> Result<()> {
         match pattern {
-            MatchPattern::Wildcard | MatchPattern::Binding(_) => Ok(()),
+            MatchPattern::Integer(_) | MatchPattern::Wildcard | MatchPattern::Binding(_) => Ok(()),
             MatchPattern::Tuple(items) | MatchPattern::Or(items) => {
                 for item in items {
                     self.rewrite_match_pattern(item, context, span)?;

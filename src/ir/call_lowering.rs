@@ -18,7 +18,34 @@ impl IrGenerator<'_> {
         for arg in args {
             let lowered = self.lower_expr(arg, active, blocks, vars);
             active = lowered.current?;
-            lowered_args.push(lowered.operand);
+            // Materialize a private bounded vector only at the gather ABI.
+            // Preserve left-to-right evaluation and take a single snapshot of each array.
+            if lowered_args.len() >= 2
+                && matches!(func, "__ckb_transaction_blake2b_personalized" | "__ckb_transaction_blake2b_gather")
+                && let IrType::Array(_, width) = self.operand_type(&lowered.operand)
+            {
+                let dest = self.new_var("gather_bytes", IrType::vector(IrType::U8));
+                let block = self.block_mut(blocks, active);
+                let collection = IrOperand::Var(dest.clone());
+                block.instructions.push(IrInstruction::CollectionNew {
+                    dest,
+                    ty: IrType::Vector(None),
+                    capacity: (width > 0).then_some(IrOperand::Const(IrConst::U64(width as u64))),
+                });
+                match lowered.operand {
+                    IrOperand::Const(IrConst::Array(values)) => {
+                        for byte in values {
+                            block
+                                .instructions
+                                .push(IrInstruction::CollectionPush { collection: collection.clone(), value: IrOperand::Const(byte) });
+                        }
+                    }
+                    slice => block.instructions.push(IrInstruction::CollectionExtend { collection: collection.clone(), slice }),
+                }
+                lowered_args.push(collection);
+            } else {
+                lowered_args.push(lowered.operand);
+            }
         }
         let dest = self.new_var(dest_name, return_ty);
         self.block_mut(blocks, active).instructions.push(IrInstruction::Call {
