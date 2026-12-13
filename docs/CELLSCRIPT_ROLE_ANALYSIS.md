@@ -203,5 +203,11 @@ accepted changed data under the same derived identity. The identity
 alone cannot authenticate arbitrary payload bytes. The overall verdict
 remains unknown (RC302) for the external programs.
 
+The [shared witness experiment](https://github.com/CellScript-Labs/cellscript-unique-cell/tree/77a71d664678ac28beafe2f8e500619dce6f58bc/research/shared-witness)
+checks a closed producer result and overlapping reads in one transaction.
+Two isolated deployments committed the notice. Each rejected eight signed
+controls and nine contradictory host requirements. The wallet remained
+outside static artifact admission.
+
 See the [Recipe design](CELLSCRIPT_RECIPE_DESIGN.md) and
 [ProtocolBundle tutorial](wiki/Tutorial-17-ProtocolBundle-End-to-End.md).

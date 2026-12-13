@@ -403,7 +403,7 @@ message, a different prehash or a historical signing convention.
    Type group and checks the successor and any predecessor against its
    Script. The application supplies an exact, version-checking decoder
    for Cell data. Its algorithm numbers, key identities, verifier hashes,
-   seal sizes and message contract must agree with the approved deployment.
+   seal encodings and message contract must agree with the approved deployment.
 2. Inspect the returned `Plan`. Each policy has one member per algorithm
    in strictly increasing order. All current members approve, followed by
    the new members in successor order. A retained key signs once. The
@@ -413,9 +413,9 @@ message, a different prehash or a historical signing convention.
    a retained algorithm requires another policy contract.
 3. The second witness is a dedicated, canonical WitnessArgs. Its lock
    field contains consecutive zeros. Supply one nonzero placeholder width
-   per approval in `Transition::placeholders`. The final widths come from
-   the verifier contracts. A wallet reading the extra must bind its final
-   length and payload.
+   per approval in `Transition::placeholders`. Each writer owns its entire
+   encoded response. The wallet must use the final length and payload
+   of the extra after all approvals.
    Other fields must be absent. The plan binds signer requests to the
    network, deployed identity, interface, old Cell, old and new policies,
    rotation rule, raw transaction and ordered transcript. The binding is
@@ -426,6 +426,32 @@ message, a different prehash or a historical signing convention.
    Script group on the final bytes in `verify_final`. Re-resolve liveness
    before submitting. A plan cannot establish a live Cell, signature,
    independent human control of two keys, or a chain commitment.
+
+### Fixed and variable approvals
+
+Each `Member` declares one `SealEncoding`. Use `Fixed { bytes }` for the
+unchanged exact-width encoding. Use `U32Le { minimum, maximum }` for an
+explicitly framed protocol. In the latter case the writer supplies the
+little-endian u32 payload length followed by the proof. Bounds refer to
+the payload and exclude the header. The complete seal is at most 65,536
+bytes. Empty proofs, reversed bounds and oversized commitments reject.
+Several members can vary independently, including an old and new key
+during one rotation. Their boundaries follow approval order.
+
+Call `member.encoding.encode(proof)` to prepare a response. In
+`Authority::verify`, use `member.encoding.decode(&response.seal)` and
+verify that exact proof under the bound algorithm. The generic session
+enforces encoded size and writer positions. The application must check
+the inner framing and signature. In `verify_final`, use
+`plan.proofs(lock_payload)` to reconstruct every proof before independent
+verification. Truncation and trailing bytes reject. A policy Type must
+enforce its own encoding and ordered verifier calls on chain.
+
+The coordination commitment `cellscript-cpc-rotation-v2` binds the entire
+encoding of every incumbent and new key. Discard older signing requests
+and resolve from the live Cell. The raw transaction message retains its
+domain. Adding a length header to a deployed fixed-width contract requires
+a new deployment and an authorized migration.
 
 The session limit includes the additional Lock writer. Use
 `cargo test --locked -p cellscript-ckb-adapter` for the policy and session

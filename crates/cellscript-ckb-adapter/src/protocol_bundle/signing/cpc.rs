@@ -16,6 +16,9 @@ use ckb_types::{
 use serde::Serialize;
 use std::collections::BTreeSet;
 
+mod encoding;
+pub use encoding::SealEncoding;
+
 pub const DOMAIN: &[u8] = b"cs-cpc-auth-v1";
 
 // A dynamic Rust argument cannot establish the contract of the guest.
@@ -38,7 +41,7 @@ pub struct Member {
     pub algorithm: u32,
     pub key: [u8; 32],
     pub verifier: [u8; 32],
-    pub seal_bytes: u32,
+    pub encoding: SealEncoding,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -62,7 +65,8 @@ impl Policy {
         let mut keys = BTreeSet::new();
         for m in &self.members {
             ensure!(m.key != [0; 32] && keys.insert(m.key), "empty or repeated CPC key");
-            ensure!(m.verifier != [0; 32] && (1..=MAX_SEAL).contains(&m.seal_bytes), "invalid CPC verifier or seal");
+            ensure!(m.verifier != [0; 32], "invalid CPC verifier");
+            m.encoding.encoded_bounds()?;
         }
         ensure!(self.members.windows(2).all(|p| p[0].algorithm < p[1].algorithm), "unordered or repeated CPC algorithm");
         Ok(())
@@ -89,7 +93,7 @@ impl Policy {
                 );
                 continue;
             };
-            ensure!(member.verifier == next.verifier && member.seal_bytes == next.seal_bytes, "changed CPC verifier interface");
+            ensure!(member.verifier == next.verifier && member.encoding == next.encoding, "changed CPC verifier interface");
         }
         let mut required = old.members.clone();
         for member in &self.members {
@@ -196,7 +200,7 @@ impl Transition<'_> {
         ensure!(site.constraints == message_constraints(), "CPC requires the exact typed raw transaction hash contract");
         site.digest(&transcript, data.as_slice())?;
         let state = super::canonical_hash(
-            "cellscript-cpc-rotation-v1",
+            "cellscript-cpc-rotation-v2",
             &(
                 &prep.network_genesis_hash,
                 &prep.network_chain_id,
@@ -223,7 +227,7 @@ impl Transition<'_> {
         ensure!(self.placeholders.len() == approvals.len(), "CPC placeholder count mismatch");
         for (m, &placeholder) in approvals.iter().zip(self.placeholders) {
             ensure!((1..=MAX_SEAL).contains(&placeholder), "invalid CPC placeholder width");
-            let n = m.seal_bytes;
+            let (minimum, maximum) = m.encoding.encoded_bounds()?;
             writers.push(Writer {
                 owner: m.key,
                 verifier: m.verifier,
@@ -242,7 +246,7 @@ impl Transition<'_> {
                         .collect(),
                     suffix: transcript.suffix.clone(),
                 },
-                seal: Seal { slot: 1, offset, placeholder, minimum: n, maximum: n },
+                seal: Seal { slot: 1, offset, placeholder, minimum, maximum },
                 after: BTreeSet::new(),
             });
             offset = offset.checked_add(placeholder).context("CPC seal overflow")?;
@@ -257,7 +261,7 @@ mod tests {
     use super::*;
 
     fn member(algorithm: u32, key: u8) -> Member {
-        Member { algorithm, key: [key; 32], verifier: [9; 32], seal_bytes: 65 }
+        Member { algorithm, key: [key; 32], verifier: [9; 32], encoding: SealEncoding::Fixed { bytes: 65 } }
     }
 
     #[test]
@@ -310,12 +314,84 @@ mod tests {
             vec![member(1, 2), member(7, 1)],
             vec![member(1, 0), b.clone()],
             vec![Member { verifier: [8; 32], ..a.clone() }, b.clone()],
-            vec![Member { seal_bytes: 96, ..a.clone() }, b.clone()],
-            vec![a.clone(), Member { seal_bytes: MAX_SEAL + 1, ..b.clone() }],
+            vec![Member { encoding: SealEncoding::Fixed { bytes: 96 }, ..a.clone() }, b.clone()],
+            vec![a.clone(), Member { encoding: SealEncoding::Fixed { bytes: MAX_SEAL + 1 }, ..b.clone() }],
         ] {
             assert!(Policy { revision: 10, members }.approvals(Some(&old), None).is_err());
         }
         let full = |revision, start| Policy { revision, members: (1..=32).map(|i| member(i, start + i as u8)).collect() };
         assert!(full(1, 32).approvals(Some(&full(0, 0)), None).is_err());
+    }
+
+    #[test]
+    fn cpc_mixed_approvals_frame_each_changed_key_independently() {
+        let variable = SealEncoding::U32Le { minimum: 8, maximum: 71 };
+        let short = vec![1; 70];
+        let long = vec![2; 71];
+        let fixed = vec![3; 65];
+        let old_key = Member { encoding: variable, ..member(1, 1) };
+        let new_key = Member { encoding: variable, ..member(1, 2) };
+        let retained = member(7, 3);
+        let old = Policy { revision: 1, members: vec![old_key.clone(), retained.clone()] };
+        let next = Policy { revision: 2, members: vec![new_key.clone(), retained.clone()] };
+        let approvals = next.approvals(Some(&old), None).unwrap();
+        assert_eq!(approvals, [old_key, retained, new_key]);
+        let plan = Plan { previous: Some(old.clone()), next: next.clone(), approvals, writers: Vec::new() };
+        let first = variable.encode(&short).unwrap();
+        let last = variable.encode(&long).unwrap();
+        assert_eq!(first[..4], [70, 0, 0, 0]);
+        assert_eq!(last[..4], [71, 0, 0, 0]);
+        assert_eq!(variable.encoded_bounds().unwrap(), (12, 75));
+        let unchanged = plan.approvals[1].encoding.encode(&fixed).unwrap();
+        assert_eq!(unchanged, fixed);
+        let encoded = [first.clone(), unchanged, last].concat();
+        let proofs = plan.proofs(&encoded).unwrap();
+        assert_eq!(proofs, [short.as_slice(), fixed.as_slice(), long.as_slice()]);
+        assert_eq!(variable.decode(&first).unwrap(), short);
+        assert!(variable.decode(&encoded).is_err());
+        for i in 0..encoded.len() {
+            assert!(plan.proofs(&encoded[..i]).is_err());
+        }
+        for length in [0u32, 7, 69, 71, 72, u32::MAX] {
+            let mut changed = encoded.clone();
+            changed[..4].copy_from_slice(&length.to_le_bytes());
+            assert!(plan.proofs(&changed).is_err());
+        }
+        assert!(plan.proofs(&[encoded, vec![0]].concat()).is_err());
+        for encoding in [
+            SealEncoding::U32Le { minimum: 7, maximum: 71 },
+            SealEncoding::U32Le { minimum: 8, maximum: 72 },
+            SealEncoding::Fixed { bytes: 75 },
+        ] {
+            let mut changed = next.clone();
+            changed.members[0].encoding = encoding;
+            assert!(changed.approvals(Some(&old), None).is_err());
+        }
+    }
+
+    #[test]
+    fn cpc_length_checks_include_the_header_and_forbid_empty_proofs() {
+        for encoding in [
+            SealEncoding::Fixed { bytes: 0 },
+            SealEncoding::U32Le { minimum: 0, maximum: 1 },
+            SealEncoding::U32Le { minimum: 2, maximum: 1 },
+            SealEncoding::U32Le { minimum: 1, maximum: MAX_SEAL - 3 },
+            SealEncoding::U32Le { minimum: 1, maximum: u32::MAX },
+        ] {
+            let policy = Policy { revision: 0, members: vec![Member { encoding, ..member(1, 1) }] };
+            assert!(policy.approvals(None, None).is_err());
+            assert!(encoding.encode(&[1]).is_err());
+            assert!(encoding.decode(&[1, 0, 0, 0, 1]).is_err());
+        }
+        let max = SealEncoding::U32Le { minimum: 1, maximum: MAX_SEAL - 4 };
+        let proof = vec![5; (MAX_SEAL - 4) as usize];
+        let encoded = max.encode(&proof).unwrap();
+        assert_eq!(encoded.len(), MAX_SEAL as usize);
+        assert_eq!(max.decode(&encoded).unwrap(), proof);
+        assert!(max.encode(&[]).is_err());
+        assert!(max.encode(&encoded).is_err());
+        let fixed = SealEncoding::Fixed { bytes: 2 };
+        assert!(fixed.encode(&[1]).is_err());
+        assert!(fixed.decode(&[1, 2, 3]).is_err());
     }
 }
