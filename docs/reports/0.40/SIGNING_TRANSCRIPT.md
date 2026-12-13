@@ -569,6 +569,34 @@ reports or omission of the new request. The 23,600-byte control and
 The application still checks the entire permitted edit and the node
 still executes all active Script groups.
 
+### Restoring authorized responses
+
+At [6829f158a](https://github.com/CellScript-Labs/CellScript/commit/6829f158a4045d6fe302a36e22180d280b538465)
+the [v6 session](../../CELLSCRIPT_SIGNING_TRANSCRIPT.md#resuming-a-session)
+restores an ordered checkpoint on a fresh preparation. A wallet must
+keep its latest commitment independently. The trials kept it in memory
+and rejected rollback in either direction. Durable wallet storage and
+recovery after a storage failure remain outside this evidence.
+
+Two [CPC deployments](https://github.com/CellScript-Labs/cellscript-cobuild/tree/45e98f2728ba95f8c71dd01269e0d3943dd7b067/research/checkpoint-review)
+committed ten transitions and rejected 44 controls. Across both modes
+the SDKs recomputed 136 checkpoint commitments and 316 request
+commitments, including repeated approvals across snapshots. Of the
+136 checkpoints, 96 were partial and 40 awaited final verification.
+Changing one reservation prevented restoring the old checkpoint on
+the new preparation. An explicit extension review retained three
+approvals. Both policy ELF hashes remained unchanged.
+
+The [SLH-DSA](https://github.com/CellScript-Labs/cellscript-quantum-resistant-lock/tree/cc76f1002a54dda51d2c4a54d69edac8c9bbb2dd/research/checkpoint-review)
+and [ML-DSA and Falcon](https://github.com/CellScript-Labs/cellscript-mldsa-falcon/tree/a99f6b337056e783da016613b748b49f6710d097/research/checkpoint-review)
+trials added 24 SDK checks. Reversing two independent signers changed
+the checkpoint commitment and preserved the final transaction bytes.
+Across the original and translated routes, the local nodes committed
+16 spends and rejected 56 controls. In all eight pairs the translated
+spend used more cycles, with differences from 87,691 to 2,927,733.
+The programs matched their pinned hashes. Signing checkpoints run on
+the host. Different deployments, inputs and proofs affect VM costs.
+
 ## Feedback register
 
 | Observation | Reproduction and disposition |
