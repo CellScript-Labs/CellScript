@@ -138,7 +138,10 @@ the descriptor and the tagged digest with the authorized request.
 For a prepared session call `Request::check_packed_site` before wallet
 dispatch and again during revalidation. A direct message cannot match
 a hash site. `reviewSigningMessage` replays a host message independently
-and makes no claim about the selected executable.
+and makes no claim about the selected executable. It is also available
+for ordinary wallets and externally verified messages. When the guest
+has no packed hash operation, the builder omits `signingTranscripts`,
+`reviewSigningSite` and the packed digest helpers.
 
 The Rust `cellscript_artifact_checker::transcript::PackedTranscript` exposes
 `chunks`, `descriptor_hash` and `digest`. Descriptors use u32 packed byte
@@ -342,7 +345,7 @@ and suffix limits. The hashing mode accepts at most 16 personalization
 bytes. The declared length remains part of its identity.
 
 `SigningTranscript::evaluate` in the standalone checker and
-`reviewSigningMessage(packed, transcript)` in generated transcript SDKs
+`reviewSigningMessage(packed, transcript)` in every generated TypeScript builder
 recompute the tagged message. Compare both the message and descriptor
 with the request from the authorized session. Plain unframed BLAKE2b
 uses the packed operation descriptor for comparison with an admitted

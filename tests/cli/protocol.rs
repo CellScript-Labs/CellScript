@@ -2262,6 +2262,41 @@ pub action second(witness amount: u128) {
 }
 
 #[test]
+fn cellc_generated_builder_reviews_messages_without_a_guest_hash() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("plain.cell");
+    let sdk = temp.path().join("sdk");
+    std::fs::write(&source, "module plain; pub action check(witness n: u64) { require n > 0; }").unwrap();
+    let generated = Command::new(env!("CARGO_BIN_EXE_cellc"))
+        .args(["gen-builder", "--target", "typescript", "--target-profile", "ckb"])
+        .arg(source)
+        .arg("--output")
+        .arg(&sdk)
+        .output()
+        .unwrap();
+    assert!(generated.status.success(), "{}", String::from_utf8_lossy(&generated.stderr));
+    let program = r#"
+import assert from 'node:assert/strict'
+import * as sdk from './src/index.ts'
+for (const name of ['signingTranscripts','reviewSigningSite','reviewPackedTranscript','packedTranscriptDigest']) {
+  assert.ok(!(name in sdk))
+}
+const input = {mode:{kind:'direct'},parts:[{frame:'u32-le',span:{offset:1,length:2}}],prefix:[7],suffix:[9]}
+const packed = Uint8Array.of(0,1,2)
+const review = sdk.reviewSigningMessage(packed,input)
+assert.deepEqual(review.message,{kind:'direct',bytes:[7,2,0,0,0,1,2,9]})
+assert.match(review.descriptor,/^[a-f0-9]{64}$/)
+assert.throws(()=>sdk.reviewSigningMessage(packed.subarray(1), input))
+const hash = sdk.reviewSigningMessage(packed,{...input,mode:{kind:'blake2b256',personalization:[]}})
+assert.equal(hash.message.digest.length,32)
+assert.notEqual(hash.descriptor,review.descriptor)
+"#;
+    std::fs::write(sdk.join("review.mjs"), program).unwrap();
+    let run = Command::new("node").args(["--experimental-strip-types", "review.mjs"]).current_dir(&sdk).output().unwrap();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+}
+
+#[test]
 fn cellc_generated_builder_typechecks_when_every_site_is_framed() {
     let temp = tempfile::tempdir().unwrap();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
