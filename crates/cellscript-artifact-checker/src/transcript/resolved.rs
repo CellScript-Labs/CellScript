@@ -2,7 +2,9 @@
 //! Reconstruct closed, externally defined transaction messages. The
 //! profile and Lock identity must be selected by a trusted application.
 //! Bytes supplied for an OutPoint are observations, never a proof of liveness.
+mod fields;
 mod segment;
+pub use fields::Field;
 pub use segment::{review_segment_extension, Column, IndexRange, Segment, SegmentExtension};
 
 use super::invalid;
@@ -27,7 +29,7 @@ pub struct WitnessRange {
     pub length: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Profile {
     /// Standard single-signature Lock with a present, exactly 65-byte seal.
@@ -42,6 +44,8 @@ pub enum Profile {
     /// Raw transaction hash, resolved inputs, packed group head type fields,
     /// group continuations and extras. Excludes the entire head Lock field.
     ResolvedGroup { personalization: [u8; 16] },
+    /// Ordered projections of canonical packed fields and the selected Lock.
+    ResolvedFields { personalization: [u8; 16], fields: Vec<Field> },
     /// One witness message and four counted transaction ranges. Application
     /// policy authenticates the message, offsets, counts and seal placement.
     ResolvedSegment { personalization: [u8; 16], message: WitnessRange, segment: Segment },
@@ -52,6 +56,8 @@ pub enum Profile {
 pub enum Source {
     WitnessRange { range: WitnessRange },
     TransactionHash,
+    RawWithoutCellDeps,
+    LockArgs { index: usize, offset: u32, length: u32 },
     Count { column: Column },
     Input { index: usize },
     Output { index: usize },
@@ -148,7 +154,7 @@ impl Stream {
         Ok(())
     }
 
-    fn group_head(&mut self, slot: usize, witness: &[u8], profile: Profile) -> Result<(), CheckerError> {
+    fn group_head(&mut self, slot: usize, witness: &[u8], profile: &Profile) -> Result<(), CheckerError> {
         let fields = molecule::fields(witness, 3)?;
         for field in &fields[1..] {
             if !field.is_empty() {
@@ -241,6 +247,7 @@ pub fn review(
     let domain = match &profile {
         Profile::SecpSighash {} => CKB_HASH_PERSONALIZATION,
         Profile::ResolvedInputs { personalization, .. }
+        | Profile::ResolvedFields { personalization, .. }
         | Profile::ResolvedGroup { personalization }
         | Profile::ResolvedSegment { personalization, .. } => personalization,
     };
@@ -257,7 +264,9 @@ pub fn review(
             omitted_slots.retain(|i| *i != slot);
         }
     }
-    if let Profile::ResolvedSegment { segment, .. } = profile {
+    if let Profile::ResolvedFields { fields, .. } = &profile {
+        stream.fields(tx[0], (head, supplied[head].output), &witnesses, &mut omitted_slots, fields)?;
+    } else if let Profile::ResolvedSegment { segment, .. } = profile {
         stream.segment(tx[0], supplied, &group_inputs, segment)?;
     } else {
         stream.update(Source::TransactionHash, Frame::None, &ckb_blake2b256(tx[0]))?;
@@ -271,7 +280,7 @@ pub fn review(
             Frame::U32Le
         };
         if matches!(profile, Profile::SecpSighash {} | Profile::ResolvedGroup { .. }) {
-            stream.group_head(head, first, profile)?;
+            stream.group_head(head, first, &profile)?;
             omitted_slots.retain(|i| group_inputs.binary_search(i).is_err());
             for &slot in &group_inputs[1..] {
                 if let Some(w) = witnesses.get(slot) {

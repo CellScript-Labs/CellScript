@@ -4,7 +4,7 @@
 fn cellc_generated_builder_resolves_external_lock_messages() {
     use cellscript_artifact_checker::{
         code_origin::SuppliedInputCell,
-        transcript::resolved::{review, IndexRange, Profile, Segment, WitnessRange},
+        transcript::resolved::{review, Field, IndexRange, Profile, Segment, WitnessRange},
     };
     use serde_json::json;
 
@@ -72,11 +72,18 @@ fn cellc_generated_builder_resolves_external_lock_messages() {
         (&full, Profile::ResolvedInputs { personalization, message: Some(WitnessRange { slot: 1, offset: 17, length: 0 }) }),
         (&full, Profile::ResolvedGroup { personalization }),
         (&absent, Profile::ResolvedGroup { personalization }),
+        (&full, Profile::ResolvedFields { personalization, fields: vec![Field::RawWithoutCellDeps {}] }),
+        (&absent, Profile::ResolvedFields { personalization, fields: vec![Field::RawWithoutCellDeps {}] }),
+        (&full, Profile::ResolvedFields { personalization, fields: vec![
+            Field::Output { index: 1 }, Field::OutputData { index: 1 },
+            Field::LockArgs { offset: 1, length: 19 }, Field::WitnessRange { range },
+            Field::OutputData { index: 0 }, Field::WitnessRange { range },
+        ] }),
         (&full, Profile::ResolvedSegment { personalization, message: range, segment }),
     ]
     .into_iter()
     .map(|(packed, profile)| {
-        let expected = review(packed, &cells, owner, profile).unwrap();
+        let expected = review(packed, &cells, owner, profile.clone()).unwrap();
         json!({"packed":packed, "profile": profile, "expected":expected})
     })
     .collect();

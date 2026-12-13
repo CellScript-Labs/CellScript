@@ -37,7 +37,7 @@ fn resolved_message_includes_every_frame_in_order_and_repeated_bytes() {
     let packed = table(&[&raw, &table(&[&bytes(b"seal"), &bytes(b"abc"), &bytes(b"")])]);
     let personalization = *b"test-domain-1234";
     let profile = Profile::ResolvedInputs { personalization, message: Some(WitnessRange { slot: 1, offset: 1, length: 2 }) };
-    let result = review(&packed, &observed, owner, profile).unwrap();
+    let result = review(&packed, &observed, owner, profile.clone()).unwrap();
     let mut expected = b"bc".to_vec();
     expected.extend_from_slice(&ckb_blake2b256(&raw));
     expected.extend_from_slice(&cell);
@@ -92,7 +92,7 @@ fn resolved_group_preserves_both_layers_of_type_field_framing_and_omits_the_lock
     let inspect = |lock: &[u8], input: &[u8], output: &[u8]| {
         let head = table(&[lock, input, output]);
         let packed = table(&[&raw, &table(&[&bytes(&head), &bytes(b"extra")])]);
-        review(&packed, &observed, owner, profile)
+        review(&packed, &observed, owner, profile.clone())
     };
     let input = bytes(b"batch");
     let empty = bytes(b"");
@@ -203,8 +203,8 @@ fn segment_tracks_resolved_data_and_explicit_counts_across_an_extension() {
     let mut modified = full.clone();
     let start = modified.windows(dep.len()).position(|bytes| bytes == dep).unwrap();
     modified[start] ^= 1;
-    let prior = review(&prefix, &observed[..1], owner, without_deps).unwrap();
-    let updated = review(&modified, &observed, owner, without_deps).unwrap();
+    let prior = review(&prefix, &observed[..1], owner, without_deps.clone()).unwrap();
+    let updated = review(&modified, &observed, owner, without_deps.clone()).unwrap();
     assert_eq!(prior.digest, updated.digest);
     assert!(review_segment_extension(&prefix, &observed[..1], &modified, &observed, owner, without_deps).is_err());
     assert_ne!(review(&extended(b"out", b"aBcS"), &observed, owner, select(1, range)).unwrap().digest, retained.digest);
@@ -219,4 +219,53 @@ fn segment_tracks_resolved_data_and_explicit_counts_across_an_extension() {
     ] {
         assert!(review(&full, &observed, owner, select(1, invalid)).is_err());
     }
+}
+
+#[test]
+fn ordered_fields_rebuild_the_inner_table_and_bound_repeated_reads() {
+    let (raw, cell, owner) = input();
+    let observed = [SuppliedInputCell { out_point: [4; 36], output: &cell, data: b"observed" }];
+    let parts = molecule::fields(&raw, 6).unwrap();
+    let first = [1; 37];
+    let second = [0; 37];
+    let deps = [2u32.to_le_bytes().as_slice(), &first, &second].concat();
+    let headers = [1u32.to_le_bytes().as_slice(), &[19; 32]].concat();
+    let make = |deps: &[u8], headers: &[u8]| table(&[parts[0], deps, headers, parts[3], parts[4], parts[5]]);
+    let inspect = |raw: &[u8], witness: &[u8], fields| {
+        let profile = Profile::ResolvedFields { personalization: *b"ckb-default-hash", fields };
+        review(&table(&[raw, &table(&[&bytes(witness)])]), &observed, owner, profile)
+    };
+    let projected = Field::RawWithoutCellDeps {};
+    let clean = make(&[0; 4], &headers);
+    let expected = inspect(&clean, b"first", vec![projected]).unwrap();
+    let signed = inspect(&make(&deps, &headers), b"second", vec![projected]).unwrap();
+    assert_eq!(expected.digest, ckb_blake2b256(&clean));
+    assert_eq!(expected.digest, signed.digest);
+    assert_eq!(expected.descriptor, signed.descriptor);
+    assert_ne!(expected.packed_hash, signed.packed_hash);
+    assert_ne!(inspect(&raw, b"first", vec![projected]).unwrap().digest, signed.digest);
+    assert_eq!(signed.coverage.omitted_slots, [0]);
+    assert_eq!(signed.coverage.updates[0].bytes, clean.len());
+
+    let witness = Field::WitnessRange { range: WitnessRange { slot: 0, offset: 1, length: 2 } };
+    let reads =
+        vec![Field::Output { index: 0 }, Field::OutputData { index: 0 }, Field::LockArgs { offset: 18, length: 2 }, witness, witness];
+    let traced = inspect(&raw, b"abcd", reads).unwrap();
+    assert!(traced.coverage.omitted_slots.is_empty());
+    assert_eq!(traced.digest, ckb_blake2b256(&[cell.as_slice(), &0u32.to_le_bytes(), &[2, 2], b"bcbc"].concat()));
+    for bad in [
+        vec![],
+        vec![projected; 33],
+        vec![Field::Output { index: 1 }],
+        vec![Field::OutputData { index: 1 }],
+        vec![Field::LockArgs { offset: 19, length: 2 }],
+        vec![Field::LockArgs { offset: u32::MAX, length: 1 }],
+        vec![Field::WitnessRange { range: WitnessRange { slot: 1, offset: 0, length: 0 } }],
+        vec![witness],
+    ] {
+        assert!(inspect(&raw, b"ab", bad).is_err());
+    }
+    let big = Field::WitnessRange { range: WitnessRange { slot: 0, offset: 0, length: 524289 } };
+    assert!(inspect(&raw, &vec![0; 524289], vec![big; 32]).is_err());
+    assert!(serde_json::from_str::<Field>(r#"{"kind":"raw-without-cell-deps","index":0}"#).is_err());
 }

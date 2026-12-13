@@ -6,12 +6,20 @@ export type ResolvedLockCell = {out_point: Uint8Array; output: Uint8Array; data:
 type LockRange = {slot: number; offset: number; length: number};
 type LockColumn = "inputs" | "outputs" | "cell_deps" | "header_deps";
 type LockSegment = Record<LockColumn, {start: number; count: number}>;
+export type ResolvedLockField =
+  | {kind: "raw-without-cell-deps"}
+  | {kind: "output" | "output-data"; index: number}
+  | {kind: "lock-args"; offset: number; length: number}
+  | {kind: "witness-range"; range: LockRange};
 export type ResolvedLockProfile =
+  | {kind: "resolved-fields"; personalization: readonly number[]; fields: readonly ResolvedLockField[]}
   | {kind: "secp-sighash"}
   | {kind: "resolved-inputs"; personalization: readonly number[]; message?: LockRange}
   | {kind: "resolved-group"; personalization: readonly number[]}
   | {kind: "resolved-segment"; personalization: readonly number[]; message: LockRange; segment: LockSegment};
 type LockUpdateSource =
+  | {kind: "raw-without-cell-deps"}
+  | {kind: "lock-args"; index: number; offset: number; length: number}
   | {kind: "witness-range"; range: LockRange}
   | {kind: "transaction-hash"}
   | {kind: "count"; column: "inputs" | "outputs" | "cell-deps" | "header-deps"}
@@ -51,6 +59,31 @@ function lockReviewProfile(profile: ResolvedLockProfile): ResolvedLockProfile {
     lockReviewCheck(Number.isInteger(n) && n >= 0 && n < 256, "invalid domain byte");
     return n;
   });
+  if (kind === "resolved-fields") {
+    shape(profile, "kind", "personalization", "fields");
+    const {fields} = profile;
+    lockReviewCheck(Array.isArray(fields) && fields.length > 0 && fields.length <= 32, "invalid ordered field count");
+    const normalized: ResolvedLockField[] = [];
+    for (let i = 0; i < fields.length; i++) {
+      const field = fields[i];
+      const kind = field.kind;
+      if (kind === "raw-without-cell-deps") {
+        shape(field, "kind");
+        normalized.push({kind});
+      } else if (kind === "output" || kind === "output-data") {
+        shape(field, "kind", "index");
+        normalized.push({kind, index: lockReviewWord(field.index)});
+      } else if (kind === "lock-args") {
+        shape(field, "kind", "offset", "length");
+        normalized.push({kind, offset: lockReviewWord(field.offset), length: lockReviewWord(field.length)});
+      } else {
+        lockReviewCheck(kind === "witness-range", "unsupported field");
+        shape(field, "kind", "range");
+        normalized.push({kind, range: range(field.range)});
+      }
+    }
+    return {kind, personalization, fields: normalized};
+  }
   if (kind === "resolved-group") {
     shape(profile, "kind", "personalization");
     return {kind, personalization};
@@ -202,7 +235,58 @@ export function reviewResolvedLockMessage(packed: Uint8Array, supplied: readonly
     append({kind: "witness-range", range}, witnesses[slot].subarray(offset, offset + length));
     if (length) omitted.delete(slot);
   }
-  if (profile.kind === "resolved-segment") {
+  if (profile.kind === "resolved-fields") {
+    const args = lockReviewFixed(lockReviewTable(lockReviewCell(supplied[head].output), 3)[2], 1, 4096);
+    let budget = limit;
+    const charge = (size: number) => {
+      budget -= size;
+      lockReviewCheck(budget >= 0, "ordered field bytes exceed signing budget");
+    };
+    for (const field of profile.fields) {
+      switch (field.kind) {
+        case "raw-without-cell-deps": {
+          // The offsets in this prefix are relative to the inner table.
+          // The suffix begins immediately after the original CellDepVec.
+          const removed = deps.length - 4;
+          const size = raw.length - removed;
+          charge(size);
+          const prefix = Uint8Array.from(raw.subarray(0, 36));
+          const view = new DataView(prefix.buffer);
+          for (const i of [0, 12, 16, 20, 24]) view.setUint32(i, lockReviewU32(raw, i) - removed, true);
+          view.setUint32(32, 0, true);
+          const parts = [prefix, raw.subarray(36 + removed)];
+          chunks.push(...parts);
+          updates.push({source: field, frame: "none", bytes: size, payload_hash: lockReviewHex(transcriptBlake2b(ckb, parts))});
+          break;
+        }
+        case "output":
+        case "output-data": {
+          const {index, kind} = field;
+          lockReviewCheck(index < outputs.length, "missing output");
+          const framed = kind === "output-data";
+          const bytes = framed ? outputData[index] : outputs[index];
+          charge(bytes.length + (framed ? 4 : 0));
+          append(field, bytes, framed ? "u32-le" : "none");
+          break;
+        }
+        case "lock-args": {
+          const {kind, offset, length} = field;
+          lockReviewCheck(offset + length <= args.length, "range outside Lock args");
+          charge(length);
+          append({kind, index: head, offset, length}, args.subarray(offset, offset + length));
+          break;
+        }
+        case "witness-range": {
+          const {slot, offset, length} = field.range;
+          lockReviewCheck(slot < witnesses.length && offset + length <= witnesses[slot].length, "witness range outside slot");
+          charge(length);
+          append(field, witnesses[slot].subarray(offset, offset + length));
+          if (length) omitted.delete(slot);
+          break;
+        }
+      }
+    }
+  } else if (profile.kind === "resolved-segment") {
     const {segment} = profile;
     const {start, count} = segment.inputs;
     lockReviewCheck(group_inputs.every(i => start <= i && i < start + count), "incomplete Lock group in segment");

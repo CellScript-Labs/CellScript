@@ -37,7 +37,7 @@ fn both_profiles_bind_the_same_extra_with_distinct_frames() {
     assert_eq!(updates[2].frame, Frame::U64Le);
 
     let profile = Profile::ResolvedInputs { personalization: *b"ckb-default-hash", message: None };
-    let all = review(tx, &f.materialization, &f.cells, owner, profile).unwrap();
+    let all = review(tx, &f.materialization, &f.cells, owner, profile.clone()).unwrap();
     let mut preimage = tx.hash().as_slice().to_vec();
     preimage.extend_from_slice(cell.output.as_slice());
     preimage.extend_from_slice(cell.data.pack().as_slice());
@@ -148,23 +148,23 @@ fn checked_message_ranges_preserve_empty_and_reject_truncation_and_stale_observa
         assert!(replay(bad).is_err());
     }
     let profile = Profile::SecpSighash {};
-    assert!(review(tx, &f.materialization, &f.cells, [0; 32], profile).is_err());
-    assert!(review(tx, &f.materialization, &[], owner, profile).is_err());
+    assert!(review(tx, &f.materialization, &f.cells, [0; 32], profile.clone()).is_err());
+    assert!(review(tx, &f.materialization, &[], owner, profile.clone()).is_err());
     let mut cells = f.cells.clone();
     cells[0].data = Bytes::new();
-    assert!(review(tx, &f.materialization, &cells, owner, profile).is_err());
+    assert!(review(tx, &f.materialization, &cells, owner, profile.clone()).is_err());
     cells[0].out_point = OutPoint::default();
-    assert!(review(tx, &f.materialization, &cells, owner, profile).is_err());
+    assert!(review(tx, &f.materialization, &cells, owner, profile.clone()).is_err());
     let packed = tx.data();
     let supplied = [snapshot(&f.cells[0])];
     for length in 0..packed.as_slice().len() {
-        assert!(resolved::review(&packed.as_slice()[..length], &supplied, owner, profile).is_err());
+        assert!(resolved::review(&packed.as_slice()[..length], &supplied, owner, profile.clone()).is_err());
     }
     for count in [0, 64, 66] {
         let w = WitnessArgs::new_builder().lock(Some(Bytes::from(vec![0; count])).pack()).build();
         let changed = tx.as_advanced_builder().set_witnesses(vec![w.as_bytes().pack()]).build();
-        assert!(resolved::review(changed.data().as_slice(), &supplied, owner, profile).is_err());
-        assert!(review(&changed, &f.materialization, &f.cells, owner, profile).is_err());
+        assert!(resolved::review(changed.data().as_slice(), &supplied, owner, profile.clone()).is_err());
+        assert!(review(&changed, &f.materialization, &f.cells, owner, profile.clone()).is_err());
     }
 }
 
@@ -182,7 +182,7 @@ fn counted_segment_binds_observations_and_output_serialization() {
         message: WitnessRange { slot: 1, offset: 0, length: 6 },
         segment: Segment { inputs: one, outputs: one, cell_deps: empty, header_deps: empty },
     };
-    let checked = review(tx, &f.materialization, &f.cells, owner, profile).unwrap();
+    let checked = review(tx, &f.materialization, &f.cells, owner, profile.clone()).unwrap();
     let mut preimage = b"intent".to_vec();
     preimage.extend_from_slice(&1u32.to_le_bytes());
     preimage.extend_from_slice(tx.inputs().get(0).unwrap().as_slice());
@@ -201,4 +201,23 @@ fn counted_segment_binds_observations_and_output_serialization() {
     let mut changed = f.cells.clone();
     changed[0].data = Bytes::from_static(b"other");
     assert!(review(tx, &f.materialization, &changed, owner, profile).is_err());
+}
+
+#[test]
+fn selected_fields_match_ckb_molecule_reconstruction() {
+    use crate::signing::coverage::Field;
+    let f = fixture();
+    let tx = &f.transaction;
+    let owner = blake2b_256(f.cells[0].output.lock().as_slice());
+    let raw = tx.data().raw().as_builder().cell_deps(ckb_types::packed::CellDepVec::default()).build();
+    let profile = Profile::ResolvedFields {
+        personalization: *b"ckb-default-hash",
+        fields: vec![Field::RawWithoutCellDeps {}, Field::WitnessRange { range: WitnessRange { slot: 1, offset: 1, length: 3 } }],
+    };
+    let binding = review(tx, &f.materialization, &f.cells, owner, profile).unwrap();
+    let coverage = binding.message.coverage;
+    assert_eq!(coverage.updates[0].source, Source::RawWithoutCellDeps);
+    assert_eq!(coverage.updates[0].payload_hash, hex::encode(blake2b_256(raw.as_slice())));
+    assert_eq!(coverage.omitted_slots, [0]);
+    assert_eq!(binding.message.digest, blake2b_256([raw.as_slice(), b"nte"].concat()));
 }

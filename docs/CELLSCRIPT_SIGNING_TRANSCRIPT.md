@@ -214,6 +214,19 @@ selects a profile or a domain.
   the digest. This permits review before signing. A verifier must still
   require a valid seal and check its encoding, policy and key. Supply the
   exact 16-byte BLAKE2b personalization, including any protocol padding.
+* `ResolvedFields` streams one to 32 ordered fields. The 16 MiB message
+  cap counts repeated fields and their framing. Use the exact 16-byte
+  personalization. Every range is relative to an unframed payload.
+  `RawWithoutCellDeps` rebuilds the RawTransaction table with a canonical
+  empty CellDepVec and retains all other columns, including header deps.
+  It streams the table itself. `Output` selects the packed CellOutput by
+  absolute index and `OutputData` includes the little-endian u32 count.
+  `LockArgs` reads the selected group's first input Lock arguments.
+  `WitnessRange` reads a range in an absolute witness slot. No additional
+  transaction hash, witnesses, signers or lengths are implied. The caller
+  must enforce any required group cardinality, version, field order and
+  rules for excluded dependencies. In Rust, clone the owned profile before
+  passing it to multiple reviews.
 * `ResolvedSegment` starts with an unframed witness range under a 16-byte
   personalization. Four lists follow in order. Each contributes a u32
   little-endian count, including zero, then the selected items in order.
@@ -275,6 +288,29 @@ if (observed.descriptor !== approved.descriptor ||
   throw new Error("Lock signing request changed")
 }
 ```
+
+For a contract that signs the first output, its framed data, a slice
+of its Lock arguments and an eight-byte value from the first witness,
+select those fields explicitly. Byte order is preserved.
+
+```typescript
+const context = reviewResolvedLockMessage(packed, inputs, expectedLockHash, {
+  kind: "resolved-fields",
+  personalization: Array.from(new TextEncoder().encode("ckb-default-hash")),
+  fields: [
+    {kind: "output", index: 0},
+    {kind: "output-data", index: 0},
+    {kind: "lock-args", offset: 0, length: 28},
+    {kind: "witness-range", range: {slot: 0, offset: 17, length: 8}}
+  ]
+})
+```
+
+For the default digest of a raw transaction with empty CellDeps use
+`fields: [{kind: "raw-without-cell-deps"}]`. Changing only the dependencies
+can leave this digest unchanged while changing the packed hash and
+the programs available at execution. Recheck the actual dependencies
+and verifier identities before accepting the final transaction.
 
 Select `resolved-inputs`, `resolved-group` or `resolved-segment` only
 under the corresponding contract above. Supply exactly 16 initialization

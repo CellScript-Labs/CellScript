@@ -241,6 +241,29 @@ verifier identities belong to these deployments. The fixed-width control
 uses another verifier. Differences in total costs cannot isolate the
 effect of framing.
 
+## Generated wallets on resolved transactions
+
+[758b09883](https://github.com/CellScript-Labs/CellScript/commit/758b09883a25d93f3bf267e7c727b78539db5910)
+adds TypeScript review of four Lock profiles. Both assurance modes
+reproduced 49 archived reviews and passed 132 controlled changes each.
+
+* [Co-Build](https://github.com/CellScript-Labs/cellscript-cobuild/tree/64bd42d3642aa35a607eb8a8d75d8020cef27701/research/wallet-coverage)
+  compared five full traces including rejected placement and twenty
+  records covering the original and translated transactions. Each of
+  the latter checked changed owner, OutPoint and personalization.
+* [ML-DSA and Falcon](https://github.com/CellScript-Labs/cellscript-mldsa-falcon/tree/be46b0a74d815c032dfb63155b4b9072dd63248c/research/wallet-coverage)
+  checked 18 profiles on 12 transactions.
+  [SLH-DSA](https://github.com/CellScript-Labs/cellscript-quantum-resistant-lock/tree/baa9e4918f94f45448428b255e33e49109eb478b/research/wallet-coverage)
+  checked six profiles on four transactions. Each distinguished a seal
+  edit from a changed resolved data value and a mismatched OutPoint.
+
+Against ac132ff69 all 69 entries across twenty repositories retained
+identical ELF, EffectFacts and 2,421 ProofPlan records. Every entry passed
+independent artifact verification. Each mode passed 480 generated tests
+with 348 conditional skips. These checks replay historical transactions.
+The node receipts and verification outcomes belong to their original
+deployments.
+
 ## Feedback register
 
 | Observation | Reproduction and disposition |

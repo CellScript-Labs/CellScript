@@ -114,7 +114,7 @@ pub fn review_segment_extension(
     if !matches!(profile, super::Profile::ResolvedSegment { .. }) {
         return Err(invalid("only a resolved segment permits this extension"));
     }
-    let old = super::review(prior, prior_cells, lock_hash, profile)?;
+    let old = super::review(prior, prior_cells, lock_hash, profile.clone())?;
     let new = super::review(extended, extended_cells, lock_hash, profile)?;
     if old.coverage.group_inputs != new.coverage.group_inputs
         || !new.coverage.inputs.starts_with(&old.coverage.inputs)

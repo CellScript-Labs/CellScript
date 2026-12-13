@@ -39,3 +39,24 @@ assert.notEqual(review(tx, changed, lock, one).descriptor, cases.at(-1).expected
 assert.notDeepEqual(review(tx, changed, lock, one).digest, cases.at(-1).expected.digest)
 changed[0].output[0] ^= 1
 assert.throws(() => review(tx, changed, lock, one))
+
+const [raw, absent, ranges] = cases.filter(c => c.profile.kind === 'resolved-fields')
+assert.deepEqual(raw.expected.digest, absent.expected.digest)
+assert.notEqual(raw.expected.packed_hash, absent.expected.packed_hash)
+assert.deepEqual(raw.expected.coverage.omitted_slots, [0, 1, 2, 3, 4])
+const fields = f => review(tx, cells, lock, {...ranges.profile, fields:f})
+for (const f of [
+  [], Array(33).fill({kind:'raw-without-cell-deps'}),
+  [{kind:'output-data',index:2}], [{kind:'output',index:0.1}],
+  [{kind:'lock-args',offset:20,length:1}], [{kind:'lock-args',offset:1,length:0xffffffff}],
+  [{kind:'witness-range',range:{slot:5,offset:0,length:0}}],
+  [{kind:'raw-without-cell-deps',offset:0}], [{kind:'raw'}]
+]) assert.throws(() => fields(f))
+assert.notDeepEqual(fields(ranges.profile.fields.toReversed()).digest, ranges.expected.digest)
+assert.notDeepEqual(fields(ranges.profile.fields.slice(0,-1)).digest, ranges.expected.digest)
+const replaced = Uint8Array.from(tx)
+replaced[12 + 36] ^= 1
+const modified = review(replaced, cells, lock, raw.profile)
+assert.deepEqual(modified.digest, raw.expected.digest)
+assert.equal(modified.descriptor, raw.expected.descriptor)
+assert.notEqual(modified.packed_hash, raw.expected.packed_hash)
