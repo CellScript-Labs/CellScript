@@ -394,6 +394,33 @@ matched all 187 stable records and four individual group observations.
 The historical 0.36 claim remains separate. The candidate status is
 `NOT_PROVEN`.
 
+### Reviewing the signed CPC transaction
+
+At [8774afd8b](https://github.com/CellScript-Labs/CellScript/commit/8774afd8b3b11b3ab63a8bba7bd7d4ddbe635fd4)
+the CKB adapter constructs the policy probe and standard wallet transcript.
+The [Co-Build trials](https://github.com/CellScript-Labs/cellscript-cobuild/tree/2da8ab45a3d47f4ce1d0c3b2bf92f6bb9818c407/research/checked-dispatch)
+checked 108 policy approvals and 44 wallet requests on two new development
+chains. All 44 signed reviews matched the final Type observations, including
+the ordered calls and their proof hashes. The wallet signature changed the
+packed transaction while preserving the policy digest. Each trial rejected
+an earlier transaction hash during signed review. The observer still has
+to authenticate the loaded programs. Final admission requires all groups.
+
+The two deployments used the same Type and verifier binaries as the
+earlier driver. Ten signed transitions committed and 44 controls failed.
+The independent runs with full reservations measured the following costs.
+
+| Four approvals and a standard wallet | First trial, cycles | Repeat, cycles |
+| --- | ---: | ---: |
+| Five local Type checks before dispatch | 38,893,864 | 38,952,145 |
+| Local Type review of the signed candidate | 14,995,761 | 15,012,139 |
+| Committed transaction | 16,725,975 | 16,741,958 |
+
+Both sets of four receipts reproduced byte for byte. At this revision,
+all twenty operation reviews below reproduced 69 entries in both modes.
+Each mode checked 2,425 ProofPlan records. Generated SDK tests reported
+480 passes and 348 conditional skips per mode.
+
 ## Feedback register
 
 | Observation | Reproduction and disposition |
@@ -455,7 +482,8 @@ account commitment that confers no signing authority.
 Verify resolution and ordered reads inside the guest for every supported
 legacy profile. Bind branch selection and bounded iteration to executable
 evidence across the supported profiles. Extend the checked builder binding to the remaining
-signer policies. Check additional CPC policies beyond the single-Cell
-classical and hybrid experiments.
+signer policies. Extend the execution checks beyond the single-Cell
+unanimous CPC policy and its standard wallet. In particular, demonstrate
+how the signer selects a branch when the policy inspects the seal itself.
 Repeat the assurance checks for any deployment whose executable changes after 48f9aa41b.
 Full backend acceptance and ABI approval remain open.
