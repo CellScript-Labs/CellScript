@@ -1,3 +1,5 @@
+mod default_domain;
+
 use std::collections::HashSet;
 
 use super::{
@@ -10,6 +12,9 @@ pub(crate) const SOURCE_BYTES_EQUAL_MEMORY_HELPER: &str = "__ckb_source_bytes_eq
 pub(crate) const SOURCE_BYTES_ZERO_HELPER: &str = "__ckb_source_bytes_zero";
 
 pub(crate) fn optimize_runtime_operations(module: &mut IrModule, diagnostics: crate::CompilerDiagnostics) {
+    if diagnostics.enabled(crate::OptimizationPass::ConstantFolding) && diagnostics.enabled(crate::OptimizationPass::DeadCode) {
+        default_domain::fold(module);
+    }
     if diagnostics.enabled(crate::OptimizationPass::ExactCellEquality) {
         optimize_exact_cell_data_equality(module);
     }

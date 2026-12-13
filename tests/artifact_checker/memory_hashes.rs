@@ -281,3 +281,66 @@ fn memory_hash_complete_dependency_bodies_reject_rebound_writes_and_call_targets
     ]);
     assert_code(&changed, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
 }
+
+#[test]
+fn relaxed_branches_preserve_the_physical_address_of_a_literal_script_hash_input() {
+    use cellscript::EntryWitnessArg as A;
+    use ckb_testtool::ckb_types::{bytes::Bytes, packed, prelude::*};
+
+    // Put enough bounded stores before the literal to force branch relaxation.
+    // The Script's code hash occupies the entire read-only section.
+    let pushes = "        bytes.push(x as u8);\n".repeat(100);
+    let source = format!(
+        r#"module literal_address;
+action verify(witness x: u64, witness issuer: Hash, witness expected: ScriptHash) -> u64 {{
+    let mut n = x;
+    if x > 0 {{
+        let mut bytes: Vec<u8> = Vec::new();
+{pushes}        n = bytes.len();
+    }}
+    let code = Hash::from_bytes(b"0123456789abcdef0123456789abcdef");
+    let descriptor = script::new(code, 4, script::args(issuer));
+    require script::hash(descriptor) == expected;
+    return n;
+}}"#
+    );
+    let compiled = compile(&source, options(CompilerDiagnostics::default())).unwrap();
+    let issuer = [7; 32];
+    let script = packed::Script::new_builder()
+        .code_hash((*b"0123456789abcdef0123456789abcdef").pack())
+        .hash_type(4u8)
+        .args(Bytes::from(issuer.to_vec()).pack())
+        .build();
+    for (x, expected_exit) in [(0, 0), (1, 100)] {
+        let payload = compiled.metadata.actions[0]
+            .entry_witness_args(&[A::U64(x), A::Hash(issuer), A::Hash(script.calc_script_hash().unpack())])
+            .unwrap();
+        let mut tx = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+        tx.current_type_script_input_indices = vec![0];
+        tx.witnesses = vec![packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build().as_bytes()];
+        let execution = ckb_script_runner::execute_cellscript_script(cellscript::strip_vm_abi_trailer(&compiled.artifact_bytes), &tx);
+        assert_eq!(execution.exit_code, expected_exit);
+    }
+
+    let valid = Fixture::from_result(compiled);
+    valid.check().unwrap();
+    let (elf, pc, _) = call(&valid, "__ckb_script_hash");
+    let low = definition(&elf, pc, 10);
+    let word = |address| elf.instructions.iter().find(|i| i.address == address).unwrap().word;
+    let high = low - 4;
+    assert_eq!(word(high) & 0xfff, 0x517);
+    assert_eq!(word(low) & 0xfffff, 0x50513);
+    assert!(elf.instructions.windows(2).any(|pair| pair[1].address < high
+        && pair[0].word & 0x7f == 0x63
+        && pair[1].word & 0xfff == 0x06f
+        && elf.control_flow.iter().any(|edge| edge.address == pair[1].address && edge.target.abs_diff(edge.address) > 4096)));
+    let offset = i64::from(word(low) as i32 >> 20);
+    let base = high as i64 + i64::from((word(high) & 0xfffff000) as i32);
+    assert_eq!((base + offset) as u64, elf.rodata.address);
+    assert_eq!(elf.rodata.size, 32);
+    for delta in [-1, 1] {
+        let mut changed = valid.clone();
+        changed.replace_machine_word(low, addi(10, 10, offset + delta));
+        assert_code(&changed, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
+    }
+}

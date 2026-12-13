@@ -988,6 +988,15 @@ impl CodeGenerator {
         let unaligned = crate::ir::checked_fixed_size(next_cell_slot.checked_add(RUNTIME_EXPR_TEMP_SIZE + RUNTIME_SCRATCH_SIZE + 16))?;
         self.storage.frame_size = crate::ir::checked_fixed_size(unaligned.checked_add(15).map(|size| size & !15))?;
         self.bounded_index_heads = self.bounded_index_heads_for(body, params);
+        // A loop header or join can merge different lengths. Straight-line
+        // bodies retain exact stack offsets throughout lifetime checking.
+        let mut targets = HashSet::new();
+        targets.extend(body.blocks.first().map(|entry| entry.id));
+        self.collection_length_may_merge = body.blocks.iter().any(|block| match block.terminator {
+            IrTerminator::Jump(next) => !targets.insert(next),
+            IrTerminator::Branch { then_block, else_block, .. } => !targets.insert(then_block) || !targets.insert(else_block),
+            IrTerminator::Return(_) => false,
+        });
         let outgoing_bytes = body
             .blocks
             .iter()

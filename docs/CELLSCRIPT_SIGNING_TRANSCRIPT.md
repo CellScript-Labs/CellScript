@@ -43,12 +43,25 @@ This test vector hashes `abc` under `ckb-tcob-sighash`. The expected digest is
 
 ## Review and replay
 
-The compiler records typed local IDs for the five operands and result at
-each entry, block and operation. The independent checker reconstructs the
-sites, checks runtime access attribution and checks the streaming machine
-contract including personalization padding and initialization. ProofPlan
-reports the runtime operation. Neither review can infer the intended scope
-of a signature from a dynamic offset.
+The compiler records typed local IDs for offsets, lengths, prefix, suffix
+and result at each entry, block and operation. A personalized operation
+also names its domain local with `{"kind":"local","id":n}`. The fixed gather
+binds `{"kind":"ckb-default-hash"}` and has four operands. The independent
+checker reconstructs both forms, checks their respective runtime accesses
+and verifies the streaming machine contract. ProofPlan records how the
+domain is initialized. Dynamic offsets still require application review.
+
+With constant folding and dead-code elimination enabled, a private
+16-byte literal equal to `ckb-default-hash` immediately preceding the
+personalized call can use the fixed gather. This removes the temporary
+vector and its writes. Shared vectors, short or different domains,
+intervening operations and bodies with tracked borrows keep the original
+path. No span reads are merged or reordered.
+
+Use `Site::digest(&input, packed)` to evaluate an admitted site in Rust.
+This method and both generated TypeScript evaluators reject any other
+domain at a fixed gather. Rebuild metadata and builders together. The
+previous numeric domain field is no longer accepted.
 
 The Rust `cellscript_artifact_checker::transcript::PackedTranscript` exposes
 `chunks`, `descriptor_hash` and `digest`. Descriptors use u32 packed byte
@@ -60,8 +73,24 @@ operation. Both evaluators require actual argument values and packed bytes.
 The site index selects an admitted operation. The caller must independently
 bind the provided values to the execution and the correct deployment.
 
+Use `reviewPackedTranscript(index, packed, input)` to compare a wallet
+review with a Rust signing request. Match `descriptorHash` against the
+request descriptor and `digest` against the message digest, both lowercase
+hex without a prefix. Independently match the site, preparation, deployed
+executable and policy. The review preserves the order of direct reads,
+including repeated and zero-length spans. Its exclusions are the complement
+of their union in the packed transaction. Bytes outside those reads may
+still affect prefix or suffix computation or another signer's message.
+The summary grants no write permission.
+
+The descriptor hash uses CKB BLAKE2b-256 over the profile name in UTF-8,
+one zero byte and compact JSON. Field order is `personalization`, `prefix`,
+`spans`, `suffix`. Local bytes are unsigned decimal arrays. Each span
+contains `offset` followed by `length`. The checker hashes the typed Rust
+value and the generated SDK reconstructs these fields explicitly.
+
 CSARG and CSPOL encoding and ordinary signing remain unchanged. This profile
-does not specify direct messages, arbitrary control flow, CPC key transitions,
+does not by itself specify direct messages, arbitrary control flow, CPC key transitions,
 or a complete Co-Build, channel or post-quantum signing scheme. Preserve
 opaque protocol bytes and use the protocol's signer and final transaction
 verification when the required scope cannot be reproduced.
@@ -86,11 +115,12 @@ use test keys and synthetic resolved Cells. Run them with
    to parse as WitnessArgs.
 3. Obtain requests from `ready`. Fixed spans reading another seal wait for
    that writer. Self-coverage, cycles, unknown predecessors and overlapping
-   writes reject. A variable-length seal can shift witness framing. In that
-   case, reads are limited to the bytes before the witness vector. A read
-   of the transaction size waits for all variable-length writers.
+   writes reject. With variable-length seals, use the logical witness
+   selectors below for reads inside the witness vector. A read of the
+   transaction size waits for all variable-length writers.
 4. A request identifies the exact preparation and ordered plan, writer,
-   descriptor, message digest and predecessor seal commitments. The protocol
+   resolved packed transcript, descriptor hash, message digest and
+   predecessor seal commitments. The protocol
    determines the message actually signed. Session identifiers are host
    coordination data and confer no cryptographic replay protection by
    themselves. Check each response with `submit`. A failed stage leaves
@@ -99,7 +129,8 @@ use test keys and synthetic resolved Cells. Run them with
 5. Save responses in acceptance order. Pass them to `resume` on the same
    prepared session to replay all checks. For an extension, prepare the new
    transaction independently. `extend_from` requires matching chain identity,
-   writer position and declaration, digest, predecessor commitments, explicit
+   writer position and declaration, resolved coordinates, digest, predecessor
+   commitments, explicit
    permission per response and renewed verification. The application must
    check the old and new transaction and reject unauthorized extensions.
    Request new signatures for remaining writers.
@@ -109,5 +140,92 @@ use test keys and synthetic resolved Cells. Run them with
    verifier, before claiming node acceptance.
 
 Use external construction and explicit verification for opaque signers,
-raw-slot writes, variable framing that needs witness reads, and other
-unsupported operations. The adapter has no implicit authority provider.
+raw-slot writes and unsupported operations. The adapter has no implicit
+authority provider.
+
+### Reads across changing witness sizes
+
+Each writer supplies a [Transcript](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/reads.rs).
+The ordered reads are part of the authorized plan. Each request includes
+the concrete packed transcript for independent digest and descriptor replay.
+The signing session identity uses `cellscript-packed-signing-session-v2`.
+Prepare a new session when changing plans. There is no import of v1 sessions.
+
+| Read | Bytes and prerequisites |
+| --- | --- |
+| `Packed` | An absolute range. If a seal can resize, the range must end before or at the witness vector start. |
+| `Witness` | One complete witness payload without the Molecule Bytes count. Wait for all writers in it and earlier slots that can move its start. |
+| `FramedWitness` | As above, with the current payload size as a little-endian u64 appended to the local prefix. It must be the first read and fit the 256-byte prefix limit. |
+| `Seal` | A named writer's final lock bytes. Wait for that writer and any preceding variable-width seals that can shift its position. |
+
+For a single extra witness, a standard wallet can supply the transaction
+hash, framed zero-normalized group head and any other fixed group material
+as its prefix, then read `FramedWitness { slot: 1 }`. The application
+checks the precise group, normalization and presence rules. Additional
+interleaved length words, arbitrary branches and external input resolution
+are outside this profile.
+
+The session checks the initial layout and re-resolves reads against the
+current serialized transaction before dispatch and after each response.
+A changed coordinate invalidates an imported response even if its digest
+is identical. Empty witness payloads occupy an explicit zero-length read.
+An absent slot rejects. A read of a resizable writer's own output or a
+cycle of structural dependencies rejects before dispatch.
+
+## Cryptographic Policy Cell rotation
+
+The CKB adapter's [CPC module](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/cpc.rs)
+implements a native unanimous rotation profile for [#145](https://github.com/CellScript-Labs/CellScript/issues/145).
+A CPC is a Cell whose Type controls changes to a set of signing rights.
+The stable authorization identity is the full hash of the deployed Type
+Script. One input funds one successor with the same capacity and Lock.
+This profile uses a data2 Type. An origin has empty data and no Type.
+The application and the Type must enforce a unique origin, the permitted
+initial keys and the admissible transitions.
+
+The versioned message is BLAKE2b-256 with personalization
+`cs-cpc-auth-v1`. Stream the 32-byte Type Script hash, then the entire
+Molecule RawTransaction. The descriptor reads one packed range starting
+at byte 12. The same transaction commits to the previous OutPoint, all
+dependencies, the successor Type and its data. Replacing a policy consumes
+its predecessor. A new revision must be exactly one greater, with no wrap.
+The CPC message excludes witnesses. A separate input Lock can sign the
+extra witness after the CPC writers finish. Each verifier must explicitly
+support this exact 32-byte prehash. Use a different contract for a direct
+message, a different prehash or a historical signing convention.
+
+1. Authenticate the deployment and input. Pass a materialization, original
+   policy Type, interface identity, live Cell observation and any pinned
+   one-way algorithm replacement to `Transition::resolve`. The adapter
+   checks the prepared transaction, bundle, mode, network, input OutPoint,
+   CellOutput and data against live resolution. It requires the direct
+   Type group and checks the successor and any predecessor against its
+   Script. The application supplies an exact, version-checking decoder
+   for Cell data. Its algorithm numbers, key identities, verifier hashes,
+   seal sizes and message contract must agree with the approved deployment.
+2. Inspect the returned `Plan`. Each policy has one member per algorithm
+   in strictly increasing order. All current members approve, followed by
+   the new members in successor order. A retained key signs once. The
+   application can authorize a specific single-algorithm replacement by
+   pinning `Rotation { from, to }` independently of the transaction.
+   A hybrid cannot drop an algorithm. A changed verifier or encoding for
+   a retained algorithm requires another policy contract.
+3. The second witness is a dedicated, canonical WitnessArgs. Its lock
+   field contains consecutive zeros. Supply one nonzero placeholder width
+   per approval in `Transition::placeholders`. The final widths come from
+   the verifier contracts. A wallet reading the extra must bind its final
+   length and payload.
+   Other fields must be absent. The plan binds signer requests to the
+   network, deployed identity, interface, old Cell, old and new policies,
+   rotation rule, raw transaction and ordered transcript. The binding is
+   coordination data. The Type must independently enforce spending rules.
+4. Add the ordinary Lock writer and construct a `Session`. Check the full
+   proposed operation and writer set in `Authority::authorize`, independently
+   verify each seal with its selected algorithm in `verify`, and run every
+   Script group on the final bytes in `verify_final`. Re-resolve liveness
+   before submitting. A plan cannot establish a live Cell, signature,
+   independent human control of two keys, or a chain commitment.
+
+The session limit includes the additional Lock writer. Use
+`cargo test --locked -p cellscript-ckb-adapter` for the policy and session
+tests. These host tests do not establish acceptance by a deployed Type.

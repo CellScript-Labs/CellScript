@@ -641,6 +641,52 @@ action verify(witness expected: Hash) -> u64 {{
 }
 
 #[test]
+fn personalized_transaction_accepts_loop_built_prefix_and_span_vectors() {
+    let source = r#"
+module dynamic_prefix;
+public action verify(witness expected: Hash) {
+    let mut prefix: Vec<u8> = Vec::new();
+    for i in 0..256 { prefix.push(i as u8); }
+    let mut offsets: Vec<u64> = Vec::new();
+    let mut lengths: Vec<u64> = Vec::new();
+    for i in 0..32 {
+        offsets.push(i);
+        lengths.push(0);
+    }
+    let empty: Vec<u8> = [];
+    require ckb::transaction_blake2b_personalized(offsets, lengths, prefix, empty, empty) == expected;
+}
+"#;
+    let bytes = (0..=255u8).collect::<Vec<_>>();
+    let expected = blake2b_simd::Params::new().hash_length(32).hash(&bytes);
+    execute(source, &[EntryWitnessArg::Hash(expected.as_bytes().try_into().unwrap())]);
+}
+
+#[test]
+fn scalar_push_refuses_the_first_element_outside_its_private_buffer() {
+    for (ty, count) in [("u8", 256), ("u16", 128), ("u32", 64), ("u64", 32)] {
+        let source = format!(
+            "module full; action verify() {{ let mut values: Vec<{ty}> = Vec::new();
+             for i in 0..{count} {{ values.push(i as {ty}); }}
+             require values.len() == {count};
+             values.push(0 as {ty}); }}"
+        );
+        for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+            let result = cellscript::compile_with_executable_surface_policy(
+                &source,
+                CompileOptions { target: Some("riscv64-elf".into()), diagnostics, ..Default::default() },
+                ExecutableSurfacePolicy::DenyFailClosed,
+            )
+            .unwrap();
+            result.validate().unwrap();
+            let fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+            let execution = ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, &fixture);
+            assert_eq!(execution.exit_code, 21, "{ty}: {execution:?}");
+        }
+    }
+}
+
+#[test]
 fn personalized_transaction_domains_match_independent_cobuild_vectors() {
     for (domain, expected) in [
         (b"ckb-tcob-sighash", "ab981f884d40f582e525d7ff161a581dadcfc766634c4ae410a63be993c99849"),
@@ -752,5 +798,70 @@ fn personalized_transaction_uses_packed_order_including_repeated_spans() {
                 tx.as_advanced_builder().set_witnesses(witnesses).build()
             });
         assert_eq!(execution.exit_code, if variation == 0 { 0 } else { 5 }, "case {variation}: {execution:?}");
+    }
+}
+
+#[test]
+fn personalized_default_hash_folds_only_a_private_complete_literal() {
+    use cellscript_artifact_checker::transcript::{PackedTranscript, Personalization, Span};
+    let domain = cellscript::CKB_DEFAULT_HASH_PERSONALIZATION;
+    let source = personalized_source(domain, b"pre", b"post", &[16, 0, 16], &[3, 0, 3]);
+    let fixed = source.lines().filter(|line| !line.contains("let domain:")).collect::<Vec<_>>().join("\n").replace(
+        "transaction_blake2b_personalized(offsets, sizes, prefix, suffix, domain)",
+        "transaction_blake2b_gather(offsets, sizes, prefix, suffix)",
+    );
+    let build = |text: &str, diagnostics| {
+        let result = cellscript::compile_with_executable_surface_policy(
+            text,
+            CompileOptions {
+                target: Some("riscv64-elf".into()),
+                target_profile: Some("ckb".into()),
+                diagnostics,
+                ..Default::default()
+            },
+            ExecutableSurfacePolicy::DenyFailClosed,
+        )
+        .unwrap();
+        result.validate().unwrap();
+        cellscript::proof_plan::soundness::validate_metadata(&result.metadata, true).unwrap();
+        result
+    };
+    let folded = build(&source, CompilerDiagnostics::default());
+    let ordinary = build(&fixed, CompilerDiagnostics::default());
+    let runtime = &folded.metadata.runtime;
+    assert_eq!(runtime.signing_transcripts.len(), 1);
+    let site = &runtime.signing_transcripts[0];
+    assert_eq!(site.personalization, Personalization::CkbDefaultHash);
+    assert!(ordinary.artifact_bytes == folded.artifact_bytes, "{} vs {}", ordinary.artifact_bytes.len(), folded.artifact_bytes.len());
+    assert_eq!(ordinary.metadata.runtime.signing_transcripts, runtime.signing_transcripts);
+    assert!(runtime
+        .proof_plan
+        .iter()
+        .any(|p| p.category == "transaction-transcript" && p.coverage[0] == "initialization:ckb-default-hash"));
+    let mut changed = folded.metadata.clone();
+    changed.runtime.signing_transcripts[0].personalization = Personalization::Local { id: site.prefix };
+    assert!(cellscript::validate_compile_metadata(&changed, folded.artifact_format).is_err());
+    let packed = [7; 32];
+    let mut input = PackedTranscript {
+        personalization: domain.to_vec(),
+        prefix: b"pre".to_vec(),
+        spans: vec![Span { offset: 16, length: 3 }, Span { offset: 0, length: 0 }, Span { offset: 16, length: 3 }],
+        suffix: b"post".to_vec(),
+    };
+    assert_eq!(site.digest(&input, &packed).unwrap(), input.digest(&packed).unwrap());
+    input.personalization[15] ^= 1;
+    assert!(site.digest(&input, &packed).is_err());
+    let mut adjacent = *domain;
+    adjacent[15] ^= 1;
+    for (text, diagnostics) in [
+        (source.clone(), CompilerDiagnostics::default().without(cellscript::OptimizationPass::ConstantFolding)),
+        (source.clone(), CompilerDiagnostics::default().without(cellscript::OptimizationPass::DeadCode)),
+        (personalized_source(&adjacent, &[], &[], &[], &[]), CompilerDiagnostics::default()),
+        (personalized_source(&domain[..15], &[], &[], &[], &[]), CompilerDiagnostics::default()),
+        (source.replace("prefix, suffix, domain", "domain, suffix, domain"), CompilerDiagnostics::default()),
+        (source.replace("require digest", "require domain.len() == 16; require digest"), CompilerDiagnostics::default()),
+    ] {
+        let result = build(&text, diagnostics);
+        assert!(matches!(result.metadata.runtime.signing_transcripts[0].personalization, Personalization::Local { .. }), "{text}");
     }
 }

@@ -719,6 +719,40 @@ impl CodeGenerator {
         Ok(())
     }
 
+    fn emit_stack_scalar_push(&mut self, collection: &IrVar, value: &IrOperand, width: usize) -> bool {
+        let Some(failure) = self.shared_failure_label(CellScriptRuntimeError::CollectionBoundsInvalid) else { return false };
+        let store = match width {
+            1 => StoreOp::Byte,
+            2 => StoreOp::Half,
+            4 => StoreOp::Word,
+            8 => StoreOp::Double,
+            _ => return false,
+        };
+        // Load the value before the pointer so large offsets can use scratch.
+        // t4 owns the start, t0 the count and t1 the new scalar.
+        self.emit_operand_to_register("t1", value);
+        self.emit_stack_load_with_avoid("t4", self.scalar_slot_offset(collection.id), &["t1"]);
+        self.emit_load(LoadOp::Double, "t0", "t4", -8);
+        if width == 1 {
+            self.emit("add t5, t4, t0");
+        } else {
+            // Check the count before scaling to exclude wrapped offsets.
+            self.emit(format!("li t3, {}", RUNTIME_COLLECTION_BUFFER_SIZE / width));
+            self.emit(format!("bgeu t0, t3, {failure}"));
+            self.emit(format!("slli t2, t0, {}", width.trailing_zeros()));
+            self.emit("add t5, t4, t2");
+        }
+        // The checker can prove the entire write interval even when a
+        // loop join has erased its knowledge of the current length.
+        self.emit_add_immediate("t3", "t4", (RUNTIME_COLLECTION_BUFFER_SIZE - width) as i64);
+        self.emit(format!("bltu t5, t4, {failure}"));
+        self.emit(format!("bltu t3, t5, {failure}"));
+        self.emit_store(store, "t1", "t5", 0);
+        self.emit_add_immediate("t0", "t0", 1);
+        self.emit_store(StoreOp::Double, "t0", "t4", -8);
+        true
+    }
+
     fn emit_stack_collection_push(&mut self, collection: &IrOperand, value: &IrOperand) -> bool {
         let IrOperand::Var(collection) = collection else {
             return false;
@@ -734,6 +768,9 @@ impl CodeGenerator {
         }
 
         self.emit(format!("# cellscript abi: stack collection push element_size={}", width));
+        if self.collection_length_may_merge && fixed_scalar_operand_width(value) == Some(width) {
+            return self.emit_stack_scalar_push(collection, value, width);
+        }
         self.emit_stack_load("t4", self.scalar_slot_offset(collection.id));
         self.emit_load(LoadOp::Double, "t0", "t4", -8);
         self.emit(format!("li t1, {}", width));

@@ -779,6 +779,7 @@ pub struct CodeGenerator {
     /// These can lower directly to a branch without a stack round trip.
     branch_only_vars: BTreeSet<usize>,
     bounded_index_heads: HashSet<BlockId>,
+    collection_length_may_merge: bool,
     /// Fixed-byte parameter pointer slots backed by a separate ABI length word.
     fixed_byte_param_size_offsets: HashMap<usize, usize>,
     /// Fixed-width aggregate pointer slots backed by ABI bytes, keyed by IR variable id.
@@ -1024,6 +1025,7 @@ impl CodeGenerator {
             stack_vector_argument_buffers: BTreeMap::new(),
             branch_only_vars: BTreeSet::new(),
             bounded_index_heads: HashSet::new(),
+            collection_length_may_merge: false,
             fixed_byte_param_size_offsets: HashMap::new(),
             aggregate_pointer_sources: HashMap::new(),
             tuple_call_return_vars: HashMap::new(),

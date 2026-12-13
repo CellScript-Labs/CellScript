@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+The compiler folds a private, immediately preceding `ckb-default-hash`
+literal into the existing transaction gather. [Signing sites](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md)
+distinguish fixed and local domains across the compiler, independent
+checker and generated SDK. Regenerate artifacts and builders together
+with cache generation v366.
+
+The independent checker evaluates PC-relative addresses at the original
+ELF instruction after branch relaxation. This corrects a false V2420 on
+a literal Script code hash while preserving exact read-only bounds. Cache
+generation v365 separates results checked with the new address calculation.
+
+The CKB adapter [resolves logical signing reads](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#reads-across-changing-witness-sizes)
+after seal resizing. Requests expose exact packed ranges. Wallets can
+commit to a length-framed extra after all its writers finish. CPC plans
+now specify each placeholder width separately from the final proof size.
+
+Generated TypeScript builders with packed transcript sites expose
+[wallet review](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#review-and-replay)
+for the resolved parameters, descriptor hash, ordered reads and excluded
+ranges. Repeated reads remain visible even when their coverage overlaps.
+
+The CKB adapter can plan [Cryptographic Policy Cell rotations](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#cryptographic-policy-cell-rotation)
+from resolved ProtocolBundle inputs. It requires incumbent approval and
+new key participation. Applications pin the deployed Type, state codec,
+permitted algorithm migration and verifier contracts.
+
+Stack vectors can build scalar transcript inputs in loops. When control
+flow can merge different lengths, the backend now emits explicit address
+bounds that the independent checker can verify. Existing capacity limits
+and the collection failure code remain unchanged.
+
 The CKB adapter coordinates [explicit signing stages](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#prepared-signing-sessions)
 for disjoint lock ranges. Applications supply authorization, signature and
 final transaction checks. The adapter can replay saved responses and recheck

@@ -2273,6 +2273,7 @@ action verify(witness expected: Hash) -> u64 {
     let suffix: Vec<u8> = [98, 99];
     let domain: Vec<u8> = [99, 107, 98];
     require ckb::transaction_blake2b_personalized(offsets, sizes, prefix, suffix, domain) == expected;
+    require ckb::transaction_blake2b_gather(offsets, sizes, prefix, suffix) != expected;
     return 0;
 }
 "#).unwrap();
@@ -2289,12 +2290,20 @@ action verify(witness expected: Hash) -> u64 {
     }).collect();
     let mixed = [b"a".as_slice(), &payload[16..147], &payload[..12], &payload[16..147], b"bc"].concat();
     let expected = blake2b_simd::Params::new().hash_length(32).personal(b"ckb").hash(&mixed);
+    use cellscript_artifact_checker::transcript::{PackedTranscript, Span};
+    let resolved = PackedTranscript {
+        personalization: b"ckb".to_vec(), prefix: vec![97],
+        spans: vec![Span {offset:16, length:131}, Span {offset:0, length:12}, Span {offset:16, length:131}],
+        suffix: vec![98,99],
+    };
     let program = r#"
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {signingTranscripts,packedTranscriptDigest} from './src/index.ts'
+import {signingTranscripts,packedTranscriptDigest,reviewPackedTranscript} from './src/index.ts'
 const manifest = JSON.parse(readFileSync(new URL('./cellscript-builder-manifest.json',import.meta.url)))
-assert.equal(signingTranscripts.length,1)
+assert.equal(signingTranscripts.length,2)
+assert.equal(signingTranscripts[0].personalization.kind,'local')
+assert.deepEqual(signingTranscripts[1].personalization,{kind:'ckb-default-hash'})
 assert.deepEqual(manifest.signing_transcripts,signingTranscripts)
 const bytes = text => new TextEncoder().encode(text)
 const packed = Uint8Array.from({length:200},(_,i)=>i)
@@ -2306,7 +2315,34 @@ for(const [domain, hash] of [
   ['ckb-tcob-otxhash','966675753f4795dc6d01a2ac5cb9019e06806f4ea812adf16f38d7ca4588b00c'],
 ]) assert.equal(digest({...base,personalization:bytes(domain)}),hash)
 const span = (offset,length)=>({offset,length})
-assert.equal(digest({...base,spans:[span(16,131),span(0,12),span(16,131)]}),process.argv[2])
+const request = {...base,spans:[span(16,131),span(0,12),span(16,131)]}
+const review = input => reviewPackedTranscript(0,packed,input)
+const report = review(request)
+assert.equal(report.digest,process.argv[2])
+assert.equal(report.descriptorHash,process.argv[4])
+assert.deepEqual(report.reads,request.spans)
+assert.deepEqual(report.excluded,[span(12,4),span(147,53)])
+assert.equal(report.prefix,'61')
+assert.equal(report.suffix,'6263')
+assert.equal(report.personalization,'636b62')
+assert.equal(report.site.entry,signingTranscripts[0].entry)
+assert.match(report.summary,/\[16, 147\), \[0, 12\), \[16, 147\)/)
+const padded = review({...request,personalization:Uint8Array.of(99,107,98,0)})
+assert.equal(padded.digest,report.digest)
+assert.notEqual(padded.descriptorHash,report.descriptorHash)
+const nested = review({...base,spans:[span(7,4),span(0,20),span(20,180)]})
+assert.deepEqual(nested.excluded,[])
+assert.deepEqual(review({...base,spans:[span(200,0)]}).excluded,[span(0,200)])
+assert.deepEqual(review(base).excluded,[span(0,200)])
+request.spans[0].offset = 1
+assert.equal(report.reads[0].offset,16)
+assert.throws(()=>reviewPackedTranscript(1,packed,request),/fixed transcript domain/)
+const fixed = {...base,personalization:bytes('ckb-default-hash')}
+assert.equal(digest(fixed,1),digest(fixed))
+assert.equal(reviewPackedTranscript(1,packed,fixed).descriptorHash,review(fixed).descriptorHash)
+assert.throws(()=>digest({...fixed,personalization:bytes('ckb-default-hasX')},1),/fixed transcript domain/)
+assert.throws(()=>reviewPackedTranscript(2,packed,request))
+assert.throws(()=>review({...base,spans:[span(199,2)]}))
 for (const [size, hash] of JSON.parse(process.argv[3])) {
   const spans = [span(0,Math.min(200,size)),span(0,Math.max(0,size-200))]
   assert.equal(digest({...base,prefix:bytes(''),suffix:bytes(''),spans}),hash)
@@ -2314,11 +2350,12 @@ for (const [size, hash] of JSON.parse(process.argv[3])) {
 for(const bad of [{personalization:new Uint8Array(17)}, {prefix:new Uint8Array(257)},
   {spans:[span(201,0)]}, {spans:[span(199,2)]}, {spans:[span(-1,1)]},
   {spans:[span(0,0.5)]}, {spans:Array(33).fill(span(0,0))}]) assert.throws(()=>digest({...base,...bad}))
-assert.throws(()=>digest(base,1))
+assert.throws(()=>digest(base,1),/fixed transcript domain/)
+assert.throws(()=>digest(base,2))
 "#;
     let smoke = package.join("transcript.mjs");
     std::fs::write(&smoke,program).unwrap();
     let run = Command::new("node").arg("--experimental-strip-types").arg(smoke)
-        .arg(hex::encode(expected.as_bytes())).arg(serde_json::to_string(&cases).unwrap()).output().unwrap();
+        .arg(hex::encode(expected.as_bytes())).arg(serde_json::to_string(&cases).unwrap()).arg(resolved.descriptor_hash().unwrap()).output().unwrap();
     assert!(run.status.success(),"{}",String::from_utf8_lossy(&run.stderr));
 }

@@ -275,6 +275,7 @@ impl State {
 }
 
 pub(super) struct CellEffects<'a> {
+    pub actual_addresses: Option<&'a BTreeMap<u64, u64>>,
     pub cells: &'a cells::Checked,
     pub selections: &'a crate::cell_selection::machine::Checked,
     pub view_calls: &'a view_calls::Calls,
@@ -303,6 +304,7 @@ pub(super) fn validate(
     let owners = record.blocks.iter().map(|block| (block.range.start, block)).collect();
     let entries = record.entries.iter().map(|entry| (entry.id.as_str(), entry)).collect();
     let mut proof = Proof {
+        actual_addresses: effect.actual_addresses,
         record,
         elf,
         words,
@@ -425,6 +427,7 @@ pub(super) fn validate(
 }
 
 struct Proof<'a> {
+    actual_addresses: Option<&'a BTreeMap<u64, u64>>,
     record: &'a VerifiedLoweringRecord,
     elf: &'a ParsedElf,
     words: BTreeMap<u64, u32>,
@@ -1058,7 +1061,15 @@ impl Proof<'_> {
                         }
                     }
                     0x37 => state.registers[rd] = Value::Constant(i64::from((word & 0xfffff000) as i32)),
-                    0x17 => state.registers[rd] = Value::Constant((pc as i64).wrapping_add(i64::from((word & 0xfffff000) as i32))),
+                    0x17 => {
+                        // AUIPC observes the physical instruction address. Removing
+                        // relaxed jumps moves logical PCs but leaves .rodata in place.
+                        let address = match self.actual_addresses {
+                            Some(map) => *map.get(&pc).ok_or_else(|| invalid("AUIPC has no physical instruction address"))?,
+                            None => pc,
+                        };
+                        state.registers[rd] = Value::Constant((address as i64).wrapping_add(i64::from((word & 0xfffff000) as i32)));
+                    }
                     0x33 if kind == 0 && word >> 25 == 0 => state.registers[rd] = state.registers[rs1].add(state.registers[rs2]),
                     0x33 if kind == 0 && word >> 25 == 1 => {
                         state.registers[rd] = match (state.registers[rs1], state.registers[rs2]) {

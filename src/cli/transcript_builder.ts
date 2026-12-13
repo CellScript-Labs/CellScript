@@ -84,6 +84,15 @@ export function packedTranscriptDigest(index: number, packed: Uint8Array, input:
       !Array.isArray(input.spans) || input.spans.length > 32) {
     throw new Error("Unknown transcript site or out-of-bounds parameters");
   }
+  const kind: string = signingTranscripts[index].personalization.kind;
+  if (kind === "ckb-default-hash") {
+    const domain = new TextEncoder().encode("ckb-default-hash");
+    if (input.personalization.length !== domain.length || domain.some((b, i) => input.personalization[i] !== b)) {
+      throw new Error("Incorrect fixed transcript domain");
+    }
+  } else if (kind !== "local") {
+    throw new Error("Unknown transcript domain binding");
+  }
   const chunks = [input.prefix];
   for (const {offset, length} of input.spans) {
     if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) ||
@@ -94,4 +103,63 @@ export function packedTranscriptDigest(index: number, packed: Uint8Array, input:
   }
   chunks.push(input.suffix);
   return transcriptBlake2b(input.personalization, chunks);
+}
+
+export interface PackedTranscriptReview {
+  readonly site: typeof signingTranscripts[number];
+  readonly descriptorHash: string;
+  readonly digest: string;
+  readonly packedLength: number;
+  readonly personalization: string;
+  readonly prefix: string;
+  readonly suffix: string;
+  readonly reads: readonly { offset: number; length: number }[];
+  readonly excluded: readonly { offset: number; length: number }[];
+  readonly summary: string;
+}
+
+/**
+ * Review resolved arguments to one packed read operation. The descriptor
+ * hashes the exact Rust wire shape, including ordering and domain length.
+ * Exclusions describe direct reads only. Locals can depend on other data.
+ */
+export function reviewPackedTranscript(index: number, packed: Uint8Array, input: PackedTranscript): PackedTranscriptReview {
+  const site = signingTranscripts[index];
+  if (!Number.isSafeInteger(index) || !site || site.profile !== "cellscript-packed-transaction-blake2b-256-v1" ||
+      !(packed instanceof Uint8Array) || packed.length > 0xffffffff || !Array.isArray(input.spans) || input.spans.length > 32) {
+    throw new Error("Unknown transcript site or invalid packed input");
+  }
+  const copy = (bytes: Uint8Array, limit: number) => {
+    if (!(bytes instanceof Uint8Array) || bytes.length > limit) throw new Error("Invalid local transcript bytes");
+    return new Uint8Array(bytes);
+  };
+  const personalization = copy(input.personalization, 16);
+  const prefix = copy(input.prefix, 256);
+  const suffix = copy(input.suffix, 256);
+  const spans = input.spans.map(({offset, length}) => ({offset, length}));
+  const digest = packedTranscriptDigest(index, packed, {personalization, prefix, spans, suffix});
+  const utf8 = new TextEncoder();
+  const descriptor = JSON.stringify({
+    personalization: Array.from(personalization), prefix: Array.from(prefix), spans, suffix: Array.from(suffix)
+  });
+  const hash = transcriptBlake2b(utf8.encode("ckb-default-hash"), [
+    utf8.encode(site.profile), Uint8Array.of(0), utf8.encode(descriptor)
+  ]);
+  const hex = (bytes: Uint8Array) => Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+  const excluded: {offset: number; length: number}[] = [];
+  let cursor = 0;
+  for (const {offset, length} of spans.slice().sort((a, b) => a.offset - b.offset)) {
+    if (length === 0) continue;
+    if (offset > cursor) excluded.push({offset: cursor, length: offset - cursor});
+    cursor = Math.max(cursor, offset + length);
+  }
+  if (cursor < packed.length) excluded.push({offset: cursor, length: packed.length - cursor});
+  const ranges = (items: typeof spans) =>
+    items.map(({offset, length}) => "[" + offset + ", " + (offset + length) + ")").join(", ") || "none";
+  const summary = "BLAKE2b-256 with personalization 0x" + hex(personalization) + ". " +
+    "Hash " + prefix.length + " prefix bytes, packed ranges " + ranges(spans) +
+    " in order, then " + suffix.length + " suffix bytes. Outside direct reads in the " + packed.length +
+    "-byte transaction are " + ranges(excluded) + ".";
+  return {site: {...site}, descriptorHash: hex(hash), digest: hex(digest), packedLength: packed.length,
+          personalization: hex(personalization), prefix: hex(prefix), suffix: hex(suffix), reads: spans, excluded, summary};
 }

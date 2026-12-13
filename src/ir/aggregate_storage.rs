@@ -377,6 +377,14 @@ pub(super) fn compact_scalar_locals(body: &mut IrBody, params: &[IrParam]) {
 }
 
 pub(super) fn compact_replayed_locals(body: &mut IrBody, params: &[IrParam]) {
+    compact_locals(body, params, false);
+}
+
+pub(super) fn compact_literal_locals(body: &mut IrBody, params: &[IrParam]) {
+    compact_locals(body, params, true);
+}
+
+fn compact_locals(body: &mut IrBody, params: &[IrParam], literal_vectors: bool) {
     if !compaction_preserves_positions(body, params) {
         return;
     }
@@ -398,7 +406,9 @@ pub(super) fn compact_replayed_locals(body: &mut IrBody, params: &[IrParam]) {
                     | IrInstruction::EnumPayload { .. }
                     | IrInstruction::Call { .. }
                     | IrInstruction::AllocatedValue(_)
-            ) {
+            ) && !(literal_vectors
+                && matches!(instruction, IrInstruction::CollectionNew { .. } | IrInstruction::CollectionPush { .. }))
+            {
                 return;
             }
             super::visit_instruction_variables(instruction, |var| {
@@ -428,6 +438,14 @@ fn renumber_locals(body: &mut IrBody, live: BTreeSet<usize>) {
         for instruction in &mut block.instructions {
             match instruction {
                 IrInstruction::LoadConst { dest, .. } => renumber(dest),
+                IrInstruction::CollectionNew { dest, capacity, .. } => {
+                    renumber(dest);
+                    capacity.iter_mut().for_each(operand);
+                }
+                IrInstruction::CollectionPush { collection, value } => {
+                    operand(collection);
+                    operand(value);
+                }
                 IrInstruction::Move { dest, src }
                 | IrInstruction::Unary { dest, operand: src, .. }
                 | IrInstruction::FieldAccess { dest, obj: src, .. }

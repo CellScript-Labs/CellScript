@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: MIT
+//! Native Cryptographic Policy Cell rotation with unanimous approval.
+//! The application authenticates the policy Type, live input and codec,
+//! approves the requested transition and verifies each signature and Script.
+//! All participants explicitly accept the same 32-byte prehash contract.
+use super::{
+    lock_at, validate_prepared_unsigned_transaction, PackedTranscript, ProtocolBundleReadyToSignEvidence, Seal, Writer, MAX_SEAL,
+    MAX_WRITERS,
+};
+use crate::{protocol_bundle_live_resolution_evidence, ProtocolBundleLiveCellObservation, ProtocolBundleMaterializationEvidence};
+use anyhow::{ensure, Context, Result};
+use cellscript_artifact_checker::transcript::Span;
+use ckb_hash::blake2b_256;
+use ckb_types::{
+    core::{ScriptHashType, TransactionView},
+    packed::Script,
+    prelude::*,
+};
+use serde::Serialize;
+use std::collections::BTreeSet;
+
+pub const DOMAIN: &[u8] = b"cs-cpc-auth-v1";
+
+/// An algorithm identifier is interpreted by the pinned verifier contract.
+/// One key per algorithm. Order is significant and common to both versions.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Member {
+    pub algorithm: u32,
+    pub key: [u8; 32],
+    pub verifier: [u8; 32],
+    pub seal_bytes: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Policy {
+    pub revision: u64,
+    pub members: Vec<Member>,
+}
+
+/// A one-way replacement between two single-algorithm policies, pinned
+/// by the application to the deployed Type. Never take this rule from
+/// the proposed transaction. Hybrid policies cannot lose an algorithm.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Rotation {
+    pub from: u32,
+    pub to: u32,
+}
+
+impl Policy {
+    fn validate(&self) -> Result<()> {
+        ensure!((1..=MAX_WRITERS).contains(&self.members.len()), "invalid CPC member count");
+        let mut keys = BTreeSet::new();
+        for m in &self.members {
+            ensure!(m.key != [0; 32] && keys.insert(m.key), "empty or repeated CPC key");
+            ensure!(m.verifier != [0; 32] && (1..=MAX_SEAL).contains(&m.seal_bytes), "invalid CPC verifier or seal");
+        }
+        ensure!(self.members.windows(2).all(|p| p[0].algorithm < p[1].algorithm), "unordered or repeated CPC algorithm");
+        Ok(())
+    }
+
+    /// Preserve verifier interfaces and require an explicit rule to retire a single algorithm. New
+    /// algorithms require an explicit new member. A changed key requires
+    /// both the old and new key. Unchanged members sign exactly once.
+    pub fn approvals(&self, previous: Option<&Self>, rotation: Option<Rotation>) -> Result<Vec<Member>> {
+        self.validate()?;
+        let Some(old) = previous else {
+            ensure!(self.revision == 0, "CPC creation requires revision zero");
+            return Ok(self.members.clone());
+        };
+        old.validate()?;
+        ensure!(old.revision.checked_add(1) == Some(self.revision), "stale or exhausted CPC revision");
+        for member in &old.members {
+            let Some(next) = self.members.iter().find(|m| m.algorithm == member.algorithm) else {
+                ensure!(
+                    old.members.len() == 1
+                        && self.members.len() == 1
+                        && rotation == Some(Rotation { from: member.algorithm, to: self.members[0].algorithm }),
+                    "CPC algorithm downgrade"
+                );
+                continue;
+            };
+            ensure!(member.verifier == next.verifier && member.seal_bytes == next.seal_bytes, "changed CPC verifier interface");
+        }
+        let mut required = old.members.clone();
+        for member in &self.members {
+            if !old.members.contains(member) {
+                ensure!(!old.members.iter().any(|m| m.key == member.key), "CPC key reassigned across algorithms");
+                required.push(member.clone());
+            }
+        }
+        ensure!(required.len() <= MAX_WRITERS, "CPC rotation exceeds signing capacity");
+        Ok(required)
+    }
+}
+
+/// A single policy Cell and a dedicated extra WitnessArgs. A separate input
+/// Lock signer can cover the entire extra using its own signing contract.
+pub struct Transition<'a> {
+    pub policy_type: &'a Script,
+    pub rotation: Option<Rotation>,
+    /// Unsigned lock widths in approval order. Final widths come from the verifier contracts.
+    pub placeholders: &'a [u32],
+    pub materialization: &'a ProtocolBundleMaterializationEvidence,
+    pub interface: [u8; 32],
+    pub input: &'a ProtocolBundleLiveCellObservation,
+}
+
+/// Exact signer order and coverage to review before Session::new.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Plan {
+    pub previous: Option<Policy>,
+    pub next: Policy,
+    pub approvals: Vec<Member>,
+    pub writers: Vec<Writer>,
+}
+
+impl Transition<'_> {
+    /// The trusted decoder enforces the application's state encoding and
+    /// supported message version. It must reject unsupported verifier/key
+    /// combinations. The application controls genesis issuance and liveness.
+    pub fn resolve(
+        &self,
+        prep: &ProtocolBundleReadyToSignEvidence,
+        tx: &TransactionView,
+        decode: impl Fn(&[u8]) -> Result<Policy>,
+    ) -> Result<Plan> {
+        validate_prepared_unsigned_transaction(tx, prep)?;
+        let materialization = self.materialization;
+        ensure!(
+            materialization.bundle_hash == prep.bundle_hash && materialization.artifact_assurance == prep.artifact_assurance,
+            "CPC preparation belongs to another bundle or assurance mode"
+        );
+        protocol_bundle_live_resolution_evidence(
+            tx,
+            materialization,
+            &prep.network_chain_id,
+            &prep.network_genesis_hash,
+            &[(self.input.output.clone(), self.input.data.clone())],
+        )?;
+        let script_hash = super::hash_hex(self.policy_type.as_slice());
+        ensure!(
+            materialization
+                .script_groups
+                .iter()
+                .any(|g| g.direct_script_group && g.script_role == "type" && g.script_hash == script_hash),
+            "CPC Type outside the admitted deployment"
+        );
+        ensure!(
+            tx.inputs().len() == 1 && tx.outputs().len() == 1 && tx.outputs_data().len() == 1 && tx.witnesses().len() == 2,
+            "invalid CPC transaction shape"
+        );
+        ensure!(tx.inputs().get(0).unwrap().previous_output() == self.input.out_point, "CPC input OutPoint changed");
+        ensure!(self.policy_type.hash_type() == ScriptHashType::Data2.into(), "CPC requires a data2 deployment");
+        let out = tx.outputs().get(0).unwrap();
+        ensure!(out.type_().to_opt().as_ref() == Some(self.policy_type), "CPC successor identity changed");
+        ensure!(
+            out.lock() == self.input.output.lock() && out.capacity() == self.input.output.capacity(),
+            "CPC custody or capacity changed"
+        );
+        let previous = match self.input.output.type_().to_opt() {
+            None => {
+                ensure!(self.input.data.is_empty(), "nonempty CPC origin");
+                None
+            }
+            Some(script) => {
+                ensure!(script == *self.policy_type, "CPC predecessor identity changed");
+                Some(decode(&self.input.data)?)
+            }
+        };
+        let next = decode(&tx.outputs_data().get(0).unwrap().raw_data())?;
+        let approvals = next.approvals(previous.as_ref(), self.rotation)?;
+        let identity: [u8; 32] = self.policy_type.calc_script_hash().unpack();
+        let executable = self.policy_type.code_hash().unpack();
+        let raw = tx.data().raw();
+        let transcript = PackedTranscript {
+            personalization: DOMAIN.to_vec(),
+            prefix: identity.to_vec(),
+            spans: vec![Span { offset: 12, length: raw.as_slice().len().try_into()? }],
+            suffix: vec![],
+        };
+        let data = tx.data();
+        ensure!(transcript.chunks(data.as_slice())?[1] == raw.as_slice(), "CPC raw transaction placement changed");
+        let state = super::canonical_hash(
+            "cellscript-cpc-rotation-v1",
+            &(
+                &prep.network_genesis_hash,
+                &prep.network_chain_id,
+                identity,
+                &self.interface,
+                self.input.out_point.as_slice(),
+                blake2b_256(self.input.output.as_slice()),
+                blake2b_256(&self.input.data),
+                self.rotation,
+                &previous,
+                &next,
+                &prep.raw_transaction_hash,
+                transcript.descriptor_hash()?,
+            ),
+        )?;
+        let replay_context = super::super::parse_raw_hash32("CPC rotation", &state)?;
+        let (args, lock) = lock_at(tx, 1)?;
+        ensure!(
+            args.input_type().is_none() && args.output_type().is_none() && !prep.frozen_witness_indexes.contains(&1),
+            "CPC requires a dedicated writable seal slot"
+        );
+        let mut offset = 0u32;
+        let mut writers = Vec::new();
+        ensure!(self.placeholders.len() == approvals.len(), "CPC placeholder count mismatch");
+        for (m, &placeholder) in approvals.iter().zip(self.placeholders) {
+            ensure!((1..=MAX_SEAL).contains(&placeholder), "invalid CPC placeholder width");
+            let n = m.seal_bytes;
+            writers.push(Writer {
+                owner: m.key,
+                verifier: m.verifier,
+                policy: identity,
+                replay_context,
+                interface: self.interface,
+                executable,
+                transcript: super::Transcript {
+                    personalization: transcript.personalization.clone(),
+                    prefix: transcript.prefix.clone(),
+                    reads: transcript.spans.iter().cloned().map(super::Read::Packed).collect(),
+                    suffix: transcript.suffix.clone(),
+                },
+                seal: Seal { slot: 1, offset, placeholder, minimum: n, maximum: n },
+                after: BTreeSet::new(),
+            });
+            offset = offset.checked_add(placeholder).context("CPC seal overflow")?;
+        }
+        ensure!(lock.len() == offset as usize && lock.iter().all(|&b| b == 0), "CPC placeholder mismatch");
+        Ok(Plan { previous, next, approvals, writers })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn member(algorithm: u32, key: u8) -> Member {
+        Member { algorithm, key: [key; 32], verifier: [9; 32], seal_bytes: 65 }
+    }
+
+    #[test]
+    fn cpc_all_incumbents_and_only_new_members_approve() {
+        let a = member(1, 1);
+        let b = member(7, 2);
+        let c = member(1, 3);
+        let d = member(7, 4);
+        let single = Policy { revision: 0, members: vec![a.clone()] };
+        let hybrid = Policy { revision: 1, members: vec![a.clone(), b.clone()] };
+        let rotate = Policy { revision: 2, members: vec![c.clone(), d.clone()] };
+        assert_eq!(single.approvals(None, None).unwrap(), single.members);
+        assert_eq!(hybrid.approvals(Some(&single), None).unwrap(), hybrid.members);
+        assert_eq!(rotate.approvals(Some(&hybrid), None).unwrap(), [a, b, c, d]);
+        let stable = Policy { revision: 3, ..rotate.clone() };
+        assert_eq!(stable.approvals(Some(&rotate), None).unwrap(), rotate.members);
+        assert!(stable.approvals(None, None).is_err());
+        assert!(rotate.approvals(Some(&rotate), None).is_err());
+        assert!(rotate.approvals(Some(&single), None).is_err());
+        let exhausted = Policy { revision: u64::MAX, ..single.clone() };
+        assert!(single.approvals(Some(&exhausted), None).is_err());
+    }
+
+    #[test]
+    fn cpc_rotation_is_explicit_directional_and_never_retires_a_hybrid_member() {
+        let rule = Some(Rotation { from: 0, to: 7 });
+        let e = member(0, 1);
+        let s = member(7, 2);
+        let old = Policy { revision: 0, members: vec![e.clone()] };
+        let next = Policy { revision: 1, members: vec![s.clone()] };
+        assert!(next.approvals(Some(&old), None).is_err());
+        assert_eq!(next.approvals(Some(&old), rule).unwrap(), [e.clone(), s.clone()]);
+        let reverse = Policy { revision: 2, members: vec![e.clone()] };
+        assert!(reverse.approvals(Some(&next), rule).is_err());
+        let hybrid = Policy { revision: 0, members: vec![e, s] };
+        assert!(next.approvals(Some(&hybrid), rule).is_err());
+    }
+
+    #[test]
+    fn cpc_downgrades_ambiguous_owners_and_verifier_changes_reject() {
+        let a = member(1, 1);
+        let b = member(7, 2);
+        let old = Policy { revision: 9, members: vec![a.clone(), b.clone()] };
+        for members in [
+            vec![],
+            vec![a.clone()],
+            vec![b.clone(), a.clone()],
+            vec![a.clone(), member(1, 3)],
+            vec![a.clone(), member(7, 1)],
+            vec![member(1, 2), member(7, 1)],
+            vec![member(1, 0), b.clone()],
+            vec![Member { verifier: [8; 32], ..a.clone() }, b.clone()],
+            vec![Member { seal_bytes: 96, ..a.clone() }, b.clone()],
+            vec![a.clone(), Member { seal_bytes: MAX_SEAL + 1, ..b.clone() }],
+        ] {
+            assert!(Policy { revision: 10, members }.approvals(Some(&old), None).is_err());
+        }
+        let full = |revision, start| Policy { revision, members: (1..=32).map(|i| member(i, start + i as u8)).collect() };
+        assert!(full(1, 32).approvals(Some(&full(0, 0)), None).is_err());
+    }
+}
