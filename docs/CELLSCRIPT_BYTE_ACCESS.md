@@ -95,6 +95,8 @@ check has already established presence at the same coordinate,
 size first, so a missing Type Script stops with `CellLoadFailed` even for an
 invalid width. Both comparisons require exactly 1 to 32 argument bytes
 and compare them to the corresponding prefix of a 32-byte array.
+See the [cost and failure comparisons](reports/0.40/SCRIPT_ARGUMENT_COST.md)
+for two rewrites with signed local trials.
 
 ## Fallible source reads
 
