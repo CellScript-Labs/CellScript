@@ -356,6 +356,44 @@ with execution or a concrete deployment. Each fresh chain used CKB 0.207.0.
 The observers check the paths taken by these signed transactions.
 Predicting the active branch before signing remains a separate obligation.
 
+### Checks before signer dispatch
+
+The [CPC driver](https://github.com/CellScript-Labs/cellscript-cobuild/tree/be005c0a5c9168fa2ccebb67463dede5164136f8/research/preflight-cpc)
+at `4b653752c` ran the deployed Type on a local copy before each response.
+It preserved verified approvals, supplied correctly framed zero proofs
+for the remaining members and required rejection at the next verifier.
+The observed algorithm, key, verifier and digest had to match the plan.
+Before requesting the wallet signature the complete Type had to accept.
+The driver checked 152 dispatches including both modes, two reservation
+sizes, partial state and extension. Two fresh deployments committed ten
+transitions and refused 44 controls.
+
+| Four-approval rotation | First trial | Repeat |
+| --- | ---: | ---: |
+| Five local Type checks in one session, VM cycles | 38,926,997 | 38,966,969 |
+| Committed transaction including the wallet, cycles | 16,700,262 | 16,773,802 |
+
+The [channel driver](https://github.com/CellScript-Labs/cellscript-fiber/tree/d74dba394b644723d7e6fb5d0a035298e3ac4722/research/signer-preflight)
+at `97d7eacd5` blanked just the signature bytes before dispatch. It
+matched the executed hash operation and digest before and after signing
+for ten translated spends on two new chains. All ten malformed headers
+stopped before hashing. Each chain committed a deployment, an opening
+and five spends per implementation. Across both trials there were 32
+node refusals and four additional dependency reorder dry runs. Both
+SDK modes matched the signed operations. Each local probe cost 225,400
+to 1,196,496 VM cycles.
+
+Both drivers execute the actual programs again with the final signatures.
+These probes apply to the stated policies. A different program can
+branch on the seal itself. A failed probe cannot authorize a spend.
+
+At [97d7eacd5](https://github.com/CellScript-Labs/CellScript/commit/97d7eacd5201e3518bbf7c038a28f24826556cbc)
+all twenty operation reviews below reproduced the same 69 entries
+and generated SDK outcomes. Two clean [iCKB exports](https://github.com/CellScript-Labs/cellscript-ickb/tree/e2013bd57c273a2f010770aa95dd2fbb5fdf6252/research/v16-candidate)
+matched all 187 stable records and four individual group observations.
+The historical 0.36 claim remains separate. The candidate status is
+`NOT_PROVEN`.
+
 ## Feedback register
 
 | Observation | Reproduction and disposition |
@@ -415,7 +453,8 @@ account commitment that confers no signing authority.
 ## Remaining acceptance work
 
 Verify resolution and ordered reads inside the guest for every supported
-legacy profile. Extend the checked builder binding to the remaining
+legacy profile. Bind branch selection and bounded iteration to executable
+evidence across the supported profiles. Extend the checked builder binding to the remaining
 signer policies. Check additional CPC policies beyond the single-Cell
 classical and hybrid experiments.
 Repeat the assurance checks for any deployment whose executable changes after 48f9aa41b.
