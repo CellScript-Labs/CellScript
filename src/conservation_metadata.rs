@@ -1,4 +1,5 @@
 mod explicit_pools;
+mod guarded_updates;
 
 use super::pool_metadata::{
     create_field_matches_param, create_pattern_field_is_alias, create_pattern_field_is_type_hash_of, ir_operands_same_verifier_source,
@@ -167,7 +168,7 @@ fn resource_conservation_checked_detail(
         ));
     }
 
-    if resource_conservation_updated_successor_is_checked(body, type_layouts, availability, consumed, created) {
+    if resource_conservation_updated_successor_is_checked(body, type_layouts, availability, params, consumed, created) {
         return Some(format!(
             "Compiler-emitted runtime verifier checks one consumed '{}' Input is preserved into one created Output with verifier-checked field updates derived from the consumed Input or fixed by explicit constants; resource-conservation=checked-runtime; fields: {}",
             type_name, fields
@@ -242,6 +243,7 @@ fn resource_conservation_updated_successor_is_checked(
     body: &ir::IrBody,
     type_layouts: &MetadataTypeLayouts,
     availability: &MetadataPreludeAvailability,
+    params: &[ir::IrParam],
     consumed: &[ir::IrVar],
     created: &[ir::CreatePattern],
 ) -> bool {
@@ -285,9 +287,10 @@ fn resource_conservation_updated_successor_is_checked(
             return false;
         };
         let mut roots = Vec::new();
-        metadata_u64_source_collect_field_roots(source, field, &mut roots)
+        (metadata_u64_source_collect_field_roots(source, field, &mut roots)
             && !roots.is_empty()
-            && roots.iter().all(|root| *root == consumed_id)
+            && roots.iter().all(|root| *root == consumed_id))
+            || guarded_updates::checked(body, params, consumed_id, field, var)
     })
 }
 

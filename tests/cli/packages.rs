@@ -2264,12 +2264,11 @@ pub action claim_vested(input grant: VestingGrant,  output tokens: Token, output
         require grant.state < VestingGrant::FullyClaimed, "already fully claimed";
 
         let vested_total = grant.total_amount;
+        require vested_total >= grant.claimed_amount;
         let claimable = vested_total - grant.claimed_amount;
         require claimable > 0, "nothing to claim";
 
         consume grant;
-
-        let new_state: u8 = if vested_total == grant.total_amount { VestingGrant::FullyClaimed } else { VestingGrant::Claimable };
 
         create tokens = Token {
             amount: claimable,
@@ -2277,7 +2276,7 @@ pub action claim_vested(input grant: VestingGrant,  output tokens: Token, output
         } with_lock(grant.beneficiary);
 
         create updated_grant = VestingGrant {
-            state: new_state,
+            state: VestingGrant::FullyClaimed,
             beneficiary: grant.beneficiary,
             total_amount: grant.total_amount,
             claimed_amount: grant.claimed_amount + claimable,
@@ -2295,9 +2294,9 @@ pub action claim_vested(input grant: VestingGrant,  output tokens: Token, output
     let target = &stdout["checked_targets"][0];
     assert_eq!(target["runtime_required_transaction_invariants"], 0, "unexpected stdout: {}", stdout);
     assert_eq!(target["runtime_required_transaction_invariant_checked_subconditions"], 0, "unexpected stdout: {}", stdout);
-    assert_eq!(target["transaction_runtime_input_requirements"], 5, "unexpected stdout: {}", stdout);
+    assert_eq!(target["transaction_runtime_input_requirements"], 6, "unexpected stdout: {}", stdout);
     assert_eq!(target["runtime_required_transaction_runtime_input_requirements"], 0, "unexpected stdout: {}", stdout);
-    assert_eq!(target["checked_transaction_runtime_input_requirements"], 5, "unexpected stdout: {}", stdout);
+    assert_eq!(target["checked_transaction_runtime_input_requirements"], 6, "unexpected stdout: {}", stdout);
     assert_eq!(target["runtime_required_transaction_runtime_input_blockers"], 0, "unexpected stdout: {}", stdout);
     assert_eq!(target["runtime_required_transaction_runtime_input_blocker_classes"], 0, "unexpected stdout: {}", stdout);
     let summaries = target["runtime_required_transaction_invariant_checked_subcondition_summaries"]
@@ -2370,6 +2369,27 @@ pub action claim_vested(input grant: VestingGrant,  output tokens: Token, output
         "checked obligations should satisfy deny-runtime-obligations: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    assert!(checked_runtime_inputs.iter().any(|value| value.as_str().is_some_and(|summary| {
+        summary.contains("resource-conservation:VestingGrant:resource-conservation-proof") && summary.contains("(checked-runtime)")
+    })));
+
+    let entry = root.join("src/main.cell");
+    let valid = std::fs::read_to_string(&entry).unwrap();
+    for invalid in [
+        valid.replace("require vested_total >= grant.claimed_amount;", ""),
+        valid.replace("vested_total >= grant.claimed_amount", "vested_total >= grant.cliff_timepoint"),
+        valid.replace("vested_total - grant.claimed_amount", "vested_total - grant.end_timepoint"),
+        valid.replace("grant.claimed_amount + claimable", "grant.cliff_timepoint + claimable"),
+    ] {
+        std::fs::write(&entry, invalid).unwrap();
+        let denied = Command::new(env!("CARGO_BIN_EXE_cellc"))
+            .current_dir(root)
+            .args(["check", "--deny-runtime-obligations"])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&denied.stderr);
+        assert!(!denied.status.success() && stderr.contains("resource-conservation:VestingGrant"), "{stderr}");
+    }
 }
 
 #[test]
@@ -3625,7 +3645,7 @@ fn cellc_interface_defaults_to_compact_human_output_and_keeps_complete_json() {
     let human = cellc_command().args(["interface", source.to_str().unwrap()]).output().unwrap();
     assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
     let human = String::from_utf8(human.stdout).unwrap();
-    assert!(human.contains("pub struct Pair<T: fixed_value>"), "{human}");
+    assert!(human.contains("public struct Pair<T: fixed_value>"), "{human}");
     assert!(human.contains("public function first<T: fixed_value>"), "{human}");
     assert!(!human.trim_start().starts_with('{'), "{human}");
 

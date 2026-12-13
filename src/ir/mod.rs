@@ -82,7 +82,7 @@ mod value_aggregates;
 pub use bindings::{IrCellBinding, IrCellBindingRole, IrCellMembership, IrCellSource};
 pub(crate) use condition_fusion::fuse_condition_branches;
 pub(crate) use operand_uses::body_var_use_count;
-pub(crate) use optimize::optimize_runtime_operations;
+pub(crate) use optimize::{defines_local, optimize_runtime_operations};
 pub(crate) use policy::{bind_artifact_policy, bind_single_entry_cells};
 
 /// CKB temporal domains use exact `u64` wire bits and occupy one machine word.

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+A single consumed resource can supply a guarded unsigned decrease or a
+checked update to its own limit. The proof binds the exact predecessor,
+operands and rejecting edge. Output fields and Lock checks still apply.
+The relation establishes no payment to a second Cell.
+
 Short-circuit helpers can fold an unsigned literal width guard and a
 checked constant sum in a following length check. The optimizer preserves
 earlier reads, short-circuit failures and overflow checks.

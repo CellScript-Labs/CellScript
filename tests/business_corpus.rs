@@ -167,9 +167,13 @@ fn compile(source: &str) -> cellscript::CompileResult {
 }
 
 fn compile_order_policy() -> cellscript::CompileResult {
+    order_policy(POLICY_SOURCE, Default::default()).unwrap_or_else(|error| panic!("anchor order policy must compile: {error}"))
+}
+
+fn order_policy(source: &str, diagnostics: cellscript::CompilerDiagnostics) -> cellscript::error::Result<cellscript::CompileResult> {
     compile_artifact(
-        POLICY_SOURCE,
-        CompileOptions { target: Some("riscv64-elf".to_string()), ..CompileOptions::default() },
+        source,
+        CompileOptions { target: Some("riscv64-elf".to_string()), diagnostics, ..CompileOptions::default() },
         ArtifactDeclaration {
             name: "PersistentOrder".to_string(),
             context: ArtifactContext::TypeGroup {},
@@ -186,7 +190,34 @@ fn compile_order_policy() -> cellscript::CompileResult {
         },
         ExecutableSurfacePolicy::DenyFailClosed,
     )
-    .unwrap_or_else(|error| panic!("anchor order policy must compile: {error}"))
+}
+
+#[test]
+fn partial_fill_requires_a_dominating_check_of_the_actual_subtraction() {
+    let guard = "require before.remaining > filled;";
+    let amount = "before.remaining - filled";
+    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        for comparison in [">", ">="] {
+            let valid = POLICY_SOURCE.replace(guard, &format!("require before.remaining {comparison} filled;"));
+            let result = order_policy(&valid, diagnostics).unwrap();
+            assert!(result.metadata.runtime.proof_plan.iter().any(|record| {
+                record.feature == "resource-conservation:OrderState"
+                    && record.origin == "action:partial_fill"
+                    && record.on_chain_checked
+            }));
+        }
+        for invalid in [
+            POLICY_SOURCE.replace(guard, ""),
+            POLICY_SOURCE.replace(guard, "require before.remaining < filled;"),
+            POLICY_SOURCE.replace(guard, "if filled > 1 { require before.remaining > filled; }"),
+            POLICY_SOURCE.replace(guard, "require current.capacity > filled;"),
+            POLICY_SOURCE.replace(amount, "before.remaining - (filled + 1)"),
+            POLICY_SOURCE.replace(amount, "filled - before.remaining"),
+        ] {
+            let err = order_policy(&invalid, diagnostics).expect_err("no proof for the actual subtraction");
+            assert!(err.to_string().contains("resource-conservation:OrderState"), "{err}");
+        }
+    }
 }
 
 fn anchor_artifact_identity(id: &str, result: &cellscript::CompileResult) -> AnchorArtifactIdentity {

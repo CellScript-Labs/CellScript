@@ -196,7 +196,11 @@ fn resolve_moves<'a>(operand: &'a IrOperand, instructions: &'a [IrInstruction], 
 }
 
 fn definition_for(var_id: usize, instructions: &[IrInstruction]) -> Option<&IrInstruction> {
-    instructions.iter().rev().find(|instruction| match instruction {
+    instructions.iter().rev().find(|instruction| defines_local(instruction, var_id))
+}
+
+pub(crate) fn defines_local(instruction: &IrInstruction, var_id: usize) -> bool {
+    match instruction {
         IrInstruction::AllocatedValue(op) => op.dest.as_ref().is_some_and(|dest| dest.id == var_id),
         IrInstruction::LoadConst { dest, .. }
         | IrInstruction::LoadVar { dest, .. }
@@ -244,7 +248,7 @@ fn definition_for(var_id: usize, instructions: &[IrInstruction]) -> Option<&IrIn
         | IrInstruction::Consume { .. }
         | IrInstruction::Destroy { .. }
         | IrInstruction::Call { dest: None, .. } => false,
-    })
+    }
 }
 
 fn match_source_memory_equality_loop(function: &super::IrFunction) -> Option<(BlockId, IrBlock)> {

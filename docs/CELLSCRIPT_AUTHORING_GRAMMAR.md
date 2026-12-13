@@ -642,6 +642,16 @@ transition selects a particular edge; an edge bound with `by action_name`
 requires that action to declare the exact transition. The remaining named-output
 fields keep their independent verification requirements.
 
+For a single consumed resource and a single successor of that type, a
+`u64` field may use a checked decrease. A direct `require` must compare the
+same values with `>` or `>=`. The success edge must be the only path to the
+subtraction block. The amount can be an immutable witness. The same proof
+also admits `before.used + (before.limit - before.used)` for the successor's
+`used` field when the checked difference uses those same two predecessor
+fields. Retain the computed difference if other instructions need it. This
+proves a field update, with the ordinary output-field and Lock checks. A
+payment of the difference to a separate output needs its own evidence.
+
 ## Explicit Type Script group
 
 ```cellscript
