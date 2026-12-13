@@ -34,6 +34,10 @@ fn framed_operation(operation: &crate::TypedSemanticOperation) -> bool {
     helper(operation) == Some(RuntimeHelper::CkbTransactionBlake2bFramed)
 }
 
+fn gather_operation(operation: &crate::TypedSemanticOperation) -> bool {
+    helper(operation) == Some(RuntimeHelper::CkbTransactionBlake2bGather)
+}
+
 fn transcript_operation(operation: &crate::TypedSemanticOperation) -> bool {
     helper(operation) == Some(RuntimeHelper::CkbTransactionBlake2bPersonalized)
 }
@@ -66,6 +70,7 @@ pub(super) fn callers(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> BTree
                 SCRIPT
                     | FIXED
                     | MEMORY
+                    | streaming_hashes::GATHER
                     | streaming_hashes::PERSONALIZED
                     | streaming_hashes::FRAMED
                     | streaming_hashes::RAW
@@ -82,6 +87,7 @@ pub(super) fn callers(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> BTree
         .filter(|entry| {
             entry.blocks.iter().flat_map(|block| &block.operations).any(|operation| {
                 script_operation(operation)
+                    || gather_operation(operation)
                     || transcript_operation(operation)
                     || framed_operation(operation)
                     || raw_operation(operation)
@@ -114,9 +120,7 @@ pub(super) fn calls(
 ) -> Result<BTreeMap<u64, Option<i64>>, CheckerError> {
     let expected_operation: fn(&crate::TypedSemanticOperation) -> bool = match owner {
         SCRIPT => script_operation,
-        streaming_hashes::PERSONALIZED => transcript_operation,
         streaming_hashes::FRAMED => framed_operation,
-        streaming_hashes::RAW => raw_operation,
         MEMORY => memory_operation,
         FIXED => fixed_operation,
         header_hash::OWNER => header_operation,
@@ -147,14 +151,7 @@ pub(super) fn calls(
     let mut actual = BTreeMap::<(&str, u32), Vec<u64>>::new();
     let typed = record.typed_semantics.entries.iter().map(|entry| entry.id.as_str()).collect::<BTreeSet<_>>();
     let addresses = elf.control_flow.iter().filter(|edge| edge.target == target).map(|edge| edge.address).collect::<BTreeSet<_>>();
-    let typed_only = matches!(
-        owner,
-        header_hash::OWNER
-            | header_hash::CREATION_OWNER
-            | streaming_hashes::PERSONALIZED
-            | streaming_hashes::FRAMED
-            | streaming_hashes::RAW
-    );
+    let typed_only = matches!(owner, header_hash::OWNER | header_hash::CREATION_OWNER | streaming_hashes::FRAMED);
     for block in blocks {
         if let Some(id) = block.lowering_block_id {
             current.insert(block.owner_entry.as_str(), id);

@@ -149,3 +149,36 @@ impl SigningSites {
         site.packed().context("the selected operation is not a packed gather")
     }
 }
+
+impl SigningSites {
+    /// Observe one authenticated Script group on a concrete candidate.
+    /// The caller must supply the measured VM deployment and group, then
+    /// check the ordinary verifier result separately from the observed calls.
+    pub fn capture_execution(
+        &self,
+        program: &std::sync::Arc<cellscript_artifact_checker::transcript::execution::Program>,
+        group: &crate::ScriptRef,
+        loaded: &[u8],
+        candidate: &ckb_types::core::TransactionView,
+        limit: usize,
+    ) -> Result<cellscript_artifact_checker::transcript::execution::Capture> {
+        use ckb_types::prelude::*;
+        let role = match group.role {
+            crate::ScriptRole::Lock => "lock",
+            crate::ScriptRole::Type => "type",
+        };
+        let binding = &self.binding;
+        ensure!(
+            binding.role == role && group.script.calc_script_hash().as_slice() == binding.script,
+            "observed signing Script or role differs from the admitted builder"
+        );
+        ensure!(
+            program.artifact_hash() == hex::encode(binding.executable)
+                && program.interface_hash() == hex::encode(binding.interface)
+                && program.typed_semantics_hash() == hex::encode(binding.semantics)
+                && program.sites() == self.sites(),
+            "checked signing program differs from the admitted builder"
+        );
+        Ok(program.capture(loaded, candidate.data().as_slice(), limit)?)
+    }
+}

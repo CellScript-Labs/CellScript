@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+The [signing execution review](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#checking-which-signing-operations-ran)
+binds the four transaction hash helpers to ordered machine calls. The
+Rust SDK checks a concrete branch or repeated calls against the admitted
+builder and the packed transaction. The checker now covers the complete
+fixed gather even when it is the only hash used. A trusted VM observer
+and a separate final authorization check are required.
+
 [Packed signing operations](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#length-prefixes-on-individual-reads)
 can stream raw reads interleaved with u32 and u64 little-endian byte
 lengths. The guest, independent artifact checker, Rust session and

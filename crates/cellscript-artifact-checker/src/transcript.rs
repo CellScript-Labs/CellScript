@@ -5,6 +5,7 @@ use crate::{canonical_hash, CheckerError, CheckerRejectionCode, TypedSemanticRec
 use serde::{Deserialize, Serialize};
 
 mod constraints;
+pub mod execution;
 pub use constraints::{ByteConstraint, ColumnConstraint, Constraints, Coordinate};
 pub mod message;
 pub mod resolved;

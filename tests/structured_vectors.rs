@@ -7,6 +7,15 @@ use ckb_testtool::ckb_types::{bytes::Bytes, packed, prelude::*};
 #[allow(dead_code)]
 mod ckb_script_runner;
 
+#[path = "support/cost_measurement.rs"]
+#[allow(dead_code)]
+mod cost_measurement;
+#[path = "support/cost_trace.rs"]
+#[allow(dead_code)]
+mod cost_trace;
+#[path = "structured_vectors/signing_execution.rs"]
+mod signing_execution;
+
 #[test]
 fn stack_vector_constructor_uses_fixed_capacity() {
     let source = include_str!("syntax_combo/authoring/collection-stack-capacity.cell");

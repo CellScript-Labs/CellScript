@@ -160,6 +160,13 @@ impl DefaultMachineRunner for ObservedMachine {
                 decoder.reset_instructions_cache();
             }
             let pc = *self.machine.pc();
+            if self.id == 0 && self.generation == 0 {
+                ROOT_OBSERVER.with(|slot| {
+                    if let Some(observe) = slot.borrow_mut().as_mut() {
+                        observe(&mut self.machine, pc);
+                    }
+                });
+            }
             let before_sp = self.machine.registers()[SP];
             let syscall = self.machine.registers()[A7];
             let instruction = decoder.decode(self.machine.memory_mut(), pc)?;
@@ -211,6 +218,29 @@ impl DefaultMachineRunner for ObservedMachine {
         }
         Ok(self.machine.exit_code())
     }
+}
+
+type RootObserver = Box<dyn FnMut(&mut DefaultMachine<Core>, u64)>;
+thread_local! {
+    static ROOT_OBSERVER: RefCell<Option<RootObserver>> = const { RefCell::new(None) };
+}
+
+/// The hook only sees the original root generation. Callers must also
+/// check loaded program identity and ordinary verifier parity.
+#[allow(dead_code)]
+pub(super) fn with_root_observer<T>(observer: RootObserver, replay: impl FnOnce() -> T) -> T {
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            ROOT_OBSERVER.with(|slot| slot.take());
+        }
+    }
+    ROOT_OBSERVER.with(|slot| {
+        assert!(slot.borrow().is_none());
+        slot.replace(Some(observer));
+    });
+    let _clear = Clear;
+    replay()
 }
 
 pub fn measure(

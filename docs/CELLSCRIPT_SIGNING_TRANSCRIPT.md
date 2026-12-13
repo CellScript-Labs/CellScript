@@ -395,6 +395,60 @@ prefix and suffix. These checks establish the operation and storage
 contracts. Selecting the operation that a deployed verifier actually
 uses and authenticating excluded dependencies remain separate duties.
 
+## Checking which signing operations ran
+
+A source site can run more than once or be skipped entirely. For example,
+a two-iteration loop can read the same four bytes twice and append an
+empty span at a different offset each time. Both calls return the same
+digest. Their ordered descriptors differ.
+
+The independent checker binds the four transaction hash helpers to the
+returning instructions of each typed block, in order. Swapping a fixed
+gather with a personalized gather fails with `V2420` even when both
+individual counts agree. The fixed gather also triggers the complete
+streaming helper and caller memory checks. A successful bundle check
+still reports `ckb_vm_evidence = not-executed`.
+
+To compare an SDK request with one concrete execution in Rust, use
+`cellscript_artifact_checker::transcript::execution`.
+
+1. Call `Program::admit` with the ELF, metadata, lowering record, source
+   map and checker budgets. Keep the program in an `Arc`. The location at
+   index `i` binds `sites()[i]` to its helper entry and exact return PC.
+2. Call `SigningSites::capture_execution` with that program, the actual
+   Script and role, the loaded bytes, the candidate and a call limit.
+   This checks the builder's executable, interface, typed semantics and
+   entire ordered site list. A standalone observer can use
+   `Program::capture` directly and must check its own deployment binding.
+3. Feed `Capture::step` every pre-instruction PC and register file from
+   the same VM generation. Supply a bounded memory reader that returns
+   true only after filling its entire destination. Observe a child's
+   program separately. Reject missing steps, program replacement, VM
+   errors and cycle exhaustion in the runner.
+4. After the execution ends, call `finish` with the same packed transaction
+   and one `Expected` per dynamic invocation. For a gather, supply the
+   site index and resolved `SigningTranscript` from the SDK request.
+   For the raw projection, supply the index, authenticated Lock identity
+   and resolved inputs. Compare the returned descriptor and digest to
+   the request. Independently verify the Script exit and final transaction.
+
+The observer checks actual vector widths and contents, frame tags,
+personalization including its length, ordered positions, helper status
+and returned digest. An observation error invalidates the entire capture.
+Empty observations and unfinished calls reject. Each capture allows
+1 to 64 calls, up to 16 MiB of packed transaction bytes, and an aggregate
+64 MiB of replayed spans and raw projection inputs. Local components
+retain their individual limits. The VM must also have a cycle limit.
+These checks add no guest instructions or witness fields.
+
+The [branch and loop tests](../tests/structured_vectors/signing_execution.rs)
+compare the stepped VM with the ordinary group verifier and a separate
+digest calculation. The observer and its input resolution are trusted.
+This is evidence for the given execution. It cannot predict a different
+path after a signer changes the witness. Repeat the review for the final
+candidate. Whole-transaction authorization, opaque external hashes and
+calls outside these four operation contracts require separate evidence.
+
 ## Prepared signing sessions
 
 The optional Rust API lives in `cellscript_ckb_adapter::signing`. The

@@ -335,14 +335,14 @@ pub(super) fn validate(
         cache_borrowers: BTreeSet::new(),
         fixed_reads: BTreeMap::new(),
         script_hash_calls: memory_hashes::calls(record, elf, memory_hashes::SCRIPT)?,
+        // Execution review binds the physical calls for every profile. This
+        // map also needs the logical PCs after branch normalization.
         frame_words: memory_hashes::calls(record, elf, streaming_hashes::FRAMED)?,
         memory_hash_calls: memory_hashes::calls(record, elf, memory_hashes::MEMORY)?,
         bounded_witness_calls: witness_bounded_bytes::calls(record, elf, terminal_sink)?,
         returning_syscalls: BTreeMap::new(),
     };
     memory_hashes::calls(record, elf, memory_hashes::FIXED)?;
-    memory_hashes::calls(record, elf, streaming_hashes::PERSONALIZED)?;
-    memory_hashes::calls(record, elf, streaming_hashes::RAW)?;
     memory_hashes::calls(record, elf, header_hash::OWNER)?;
     memory_hashes::calls(record, elf, header_hash::CREATION_OWNER)?;
     let hash_callers = memory_hashes::callers(record, elf);

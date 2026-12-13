@@ -3,7 +3,11 @@
 For [packed transaction transcripts](CELLSCRIPT_SIGNING_TRANSCRIPT.md), run
 `cargo test --locked -p cellscript --test structured_vectors --test artifact_checker personalized`
 and `cargo test --locked -p cellscript --test cli personalized -- --test-threads=1`
-with Node 22. These tests check digest parity and machine admission.
+with Node 22. These tests check digest parity, machine admission and
+[ordered VM observations](CELLSCRIPT_SIGNING_TRANSCRIPT.md#checking-which-signing-operations-ran)
+across branches and bounded loops. Require identical stepped and ordinary
+group exits and cycles. Keep the observer's memory reads out of resource
+comparisons.
 Signing authority and node execution require independent evidence.
 
 For [shared Lock and Type status entries](CELLSCRIPT_PROTOCOL_BUNDLE.md#one-status-entry-for-lock-and-type-groups),

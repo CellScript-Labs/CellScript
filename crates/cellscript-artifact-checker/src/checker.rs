@@ -271,6 +271,16 @@ pub fn check_bundle(
     source_map_bytes: &[u8],
     budgets: &CheckerBudgets,
 ) -> Result<CheckerReport, CheckerError> {
+    check_signing_bundle(artifact, metadata_bytes, lowering_record_bytes, source_map_bytes, budgets).map(|(report, _)| report)
+}
+
+pub(crate) fn check_signing_bundle(
+    artifact: &[u8],
+    metadata_bytes: &[u8],
+    lowering_record_bytes: &[u8],
+    source_map_bytes: &[u8],
+    budgets: &CheckerBudgets,
+) -> Result<(CheckerReport, crate::transcript::execution::Program), CheckerError> {
     let result = (|| {
         if budgets.schema != CHECKER_POLICY_SCHEMA {
             return Err(CheckerError::new(
@@ -287,7 +297,7 @@ pub fn check_bundle(
         })?;
         let record = parse_lowering_record(lowering_record_bytes, budgets)?;
         let source_map = parse_source_map(source_map_bytes, budgets)?;
-        check_bundle_values(artifact, &metadata, &record, &source_map, budgets)
+        check_signing_bundle_values(artifact, &metadata, &record, &source_map, budgets)
     })();
     result.map_err(|error| error.bounded(budgets.diagnostic_bytes))
 }
@@ -299,11 +309,21 @@ pub fn check_bundle_values(
     source_map: &SourceArtifactMap,
     budgets: &CheckerBudgets,
 ) -> Result<CheckerReport, CheckerError> {
+    check_signing_bundle_values(artifact, metadata, record, source_map, budgets).map(|(report, _)| report)
+}
+
+fn check_signing_bundle_values(
+    artifact: &[u8],
+    metadata: &Value,
+    record: &VerifiedLoweringRecord,
+    source_map: &SourceArtifactMap,
+    budgets: &CheckerBudgets,
+) -> Result<(CheckerReport, crate::transcript::execution::Program), CheckerError> {
     ensure_byte_budget("artifact", artifact.len(), budgets.artifact_bytes)?;
     validate_record_schema(record)?;
     validate_declared_limits(&record.limits, budgets)?;
     validate_counts(record, source_map, budgets)?;
-    let witness_reads = validate_metadata_binding(artifact, metadata, record, source_map)?;
+    let RuntimeBinding { witness_reads, sites } = validate_metadata_binding(artifact, metadata, record, source_map)?;
     validate_record_graph(record, budgets)?;
     validate_typed_semantics(record, witness_reads)?;
 
@@ -345,6 +365,7 @@ pub fn check_bundle_values(
     validate_policy_dispatch_machine_contract(record, &elf)?;
     let selections = crate::cell_selection::machine::validate(record, &elf, terminal_sink)?;
     let allocated = crate::allocated_values::machine::validate(record, &elf, terminal_sink)?;
+    let program = crate::transcript::execution::Program::bind(record, &elf, sites)?;
     let bodies = crate::nested_machine::validate(record, &elf, terminal_sink, &selections, &allocated, &child_byte_calls)?;
     crate::scalar_machine::validate(record, &elf, terminal_sink, &selections, &bodies, &allocated)?;
     crate::code_origin::validate_open_verifier_claims(record, &elf)?;
@@ -355,7 +376,7 @@ pub fn check_bundle_values(
     validate_source_map(source_map, record, artifact, &elf)?;
     scheduler::validate(metadata)?;
 
-    Ok(CheckerReport {
+    let report = CheckerReport {
         schema: CHECKER_REPORT_SCHEMA.to_string(),
         checker_name: "cellscript-artifact-checker".to_string(),
         checker_version: CHECKER_VERSION.to_string(),
@@ -371,7 +392,13 @@ pub fn check_bundle_values(
         chain_evidence: EvidenceState::NotProvided,
         semantic_equivalence_claimed: false,
         elf: elf.summary(),
-    })
+    };
+    Ok((report, program))
+}
+
+struct RuntimeBinding {
+    witness_reads: Vec<CheckedWitnessRead>,
+    sites: Vec<crate::transcript::Operation>,
 }
 
 fn validate_metadata_binding(
@@ -379,7 +406,7 @@ fn validate_metadata_binding(
     metadata: &Value,
     record: &VerifiedLoweringRecord,
     source_map: &SourceArtifactMap,
-) -> Result<Vec<CheckedWitnessRead>, CheckerError> {
+) -> Result<RuntimeBinding, CheckerError> {
     if json_u64(metadata, &["metadata_schema_version"]) != Some(u64::from(COMPILE_METADATA_SCHEMA_VERSION)) {
         return Err(metadata_binding_error(
             "unsupported effect metadata generation; recompile and regenerate the complete artifact bundle",
@@ -424,7 +451,7 @@ fn validate_metadata_binding(
     crate::cell_data_view::validate_types(&record.typed_semantics)?;
     crate::allocated_values::validate_types(&record.typed_semantics)?;
     validate_ckb_vm2_target_contract(metadata)?;
-    let witness_reads = validate_runtime_access_provenance_metadata(metadata, &record.typed_semantics)?;
+    let binding = validate_runtime_access_provenance_metadata(metadata, &record.typed_semantics)?;
     let artifact_hash = hex_encode(&ckb_blake2b256(artifact));
     if artifact_hash != record.artifact_hash || artifact.len() as u64 != record.artifact_size_bytes {
         return Err(CheckerError::new(
@@ -619,7 +646,7 @@ fn validate_metadata_binding(
             "source map identity does not bind to record, artifact, and source set",
         ));
     }
-    Ok(witness_reads)
+    Ok(binding)
 }
 
 fn validate_ckb_vm2_target_contract(metadata: &Value) -> Result<(), CheckerError> {
@@ -663,7 +690,7 @@ pub(crate) fn ckb_deployment_hash_type(target_profile: &str) -> Option<&'static 
 fn validate_runtime_access_provenance_metadata(
     metadata: &Value,
     typed_semantics: &TypedSemanticRecord,
-) -> Result<Vec<CheckedWitnessRead>, CheckerError> {
+) -> Result<RuntimeBinding, CheckerError> {
     if json_string(metadata, &["runtime", "ckb_runtime_access_provenance_contract"]) != Some(CKB_RUNTIME_ACCESS_PROVENANCE_CONTRACT) {
         return Err(metadata_binding_error("compile metadata does not bind the current CKB runtime access provenance contract"));
     }
@@ -755,7 +782,7 @@ fn validate_runtime_access_provenance_metadata(
         return Err(metadata_binding_error("packed transaction transcripts differ from typed calls or accesses"));
     }
     validate_sighash_zero_lock_domains(metadata, &module_accesses, typed_semantics)?;
-    Ok(witness_reads)
+    Ok(RuntimeBinding { witness_reads, sites: expected })
 }
 
 fn witness_read_metadata(access: &RuntimeAccess, entry: String, maximum: u64) -> Result<CheckedWitnessRead, CheckerError> {

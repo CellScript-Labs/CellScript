@@ -916,3 +916,85 @@ pub action verify(witness expected: Hash) {
         }
     }
 }
+
+#[test]
+fn personalized_call_order_binds_different_hash_profiles_in_one_block() {
+    let source = r#"
+module signing_order;
+pub action verify(witness expected: Hash) {
+    let first = ckb::transaction_blake2b_gather([(16, 4)], b"P", b"S");
+    let second = ckb::transaction_blake2b_personalized([(16, 4)], b"P", b"S", b"lane");
+    require first == expected;
+    require second != expected;
+}
+"#;
+    for diagnostics in ordinary_call_variants() {
+        let valid = Fixture::from_source_with_diagnostics(source, diagnostics);
+        let (_, program) = cellscript_artifact_checker::transcript::execution::Program::admit(
+            &valid.artifact,
+            &serde_json::to_vec(&valid.metadata).unwrap(),
+            &serde_json::to_vec(&valid.record).unwrap(),
+            &serde_json::to_vec(&valid.source_map).unwrap(),
+            &CheckerBudgets::default(),
+        )
+        .unwrap();
+        let [a, b] = program.locations() else { panic!("expected two calls") };
+        assert_ne!(a.entry, b.entry);
+        assert_eq!(program.sites()[0].packed().unwrap().block, program.sites()[1].packed().unwrap().block);
+
+        // Preserve both targets and each individual call count. Rebind
+        // machine blocks, edges and outer identities after exchanging PCs.
+        let mut changed = valid.clone();
+        let mut patches = Vec::new();
+        let elf = parse_elf(&valid.artifact, CheckerBudgets::default().instructions).unwrap();
+        for (location, target) in [(a, b.entry), (b, a.entry)] {
+            let caller = location.resume - 4;
+            let from = valid.record.blocks.iter().find(|block| block.range.contains(caller)).unwrap();
+            let to = valid.record.blocks.iter().find(|block| block.range.start == target).unwrap();
+            changed.record.edges.iter_mut().find(|edge| edge.from == from.id && edge.kind == EdgeKind::Call).unwrap().to =
+                to.id.clone();
+            let word = elf.instructions.iter().find(|i| i.address == caller).unwrap().word;
+            if word & 0x7f == 0x6f {
+                let imm = (target as i64 - caller as i64) as u32;
+                patches.push((
+                    caller,
+                    (word & 0xfff) | ((imm & 0x100000) << 11) | ((imm & 0x7fe) << 20) | ((imm & 0x800) << 9) | (imm & 0xff000),
+                ));
+            } else {
+                assert_eq!(word & 0xfff, 0xe7);
+                let delta = target as i64 - (caller - 4) as i64;
+                let upper = (delta + 0x800) >> 12;
+                let lower = delta - (upper << 12);
+                patches.extend([(caller - 4, ((upper as u32) << 12) | 0x97), (caller, ((lower as u32 & 4095) << 20) | 0x80e7)]);
+            }
+        }
+        changed.record.canonicalize();
+        changed.replace_machine_words(&patches);
+        let error = check_bundle_values(
+            &changed.artifact,
+            &changed.metadata,
+            &changed.record,
+            &changed.source_map,
+            &CheckerBudgets::default(),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, CheckerRejectionCode::V2420TypedMachineBindingInvalid, "{error}");
+        assert!(error.message.contains("signing call order"), "{error}");
+
+        let mut gather_only=Fixture::from_source_with_diagnostics(
+            "module default_only; pub action verify(witness expected: Hash) { require ckb::transaction_blake2b_gather([(16, 4)], b\"P\", b\"S\") == expected; }",
+            diagnostics,
+        );
+        let in_gather = |address| {
+            gather_only
+                .record
+                .blocks
+                .iter()
+                .any(|b| b.owner_entry == "runtime:__ckb_transaction_blake2b_gather" && b.range.contains(address))
+        };
+        let elf = parse_elf(&gather_only.artifact, CheckerBudgets::default().instructions).unwrap();
+        let limit = elf.instructions.iter().find(|i| in_gather(i.address) && i.word == 0x10000393).unwrap();
+        gather_only.replace_machine_word(limit.address, limit.word ^ (1 << 20));
+        assert_code(&gather_only, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
+    }
+}
