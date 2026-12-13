@@ -199,6 +199,30 @@ builder can reconstruct the host request without claiming a guest hash
 operation. Repeating the 69-entry comparison at 2150ee262 reproduced
 the same executable and proof results and the same SDK test counts.
 
+## Selector handling and witness costs
+
+The [compact CPC call](https://github.com/CellScript-Labs/cellscript-cobuild/tree/1c6f5572d7548bd000e4fb747f9f94d65215afe4/research/compact-cpc)
+uses named byte selectors and one verifier invocation. With signed bytes
+held fixed in separate VM contexts, each of ten successful pairs saved
+5,773 to 29,184 cycles. Twenty negative pairs preserved the failing group
+and error code. The parent shrank by 424 ELF bytes with the same 17,520-byte
+peak stack. Two fresh Data2 deployments committed ten transitions and
+rejected 32 controls. These deployments have their own identities.
+
+The [ML-DSA and Falcon guard](https://github.com/CellScript-Labs/cellscript-mldsa-falcon/tree/1f1d6d123a36d2c6a35d13c3a0a2cbf1bb10f0f6/research/checked-extent)
+saved 426 cycles in each of two fixed-identity series of 78 signed pairs.
+With independent Data2 identities the changed messages increased total
+cost by 386 cycles over 78 pairs. Nine pairs cost more in the external
+verifier. The eight parents each saved 16 ELF bytes with unchanged stack.
+
+At [3be316820](https://github.com/CellScript-Labs/CellScript/commit/3be31682008ad58af489b716f657d223c036a523)
+the compiler checks unsigned constants at declaration. The
+[browser bundle](https://github.com/CellScript-Labs/cellscript-website/commit/78207cbd7c73f438fed123efb4f4900699385a7b)
+passed 63 tests including rejection of a cast in an unused constant.
+Against ac132ff69 the 69 entries across twenty repositories retained
+identical ELF, EffectFacts and 2,421 ProofPlan records. Each generated
+SDK mode passed 480 tests with 348 conditional skips.
+
 ## Feedback register
 
 | Observation | Reproduction and disposition |
