@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+E1016 now locates the Cell reader when a literal or arithmetic expression
+lacks source evidence. The diagnostic explains how to select an input by
+transaction or group index. A helper parameter that lacks evidence still
+points to its declaration.
+
 [Signed segment extensions](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#appending-a-signed-segment)
 now have a checked preview and an explicit approval step. The adapter
 replays the previous signatures and requires an exact signed prefix.

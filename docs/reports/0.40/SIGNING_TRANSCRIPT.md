@@ -528,6 +528,24 @@ bundle hash and session ID. Each replay required the adapter to reject
 the previous response and independently verify the proof against a new
 request. All other recorded fields matched.
 
+### Reviewing an appended order before signing
+
+The [Co-Build trials](https://github.com/CellScript-Labs/cellscript-cobuild/tree/0d9a426ccde4d8ac525ddeb53aff65730fe98a64/research/segment-approval)
+used [the segment review API](https://github.com/CellScript-Labs/CellScript/commit/5db2233b4012aab382a7ce1ae3d80b4e8f4cfe30).
+Adding the second input moved witness slot 1 into the input range.
+Its 181 bytes stayed fixed. Both generated SDKs and the Rust checker
+agreed on the changed coverage descriptor and the unchanged first
+digest. The wallets repeated the review after signing. Editing the
+first signature or the order count failed review even when the original
+digest stayed fixed.
+
+Two local CKB 0.207.0 deployments committed 20 spends, including four
+settlements, and refused 44 controls. Each settlement used the original
+Cryptape Locks and auth program. The translated Type ran earlier in the
+lifecycle. These trials cover the application and SDK checks for raw OTX
+witnesses. Separate adapter tests exercise signed prefix import into a
+prepared WitnessArgs session.
+
 ## Feedback register
 
 | Observation | Reproduction and disposition |

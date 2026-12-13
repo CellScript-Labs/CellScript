@@ -2,6 +2,34 @@
 use super::*;
 
 impl IrGenerator<'_> {
+    pub(super) fn record_runtime_source_spans(&mut self, call: &CallExpr, lowered: &LoweredExpr, blocks: &[IrBlock]) {
+        use cellscript_artifact_checker::effect_facts::runtime::{ReadSource, RuntimeEffectContract, RuntimeRead};
+
+        let (Some(active), IrOperand::Var(result)) = (lowered.current, &lowered.operand) else { return };
+        let Some(IrInstruction::Call { dest: Some(dest), func, args }) = blocks[active.0].instructions.last() else { return };
+        if dest.id != result.id {
+            return;
+        }
+        let Some(RuntimeEffectContract::Available(template)) = func.runtime_helper().map(|helper| helper.fact_contract()) else {
+            return;
+        };
+        for read in template.reads {
+            let argument = match *read {
+                RuntimeRead::InputOutPoint { argument }
+                | RuntimeRead::Field { source: ReadSource::Argument(argument), .. }
+                | RuntimeRead::Bytes { source: ReadSource::Argument(argument), .. } => argument,
+                _ => continue,
+            };
+            // A synthesized ABI operand can shift the source argument positions.
+            let span = if args.len() == call.arg_spans.len() {
+                call.arg_spans.get(usize::from(argument)).copied().unwrap_or(call.span)
+            } else {
+                call.span
+            };
+            self.runtime_source_spans.push((result.id, argument, span));
+        }
+    }
+
     /// A concrete vector supplies the contextual type for literals and
     /// aggregates. An untyped constructor still infers its element from the
     /// first operand rather than inventing a default element type here.

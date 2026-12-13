@@ -341,6 +341,17 @@ and `source::group_output_view(i)` produce a `SourceView`. These loans carry no
 authentication. A plain integer cannot supply source evidence. The checker
 follows constructor evidence through each reached helper call.
 
+For an index `i: u64`, choose a coordinate before reading. For example,
+`ckb::cell_type_u8(source::input(i), 0)` reads transaction input `i`.
+`source::group_input(i)` selects input `i` within the current group.
+The corresponding output constructors are `source::output(i)` and
+`source::group_output(i)`. A private helper can forward a selector through
+a `u64` parameter when every reached call supplies an unmodified selector.
+Apply index arithmetic before selecting the owner. A bare index or
+arithmetic on the selector itself loses source evidence and triggers E1016.
+For an exported `SourceView` parameter, supply a view such as
+`source::input_view(i)` at the call site.
+
 The [checked byte helpers](CELLSCRIPT_BYTE_ACCESS.md#fallible-source-reads) distinguish
 complete Script args, raw byte comparisons, optional WitnessArgs fields and
 bounded word reads. A caller can match the status before reading a value.

@@ -3674,8 +3674,14 @@ fn frozen_view_loans_keep_the_qualified_schema_and_source() {
         assert!(projection.contains("SourceView"));
         compile(&root, opt);
     }
-    for replacement in ["ckb::input::<PoolState>(0)", "ckb::output::<Loan>(0)", "0"] {
-        package(&root, "app", &application.replace("ckb::input::<Loan>(0)", replacement), dep);
+    for (argument, replacement) in [
+        ("ckb::input::<Loan>(0)", "ckb::input::<PoolState>(0)"),
+        ("ckb::input::<Loan>(0)", "ckb::output::<Loan>(0)"),
+        ("ckb::input::<Loan>(0)", "0"),
+        ("source::input_view(0)", "0"),
+        ("source::input_view(0)", "source::input(0)"),
+    ] {
+        package(&root, "app", &application.replace(argument, replacement), dep);
         lock(&root);
         let err = compile_module(
             Utf8Path::from_path(&root).unwrap(),

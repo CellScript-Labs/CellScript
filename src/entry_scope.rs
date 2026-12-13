@@ -188,6 +188,7 @@ fn scope_ir_to_fungible_type_group_v1(ir: &ir::IrModule, selected_type: Option<&
         protocol_role_candidates: Vec::new(),
         body: ir::IrBody {
             parameter_spans: Vec::new(),
+            runtime_source_spans: Vec::new(),
             source_bindings: Vec::new(),
             cell_bindings: Vec::new(),
             consume_set: Vec::new(),

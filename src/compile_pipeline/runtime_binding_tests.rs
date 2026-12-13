@@ -7,6 +7,7 @@ fn open_verifier_delegation_evidence_uses_the_structured_handle_class() {
     use crate::ir::{IrConst, IrOperand};
     let mut body = IrBody {
         parameter_spans: Vec::new(),
+        runtime_source_spans: Vec::new(),
         source_bindings: Vec::new(),
         cell_bindings: vec![],
         consume_set: vec![],
@@ -75,6 +76,7 @@ fn ordinary_function_labels_cannot_acquire_runtime_hash_storage_evidence() {
             let target = if runtime { IrCallTarget::Runtime(helper) } else { IrCallTarget::Function(helper.symbol().into()) };
             let body = IrBody {
                 parameter_spans: Vec::new(),
+                runtime_source_spans: Vec::new(),
                 source_bindings: Vec::new(),
                 cell_bindings: vec![],
                 consume_set: vec![],

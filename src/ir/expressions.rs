@@ -73,6 +73,7 @@ impl IrGenerator<'_> {
                         return lowered;
                     }
                     if let Some(lowered) = self.try_lower_builtin_call(call, current, blocks, vars) {
+                        self.record_runtime_source_spans(call, &lowered, blocks);
                         return lowered;
                     }
                 }

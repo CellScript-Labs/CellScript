@@ -16,7 +16,7 @@ non-overlapping `E2xxx` range. Typed source-boundary diagnostics use `E1xxx`.
 | `E1013` | `incomplete-pool-assignments` | Pool field assignments do not exactly cover the ordered output roles. | Assign each declared pool output exactly once in declaration order. |
 | `E1014` | `empty-pool-roles` | A pool requires nonempty input and output role sets. | Declare at least one input and one output role. |
 | `E1015` | `effect-declaration-removed` | The source uses a removed manual effect declaration. | Remove the attribute and review the inferred public contract. |
-| `E1016` | `effect-evidence-unavailable` | A callable has no resolved effect evidence. | Resolve the named callable and its defining package. |
+| `E1016` | `effect-evidence-unavailable` | A callable has no resolved effect evidence. | Resolve the callable and its package. For Cell reads, select a source for the index and preserve it across helper calls. |
 | `E1017` | `effect-analysis-budget` | Effect inference exceeded its bounded call-graph or convergence budget. | Reduce the call graph or split the module surface. |
 | `E1018` | `native-effects-block-removed` | A native entry uses the removed effects wrapper. | Write lifecycle dispositions directly in the entry body. |
 | `E1019` | `byte-buffer-api-removed` | A removed digest-shaped byte-buffer API is called. | Use the explicit byte view, exact read, or digest named in the diagnostic. |

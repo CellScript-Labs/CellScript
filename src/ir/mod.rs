@@ -854,6 +854,9 @@ pub struct IrParam {
 pub struct IrBody {
     /// Diagnostic locations only. Excluded from ABI and decoder sharing.
     pub parameter_spans: Vec<Span>,
+    /// Result variable, runtime source argument and its location for diagnostics only.
+    /// Never used to infer the owner or to compare executable bodies.
+    pub runtime_source_spans: Vec<(usize, u16, Span)>,
     /// Source aliases locate editor/report views of actual locals. These hints
     /// are neither serialized semantic evidence nor inputs to code generation.
     pub source_bindings: Vec<IrSourceBinding>,
@@ -1487,6 +1490,7 @@ pub struct IrGenerator<'a> {
     inline_helpers: helper_inlining::InlineHelpers,
     replay_inline_helpers: bool,
     lowering_lock_entry: bool,
+    runtime_source_spans: Vec<(usize, u16, Span)>,
     source_bindings: Vec<IrSourceBinding>,
     borrow_regions: Vec<IrBorrowRegion>,
     trusted_external_calls: Vec<IrTrustedExternalCall>,
@@ -1764,6 +1768,7 @@ impl<'scope> IrGenerator<'scope> {
             inline_helpers: Default::default(),
             replay_inline_helpers: false,
             lowering_lock_entry: false,
+            runtime_source_spans: Vec::new(),
             source_bindings: Vec::new(),
             borrow_regions: Vec::new(),
             trusted_external_calls: Vec::new(),
@@ -2046,6 +2051,7 @@ impl<'scope> IrGenerator<'scope> {
         core_input_bindings: &HashSet<String>,
     ) -> (Vec<IrParam>, IrBody) {
         self.mutable_local_ids.clear();
+        self.runtime_source_spans.clear();
         self.source_bindings.clear();
         self.borrow_regions.clear();
         self.enforced_claims.clear();
@@ -2142,6 +2148,7 @@ impl<'scope> IrGenerator<'scope> {
             ir_params,
             IrBody {
                 parameter_spans: params.iter().map(|p| p.span).chain(outputs.iter().map(|p| p.span)).collect(),
+                runtime_source_spans: std::mem::take(&mut self.runtime_source_spans),
                 source_bindings: std::mem::take(&mut self.source_bindings),
                 cell_bindings: Vec::new(),
                 consume_set,

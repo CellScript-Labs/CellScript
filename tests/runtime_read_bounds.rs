@@ -194,6 +194,7 @@ fn cell_data_exact_reads_roundtrip_formatting_and_reject_invalid_sources() {
                 )
                 .expect_err("unresolved raw sources must fail before emission");
                 assert_eq!(error.code.as_deref(), Some("E1016"), "{call}: {error}");
+                assert_eq!(error.span.line, 2, "{call}: {error}");
             }
         }
         for view in

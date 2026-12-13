@@ -186,7 +186,7 @@ pub const COMPILER_ERROR_INFOS: &[CompilerErrorInfo] = &[
     CompilerErrorInfo { code: SourceDiagnosticCode::PoolAssignments.code(), name: "incomplete-pool-assignments", description: "Pool field assignments do not exactly cover the ordered output roles.", hint: "Assign each declared pool output exactly once in declaration order." },
     CompilerErrorInfo { code: SourceDiagnosticCode::PoolRoles.code(), name: "empty-pool-roles", description: "A pool requires nonempty input and output role sets.", hint: "Declare at least one input and one output role." },
     CompilerErrorInfo { code: SourceDiagnosticCode::RemovedEffectDeclaration.code(), name: "effect-declaration-removed", description: "The source uses a removed manual effect declaration.", hint: "Remove the attribute and review the inferred public contract." },
-    CompilerErrorInfo { code: SourceDiagnosticCode::UnresolvedEffect.code(), name: "effect-evidence-unavailable", description: "A callable has no resolved effect evidence.", hint: "Resolve the named callable and its defining package." },
+    CompilerErrorInfo { code: SourceDiagnosticCode::UnresolvedEffect.code(), name: "effect-evidence-unavailable", description: "A callable has no resolved effect evidence.", hint: "Resolve the callable and its package. For Cell reads, select a source for the index and preserve it across helper calls." },
     CompilerErrorInfo { code: SourceDiagnosticCode::EffectBudget.code(), name: "effect-analysis-budget", description: "Effect inference exceeded its bounded call-graph or convergence budget.", hint: "Reduce the call graph or split the module surface." },
     CompilerErrorInfo {
         code: "E2000",

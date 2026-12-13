@@ -300,6 +300,34 @@ pub action verify() {
 }
 
 #[test]
+fn unresolved_cell_sources_point_to_the_reader_or_parameter() {
+    let source = "module selectors;
+pub action inspect(witness index: u64) -> u64 {
+    let size = ckb::cell_data_size(source::output(0));
+    return size + ckb::cell_type_u8(
+        SELECTOR,
+        0);
+}";
+    for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+        let options = CompileOptions { target: Some("riscv64-elf".into()), diagnostics, ..Default::default() };
+        for (selector, line) in [("42", 5), ("index + 1", 5), ("source::input(0) + 1", 5), ("index", 2)] {
+            let bad = source.replace("SELECTOR", selector);
+            let error = cellscript::compile(&bad, options.clone()).unwrap_err();
+            assert_eq!(error.code.as_deref(), Some("E1016"), "{selector}: {error:?}");
+            assert_eq!(error.span.line, line, "{selector}: {error:?}");
+            if line == 5 {
+                assert_eq!(&bad[error.span.start..error.span.end], selector);
+            }
+            assert!(error.message.contains("source::group_input(index)"), "{error:?}");
+        }
+        for owner in ["input", "output", "group_input", "group_output"] {
+            let valid = source.replace("SELECTOR", &format!("source::{owner}(index)"));
+            cellscript::compile(&valid, options.clone()).unwrap().validate().unwrap();
+        }
+    }
+}
+
+#[test]
 fn source_helpers_bind_every_reached_edge_and_reject_plain_numbers() {
     let source = "module selectors;
 private fn read(loc: u64) -> u64 { return ckb::cell_data_u8(loc, 0); }

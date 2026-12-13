@@ -343,14 +343,23 @@ fn analyze(
                                     Err(error) if strict => {
                                         if let cellscript_artifact_checker::effect_facts::runtime::RuntimeFactError::MissingSource(i) =
                                             &error
-                                            && let Some(IrOperand::Var(v)) = args.get(usize::from(*i))
-                                            && let Some(param) = callable.params.iter().find(|param| param.binding.id == v.id)
                                         {
-                                            return Err(selector_error(
-                                                param,
-                                                callable.params,
-                                                callable.body,
-                                                format!("{func}: {error}"),
+                                            let detail = format!("{func}: {error}");
+                                            if let Some(IrOperand::Var(v)) = args.get(usize::from(*i))
+                                                && let Some(param) = callable.params.iter().find(|param| param.binding.id == v.id)
+                                            {
+                                                return Err(selector_error(param, callable.params, callable.body, detail));
+                                            }
+                                            let span = dest.as_ref().and_then(|result| {
+                                                callable
+                                                    .body
+                                                    .runtime_source_spans
+                                                    .iter()
+                                                    .find(|(id, index, _)| *id == result.id && index == i)
+                                            });
+                                            return Err(SourceDiagnosticCode::UnresolvedEffect.error(
+                                                format!("{detail}. {SELECTOR_HINT}"),
+                                                span.map(|(_, _, span)| *span).unwrap_or_default(),
                                             ));
                                         }
                                         return Err(invalid(format!("{func}: {error}")));
@@ -527,12 +536,12 @@ fn analyze(
     }
     Ok(Analysis { direct: facts, calls: calls.into_values().collect(), returns: result })
 }
+
+const SELECTOR_HINT: &str = "Choose the source for the index, e.g. source::input(index) or source::group_input(index). Pass an unmodified source::* selector on every call or use a typed transaction view";
+
 fn selector_error(param: &IrParam, params: &[IrParam], body: &IrBody, detail: impl std::fmt::Display) -> CompileError {
     SourceDiagnosticCode::UnresolvedEffect.error(
-        format!(
-            "{detail}. Parameter '{}'. Pass an unmodified source::* selector on every call or use a typed transaction view",
-            param.name
-        ),
+        format!("{detail}. Parameter '{}'. {SELECTOR_HINT}", param.name),
         params
             .iter()
             .position(|p| p.binding.id == param.binding.id)

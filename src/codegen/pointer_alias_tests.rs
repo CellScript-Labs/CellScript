@@ -10,6 +10,7 @@ fn reassigned_copies_have_own_storage_and_conflicting_pointer_aliases_terminate(
         let selected = IrVar { id: 2, name: "selected".into(), ty };
         let body = IrBody {
             parameter_spans: Vec::new(),
+            runtime_source_spans: Vec::new(),
             source_bindings: Vec::new(),
             cell_bindings: vec![],
             consume_set: vec![],
