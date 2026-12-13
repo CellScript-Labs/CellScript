@@ -9,6 +9,9 @@ pub use constraints::{ByteConstraint, ColumnConstraint, Constraints, Coordinate}
 pub mod message;
 pub mod resolved;
 
+pub const RAW_PROFILE: &str = "cellscript-raw-without-cell-deps-blake2b-256-v1";
+pub const RAW_HELPER: &str = "__ckb_raw_transaction_hash_without_cell_deps";
+pub const RAW_ACCESS: &str = "raw-transaction-empty-cell-deps-hash";
 pub const PROFILE: &str = "cellscript-packed-transaction-blake2b-256-v1";
 pub const FRAMED_PROFILE: &str = "cellscript-framed-transaction-blake2b-256-v1";
 pub const FRAMED_HELPER: &str = "__ckb_transaction_blake2b_framed";
@@ -31,6 +34,58 @@ fn invalid(reason: &str) -> CheckerError {
 pub enum Personalization {
     CkbDefaultHash,
     Local { id: u32 },
+}
+
+/// One closed operation in execution-site order. The raw projection
+/// has no local arguments and cannot be represented by a packed gather.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Operation {
+    Packed(Box<Site>),
+    RawWithoutCellDeps(RawSite),
+}
+
+impl Operation {
+    pub fn packed(&self) -> Option<&Site> {
+        match self {
+            Self::Packed(site) => Some(site),
+            Self::RawWithoutCellDeps(_) => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RawSite {
+    pub profile: String,
+    pub entry: String,
+    pub block: u32,
+    pub operation: u32,
+    pub digest: u32,
+}
+
+impl RawSite {
+    /// The caller authenticates the deployed entry and its selected Lock.
+    /// No range, domain or field can be supplied by the wallet.
+    pub fn review_lock(
+        &self,
+        packed: &[u8],
+        supplied: &[crate::code_origin::SuppliedInputCell<'_>],
+        lock_hash: [u8; 32],
+    ) -> Result<resolved::Review, CheckerError> {
+        if self.profile != RAW_PROFILE {
+            return Err(invalid("unknown raw transaction transcript profile"));
+        }
+        resolved::review(
+            packed,
+            supplied,
+            lock_hash,
+            resolved::Profile::ResolvedFields {
+                personalization: *b"ckb-default-hash",
+                fields: vec![resolved::Field::RawWithoutCellDeps {}],
+            },
+        )
+    }
 }
 
 /// Operand identities belong to the typed function's local namespace.
@@ -95,19 +150,28 @@ impl Site {
     }
 }
 
-pub fn accesses_agree<'a>(sites: &[Site], operations: impl Iterator<Item = &'a str>) -> bool {
-    let fixed = sites.iter().filter(|s| s.personalization == Personalization::CkbDefaultHash).count();
-    let framed = sites.iter().filter(|s| s.profile == FRAMED_PROFILE).count();
-    let mut counts = [0usize; 3];
+pub fn accesses_agree<'a>(sites: &[Operation], operations: impl Iterator<Item = &'a str>) -> bool {
+    let mut expected = [0usize; 4];
+    for operation in sites {
+        let index = match operation {
+            Operation::RawWithoutCellDeps(site) if site.profile == RAW_PROFILE => 3,
+            Operation::Packed(site) if site.profile == FRAMED_PROFILE => 2,
+            Operation::Packed(site) if site.profile == PROFILE => usize::from(site.personalization != Personalization::CkbDefaultHash),
+            _ => return false,
+        };
+        expected[index] += 1;
+    }
+    let mut counts = [0usize; 4];
     for operation in operations {
         match operation {
             GATHER_ACCESS => counts[0] += 1,
             ACCESS => counts[1] += 1,
             FRAMED_ACCESS => counts[2] += 1,
+            RAW_ACCESS => counts[3] += 1,
             _ => {}
         }
     }
-    sites.len().checked_sub(fixed + framed).is_some_and(|ordinary| counts == [fixed, ordinary, framed])
+    counts == expected
 }
 
 pub(crate) fn frame_word(op: &crate::TypedSemanticOperation) -> Result<u64, CheckerError> {
@@ -140,20 +204,40 @@ fn frame_list(mut word: u64) -> Result<Vec<message::Frame>, CheckerError> {
     Ok(frames)
 }
 
-pub fn sites(typed: &TypedSemanticRecord) -> Result<Vec<Site>, CheckerError> {
+pub fn sites(typed: &TypedSemanticRecord) -> Result<Vec<Operation>, CheckerError> {
     let mut result = Vec::new();
     for entry in &typed.entries {
         for block in &entry.blocks {
-            if !block
-                .operations
-                .iter()
-                .any(|op| op.call.as_ref().is_some_and(|call| matches!(call.target.as_str(), GATHER_HELPER | HELPER | FRAMED_HELPER)))
-            {
+            if !block.operations.iter().any(|op| {
+                op.call
+                    .as_ref()
+                    .is_some_and(|call| matches!(call.target.as_str(), GATHER_HELPER | HELPER | FRAMED_HELPER | RAW_HELPER))
+            }) {
                 continue;
             }
             let mut facts = constraints::Block::default();
             for op in &block.operations {
                 let (call, arity) = match &op.call {
+                    Some(call) if call.target == RAW_HELPER => {
+                        if call.contract != "versioned-runtime-helper"
+                            || op.opcode != "call"
+                            || !call.params.is_empty()
+                            || call.return_type != "hash"
+                            || !op.operands.is_empty()
+                            || op.destinations.len() != 1
+                        {
+                            return Err(invalid("invalid raw transaction hash signature"));
+                        }
+                        result.push(Operation::RawWithoutCellDeps(RawSite {
+                            profile: RAW_PROFILE.into(),
+                            entry: entry.id.clone(),
+                            block: block.id,
+                            operation: op.index,
+                            digest: op.destinations[0],
+                        }));
+                        facts.observe(op);
+                        continue;
+                    }
                     Some(call) if call.target == GATHER_HELPER => (call, 4),
                     Some(call) if call.target == HELPER => (call, 5),
                     Some(call) if call.target == FRAMED_HELPER => (call, 6),
@@ -180,7 +264,7 @@ pub fn sites(typed: &TypedSemanticRecord) -> Result<Vec<Site>, CheckerError> {
                     }
                     *id = operand.local.ok_or_else(|| invalid("missing packed transaction transcript local"))?;
                 }
-                result.push(Site {
+                result.push(Operation::Packed(Box::new(Site {
                     profile: if arity == 6 { FRAMED_PROFILE } else { PROFILE }.into(),
                     frames: if arity == 6 { frame_list(frame_word(op)?)? } else { vec![] },
                     entry: entry.id.clone(),
@@ -193,7 +277,7 @@ pub fn sites(typed: &TypedSemanticRecord) -> Result<Vec<Site>, CheckerError> {
                     personalization: if arity == 4 { Personalization::CkbDefaultHash } else { Personalization::Local { id: ids[4] } },
                     constraints: facts.constraints(ids, arity == 4),
                     digest: op.destinations[0],
-                });
+                })));
             }
         }
     }

@@ -1334,7 +1334,7 @@ pub action inspect() -> bool {
             let mut claimed = base.clone();
             claimed.runtime.signing_transcripts.push(
                 serde_json::from_value(serde_json::json!({
-                    "profile":"cellscript-packed-transaction-blake2b-256-v1","entry":"inspect","block":0,"operation":1,
+                    "kind":"packed","profile":"cellscript-packed-transaction-blake2b-256-v1","entry":"inspect","block":0,"operation":1,
                     "offsets":1,"lengths":2,"prefix":3,"suffix":4,"personalization":domain,"digest":6,"frames":[],
                     "constraints":{
                         "offsets":{"kind":"dynamic"},"lengths":{"kind":"dynamic"},

@@ -7,7 +7,10 @@ use super::super::{
     MAX_PROTOCOL_BUNDLE_REPORT_BYTES,
 };
 use anyhow::{ensure, Context, Result};
-use cellscript_artifact_checker::{canonical_hash, transcript::Site};
+use cellscript_artifact_checker::{
+    canonical_hash,
+    transcript::{Operation, Site},
+};
 use serde_json::Value;
 
 const BUILDER: &str = "cellscript-generated-action-builder-v1";
@@ -55,7 +58,7 @@ pub(in crate::protocol_bundle) fn builder_bindings(
 #[derive(Debug)]
 pub struct SigningSites {
     binding: BuilderBinding,
-    sites: Vec<Site>,
+    sites: Vec<Operation>,
 }
 
 impl ProtocolBundleReadyToSignEvidence {
@@ -76,7 +79,7 @@ impl ProtocolBundleReadyToSignEvidence {
                 && value["typed_semantics_hash"] == hex::encode(binding.semantics),
             "signing builder does not match the selected executable, interface and typed semantics"
         );
-        let sites: Vec<Site> = serde_json::from_value(value["signing_transcripts"].take())?;
+        let sites: Vec<Operation> = serde_json::from_value(value["signing_transcripts"].take())?;
         ensure!(!sites.is_empty(), "no signing sites in selected action builder");
         Ok(SigningSites { binding: binding.clone(), sites })
     }
@@ -85,7 +88,7 @@ impl ProtocolBundleReadyToSignEvidence {
 impl SigningSites {
     /// Preserve operation order and repeated reads. Never select a site by
     /// matching a requested digest or by finding a convenient domain.
-    pub fn sites(&self) -> &[Site] {
+    pub fn sites(&self) -> &[Operation] {
         &self.sites
     }
 
@@ -109,6 +112,6 @@ impl SigningSites {
             "signing builder belongs to another preparation, Type or interface"
         );
         let [site] = self.sites() else { anyhow::bail!("expected exactly one signing operation") };
-        Ok(site)
+        site.packed().context("the selected operation is not a packed gather")
     }
 }

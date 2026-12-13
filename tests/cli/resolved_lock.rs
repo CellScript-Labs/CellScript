@@ -28,7 +28,7 @@ fn cellc_generated_builder_resolves_external_lock_messages() {
     std::fs::write(&file, "module observe;\npub action run() -> u64 { return 0; }\n").unwrap();
     let generated = Command::new(env!("CARGO_BIN_EXE_cellc"))
         .args(["gen-builder", "--target", "typescript", "--target-profile", "ckb"])
-        .arg(file)
+        .arg(&file)
         .arg("--output")
         .arg(&sdk)
         .output()
@@ -94,4 +94,30 @@ fn cellc_generated_builder_resolves_external_lock_messages() {
     std::fs::write(sdk.join("resolved.mjs"), include_str!("resolved_lock.mjs")).unwrap();
     let output = Command::new("node").current_dir(sdk).args(["--experimental-strip-types", "resolved.mjs"]).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    use cellscript_artifact_checker::transcript::Operation;
+    for (label, extra) in [
+        ("raw", ""),
+        ("mixed", r#"require ckb::transaction_blake2b_gather([(0, 12)], b"", b"") == expected;"#),
+    ] {
+        let dir = tmp.path().join(label);
+        let body = format!("module observe;\npub action run(witness expected: Hash) {{\nrequire ckb::raw_transaction_hash_without_cell_deps() == expected;\n{extra}\n}}\n");
+        std::fs::write(&file, body).unwrap();
+        let built = Command::new(env!("CARGO_BIN_EXE_cellc"))
+            .args(["gen-builder", "--target", "typescript", "--target-profile", "ckb"])
+            .arg(&file).arg("--output").arg(&dir).output().unwrap();
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        let manifest:serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("cellscript-builder-manifest.json")).unwrap()).unwrap();
+        let operations:Vec<Operation> = serde_json::from_value(manifest["signing_transcripts"].clone()).unwrap();
+        assert_eq!(operations.len(), if extra.is_empty(){1}else{2});
+        let Operation::RawWithoutCellDeps(site)=&operations[0] else { panic!("expected raw projection") };
+        let expected=site.review_lock(&full,&cells,owner).unwrap();
+        assert_eq!(expected.coverage.omitted_slots,[0,1,2,3,4]);
+        let mut untagged=manifest["signing_transcripts"][0].clone();
+        untagged.as_object_mut().unwrap().remove("kind");
+        assert!(serde_json::from_value::<Operation>(untagged).is_err());
+        std::fs::write(dir.join("raw.json"),serde_json::to_vec(&json!({"owner":owner,"inputs":observations,"expected":expected,"packed":full})).unwrap()).unwrap();
+        std::fs::write(dir.join("check.mjs"),include_str!("raw_site.mjs")).unwrap();
+        let output = Command::new("node").current_dir(&dir).args(["--experimental-strip-types","check.mjs"]).output().unwrap();
+        assert!(output.status.success(),"{}",String::from_utf8_lossy(&output.stderr));
+    }
 }

@@ -1,6 +1,6 @@
 
 // SPDX-License-Identifier: MIT
-// Included only for artifacts with checked packed-transaction hash operations.
+// Included only for artifacts with typed transaction hash operations.
 export interface PackedTranscript {
   personalization: Uint8Array;
   prefix: Uint8Array;
@@ -13,8 +13,46 @@ type Coordinate = {kind: "dynamic" | "out-of-range"} | {kind: "literal"; value: 
   | {kind: "packed-u32-le"; offset: number; subtract: number; add: number};
 type ColumnConstraint = {kind: "dynamic"} | {kind: "ordered"; values: readonly Coordinate[]};
 
+type SigningOperationId = {profile: string; entry: string; block: number; operation: number; digest: number};
+type PackedSigningOperation = SigningOperationId & {
+  kind: "packed"; frames: readonly string[];
+  offsets: number; lengths: number; prefix: number; suffix: number;
+  personalization: {kind: "local"; id: number} | {kind: "ckb-default-hash"};
+  constraints: {offsets: ColumnConstraint; lengths: ColumnConstraint;
+                prefix: ByteConstraint; suffix: ByteConstraint; personalization: ByteConstraint};
+};
+type SigningOperation = PackedSigningOperation | (SigningOperationId & {kind: "raw-without-cell-deps"});
+
+function transcriptOperation(index: number): SigningOperation {
+  if (!Number.isSafeInteger(index) || index < 0 || index >= signingTranscripts.length) {
+    throw new Error("Unknown signing site");
+  }
+  return signingTranscripts[index];
+}
+
+function packedSite(index: number): PackedSigningOperation {
+  const site = transcriptOperation(index);
+  if (site.kind !== "packed") throw new Error("Expected a packed gather operation");
+  return site;
+}
+
+/** The typed operation fixes both the raw projection and its hash parameters.
+ * Authenticate the selected entry and Lock independently. */
+export function reviewRawTransactionSite(index: number, packed: Uint8Array, supplied: readonly ResolvedLockCell[],
+                                         lockHash: Uint8Array) {
+  const site = transcriptOperation(index);
+  if (site.kind !== "raw-without-cell-deps" || site.profile !== "cellscript-raw-without-cell-deps-blake2b-256-v1") {
+    throw new Error("Expected a raw transaction operation with empty CellDeps");
+  }
+  return reviewResolvedLockMessage(packed, supplied, lockHash, {
+    kind: "resolved-fields",
+    personalization: Array.from(new TextEncoder().encode("ckb-default-hash")),
+    fields: [{kind: "raw-without-cell-deps"}]
+  });
+}
+
 function checkTranscriptArguments(index: number, packed: Uint8Array, input: PackedTranscript): void {
-  const rules = signingTranscripts[index].constraints;
+  const rules = packedSite(index).constraints;
   const bytes = (rule: ByteConstraint, actual: Uint8Array) =>
     rule.kind === "dynamic" || (rule.kind === "width" && actual.length === rule.length) ||
     (rule.kind === "literal" && actual.length === rule.bytes.length && rule.bytes.every((b, i) => actual[i] === b));
@@ -45,11 +83,12 @@ export function packedTranscriptDigest(index: number, packed: Uint8Array, input:
       !Array.isArray(input.spans) || input.spans.length > 32) {
     throw new Error("Unknown transcript site or out-of-bounds parameters");
   }
-  const frames: readonly string[] = signingTranscripts[index].frames;
+  const site = packedSite(index);
+  const frames: readonly string[] = site.frames;
   if (frames.length !== 0) {
     throw new Error("Framed signing operations require reviewSigningSite");
   }
-  const kind: string = signingTranscripts[index].personalization.kind;
+  const kind: string = site.personalization.kind;
   if (kind === "ckb-default-hash") {
     const domain = new TextEncoder().encode("ckb-default-hash");
     if (input.personalization.length !== domain.length || domain.some((b, i) => input.personalization[i] !== b)) {
@@ -72,7 +111,7 @@ export function packedTranscriptDigest(index: number, packed: Uint8Array, input:
 }
 
 export interface PackedTranscriptReview {
-  readonly site: typeof signingTranscripts[number];
+  readonly site: PackedSigningOperation;
   readonly descriptorHash: string;
   readonly digest: string;
   readonly packedLength: number;
@@ -90,7 +129,7 @@ export interface PackedTranscriptReview {
  * Exclusions describe direct reads only. Locals can depend on other data.
  */
 export function reviewPackedTranscript(index: number, packed: Uint8Array, input: PackedTranscript): PackedTranscriptReview {
-  const site = signingTranscripts[index];
+  const site = packedSite(index);
   if (!Number.isSafeInteger(index) || !site || String(site.profile) !== "cellscript-packed-transaction-blake2b-256-v1" ||
       !(packed instanceof Uint8Array) || packed.length > 0xffffffff || !Array.isArray(input.spans) || input.spans.length > 32) {
     throw new Error("Unknown transcript site or invalid packed input");
@@ -137,7 +176,7 @@ export function reviewSigningSite(index: number, packed: Uint8Array, input: Reso
     throw new Error("Unknown signing site");
   }
   return resolveSigningMessage(packed, input, ({mode, parts, prefix, suffix}, plain) => {
-    const site = signingTranscripts[index];
+    const site = packedSite(index);
     const frames: readonly string[] = site.frames;
     const profile = plain ? "cellscript-packed-transaction-blake2b-256-v1" : "cellscript-framed-transaction-blake2b-256-v1";
     if (mode.kind !== "blake2b256" || site.profile !== profile ||

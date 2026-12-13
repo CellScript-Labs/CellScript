@@ -622,6 +622,13 @@ pub action verify(witness hash: ScriptHash, witness block: BlockNumber) -> u64 {
     );
 }
 
+fn packed_operation_mut(
+    operation: &mut cellscript_artifact_checker::transcript::Operation,
+) -> &mut cellscript_artifact_checker::transcript::Site {
+    let cellscript_artifact_checker::transcript::Operation::Packed(site) = operation else { panic!("expected packed gather") };
+    site
+}
+
 fn personalized_source(personal: &[u8], prefix: &[u8], suffix: &[u8], offsets: &[u64], lengths: &[u64]) -> String {
     format!(
         r#"
@@ -662,7 +669,7 @@ pub action verify(witness expected: Hash) {
     execute(source, &[EntryWitnessArg::Hash(expected.as_bytes().try_into().unwrap())]);
     use cellscript_artifact_checker::transcript::{ByteConstraint, ColumnConstraint};
     let compiled = cellscript::compile(source, CompileOptions::default()).unwrap();
-    let rules = &compiled.metadata.runtime.signing_transcripts[0].constraints;
+    let rules = &compiled.metadata.runtime.signing_transcripts[0].packed().unwrap().constraints;
     assert_eq!(rules.prefix, ByteConstraint::Dynamic);
     assert_eq!(rules.offsets, ColumnConstraint::Dynamic);
     assert_eq!(rules.lengths, ColumnConstraint::Dynamic);
@@ -779,7 +786,7 @@ pub action verify(witness expected: Hash) {
     assert_eq!(runtime.signing_transcripts.len(), 1);
     assert_eq!(runtime.proof_plan.iter().filter(|r| r.category == "transaction-transcript").count(), 1);
     let mut changed = result.metadata.clone();
-    changed.runtime.signing_transcripts[0].prefix += 1;
+    packed_operation_mut(&mut changed.runtime.signing_transcripts[0]).prefix += 1;
     assert!(cellscript::validate_compile_metadata(&changed, result.artifact_format).is_err());
     let entry = &result.metadata.actions[0];
     let witness = |value| {
@@ -806,7 +813,7 @@ pub action verify(witness expected: Hash) {
                 }
                 assert_eq!(plan.descriptor_hash().unwrap() == modified.descriptor_hash().unwrap(), variation == 0);
                 let expected = modified.digest(bytes).unwrap();
-                let bound = runtime.signing_transcripts[0].digest(&modified, bytes);
+                let bound = runtime.signing_transcripts[0].packed().unwrap().digest(&modified, bytes);
                 assert_eq!(bound.is_ok(), variation == 0);
                 let mut witnesses: Vec<packed::Bytes> = tx.witnesses().into_iter().collect();
                 witnesses[0] = witness(expected).pack();
@@ -841,7 +848,7 @@ pub action verify(witness identity: Hash, witness expected: Hash) {
         )
         .unwrap();
         result.validate().unwrap();
-        let site = &result.metadata.runtime.signing_transcripts[0];
+        let site = result.metadata.runtime.signing_transcripts[0].packed().unwrap();
         let mut old = serde_json::to_value(site).unwrap();
         old.as_object_mut().unwrap().remove("constraints");
         assert!(serde_json::from_value::<Site>(old).is_err());
@@ -885,7 +892,7 @@ pub action verify(witness expected: Hash) {
 }"#;
     let result = cellscript::compile(source, CompileOptions { target: Some("riscv64-elf".into()), ..Default::default() }).unwrap();
     result.validate().unwrap();
-    let site = &result.metadata.runtime.signing_transcripts[0];
+    let site = result.metadata.runtime.signing_transcripts[0].packed().unwrap();
     let mut tx = vec![0; 100];
     let request = |offset| PackedTranscript {
         personalization: b"policy".to_vec(),
@@ -929,7 +936,7 @@ fn personalized_default_hash_folds_only_a_private_complete_literal() {
     let ordinary = build(&fixed, CompilerDiagnostics::default());
     let runtime = &folded.metadata.runtime;
     assert_eq!(runtime.signing_transcripts.len(), 1);
-    let site = &runtime.signing_transcripts[0];
+    let site = runtime.signing_transcripts[0].packed().unwrap();
     assert_eq!(site.personalization, Personalization::CkbDefaultHash);
     assert!(ordinary.artifact_bytes == folded.artifact_bytes, "{} vs {}", ordinary.artifact_bytes.len(), folded.artifact_bytes.len());
     assert_eq!(ordinary.metadata.runtime.signing_transcripts, runtime.signing_transcripts);
@@ -938,7 +945,7 @@ fn personalized_default_hash_folds_only_a_private_complete_literal() {
         .iter()
         .any(|p| p.category == "transaction-transcript" && p.coverage[0] == "initialization:ckb-default-hash"));
     let mut changed = folded.metadata.clone();
-    changed.runtime.signing_transcripts[0].personalization = Personalization::Local { id: site.prefix };
+    packed_operation_mut(&mut changed.runtime.signing_transcripts[0]).personalization = Personalization::Local { id: site.prefix };
     assert!(cellscript::validate_compile_metadata(&changed, folded.artifact_format).is_err());
     let packed = [7; 32];
     let mut input = PackedTranscript {
@@ -961,7 +968,10 @@ fn personalized_default_hash_folds_only_a_private_complete_literal() {
         (source.replace("require digest", "require domain.len() == 16; require digest"), CompilerDiagnostics::default()),
     ] {
         let result = build(&text, diagnostics);
-        assert!(matches!(result.metadata.runtime.signing_transcripts[0].personalization, Personalization::Local { .. }), "{text}");
+        assert!(
+            matches!(result.metadata.runtime.signing_transcripts[0].packed().unwrap().personalization, Personalization::Local { .. }),
+            "{text}"
+        );
     }
 }
 
@@ -1249,12 +1259,12 @@ pub action verify(witness expected: Hash) {
         result.validate().unwrap();
         cellscript::proof_plan::soundness::validate_metadata(&result.metadata, true).unwrap();
         let runtime = &result.metadata.runtime;
-        let site = &runtime.signing_transcripts[0];
+        let site = runtime.signing_transcripts[0].packed().unwrap();
         assert_eq!(site.profile, FRAMED_PROFILE);
         assert_eq!(site.frames, [Frame::U32Le, Frame::Raw, Frame::U64Le, Frame::U32Le]);
         assert!(runtime.proof_plan.iter().any(|p| p.feature == FRAMED_PROFILE));
         let mut changed = result.metadata.clone();
-        changed.runtime.signing_transcripts[0].frames.swap(0, 2);
+        packed_operation_mut(&mut changed.runtime.signing_transcripts[0]).frames.swap(0, 2);
         assert!(cellscript::validate_compile_metadata(&changed, result.artifact_format).is_err());
         let witness = |value| {
             let payload = result.metadata.actions[0].entry_witness_args(&[EntryWitnessArg::Hash(value)]).unwrap();
@@ -1330,6 +1340,14 @@ pub action verify(witness expected: Hash) {
     )
     .unwrap();
     result.validate().unwrap();
+    use cellscript_artifact_checker::transcript::{Operation, RAW_PROFILE};
+    let runtime = &result.metadata.runtime;
+    let [Operation::RawWithoutCellDeps(site)] = runtime.signing_transcripts.as_slice() else { panic!("missing raw projection") };
+    assert_eq!(site.profile, RAW_PROFILE);
+    assert_eq!(runtime.proof_plan.iter().filter(|p| p.category == "transaction-transcript" && p.feature == RAW_PROFILE).count(), 1);
+    let mut stale = result.metadata.clone();
+    stale.runtime.signing_transcripts.clear();
+    assert!(cellscript::validate_compile_metadata(&stale, result.artifact_format).is_err());
     let witness = |value| {
         let payload = result.metadata.actions[0].entry_witness_args(&[EntryWitnessArg::Hash(value)]).unwrap();
         packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build().as_bytes()

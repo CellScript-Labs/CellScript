@@ -1143,7 +1143,7 @@ pub struct RuntimeMetadata {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub signing_message_domains: Vec<CkbSigningMessageDomainMetadata>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub signing_transcripts: Vec<cellscript_artifact_checker::transcript::Site>,
+    pub signing_transcripts: Vec<cellscript_artifact_checker::transcript::Operation>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub zk_verifiers: Vec<cellscript_artifact_checker::zk_profile::ZkVerifierContract>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

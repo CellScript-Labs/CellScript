@@ -91,7 +91,13 @@ the caller, hash engine and other active frames.
 
 ## Review and replay
 
-The compiler records typed local IDs for offsets, lengths, prefix, suffix
+Every operation in `runtime.signing_transcripts` has a mandatory `kind`.
+The two variants of `Operation` are `packed` and `raw-without-cell-deps`.
+Regenerate artifacts and builders together. Untagged records fail admission.
+Both variants identify the owner, block, instruction, result and profile.
+Only a packed operation can be selected with `Operation::packed()`.
+
+For a packed operation the compiler records typed local IDs for offsets, lengths, prefix, suffix
 and result at each entry, block and operation. A personalized operation
 also names its domain local with `{"kind":"local","id":n}`. The fixed gather
 binds `{"kind":"ckb-default-hash"}` and has four operands. The independent
@@ -99,7 +105,7 @@ checker reconstructs these calls, checks their respective runtime accesses
 and verifies the streaming machine contract. ProofPlan records how the
 domain is initialized.
 
-Each site carries mandatory `frames` and `constraints` derived from the typed
+Each packed site carries mandatory `frames` and `constraints` derived from the typed
 operations. The frames list is empty on the plain profile. A framed
 site records every tag in order, including raw reads. Rebuild the metadata
 and generated SDK together. Sites missing either field fail validation.
@@ -140,7 +146,7 @@ dispatch and again during revalidation. A direct message cannot match
 a hash site. `reviewSigningMessage` replays a host message independently
 and makes no claim about the selected executable. It is also available
 for ordinary wallets and externally verified messages. When the guest
-has no packed hash operation, the builder omits `signingTranscripts`,
+has neither operation, the builder omits `signingTranscripts`,
 `reviewSigningSite` and the packed digest helpers.
 
 The Rust `cellscript_artifact_checker::transcript::PackedTranscript` exposes
@@ -328,6 +334,19 @@ application and deployed Locks. These profiles add no on-chain instruction
 or authoring syntax.
 
 ### Guest reconstruction with an empty CellDepVec
+
+The `raw-without-cell-deps` site fixes the profile
+`cellscript-raw-without-cell-deps-blake2b-256-v1`. Its ProofPlan includes
+the version, empty dependency vector and retained suffix. Use
+`RawSite::review_lock` in Rust or the generated
+`reviewRawTransactionSite(index, packed, inputs, lockHash)` in TypeScript.
+These calls resolve the Lock group and use one raw field under
+`ckb-default-hash`. The caller cannot substitute another range or domain.
+Both return the same descriptor and coverage as that explicit field
+review. Compare the site identity separately. An artifact may also
+contain a packed site on another branch. Selecting the wrong kind fails,
+but the host still has to establish which branch runs and authenticate
+the deployed code, resolved inputs, dependencies and witness policy.
 
 The machine contract for `ckb::raw_transaction_hash_without_cell_deps()`
 assumes a canonical transaction supplied by CKB. It checks the table

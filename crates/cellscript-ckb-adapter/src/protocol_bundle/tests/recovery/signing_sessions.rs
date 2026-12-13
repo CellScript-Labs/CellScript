@@ -527,6 +527,7 @@ fn prepared_builder_cannot_substitute_sites_or_move_between_transactions() {
             lengths: ColumnConstraint::Dynamic,
         },
     };
+    let site = cellscript_artifact_checker::transcript::Operation::Packed(Box::new(site));
     let executable = blake2b_256(b"recovery-token-code");
     let schema = "cellscript-generated-action-builder-v1";
     let builder = serde_json::json!({

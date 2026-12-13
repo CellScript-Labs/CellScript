@@ -888,6 +888,12 @@ pub action verify(witness expected: Hash) {
             .unwrap(),
         );
         valid.check().unwrap();
+        let mut untagged = valid.clone();
+        untagged.metadata["runtime"]["signing_transcripts"][0].as_object_mut().unwrap().remove("kind");
+        assert_code(&untagged, CheckerRejectionCode::V2410MetadataBindingMismatch);
+        let mut renamed = valid.clone();
+        renamed.metadata["runtime"]["signing_transcripts"][0]["kind"] = "packed".into();
+        assert_code(&renamed, CheckerRejectionCode::V2410MetadataBindingMismatch);
         let elf = parse_elf(&valid.artifact, CheckerBudgets::default().instructions).unwrap();
         for (owner, expected, flip) in [
             (wrapper, 0x02500313, 1 << 20), // CellDep width

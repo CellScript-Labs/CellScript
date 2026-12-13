@@ -191,11 +191,16 @@ pub fn build_for_body(
                 Some(RuntimeHelper::CkbTransactionBlake2bPersonalized | RuntimeHelper::CkbTransactionBlake2bFramed) => {
                     "initialization:personalization[0..16]"
                 }
-                Some(RuntimeHelper::CkbTransactionBlake2bGather) => "initialization:ckb-default-hash",
+                Some(RuntimeHelper::CkbTransactionBlake2bGather | RuntimeHelper::CkbRawTransactionHashWithoutCellDeps) => {
+                    "initialization:ckb-default-hash"
+                }
                 _ => continue,
             };
             let framed = func.runtime_helper() == Some(RuntimeHelper::CkbTransactionBlake2bFramed);
-            let profile = if framed {
+            let raw = func.runtime_helper() == Some(RuntimeHelper::CkbRawTransactionHashWithoutCellDeps);
+            let profile = if raw {
+                cellscript_artifact_checker::transcript::RAW_PROFILE
+            } else if framed {
                 cellscript_artifact_checker::transcript::FRAMED_PROFILE
             } else {
                 cellscript_artifact_checker::transcript::PROFILE
@@ -211,16 +216,25 @@ pub fn build_for_body(
                 trigger: trigger_for_scope_kind(scope_kind).into(),
                 scope: "packed-transaction".into(),
                 reads: vec!["LOAD_TRANSACTION".into()],
-                coverage: vec![
-                    initialization.into(),
-                    "prefix".into(),
-                    if framed {
-                        "packed-transaction:ordered-spans[1..32]:raw|u32-le|u64-le".into()
-                    } else {
-                        "packed-transaction:ordered-spans[0..32]".into()
-                    },
-                    "suffix".into(),
-                ],
+                coverage: if raw {
+                    vec![
+                        initialization.into(),
+                        "raw-transaction:version".into(),
+                        "cell-deps:empty-fixvec".into(),
+                        "raw-transaction:header-deps-through-output-data".into(),
+                    ]
+                } else {
+                    vec![
+                        initialization.into(),
+                        "prefix".into(),
+                        if framed {
+                            "packed-transaction:ordered-spans[1..32]:raw|u32-le|u64-le".into()
+                        } else {
+                            "packed-transaction:ordered-spans[0..32]".into()
+                        },
+                        "suffix".into(),
+                    ]
+                },
                 input_output_relation_checks: Vec::new(),
                 group_cardinality: "current-transaction".into(),
                 identity_lifecycle_policy: "digest-only".into(),
@@ -234,7 +248,11 @@ pub fn build_for_body(
                     "span-bounds".into(),
                     "ordered-blake2b-256".into(),
                 ],
-                builder_assumptions: vec!["resolve operand values against the exact serialized transaction".into()],
+                builder_assumptions: if raw {
+                    vec!["authenticate excluded CellDeps and witnesses independently".into()]
+                } else {
+                    vec!["resolve operand values against the exact serialized transaction".into()]
+                },
                 codegen_coverage_status: "covered".into(),
                 status: "checked-runtime".into(),
                 detail: "The operation computes a digest. Signer authority and signature verification require separate checks.".into(),
