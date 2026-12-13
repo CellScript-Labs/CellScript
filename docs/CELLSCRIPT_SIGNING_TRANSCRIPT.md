@@ -589,3 +589,44 @@ a new deployment and an authorized migration.
 The session limit includes the additional Lock writer. Use
 `cargo test --locked -p cellscript-ckb-adapter` for the policy and session
 tests. These host tests do not establish acceptance by a deployed Type.
+
+### Reviewing CPC execution before dispatch
+
+The [execution review](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/cpc/execution.rs)
+supports one CPC Type, its ordered child verifiers and a standard
+secp256k1 wallet on the single input. Use `cpc::secp_wallet_transcript(unsigned)`
+for the last writer. The wallet owns the full 65-byte lock in slot zero.
+Its policy identity is the complete input Lock hash. The transcript binds
+the raw transaction hash and the length and bytes of the zeroed head.
+The logical read of slot one includes its final u64 little-endian length.
+The application must pin the Lock program and authenticate the wallet.
+
+Call `transition.review_execution(&session, stage, decode, observe)`.
+Use the same trusted state decoder as for `resolve`. Review runs before
+each signer call and again on the fully signed candidate. Each call
+resolves the plan anew and rechecks the session, accepted signatures,
+writer positions and request identity. A failed review leaves the session
+unchanged. Stop dispatch on any error.
+
+| ReviewStage | Execution required |
+|---|---|
+| `Approval { request, rejection }` | Prior approvals must be present in verifier order. On a private copy, preserve those seals and encode each outstanding proof as zeros at its maximum width, including any length header. The Type must call the expected verifiers through the requested position and stop there with the locally pinned nonzero exit. |
+| `SecpWallet(request)` | Require every approval and match its encoded bytes to the actual candidate. Independently reconstruct the standard wallet digest from the resolved input and current witnesses. The complete Type must accept before wallet dispatch. |
+| `Signed` | Require every response, including the wallet. Repeat the wallet check, execute the Type on these exact signed bytes and require success before calling `finish`. Accepted responses may have been restored in any dependency-valid order. |
+
+The trusted observer receives the exact transaction and Type Script.
+Run the selected group locally using the authentic dependencies. Report
+the full packed transaction hash, Type Script hash, executable data hash,
+one executed packed hash operation with its original arguments and result,
+every verifier invocation in execution order and the Type exit. For each
+call report the actual program data hash, algorithm, key identity, digest,
+proof length and CKB hash of the proof payload without its length header.
+Record all calls, including the one whose proof failed. Reject missing or
+ambiguous observations at their source. Never copy an expected value into
+an unobserved field.
+
+The SDK compares that observation with its independently resolved inputs.
+A caller-supplied report has no standalone evidentiary value. A probe can
+only test the branch taken by its own bytes. A program can switch branches
+on a real seal. Do not submit probe transactions. Keep signature verification,
+the final check of all Script groups and live chain validation in place.

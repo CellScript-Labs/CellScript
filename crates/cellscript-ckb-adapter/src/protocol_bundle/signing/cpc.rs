@@ -17,9 +17,24 @@ use serde::Serialize;
 use std::collections::BTreeSet;
 
 mod encoding;
+mod execution;
 pub use encoding::SealEncoding;
+pub use execution::{secp_wallet_transcript, ReviewStage, TypeExecution, VerifierCall};
 
 pub const DOMAIN: &[u8] = b"cs-cpc-auth-v1";
+
+fn policy_transcript(identity: [u8; 32], tx: &TransactionView) -> Result<PackedTranscript> {
+    let data = tx.data();
+    let raw = data.raw();
+    let transcript = PackedTranscript {
+        personalization: DOMAIN.to_vec(),
+        prefix: identity.to_vec(),
+        spans: vec![Span { offset: 12, length: raw.as_slice().len().try_into()? }],
+        suffix: vec![],
+    };
+    ensure!(transcript.chunks(data.as_slice())?[1] == raw.as_slice(), "CPC raw transaction placement changed");
+    Ok(transcript)
+}
 
 // A dynamic Rust argument cannot establish the contract of the guest.
 // The Type supplies the prefix value. All other arguments are fixed by
@@ -188,17 +203,9 @@ impl Transition<'_> {
         let identity: [u8; 32] = self.policy_type.calc_script_hash().unpack();
         let executable = self.policy_type.code_hash().unpack();
         let site = self.signing_sites.single_type_site(prep, identity, executable, self.interface)?;
-        let raw = tx.data().raw();
-        let transcript = PackedTranscript {
-            personalization: DOMAIN.to_vec(),
-            prefix: identity.to_vec(),
-            spans: vec![Span { offset: 12, length: raw.as_slice().len().try_into()? }],
-            suffix: vec![],
-        };
-        let data = tx.data();
-        ensure!(transcript.chunks(data.as_slice())?[1] == raw.as_slice(), "CPC raw transaction placement changed");
+        let transcript = policy_transcript(identity, tx)?;
         ensure!(site.constraints == message_constraints(), "CPC requires the exact typed raw transaction hash contract");
-        site.digest(&transcript, data.as_slice())?;
+        site.digest(&transcript, tx.data().as_slice())?;
         let state = super::canonical_hash(
             "cellscript-cpc-rotation-v2",
             &(
