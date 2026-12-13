@@ -147,5 +147,13 @@ while its advisory report remains `unknown`. Preserve its exact bytes and
 review the external evidence separately. This command never signs, submits,
 or claims that the transaction will execute.
 
+The [Unique Cell deployment](https://github.com/CellScript-Labs/cellscript-unique-cell/tree/d38eef1dda586a2607c33a6d4a10f1f75adbe318/research/derived-id)
+exercises a derived producer identity with the original Type and an
+independent reader. The creation committed at 1,747,849 cycles. Five
+node controls and eight host checks rejected. A separate simulation
+accepted changed data under the same derived identity. The identity
+alone cannot authenticate arbitrary payload bytes. The overall verdict
+remains unknown (RC302) for the external programs.
+
 See the [Recipe design](CELLSCRIPT_RECIPE_DESIGN.md) and
 [ProtocolBundle tutorial](wiki/Tutorial-17-ProtocolBundle-End-to-End.md).

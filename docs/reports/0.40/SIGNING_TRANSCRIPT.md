@@ -81,6 +81,33 @@ defines the implemented scope.
   last. The six deployments total 30 committed transitions and 96 refusals.
   No input or output changes are authorized by this experiment.
 
+## Authoring v16
+
+* The [mixed deployment](https://github.com/CellScript-Labs/cellscript-cobuild/tree/8389e71512e6cb4f43157f5b4a6794c702c2bfde/research/resolved-coverage)
+  at 9821163c6 recovered five ordered signer messages across original
+  Co-Build and standard wallet Locks. The new Type used 2,328 ELF bytes
+  and 5,760 bytes of peak guest stack. The node committed the joint mint
+  at 3,057,752 cycles and joint burn at 4,808,062 cycles. The application
+  checks the duplicated intent. Each checkout validates its own admission
+  binding because source paths affect materialization.
+* The [paired-range replay](https://github.com/CellScript-Labs/cellscript-cobuild/tree/e78f34c9ba0af912c45a8ead5043b3542a0cde5c/research/paired-spans)
+  at 0669ae95e reproduces all 152 descriptors and digests. All 62
+  default-domain cases match the explicit vector and fixed gather ELF
+  byte for byte. The other 90 save 278 to 356 group cycles against
+  explicit vectors with identical stack and touched page counts.
+  The guest hashes host-resolved messages. Independent Cargo targets
+  keep one pinned compiler from reusing the other compiler library.
+* Two [fresh CPC deployments](https://github.com/CellScript-Labs/cellscript-cobuild/tree/e78f34c9ba0af912c45a8ead5043b3542a0cde5c/research/paired-spans/cpc)
+  on the same pin committed ten transitions and refused 32 controls.
+  Both SDK modes agree. The first failing groups and exits match the
+  prior controls. The 24,072-byte parent has a different data hash.
+  Peak guest stack remains 17,520 bytes. Offline replay reproduces both
+  receipts, including the external verifier costs.
+* The [browser compiler](https://github.com/CellScript-Labs/cellscript-website/commit/3d449e1252707405adebbe610bb77ff06e6166f7)
+  built at 0669ae95e passes 61 browser tests including the paired call
+  and rejected old spelling. It occupies 990,264 bytes compressed.
+  Browser summaries omit executable admission evidence.
+
 ## Feedback register
 
 | Observation | Reproduction and disposition |
@@ -96,8 +123,11 @@ defines the implemented scope.
 ## Signing responsibilities across twenty projects
 
 Each link pins the implementation that supplied the classification.
-The signing paths below are an inventory. Fresh node revalidation on a
-single compiler and SDK revision is outstanding across the set.
+The signing paths below describe the original inventory. The separate
+authoring-v16 studies repeated private node transactions across all
+twenty projects at edd3b139e. Those runs used historical drivers where
+needed. Acceptance in both SDK modes on a common final revision remains
+open across the set.
 
 | Project | Required signing and verification boundary |
 | --- | --- |
