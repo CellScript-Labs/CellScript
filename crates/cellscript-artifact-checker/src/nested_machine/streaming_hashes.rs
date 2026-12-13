@@ -6,6 +6,9 @@
 use super::*;
 
 mod gather;
+mod raw;
+pub(super) const RAW: &str = "runtime:__ckb_raw_transaction_hash_without_cell_deps";
+pub(super) const SELECT: &str = "runtime:__ckb_witness_blake2b_select_chunks";
 pub(super) const GATHER: &str = "runtime:__ckb_transaction_blake2b_gather";
 pub(super) const FRAMED: &str = "runtime:__ckb_transaction_blake2b_framed";
 pub(super) const PERSONALIZED: &str = "runtime:__ckb_transaction_blake2b_personalized";
@@ -26,13 +29,15 @@ pub(super) fn syscall(owner: &str) -> Option<u64> {
 
 pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf, owner: &str) -> Result<(), CheckerError> {
     let personalized = matches!(owner, PERSONALIZED | FRAMED);
-    let segmented = personalized || owner == GATHER;
+    let segmented = personalized || matches!(owner, GATHER | SELECT);
     let words = elf.instructions.iter().map(|word| (word.address, word.word)).collect();
     let targets = elf.control_flow.iter().map(|edge| (edge.address, edge.target)).collect();
     let (start, end) = extent(record, elf, owner)?;
     let mut c = Decoder { pc: start, words: &words, targets: &targets, labels: BTreeMap::new(), branches: Vec::new() };
-    if segmented {
-        gather::wrapper(&mut c, record, personalized, owner == FRAMED)?;
+    if owner == RAW {
+        raw::wrapper(&mut c, record)?;
+    } else if segmented {
+        gather::wrapper(&mut c, record, owner)?;
     } else if owner == BOUNDED_WITNESS {
         if end - start == 8 {
             c.li(10, 1)?;
@@ -44,7 +49,7 @@ pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf, owner: 
         span_wrapper(&mut c, record, syscall)?;
     }
     finish(&c, end)?;
-    validate_core(record, elf, &words, &targets, segmented, personalized)?;
+    validate_core(record, elf, &words, &targets, owner)?;
     crate::instance_machine::validate_compression(record, elf)
 }
 
@@ -70,13 +75,8 @@ fn bounded_witness_wrapper(c: &mut Decoder<'_>, record: &VerifiedLoweringRecord)
     c.exact(0x8067)
 }
 
-fn span_wrapper(c: &mut Decoder<'_>, record: &VerifiedLoweringRecord, syscall: u64) -> Result<(), CheckerError> {
+fn decode_source(c: &mut Decoder<'_>, syscall: u64) -> Result<(), CheckerError> {
     use Label::*;
-    c.addi(2, 2, -64)?;
-    c.hash_store(1, 2, 56, false)?;
-    for (register, offset) in [(11, 0), (12, 8), (13, 16)] {
-        c.hash_store(register, 2, offset, false)?;
-    }
     // Independently decode and whitelist source coordinates.
     c.immediate(0x13, 5, 5, 10, 32)?;
     c.immediate(0x13, 1, 6, 10, 32)?;
@@ -103,6 +103,17 @@ fn span_wrapper(c: &mut Decoder<'_>, record: &VerifiedLoweringRecord, syscall: u
     }
     c.hash_jump(Invalid)?;
     c.label(Ready);
+    Ok(())
+}
+
+fn span_wrapper(c: &mut Decoder<'_>, record: &VerifiedLoweringRecord, syscall: u64) -> Result<(), CheckerError> {
+    use Label::*;
+    c.addi(2, 2, -64)?;
+    c.hash_store(1, 2, 56, false)?;
+    for (register, offset) in [(11, 0), (12, 8), (13, 16)] {
+        c.hash_store(register, 2, offset, false)?;
+    }
+    decode_source(c, syscall)?;
     c.hash_store(6, 2, 24, false)?;
     c.hash_store(7, 2, 32, false)?;
     c.hash_store(0, 2, 40, false)?;
@@ -183,10 +194,12 @@ fn validate_core(
     elf: &ParsedElf,
     words: &BTreeMap<u64, u32>,
     targets: &BTreeMap<u64, u64>,
-    segmented: bool,
-    personalized: bool,
+    owner: &str,
 ) -> Result<(), CheckerError> {
     use Label::*;
+    let personalized = matches!(owner, PERSONALIZED | FRAMED);
+    let segmented = personalized || matches!(owner, GATHER | SELECT);
+    let prefixed = owner == RAW;
     let (start, end) = extent(
         record,
         elf,
@@ -194,12 +207,20 @@ fn validate_core(
             PERSONALIZED_SEGMENTS
         } else if segmented {
             SEGMENTS
+        } else if prefixed {
+            raw::PREFIXED
         } else {
             CORE
         },
     )?;
     let mut c = Decoder { pc: start, words, targets, labels: BTreeMap::new(), branches: Vec::new() };
-    let frame = if segmented { 448 } else { 400 };
+    let frame = if segmented {
+        448
+    } else if prefixed {
+        432
+    } else {
+        400
+    };
     c.addi(2, 2, -frame)?;
     c.hash_store(1, 2, (frame - 8) as u32, false)?;
     if segmented {
@@ -212,6 +233,12 @@ fn validate_core(
         for (register, offset) in [(10, 360), (11, 368), (12, 320), (13, 328), (14, 336), (15, 384)] {
             c.hash_store(register, 2, offset, false)?;
         }
+    }
+    if prefixed {
+        c.hash_store(16, 2, 392, false)?;
+        c.hash_store(17, 2, 400, false)?;
+        c.add(5, 13, 17)?;
+        c.hash_store(5, 2, 328, false)?;
     }
     c.hash_store(0, 2, 344, false)?;
     // RFC BLAKE2b IV, digest size 32, fanout/depth 1, CKB personalization.
@@ -264,7 +291,7 @@ fn validate_core(
     if segmented {
         gather::fill_block(&mut c)?;
     } else {
-        fill_span_block(&mut c)?;
+        fill_span_block(&mut c, prefixed, frame)?;
     }
     for index in 0..8 {
         c.immediate(3, 3, 5, 2, index * 8)?;
@@ -310,28 +337,32 @@ fn validate_core(
     finish(&c, end)
 }
 
-fn fill_span_block(c: &mut Decoder<'_>) -> Result<(), CheckerError> {
+fn fill_span_block(c: &mut Decoder<'_>, prefixed: bool, frame: i32) -> Result<(), CheckerError> {
     use Label::*;
-    c.immediate(3, 3, 5, 2, 352)?;
-    c.branch(0, 5, 0, Ready)?;
-    c.hash_store(5, 2, 376, false)?;
-    c.addi(10, 2, 192)?;
-    c.addi(11, 2, 376)?;
-    c.immediate(3, 3, 12, 2, 320)?;
-    c.immediate(3, 3, 5, 2, 344)?;
-    c.add(12, 12, 5)?;
+    if prefixed {
+        raw::fill(c)?;
+    } else {
+        c.immediate(3, 3, 5, 2, 352)?;
+        c.branch(0, 5, 0, Ready)?;
+        c.hash_store(5, 2, 376, false)?;
+        c.addi(10, 2, 192)?;
+        c.addi(11, 2, 376)?;
+        c.immediate(3, 3, 12, 2, 320)?;
+        c.immediate(3, 3, 5, 2, 344)?;
+        c.add(12, 12, 5)?;
+    }
     for (register, offset) in [(13, 360), (14, 368), (17, 384)] {
         c.immediate(3, 3, register, 2, offset)?;
     }
     c.exact(0x73)?;
     c.branch(1, 10, 0, HashFailed)?;
     c.immediate(3, 3, 5, 2, 376)?;
-    c.immediate(3, 3, 6, 2, 352)?;
+    c.immediate(3, 3, 6, 2, if prefixed { 408 } else { 352 })?;
     c.branch(6, 5, 6, HashFailed)?;
     c.hash_jump(Ready)?;
     c.label(HashFailed);
-    c.immediate(3, 3, 1, 2, 392)?;
-    c.addi(2, 2, 400)?;
+    c.immediate(3, 3, 1, 2, frame - 8)?;
+    c.addi(2, 2, frame)?;
     c.li(10, 1)?;
     c.exact(0x8067)?;
     c.label(Ready);

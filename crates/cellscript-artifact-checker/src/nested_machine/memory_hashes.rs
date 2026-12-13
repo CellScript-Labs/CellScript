@@ -21,6 +21,10 @@ fn script_operation(operation: &crate::TypedSemanticOperation) -> bool {
     helper(operation) == Some(RuntimeHelper::CkbScriptHash)
 }
 
+fn raw_operation(operation: &crate::TypedSemanticOperation) -> bool {
+    helper(operation) == Some(RuntimeHelper::CkbRawTransactionHashWithoutCellDeps)
+}
+
 fn framed_operation(operation: &crate::TypedSemanticOperation) -> bool {
     helper(operation) == Some(RuntimeHelper::CkbTransactionBlake2bFramed)
 }
@@ -58,6 +62,7 @@ pub(super) fn callers(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> BTree
                     | MEMORY
                     | streaming_hashes::PERSONALIZED
                     | streaming_hashes::FRAMED
+                    | streaming_hashes::RAW
                     | header_hash::OWNER
                     | header_hash::CREATION_OWNER
             )
@@ -73,6 +78,7 @@ pub(super) fn callers(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> BTree
                 script_operation(operation)
                     || transcript_operation(operation)
                     || framed_operation(operation)
+                    || raw_operation(operation)
                     || memory_operation(operation)
                     || header_operation(operation)
                     || creation_header_operation(operation)
@@ -103,6 +109,7 @@ pub(super) fn calls(
         SCRIPT => script_operation,
         streaming_hashes::PERSONALIZED => transcript_operation,
         streaming_hashes::FRAMED => framed_operation,
+        streaming_hashes::RAW => raw_operation,
         MEMORY => memory_operation,
         header_hash::OWNER => header_operation,
         header_hash::CREATION_OWNER => creation_header_operation,
@@ -139,7 +146,11 @@ pub(super) fn calls(
         for &address in addresses.range(block.range.start..block.range.end) {
             if matches!(
                 owner,
-                header_hash::OWNER | header_hash::CREATION_OWNER | streaming_hashes::PERSONALIZED | streaming_hashes::FRAMED
+                header_hash::OWNER
+                    | header_hash::CREATION_OWNER
+                    | streaming_hashes::PERSONALIZED
+                    | streaming_hashes::FRAMED
+                    | streaming_hashes::RAW
             ) {
                 let position = elf
                     .instructions
@@ -155,7 +166,11 @@ pub(super) fn calls(
                 actual.entry((&block.owner_entry, id)).or_default().push(address);
             } else if matches!(
                 owner,
-                header_hash::OWNER | header_hash::CREATION_OWNER | streaming_hashes::PERSONALIZED | streaming_hashes::FRAMED
+                header_hash::OWNER
+                    | header_hash::CREATION_OWNER
+                    | streaming_hashes::PERSONALIZED
+                    | streaming_hashes::FRAMED
+                    | streaming_hashes::RAW
             ) {
                 return Err(invalid("hash call has no typed owner"));
             }

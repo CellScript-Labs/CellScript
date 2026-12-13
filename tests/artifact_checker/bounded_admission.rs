@@ -863,3 +863,50 @@ pub action verify(witness expected: Hash) {
         }
     }
 }
+
+#[test]
+fn raw_transaction_projection_binds_relocation_and_prefixed_hash_machine() {
+    let source = r#"
+module raw_review;
+pub action verify(witness expected: Hash) {
+    require ckb::raw_transaction_hash_without_cell_deps() == expected;
+}
+"#;
+    let wrapper = "runtime:__ckb_raw_transaction_hash_without_cell_deps";
+    let core = "runtime:__cellscript_blake2b_prefixed_transaction_span";
+    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        let valid = Fixture::from_result(
+            compile(
+                source,
+                CompileOptions {
+                    diagnostics,
+                    target: Some("riscv64-elf".into()),
+                    target_profile: Some("ckb".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap(),
+        );
+        valid.check().unwrap();
+        let elf = parse_elf(&valid.artifact, CheckerBudgets::default().instructions).unwrap();
+        for (owner, expected, flip) in [
+            (wrapper, 0x02500313, 1 << 20), // CellDep width
+            (wrapper, 0x02400893, 1 << 20), // canonical prefix size
+            (wrapper, 0x05813603, 8 << 20), // transaction suffix start
+            (wrapper, 0x07013703, 8 << 20), // caller's result pointer
+            (core, 0x19013303, 8 << 20),    // prefix bound
+            (core, 0x19813303, 8 << 20),    // requested bytes on short reads
+            (core, 0x406282b3, 1 << 20),    // exclude prefix from read offset
+        ] {
+            let ranges = valid.record.blocks.iter().filter(|b| b.owner_entry == owner).map(|b| b.range).collect::<Vec<_>>();
+            let word = elf
+                .instructions
+                .iter()
+                .find(|w| ranges.iter().any(|r| r.contains(w.address)) && w.word == expected)
+                .unwrap_or_else(|| panic!("missing {expected:#x} in {owner}"));
+            let mut changed = valid.clone();
+            changed.replace_machine_word(word.address, word.word ^ flip);
+            assert_code(&changed, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
+        }
+    }
+}

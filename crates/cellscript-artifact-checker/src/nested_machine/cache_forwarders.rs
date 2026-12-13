@@ -22,8 +22,10 @@ fn typed_forwarder(entry: &TypedSemanticEntry, kind: EntryKind) -> Result<(&Type
     let [body, tail @ ..] = entry.blocks.as_slice() else {
         return Err(invalid("cache forwarder has no typed body"));
     };
-    let [_, result] = body.operations.as_slice() else {
-        return Err(invalid("cache forwarder has extra typed operations"));
+    let result = match body.operations.as_slice() {
+        [_, result] => result,
+        [_, _, result] if kind == EntryKind::Lock && entry.params.is_empty() => result,
+        _ => return Err(invalid("cache forwarder has extra typed operations")),
     };
     if body.runtime_error.is_some() || !result.destinations.is_empty() || result.operands.len() != 1 {
         return Err(invalid("cache forwarder has an invalid result"));
@@ -86,8 +88,7 @@ pub(super) fn validate(
     let entry =
         record.entries.iter().find(|entry| entry.id == owner).ok_or_else(|| invalid("cache forwarder has no machine entry"))?;
     let scalar = |ty: &str| matches!(ty, "bool" | "u8" | "u16" | "u32" | "i32" | "u64");
-    if typed.params.is_empty()
-        || typed.params.len() > 8
+    if typed.params.len() > 8
         || typed.params.iter().any(|param| !scalar(&param.ty) || param.reference || param.mutable)
         || entry.outgoing_argument_bytes != 0
         || entry.fixed_result_abi.is_some()
@@ -100,10 +101,38 @@ pub(super) fn validate(
     let returned = exit.result();
     let target = call.call.as_ref().ok_or_else(|| invalid("cache forwarder has no typed call"))?;
     let destination = call.destinations.first().copied().ok_or_else(|| invalid("cache forwarder has no result"))?;
+    // A zero-argument Lock may reuse the helper status spill for
+    // the result of exactly one comparison against the literal zero.
+    let status = typed.params.is_empty();
+    let result_id = if status {
+        let [_, comparison, _] = body.operations.as_slice() else {
+            return Err(invalid("cache forwarder needs a status comparison"));
+        };
+        let [result] = comparison.destinations.as_slice() else {
+            return Err(invalid("status comparison has no unique result"));
+        };
+        if !matches!(exit, Exit::Lock(_))
+            || !call.operands.is_empty()
+            || target.return_type != "u64"
+            || comparison.opcode != "binary"
+            || !matches!(&comparison.detail, crate::TypedSemanticOperationDetail::BinaryOperator { operator } if operator == "eq")
+            || !matches!(comparison.operands.as_slice(), [left, right] if left.ty == "u64" && left.local == Some(destination)
+                && left.constant.is_none() && right.ty == "u64" && right.local.is_none()
+                && matches!(&right.constant, Some(crate::TypedSemanticConstant::U64(n)) if n == "0"))
+            || typed.locals.len() != 2
+            || destination == *result
+            || !typed.locals.iter().any(|local| local.id == destination && local.ty == "u64")
+        {
+            return Err(invalid("cache forwarder must return the exact zero-status predicate"));
+        }
+        *result
+    } else {
+        destination
+    };
     if call.opcode != "call"
         || call.destinations.len() != 1
         || target.contract != "typed-local"
-        || target.return_type != "bool"
+        || (!status && target.return_type != "bool")
         || call.operands.len() > 8
         || call.operands.len() < typed.params.len()
         || (matches!(exit, Exit::Lock(_)) && call.operands.len() != typed.params.len())
@@ -113,10 +142,10 @@ pub(super) fn validate(
             .iter()
             .zip(&typed.params)
             .any(|(operand, param)| operand.local != Some(param.binding_id) || operand.ty != param.ty || operand.constant.is_some())
-        || returned.local != Some(destination)
+        || returned.local != Some(result_id)
         || returned.ty != "bool"
         || returned.constant.is_some()
-        || !typed.locals.iter().any(|local| local.id == destination && local.ty == "bool")
+        || !typed.locals.iter().any(|local| local.id == result_id && local.ty == "bool")
     {
         return Err(invalid("cache forwarder does not bind its sole scalar call and result"));
     }
@@ -191,8 +220,18 @@ pub(super) fn validate(
     let result_slot = scalar_store(&mut c, 10, base)?;
     match exit {
         Exit::Lock(_) => {
-            // Store/load forwarding can retain a0 in the Lock guard.
-            if c.words.get(&c.pc).is_some_and(|word| crate::checker::is_ld(*word, 10, 2, result_slot as i32)) {
+            // A comparison overwrites the dead status but must keep
+            // its spill below the independently sized cache.
+            if status {
+                c.addi(5, 10, 0)?;
+                c.li(6, 0)?;
+                c.sub(5, 5, 6)?;
+                c.immediate(0x13, 3, 5, 5, 1)?;
+                if scalar_store(&mut c, 5, base)? != result_slot {
+                    return Err(invalid("Lock status result uses a different scalar slot"));
+                }
+                c.addi(10, 5, 0)?;
+            } else if c.words.get(&c.pc).is_some_and(|word| crate::checker::is_ld(*word, 10, 2, result_slot as i32)) {
                 slot(&mut c, 10, result_slot, true)?;
             }
             c.branch(1, 10, 0, Label::Ready)?;

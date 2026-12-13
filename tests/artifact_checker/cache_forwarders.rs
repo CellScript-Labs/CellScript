@@ -224,3 +224,48 @@ fn cache_forwarders_bind_action_parameters_literal_and_assertion() {
         assert_code(&inverted, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
     }
 }
+
+// The same cache-owning wrapper can forward a zero-status check. Its
+// callee uses the raw, fixed and selected-chunk hash paths together.
+#[test]
+fn retained_status_predicate_binds_hash_buffers_and_selection() {
+    let source = r#"
+module ordered_digest;
+fn status() -> u64 {
+    let input = source::group_input(0);
+    if ckb::cell_lock_u8(input, 53) != 7 { return 1; }
+    if witness::byte(input, 0) != 42 { return 2; }
+    let current = ckb::raw_transaction_hash_without_cell_deps();
+    let value = ckb::hash_sha256(Hash::from_bytes(witness::bytes32(input, 1)));
+    if current != value { return 3; }
+    let mask: Vec<u8> = [1, 0, 1];
+    let prefix: Vec<u8> = [1];
+    let suffix: Vec<u8> = [2];
+    if witness::blake2b_select_chunks(input, 1, 3, mask, prefix, suffix) != current { return 4; }
+    return 0;
+}
+pub lock verify() { status() == 0 }
+"#;
+    let valid = Fixture::from_result(compile_forwarder(source, ordinary_call_variants()[0]));
+    valid.check().unwrap();
+    let elf = parse_elf(&valid.artifact, CheckerBudgets::default().instructions).unwrap();
+    for (owner, expected, flip) in [
+        ("lock:verify", 0x0012b293, 1 << 15),               // status must equal zero
+        ("runtime:__ckb_hash_sha256", 0x02000593, 1 << 20), // fixed width
+        ("runtime:__cellscript_sha256_fixed", 0x02000293, 1 << 20),
+        ("runtime:__ckb_witness_blake2b_select_chunks", 0x10000393, 1 << 20), // vector bound
+        ("runtime:__ckb_witness_blake2b_select_chunks", 0x0263d3b3, 1 << 20), // checked stride
+        ("runtime:__ckb_witness_blake2b_select_chunks", 0x00100e13, 1 << 20), // boolean mask
+        ("runtime:__ckb_witness_blake2b_select_chunks", 0x03013783, 8 << 20), // private output
+    ] {
+        let ranges = valid.record.blocks.iter().filter(|b| b.owner_entry == owner).map(|b| b.range).collect::<Vec<_>>();
+        let word = elf
+            .instructions
+            .iter()
+            .find(|w| ranges.iter().any(|r| r.contains(w.address)) && w.word == expected)
+            .unwrap_or_else(|| panic!("missing {expected:#x} in {owner}"));
+        let mut changed = valid.clone();
+        changed.replace_machine_word(word.address, word.word ^ flip);
+        assert_code(&changed, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
+    }
+}

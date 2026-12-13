@@ -1314,3 +1314,51 @@ pub action verify(witness expected: Hash) {
     let digest = blake2b_simd::Params::new().hash_length(32).hash(&[0; 256]);
     execute(&source.replace("READS", &reads), &[EntryWitnessArg::Hash(digest.as_bytes().try_into().unwrap())]);
 }
+
+#[test]
+fn raw_transaction_projection_matches_ckb_builder_over_multiple_blocks() {
+    let source = r#"
+module raw_projection;
+pub action verify(witness expected: Hash) {
+    require ckb::raw_transaction_hash_without_cell_deps() == expected;
+}
+"#;
+    let result = cellscript::compile_with_executable_surface_policy(
+        source,
+        CompileOptions { target: Some("riscv64-elf".into()), target_profile: Some("ckb".into()), ..Default::default() },
+        ExecutableSurfacePolicy::DenyFailClosed,
+    )
+    .unwrap();
+    result.validate().unwrap();
+    let witness = |value| {
+        let payload = result.metadata.actions[0].entry_witness_args(&[EntryWitnessArg::Hash(value)]).unwrap();
+        packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build().as_bytes()
+    };
+    for (size, count) in [(0, 0), (127, 1), (128, 2), (129, 3), (8193, 5)] {
+        let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+        fixture.witnesses = vec![witness([0; 32]), Bytes::from_static(b"outside")];
+        fixture.outputs[0].data = Bytes::from(vec![0xa5; size]);
+        for index in 0..count {
+            fixture.cell_deps.push(ckb_script_runner::FixtureCell {
+                capacity: 100_000_000_000,
+                type_script: None,
+                data: Bytes::from(vec![index; 16]),
+            });
+        }
+        for correct in [true, false] {
+            let execution =
+                ckb_script_runner::execute_cellscript_script_with_transaction_transform(&result.artifact_bytes, &fixture, |tx, _| {
+                    let raw = tx.data().raw().as_builder().cell_deps(packed::CellDepVec::default()).build();
+                    let expected = if correct { cellscript::ckb_blake2b256(raw.as_slice()) } else { tx.hash().unpack() };
+                    let mut witnesses: Vec<packed::Bytes> = tx.witnesses().into_iter().collect();
+                    witnesses[0] = witness(expected).pack();
+                    tx.as_advanced_builder().set_witnesses(witnesses).build()
+                });
+            assert_eq!(
+                execution.exit_code,
+                if correct { 0 } else { 5 },
+                "output size {size} with {count} additional deps: {execution:?}"
+            );
+        }
+    }
+}

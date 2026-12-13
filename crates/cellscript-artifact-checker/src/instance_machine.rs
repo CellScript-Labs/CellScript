@@ -52,6 +52,22 @@ pub(crate) fn validate_memory_hash(record: &VerifiedLoweringRecord, elf: &Parsed
     validate_profile(record, elf, &PROFILE[2..4])
 }
 
+/// SHA-256 over a 32-byte value. The nested caller proof separately
+/// checks the wrapper's tail destination and both caller buffer extents.
+/// The fixed dispatcher has two direct relocations to the compression
+/// body. Preserve every other word, including all branches and returns.
+pub(crate) fn validate_fixed_sha256(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Result<(), CheckerError> {
+    validate_profile(
+        record,
+        elf,
+        &[
+            ("__ckb_hash_sha256", "437ec518af179a2d5c5f28cab2e750bd934d66b92ca6d64e7c61911eb17a0d17"),
+            ("__cellscript_sha256_fixed", "4e41972736e0477a35615d639e918d6dabec6dbea50366c698c89c70e5229389"),
+            ("__cellscript_sha256_compress", "0d5e67a76200cacae87916d3c4b22ac4bac0183364d7fcc43ad6eb75caed313b"),
+        ],
+    )
+}
+
 fn validate_profile(record: &VerifiedLoweringRecord, elf: &ParsedElf, profile: &[(&str, &str)]) -> Result<(), CheckerError> {
     let mut entries = BTreeMap::new();
     let mut ranges = BTreeMap::new();

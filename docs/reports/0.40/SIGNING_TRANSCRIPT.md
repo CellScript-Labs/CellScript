@@ -264,6 +264,30 @@ with 348 conditional skips. These checks replay historical transactions.
 The node receipts and verification outcomes belong to their original
 deployments.
 
+## Funding and revocation
+
+[Two channel trials](https://github.com/CellScript-Labs/cellscript-fiber/tree/d228382f23d5a422b47ef38f2a3ca7f7c0cfe354/research/wallet-coverage)
+with [3ad953ee9](https://github.com/CellScript-Labs/CellScript/commit/3ad953ee927f105fa5ad27ac76dac334c06f6f1a)
+reproduced 28 signing requests in each generated SDK mode. Each local
+chain committed deployment, opening, and five transactions for each
+implementation. Four dependency reorder dry runs succeeded across both
+chains. All 32 negative controls failed at the expected group. The opening
+wallets sign equal digests with distinct descriptors. Revocation signs
+output zero, its data, the first 28 Lock argument bytes and a big-endian
+version. A higher version changed the digest and failed the old signature
+in the independent host verifier. The earlier version failed on the node.
+
+The translated funding Lock used 1,398,927 and 1,386,718 cycles for the
+first commitment. The two translated revocations cost 1,425,097 and
+1,447,297 cycles. These include external cryptography on distinct
+messages. Original and translated protocol exit codes still differ
+on several refusals. Neither trial changes the recorded failure boundary.
+
+The twenty-repository check on this pin preserved the same 69 ELF,
+EffectFacts and 2,421 ProofPlan records as ac132ff69. The generated
+packages passed 480 tests per mode with 348 conditional skips. The
+new field projections have no guest allocation.
+
 ## Feedback register
 
 | Observation | Reproduction and disposition |

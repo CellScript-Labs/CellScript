@@ -341,6 +341,7 @@ pub(super) fn validate(
         returning_syscalls: BTreeMap::new(),
     };
     memory_hashes::calls(record, elf, streaming_hashes::PERSONALIZED)?;
+    memory_hashes::calls(record, elf, streaming_hashes::RAW)?;
     memory_hashes::calls(record, elf, header_hash::OWNER)?;
     memory_hashes::calls(record, elf, header_hash::CREATION_OWNER)?;
     let hash_callers = memory_hashes::callers(record, elf);
@@ -1302,13 +1303,19 @@ impl Proof<'_> {
                             state.forget(buffer, 32);
                         } else if matches!(
                             callee.as_str(),
-                            streaming_hashes::GATHER | streaming_hashes::PERSONALIZED | streaming_hashes::FRAMED
+                            streaming_hashes::GATHER
+                                | streaming_hashes::PERSONALIZED
+                                | streaming_hashes::FRAMED
+                                | streaming_hashes::SELECT
                         ) {
                             if !self.done.contains(&callee) {
                                 streaming_hashes::validate(self.record, self.elf, &callee)?;
                                 self.done.insert(callee.clone());
                             }
-                            let out = if callee == streaming_hashes::FRAMED {
+                            let select = callee == streaming_hashes::SELECT;
+                            let out = if select {
+                                16
+                            } else if callee == streaming_hashes::FRAMED {
                                 let Some(Some(word)) = self.frame_words.get(&pc) else {
                                     return Err(invalid("missing typed framing word"));
                                 };
@@ -1325,7 +1332,8 @@ impl Proof<'_> {
                             // The descriptor builder bounds each vector payload to 256 bytes,
                             // with the length word immediately preceding the payload. Inputs
                             // can alias each other, but the result must be private.
-                            for &pointer in &state.registers[10..out.min(15)] {
+                            let vectors = if select { 13..16 } else { 10..out.min(15) };
+                            for &pointer in &state.registers[vectors] {
                                 let Value::Stack(start) = pointer else {
                                     return Err(invalid("gather requires caller-owned vector storage"));
                                 };
@@ -1335,7 +1343,21 @@ impl Proof<'_> {
                                 }
                             }
                             state.forget(buffer, 32);
-                        } else if streaming_hashes::syscall(&callee).is_some() {
+                        } else if callee == "runtime:__ckb_hash_sha256" {
+                            if !self.done.contains(&callee) {
+                                crate::instance_machine::validate_fixed_sha256(self.record, self.elf)?;
+                                let (_, end) = streaming_hashes::extent(self.record, self.elf, &callee)?;
+                                let (fixed, _) = streaming_hashes::extent(self.record, self.elf, "runtime:__cellscript_sha256_fixed")?;
+                                streaming_hashes::extent(self.record, self.elf, "runtime:__cellscript_sha256_compress")?;
+                                if self.targets.get(&(end - 4)) != Some(&fixed) {
+                                    return Err(invalid("SHA-256 tail call does not select the fixed implementation"));
+                                }
+                                self.done.insert(callee.clone());
+                            }
+                            self.hash_read(owner, state.registers[10], 32, frame, pc)?;
+                            let buffer = write(state.registers[11], 32, 0, frame - 16, &protected, pc)?;
+                            state.forget(buffer, 32);
+                        } else if callee == streaming_hashes::RAW || streaming_hashes::syscall(&callee).is_some() {
                             if !self.done.contains(&callee) {
                                 streaming_hashes::validate(self.record, self.elf, &callee)?;
                                 self.done.insert(callee.clone());

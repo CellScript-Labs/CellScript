@@ -2,7 +2,7 @@
 //! reader. Only the wrapper can supply descriptors in this proof. Its table
 //! holds at most 258 records of 24 bytes at offset 128 in a 6320-byte frame.
 //! The framed wrapper has at most 66 descriptors in 1712 bytes.
-//! Only kinds 0 (bounded prefix, suffix or length word) and 1 (transaction) are produced here.
+//! Only kinds 0 (bounded prefix, suffix or length word) and 1 (transaction or witness) are produced here.
 //! The common reader is checked in full, including its other dispatch arms.
 use super::*;
 use Label::*;
@@ -35,12 +35,10 @@ fn local_bytes(c: &mut Decoder<'_>, slot: i32, capacity: u32) -> Result<(), Chec
     descriptor(c, capacity)
 }
 
-pub(super) fn wrapper(
-    c: &mut Decoder<'_>,
-    record: &VerifiedLoweringRecord,
-    personalized: bool,
-    framed: bool,
-) -> Result<(), CheckerError> {
+pub(super) fn wrapper(c: &mut Decoder<'_>, record: &VerifiedLoweringRecord, owner: &str) -> Result<(), CheckerError> {
+    let select = owner == SELECT;
+    let framed = owner == FRAMED;
+    let personalized = matches!(owner, PERSONALIZED | FRAMED);
     let capacity = if framed { 66 } else { 258 };
     if framed {
         c.addi(2, 2, -1712)?;
@@ -52,9 +50,16 @@ pub(super) fn wrapper(
         c.hash_store(10 + i, 2, i * 8, false)?;
     }
     c.hash_store(1, 2, 56, false)?;
-    c.hash_store(0, 2, 64, false)?;
-    c.hash_store(0, 2, 72, false)?;
-    c.constant(5, 2051)?;
+    if select {
+        decode_source(c, 2074)?;
+        c.hash_store(6, 2, 64, false)?;
+        c.hash_store(7, 2, 72, false)?;
+        c.constant(5, 2074)?;
+    } else {
+        c.hash_store(0, 2, 64, false)?;
+        c.hash_store(0, 2, 72, false)?;
+        c.constant(5, 2051)?;
+    }
     c.hash_store(5, 2, 80, false)?;
     c.hash_store(0, 2, 88, false)?;
     c.addi(10, 2, 96)?;
@@ -70,6 +75,71 @@ pub(super) fn wrapper(
     for slot in [104, 112, 120] {
         c.hash_store(0, 2, slot, false)?;
     }
+    if select {
+        selection(c, capacity)?;
+    } else {
+        spans(c, capacity, framed)?;
+    }
+    if personalized {
+        // The first two saved pointers are dead. Check every instruction
+        // of the bounded copy into these two freshly cleared words.
+        c.immediate(3, 3, 5, 2, 32)?;
+        c.immediate(3, 3, 6, 5, -8)?;
+        c.li(7, 16)?;
+        c.branch(6, 7, 6, HashFailed)?;
+        c.hash_store(0, 2, 0, false)?;
+        c.hash_store(0, 2, 8, false)?;
+        c.addi(7, 2, 0)?;
+        c.label(Cache(20));
+        c.branch(0, 6, 0, Cache(21))?;
+        c.immediate(3, 4, 28, 5, 0)?;
+        c.hash_store(28, 7, 0, true)?;
+        c.addi(5, 5, 1)?;
+        c.addi(7, 7, 1)?;
+        c.addi(6, 6, -1)?;
+        c.hash_jump(Cache(20))?;
+        c.label(Cache(21));
+        c.addi(17, 2, 0)?;
+    }
+    c.addi(10, 2, 128)?;
+    for (reg, offset) in [
+        (11, 104),
+        (12, 64),
+        (13, 72),
+        (14, 80),
+        (
+            15,
+            if framed || select {
+                48
+            } else if personalized {
+                40
+            } else {
+                32
+            },
+        ),
+        (16, 112),
+    ] {
+        c.immediate(3, 3, reg, 2, offset)?;
+    }
+    call(c, record, if personalized { PERSONALIZED_SEGMENTS } else { SEGMENTS })?;
+    c.hash_jump(Done)?;
+    c.label(Invalid);
+    c.li(10, 44)?;
+    c.hash_jump(Done)?;
+    c.label(HashFailed);
+    c.li(10, 1)?;
+    c.label(Done);
+    c.immediate(3, 3, 1, 2, 56)?;
+    if framed {
+        c.addi(2, 2, 1712)?;
+    } else {
+        c.constant(31, 6320)?;
+        c.add(2, 2, 31)?;
+    }
+    c.exact(0x8067)
+}
+
+fn spans(c: &mut Decoder<'_>, capacity: u32, framed: bool) -> Result<(), CheckerError> {
     local_bytes(c, 16, capacity)?;
     // The two word vectors use the same element count, at most 256 / 8.
     c.immediate(3, 3, 5, 2, 0)?;
@@ -131,62 +201,7 @@ pub(super) fn wrapper(
         c.branch(1, 7, 0, HashFailed)?;
     }
     local_bytes(c, 24, capacity)?;
-    if personalized {
-        // The first two saved pointers are dead. Check every instruction
-        // of the bounded copy into these two freshly cleared words.
-        c.immediate(3, 3, 5, 2, 32)?;
-        c.immediate(3, 3, 6, 5, -8)?;
-        c.li(7, 16)?;
-        c.branch(6, 7, 6, HashFailed)?;
-        c.hash_store(0, 2, 0, false)?;
-        c.hash_store(0, 2, 8, false)?;
-        c.addi(7, 2, 0)?;
-        c.label(Cache(20));
-        c.branch(0, 6, 0, Cache(21))?;
-        c.immediate(3, 4, 28, 5, 0)?;
-        c.hash_store(28, 7, 0, true)?;
-        c.addi(5, 5, 1)?;
-        c.addi(7, 7, 1)?;
-        c.addi(6, 6, -1)?;
-        c.hash_jump(Cache(20))?;
-        c.label(Cache(21));
-        c.addi(17, 2, 0)?;
-    }
-    c.addi(10, 2, 128)?;
-    for (reg, offset) in [
-        (11, 104),
-        (12, 64),
-        (13, 72),
-        (14, 80),
-        (
-            15,
-            if framed {
-                48
-            } else if personalized {
-                40
-            } else {
-                32
-            },
-        ),
-        (16, 112),
-    ] {
-        c.immediate(3, 3, reg, 2, offset)?;
-    }
-    call(c, record, if personalized { PERSONALIZED_SEGMENTS } else { SEGMENTS })?;
-    c.hash_jump(Done)?;
-    c.li(10, 44)?;
-    c.hash_jump(Done)?;
-    c.label(HashFailed);
-    c.li(10, 1)?;
-    c.label(Done);
-    c.immediate(3, 3, 1, 2, 56)?;
-    if framed {
-        c.addi(2, 2, 1712)?;
-    } else {
-        c.constant(31, 6320)?;
-        c.add(2, 2, 31)?;
-    }
-    c.exact(0x8067)
+    Ok(())
 }
 
 fn checked_read(c: &mut Decoder<'_>) -> Result<(), CheckerError> {
@@ -294,4 +309,46 @@ pub(super) fn fill_block(c: &mut Decoder<'_>) -> Result<(), CheckerError> {
     c.exact(0x8067)?;
     c.label(Ready);
     Ok(())
+}
+
+// The mask contains up to 256 zero/one bytes. Check the complete extent
+// before multiplication, including chunks excluded by the mask.
+fn selection(c: &mut Decoder<'_>, capacity: u32) -> Result<(), CheckerError> {
+    local_bytes(c, 32, capacity)?;
+    c.immediate(3, 3, 5, 2, 24)?;
+    c.immediate(3, 3, 6, 5, -8)?;
+    c.li(7, 256)?;
+    c.branch(6, 7, 6, HashFailed)?;
+    c.hash_store(6, 2, 88, false)?;
+    c.immediate(3, 3, 7, 2, 96)?;
+    c.immediate(3, 3, 28, 2, 8)?;
+    c.branch(6, 7, 28, HashFailed)?;
+    c.sub(7, 7, 28)?;
+    c.branch(0, 6, 0, Item)?;
+    c.register(5, 1, 7, 7, 6)?;
+    c.immediate(3, 3, 28, 2, 16)?;
+    c.branch(6, 7, 28, HashFailed)?;
+    c.label(Item);
+    c.immediate(3, 3, 5, 2, 120)?;
+    c.immediate(3, 3, 6, 2, 88)?;
+    c.branch(7, 5, 6, EndReady)?;
+    c.immediate(3, 3, 7, 2, 24)?;
+    c.add(7, 7, 5)?;
+    c.immediate(3, 4, 7, 7, 0)?;
+    c.li(28, 1)?;
+    c.branch(6, 28, 7, HashFailed)?;
+    c.branch(0, 7, 0, Cache(23))?;
+    c.immediate(3, 3, 6, 2, 16)?;
+    c.register(0, 1, 5, 5, 6)?;
+    c.immediate(3, 3, 7, 2, 8)?;
+    c.add(5, 5, 7)?;
+    c.li(7, 1)?;
+    descriptor(c, capacity)?;
+    c.label(Cache(23));
+    c.immediate(3, 3, 5, 2, 120)?;
+    c.addi(5, 5, 1)?;
+    c.hash_store(5, 2, 120, false)?;
+    c.hash_jump(Item)?;
+    c.label(EndReady);
+    local_bytes(c, 40, capacity)
 }

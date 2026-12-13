@@ -327,6 +327,26 @@ the relation. External OTX policy and seal verification remain with the
 application and deployed Locks. These profiles add no on-chain instruction
 or authoring syntax.
 
+### Guest reconstruction with an empty CellDepVec
+
+The machine contract for `ckb::raw_transaction_hash_without_cell_deps()`
+assumes a canonical transaction supplied by CKB. It checks the table
+bounds, 37-byte dependency stride, relocated raw offsets and the empty
+vector count. A 36-byte prefix precedes a streaming read from the
+header dependencies through the end of the raw transaction. Both
+syscall failures and short reads are checked. Witnesses do not enter
+this digest.
+
+For retained callers the independent checker checks the private
+32-byte output region. The machine checks also cover a zero-argument
+Lock returning a helper's zero-status comparison, a single-Hash
+SHA-256 call with fixed dispatch and compression, and bounded witness
+chunk selection when traversed by this proof. The selector checks its
+source, full stride extent, Boolean mask, descriptor capacity and local
+prefix and suffix. These checks establish the operation and storage
+contracts. Selecting the operation that a deployed verifier actually
+uses and authenticating excluded dependencies remain separate duties.
+
 ## Prepared signing sessions
 
 The optional Rust API lives in `cellscript_ckb_adapter::signing`. The
