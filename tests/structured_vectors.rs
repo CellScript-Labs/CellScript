@@ -1055,6 +1055,34 @@ pub action verify() {{
 }
 
 #[test]
+fn inline_transaction_span_has_the_same_elf_as_explicit_columns() {
+    let source = r#"module replay;
+pub action verify(witness start: u64, witness size: u64, witness expected: Hash) -> u64 {
+    require ckb::transaction_blake2b_personalized([(start, size)], b"", b"", b"ckb-default-hash") == expected;
+    return 0;
+}"#;
+    let expanded = source.replace(
+        "    require ckb::transaction_blake2b_personalized([(start, size)],",
+        "    let offsets: Vec<u64> = [start]; let lengths: Vec<u64> = [size];
+    require ckb::transaction_blake2b_personalized((offsets, lengths),",
+    );
+    let build = |text| {
+        let result = cellscript::compile_with_executable_surface_policy(
+            text,
+            CompileOptions { target: Some("riscv64-elf".into()), target_profile: Some("ckb".into()), ..Default::default() },
+            ExecutableSurfacePolicy::DenyFailClosed,
+        )
+        .unwrap();
+        result.validate().unwrap();
+        result
+    };
+    let control = build(&expanded);
+    let inline = build(source);
+    assert_eq!(inline.metadata.runtime.signing_transcripts, control.metadata.runtime.signing_transcripts);
+    assert!(inline.artifact_bytes == control.artifact_bytes, "extra span initialization work");
+}
+
+#[test]
 fn transaction_span_pairs_require_explicit_columns_or_inline_u64_pairs() {
     let source = r#"module fixed_spans;
 pub action verify(witness expected: Hash) {

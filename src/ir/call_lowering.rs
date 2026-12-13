@@ -23,18 +23,27 @@ impl IrGenerator<'_> {
                 }
             }
             Expr::Array(pairs) => {
-                for name in ["span_offsets", "span_lengths"] {
+                // Keep each new column next to its first push so codegen can
+                // reuse the pointer. Do not transpose expression evaluation.
+                let initializers = ["span_offsets", "span_lengths"].map(|name| {
                     let dest = self.new_var(name, IrType::vector(IrType::U64));
                     columns.push(IrOperand::Var(dest.clone()));
-                    self.block_mut(blocks, active).instructions.push(IrInstruction::CollectionNew {
+                    IrInstruction::CollectionNew {
                         dest,
                         ty: IrType::Vector(None),
                         capacity: (!pairs.is_empty()).then_some(IrOperand::Const(IrConst::U64(pairs.len() as u64))),
-                    });
-                }
+                    }
+                });
+                let mut pending = initializers.into_iter();
                 for pair in pairs {
                     let Expr::Tuple(fields) = pair else { return None };
+                    if fields.len() != columns.len() {
+                        return None;
+                    }
                     for (value, column) in fields.iter().zip(&columns) {
+                        if let Some(init) = pending.next() {
+                            self.block_mut(blocks, active).instructions.push(init);
+                        }
                         let lowered = self.lower_expr_with_expected_type(value, &IrType::U64, active, blocks, vars);
                         active = lowered.current?;
                         self.block_mut(blocks, active)
@@ -42,6 +51,8 @@ impl IrGenerator<'_> {
                             .push(IrInstruction::CollectionPush { collection: column.clone(), value: lowered.operand });
                     }
                 }
+                // An empty span list still supplies two initialized vectors.
+                self.block_mut(blocks, active).instructions.extend(pending);
             }
             _ => return None,
         }

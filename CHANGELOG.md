@@ -16,7 +16,8 @@ chain, bundle and assurance mode. Frozen witnesses remain read-only.
 [Transaction transcripts](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#authoring-ranges)
 take ordered pairs of offsets and lengths. Fixed byte arrays can supply
 message parts and personalization. Bounded byte-vector appends use a
-checked copy loop.
+checked copy loop. Inline offsets and lengths initialize each column
+before its first write, preserving operand order.
 
 Edition 2027 now uses [authoring-v16](docs/CELLSCRIPT_AUTHORING_GRAMMAR.md).
 Declarations default to private. Export with `pub` or `pub(package)`.
@@ -24,7 +25,7 @@ Cell declarations use `resource`, with `claim_to(T)` for claimable resources.
 The [offline migration](tools/authoring-migration/README.md) recovers original
 exports and removes the intermediate contention clause. Rebuild all packages,
 builders and sidecars for metadata 81, package interface v9, typed semantics
-v18 and cache generation v373.
+v18 and cache generation v374.
 
 [Fallible byte reads](docs/CELLSCRIPT_BYTE_ACCESS.md#fallible-source-reads)
 distinguish full fields, prefixes and subranges. Source loans can supply
