@@ -121,7 +121,10 @@ fn preview_rebind_and_restore_only_after_exact_signed_prefix_and_permission() {
     let old = before.responses()[0].clone();
     let changed = Exchange::new(false, 4);
     assert_eq!(changed.start().ready().unwrap()[0].descriptor, old.request.descriptor);
-    let generic = changed.start().extend_from(&before, |_, _, _| panic!("unchecked segment transfer")).unwrap();
+    let review = changed.start().preview_extension(&before).unwrap();
+    assert_eq!(review.writers[0].status, ApprovalStatus::SegmentReviewRequired);
+    assert!(changed.start().extend_from(&before, &review, |_, _, _| Ok([0].into())).is_err());
+    let generic = changed.start().extend_from(&before, &review, |_, _, _| Ok(BTreeSet::new())).unwrap();
     assert!(generic.responses().is_empty());
     let preview = next.start().preview_segment_extension(&before).unwrap();
     assert_eq!(preview.needs_approval, [1]);

@@ -19,7 +19,9 @@ pub(super) use builders::{builder_bindings, BuilderBinding};
 pub mod coverage;
 pub mod cpc;
 mod extension;
+mod import;
 pub use extension::{RetainedSegment, SegmentExtensionPlan};
+pub use import::{ApprovalStatus, ExtensionPlan, WriterReview};
 mod lock;
 mod reads;
 pub use reads::{Read, Transcript};
@@ -410,41 +412,6 @@ impl<'a, A: Authority> Session<'a, A> {
     pub fn resume(mut self, responses: impl IntoIterator<Item = Response>) -> Result<Self> {
         for response in responses {
             self.submit(response)?;
-        }
-        Ok(self)
-    }
-
-    /// Require an explicit application decision for each proposed transfer.
-    /// The new preparation and original signatures are checked independently.
-    /// Changes in authority, chain, coverage, message or predecessor seals require
-    /// a fresh response. A rejected verifier aborts the import. Resolved
-    /// segments require the signed prefix checks in extend_segments_from.
-    pub fn extend_from(mut self, previous: &Self, permit: impl Fn(&Self, &Self, &Response) -> Result<bool>) -> Result<Self> {
-        ensure!(self.accepted.is_empty(), "extension requires a fresh preparation");
-        previous.authority.authorize(previous.preparation, previous.unsigned, &previous.writers)?;
-        ensure!(
-            self.preparation.network_genesis_hash == previous.preparation.network_genesis_hash
-                && self.preparation.network_chain_id == previous.preparation.network_chain_id,
-            "extension changed chain"
-        );
-        for response in previous.responses() {
-            let i = response.request.writer;
-            if self.writer(i) != previous.writer(i)
-                || matches!(self.writers[i].transcript, SigningPlan::Lock { profile: coverage::Profile::ResolvedSegment { .. }, .. })
-            {
-                continue;
-            }
-            let Some(request) = self.ready()?.into_iter().find(|r| r.writer == i) else { continue };
-            if request.transcript != response.request.transcript
-                || request.message != response.request.message
-                || request.predecessors != response.request.predecessors
-            {
-                continue;
-            }
-            previous.recheck(previous.candidate(), response)?;
-            if permit(previous, &self, response)? {
-                self.submit(Response { request, seal: response.seal.clone() })?;
-            }
         }
         Ok(self)
     }

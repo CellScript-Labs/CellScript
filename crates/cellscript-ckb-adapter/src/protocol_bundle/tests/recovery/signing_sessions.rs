@@ -2,13 +2,14 @@
 //! Host coordination with real ECDSA signatures and synthetic resolved Cells.
 use super::*;
 use crate::signing::{
-    Authority, Frame, Mode, Read, Request, RequestTranscript, Response, Seal, Session, SigningMessage, SigningPlan, SigningTranscript,
-    Transcript, Writer,
+    ApprovalStatus, Authority, Frame, Mode, Read, Request, RequestTranscript, Response, Seal, Session, SigningMessage, SigningPlan,
+    SigningTranscript, Transcript, Writer,
 };
 use anyhow::ensure;
 use cellscript_artifact_checker::transcript::{PackedTranscript, Span};
 use secp256k1::{ecdsa::Signature, Message, PublicKey, Secp256k1, SecretKey};
 
+mod import;
 mod resolved;
 mod segments;
 
@@ -247,9 +248,13 @@ fn explicit_extension_reuses_only_unaffected_authorized_responses() {
     let start = || Session::new(&POLICY, &q, &extended, writers.clone()).unwrap();
     assert!(Session::new(&POLICY, &p, &extended, writers.clone()).is_err());
     assert!(start().resume(original.responses().to_vec()).is_err());
-    let denied = start().extend_from(&original, |_, _, _| Ok(false)).unwrap();
+    let plan = start().preview_extension(&original).unwrap();
+    assert_eq!(plan.writers[0].status, ApprovalStatus::Eligible);
+    assert_eq!(plan.writers[1].status, ApprovalStatus::MessageChanged);
+    assert!(start().extend_from(&original, &plan, |_, _, _| Ok([0, 1].into())).is_err());
+    let denied = start().extend_from(&original, &plan, |_, _, _| Ok(BTreeSet::new())).unwrap();
     assert_eq!(denied.ready().unwrap().len(), 2);
-    let mut next = start().extend_from(&original, |_, _, _| Ok(true)).unwrap();
+    let mut next = start().extend_from(&original, &plan, |_, _, _| Ok([0].into())).unwrap();
     assert_eq!(next.responses().len(), 1);
     assert_eq!(next.responses()[0].seal, original.responses()[0].seal);
     let r = next.ready().unwrap().remove(0);
@@ -257,7 +262,10 @@ fn explicit_extension_reuses_only_unaffected_authorized_responses() {
     next.submit(sign(r)).unwrap();
     next.finish().unwrap();
     writers[0].replay_context[1] ^= 1;
-    let rotated = Session::new(&POLICY, &q, &extended, writers).unwrap().extend_from(&original, |_, _, _| Ok(true)).unwrap();
+    let rotated = Session::new(&POLICY, &q, &extended, writers).unwrap();
+    let rotated_plan = rotated.preview_extension(&original).unwrap();
+    assert_eq!(rotated_plan.writers[0].status, ApprovalStatus::WriterChanged);
+    let rotated = rotated.extend_from(&original, &rotated_plan, |_, _, _| Ok(BTreeSet::new())).unwrap();
     assert!(rotated.responses().is_empty());
 }
 
@@ -440,10 +448,10 @@ fn extension_cannot_reuse_an_unchanged_digest_at_a_changed_witness_coordinate() 
     let mut old = Session::new(&POLICY, &p, &first, vec![w.clone()]).unwrap();
     let original = old.ready().unwrap().remove(0);
     old.submit(sign(original.clone())).unwrap();
-    let extended = Session::new(&POLICY, &q, &next, vec![w])
-        .unwrap()
-        .extend_from(&old, |_, _, _| panic!("a changed descriptor cannot be imported"))
-        .unwrap();
+    let extended = Session::new(&POLICY, &q, &next, vec![w]).unwrap();
+    let plan = extended.preview_extension(&old).unwrap();
+    assert_eq!(plan.writers[0].status, ApprovalStatus::CoverageChanged);
+    let extended = extended.extend_from(&old, &plan, |_, _, _| Ok(BTreeSet::new())).unwrap();
     assert!(extended.responses().is_empty());
     let current = extended.ready().unwrap().remove(0);
     assert_eq!(current.message, original.message);

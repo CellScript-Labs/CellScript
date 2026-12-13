@@ -27,6 +27,17 @@ pub struct SegmentExtensionPlan {
 }
 
 impl<A: Authority> Session<'_, A> {
+    pub(super) fn check_extension_context(&self, previous: &Self) -> Result<()> {
+        ensure!(self.accepted.is_empty(), "extension requires a fresh preparation");
+        ensure!(
+            self.preparation.network_genesis_hash == previous.preparation.network_genesis_hash
+                && self.preparation.network_chain_id == previous.preparation.network_chain_id
+                && self.preparation.artifact_assurance == previous.preparation.artifact_assurance,
+            "extension changed network or artifact assurance"
+        );
+        Ok(())
+    }
+
     /// Validate a complete signed prefix without dispatching any new signer.
     /// Both authorities must support repeated validation without side effects.
     pub fn preview_segment_extension(&self, previous: &Self) -> Result<SegmentExtensionPlan> {
@@ -49,13 +60,7 @@ impl<A: Authority> Session<'_, A> {
     }
 
     fn stage_segments(&mut self, previous: &Self) -> Result<SegmentExtensionPlan> {
-        ensure!(self.accepted.is_empty(), "extension requires a fresh preparation");
-        ensure!(
-            self.preparation.network_genesis_hash == previous.preparation.network_genesis_hash
-                && self.preparation.network_chain_id == previous.preparation.network_chain_id
-                && self.preparation.artifact_assurance == previous.preparation.artifact_assurance,
-            "segment extension changed network or artifact assurance"
-        );
+        self.check_extension_context(previous)?;
         let prior_count = previous.writers.len();
         let slots = previous.unsigned.witnesses().len();
         ensure!(previous.responses().len() == prior_count, "incomplete signed prefix");

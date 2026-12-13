@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+[Signing extension reviews](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#reviewing-an-extension)
+show the approvals that can be reused and the reasons other writers must
+sign again. The Rust adapter requires a fresh review and an explicit
+selection of eligible responses, including their predecessors. Changing
+the chain or the artifact assurance rejects the import.
+
 [`ckb::input_has_header`](docs/CELLSCRIPT_BYTE_ACCESS.md#detecting-a-missing-input-header)
 lets an action assign a protocol failure to an unavailable input creation
 header. The independent checker verifies the source selection, zero-capacity

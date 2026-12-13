@@ -483,11 +483,9 @@ use test keys and synthetic resolved Cells. Run them with
    order within each lock and rechecks every signature.
 5. Save responses in acceptance order. Pass them to `resume` on the same
    prepared session to replay all checks. For an extension, prepare the new
-   transaction independently. `extend_from` requires matching chain identity,
-   writer position and declaration, resolved coordinates, message, predecessor
-   commitments, explicit
-   permission per response and renewed verification. The application must
-   check the old and new transaction and reject unauthorized extensions.
+   transaction independently. [Review the proposed import](#reviewing-an-extension)
+   before asking for permission to reuse specific responses. The application
+   must check the old and new transactions and reject unauthorized extensions.
    Request new signatures for remaining writers.
 6. `finish` requires all responses and the application's final verification
    hook. It returns a transaction without an evidence upgrade. Verify every
@@ -497,6 +495,45 @@ use test keys and synthetic resolved Cells. Run them with
 Use external construction and explicit verification for opaque signers,
 raw-slot writes and unsupported operations. The adapter has no implicit
 authority provider.
+
+### Reviewing an extension
+
+Call `next.preview_extension(&previous)` on a fresh preparation. The
+[Rust adapter](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/import.rs)
+checks the chain and artifact assurance, replays the previous approvals and
+tries each transferable response in acceptance order on a temporary copy.
+The live sessions stay unchanged. Authorization and verification hooks
+must support repeated calls without side effects.
+
+The proposal binds both session identities and three hashes of complete
+packed transactions, including witnesses. These identify the previous
+candidate, the new unsigned transaction and the candidate with every
+eligible approval retained. The proposal lists removed writer positions
+and, for every new position, the owner, verifier, permitted Lock edit,
+predecessors and disposition. Positions are stable identifiers within
+each ordered writer list. Moving a writer requires a new approval.
+
+An eligible response preserves the exact declaration, coverage, message
+and predecessor commitments. A new or unsigned writer still needs a
+signature. Changed declarations, seal reservations, resolved coordinates,
+messages and dependencies have distinct reasons for collecting a new
+response. A missing predecessor blocks later approvals. For example,
+appending one extra witness shifts an earlier packed seal read by four
+bytes in the Molecule offset table. Its signature can cover the same
+message while its coverage descriptor has changed. A resolved segment
+requires the [signed prefix procedure](#appending-a-signed-segment).
+
+Pass the reviewed plan to `next.extend_from(&previous, &plan, permit)`.
+The adapter recomputes the proposal and rejects any disagreement before
+asking for permission. The callback receives both sessions and the fresh
+proposal. Review the exact edit, deployment, authority and replay policy,
+then return a `BTreeSet<usize>` of explicitly approved writer positions.
+Every selected writer must be eligible and every predecessor must be
+selected. An invalid selection rejects the whole import. An empty set
+keeps the unsigned transaction. A subset can produce a different candidate
+from the maximal proposal. Inspect the resulting `candidate()`, call
+`ready()` for outstanding signatures and use `finish()` for final checks.
+The serialized proposal alone conveys no permission or chain evidence.
 
 ### Resolved Lock writers
 
