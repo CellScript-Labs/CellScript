@@ -482,20 +482,21 @@ mod tests {
 
     #[test]
     fn wasm_typed_byte_vec_constructor_compiles_and_preserves_primary_diagnostic() {
-        for constructor in ["Vec::new()", "Vec::with_capacity(52)"] {
-            let source = format!("module browser_bytes;\naction verify() {{ \nlet mut context: Vec<u8> = {constructor};\ncontext.push(7 as u8);\nrequire context.len() == 1;\n}}");
-            let result: serde_json::Value = serde_json::from_str(&compile_metadata_json(&source, "2027", None)).unwrap();
-            assert!(result.get("error").is_none(), "{result}");
-            assert_eq!(result["module"], "browser_bytes");
-            assert_eq!(result["actions"][0]["name"], "verify");
-            assert_eq!(result["runtime"]["fail_closed_runtime_features"], serde_json::json!([]));
+        let source = "module browser_bytes;\naction verify() {\nlet mut context: Vec<u8> = Vec::new();\ncontext.push(7 as u8);\nrequire context.len() == 1;\n}";
+        let result: serde_json::Value = serde_json::from_str(&compile_metadata_json(source, "2027", None)).unwrap();
+        assert!(result.get("error").is_none(), "{result}");
+        assert_eq!(result["module"], "browser_bytes");
+        assert_eq!(result["actions"][0]["name"], "verify");
+        assert_eq!(result["runtime"]["fail_closed_runtime_features"], serde_json::json!([]));
+        for constructor in ["Vec::with_capacity(52)", "Vec::with_capacity(true)"] {
+            let retired = source.replace("Vec::new()", constructor);
+            let result: serde_json::Value = serde_json::from_str(&compile_metadata_json_diagnostics(&retired, "2027", None)).unwrap();
+            let diagnostics = result["diagnostics"].as_array().unwrap();
+            assert_eq!(diagnostics.len(), 1, "{result}");
+            let message = diagnostics[0]["message"].as_str().unwrap();
+            assert!(message.contains("was removed") && message.contains("Vec::new()"), "{result}");
+            assert!(!result.to_string().contains("undefined"));
         }
-        let source = "module browser_bytes;\naction verify() { \nlet mut context: Vec<u8> = Vec::with_capacity(true);\ncontext.push(7 as u8);\nrequire context.len() == 1;\n}";
-        let result: serde_json::Value = serde_json::from_str(&compile_metadata_json_diagnostics(source, "2027", None)).unwrap();
-        let diagnostics = result["diagnostics"].as_array().unwrap();
-        assert_eq!(diagnostics.len(), 1, "{result}");
-        assert!(diagnostics[0]["message"].as_str().unwrap().contains("expects a u64 capacity"));
-        assert!(!result.to_string().contains("undefined"));
     }
 
     #[test]
@@ -1284,9 +1285,11 @@ action inspect() -> bool {
             operation: "cell-data-bytes32".into(),
             syscall: "LOAD_CELL_DATA".into(),
             source: "Input".into(),
-            index: 0,
             binding: "input".into(),
-            provenance: Default::default(),
+            provenance: cellscript::CkbRuntimeAccessProvenanceMetadata {
+                index: cellscript::CkbRuntimeScalarProvenanceMetadata { kind: "static".into(), value: Some(0), ..Default::default() },
+                ..Default::default()
+            },
         };
         let mut module_access = base.clone();
         module_access.runtime.ckb_runtime_accesses.push(access.clone());
@@ -1300,7 +1303,15 @@ action inspect() -> bool {
         typed_record.typed_semantics.schema = "cellscript-typed-semantics-v1".into();
         let mut native_vm = base.clone();
         native_vm.runtime.vm_target = "ckb-vm".into();
-        for changed in [module_access, action_access, paired_access, claimed_proof, typed_record, native_vm] {
+        let mut claimed_transcript = base.clone();
+        claimed_transcript.runtime.signing_transcripts.push(
+            serde_json::from_value(serde_json::json!({
+                "profile":"cellscript-packed-transaction-blake2b-256-v1","entry":"inspect","block":0,"operation":1,
+                "offsets":1,"lengths":2,"prefix":3,"suffix":4,"personalization":5,"digest":6
+            }))
+            .unwrap(),
+        );
+        for changed in [module_access, action_access, paired_access, claimed_proof, typed_record, native_vm, claimed_transcript] {
             let error = cellscript::validate_compile_metadata(&changed, cellscript::ArtifactFormat::RiscvAssembly).unwrap_err();
             assert!(error.message.contains("browser metadata cannot carry native proof or provenance records"), "{error}");
         }

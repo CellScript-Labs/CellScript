@@ -1,0 +1,323 @@
+// SPDX-License-Identifier: MIT
+//! Coordination for a prepared ProtocolBundle and explicit lock-field writers.
+//! Only the application can authenticate a signer or authorize a transition.
+//! This module issues no Script-group, signature or chain evidence.
+use super::{canonical_hash, hash_hex, validate_prepared_unsigned_transaction, ProtocolBundleReadyToSignEvidence};
+use anyhow::{ensure, Context, Result};
+use cellscript_artifact_checker::transcript::{PackedTranscript, PROFILE};
+use ckb_types::{bytes::Bytes, core::TransactionView, packed::WitnessArgs, prelude::*};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeSet, ops::Range};
+
+const MAX_WRITERS: usize = 32;
+const MAX_SEAL: u32 = 65536;
+
+/// All offsets are relative to the original lock payload. The placeholder
+/// consists entirely of zero bytes. An absent field has no writable range.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Seal {
+    pub slot: u32,
+    pub offset: u32,
+    pub placeholder: u32,
+    pub minimum: u32,
+    pub maximum: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Writer {
+    pub owner: [u8; 32],
+    pub verifier: [u8; 32],
+    pub policy: [u8; 32],
+    pub replay_context: [u8; 32],
+    pub interface: [u8; 32],
+    pub executable: [u8; 32],
+    pub transcript: PackedTranscript,
+    pub seal: Seal,
+    /// Additional protocol ordering constraints, indexed by writer position.
+    pub after: BTreeSet<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    pub session: String,
+    pub writer: usize,
+    pub descriptor: String,
+    pub digest: [u8; 32],
+    pub predecessors: Vec<(usize, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Response {
+    pub request: Request,
+    pub seal: Vec<u8>,
+}
+
+/// Trusted application boundary. Check the actual participant set, deployment,
+/// operation arguments, coverage and replay policy before exposing requests.
+/// Signature verification must use the protocol's exact message and key.
+pub trait Authority {
+    fn authorize(&self, preparation: &ProtocolBundleReadyToSignEvidence, unsigned: &TransactionView, writers: &[Writer])
+        -> Result<()>;
+    fn verify(&self, writer: &Writer, response: &Response, candidate: &TransactionView) -> Result<()>;
+    fn verify_final(&self, preparation: &ProtocolBundleReadyToSignEvidence, candidate: &TransactionView) -> Result<()>;
+}
+
+pub struct Session<'a, A: Authority> {
+    authority: &'a A,
+    preparation: &'a ProtocolBundleReadyToSignEvidence,
+    unsigned: &'a TransactionView,
+    writers: Vec<Writer>,
+    dependencies: Vec<BTreeSet<usize>>,
+    id: String,
+    candidate: TransactionView,
+    accepted: Vec<Response>,
+}
+
+fn lock_at(tx: &TransactionView, slot: usize) -> Result<(WitnessArgs, Bytes)> {
+    let witness = tx.witnesses().get(slot).context("missing witness slot")?;
+    let args = WitnessArgs::from_slice(&witness.raw_data()).context("expected canonical WitnessArgs")?;
+    let lock = args.lock().to_opt().context("missing lock payload")?.raw_data();
+    Ok((args, lock))
+}
+
+fn overlaps(a: &Range<usize>, b: &Range<usize>) -> bool {
+    a.start.max(b.start) < a.end.min(b.end)
+}
+
+fn dependencies(tx: &TransactionView, prep: &ProtocolBundleReadyToSignEvidence, writers: &[Writer]) -> Result<Vec<BTreeSet<usize>>> {
+    ensure!((1..=MAX_WRITERS).contains(&writers.len()), "invalid writer count");
+    let packed = tx.data();
+    let bytes = packed.as_slice();
+    // Witnesses are the last field of Transaction. Derive offsets from
+    // validated Molecule readers over the same slice, without copying.
+    let reader = packed.as_reader().witnesses();
+    let base = reader.as_slice().as_ptr() as usize;
+    let witness_start = base - bytes.as_ptr() as usize;
+    let mut positions = Vec::new();
+    let mut variable = BTreeSet::new();
+    let mut maximum_size = bytes.len();
+    for (index, writer) in writers.iter().enumerate() {
+        let seal = &writer.seal;
+        let slot = seal.slot as usize;
+        ensure!(!prep.frozen_witness_indexes.contains(&slot), "frozen protocol witness");
+        ensure!(
+            seal.minimum > 0 && seal.minimum <= seal.maximum && seal.maximum <= MAX_SEAL && (1..=MAX_SEAL).contains(&seal.placeholder),
+            "invalid seal bounds"
+        );
+        maximum_size =
+            maximum_size.checked_add(seal.maximum.saturating_sub(seal.placeholder) as usize).context("packed size overflow")?;
+        ensure!(u32::try_from(maximum_size).is_ok(), "packed size exceeds Molecule limits");
+        let end = seal.offset.checked_add(seal.placeholder).context("seal range overflow")?;
+        let raw = reader.get(slot).context("missing witness slot")?.raw_data();
+        let args = ckb_types::packed::WitnessArgsReader::from_slice(raw).context("expected canonical WitnessArgs")?;
+        let lock = args.lock().to_opt().context("missing lock payload")?.raw_data();
+        let placeholder = lock.get(seal.offset as usize..end as usize).context("seal outside lock")?;
+        ensure!(placeholder.iter().all(|b| *b == 0), "expected zero placeholder");
+        let start = placeholder.as_ptr() as usize - bytes.as_ptr() as usize;
+        let range = start..start + placeholder.len();
+        ensure!(!positions.iter().any(|other| overlaps(other, &range)), "overlapping signing authority");
+        positions.push(range);
+        if seal.minimum != seal.placeholder || seal.maximum != seal.placeholder {
+            variable.insert(index);
+        }
+    }
+    let mut graph = Vec::new();
+    for writer in writers {
+        writer.transcript.chunks(bytes)?;
+        let mut reads = writer.after.clone();
+        ensure!(reads.iter().all(|&id| id < writers.len()), "unknown predecessor");
+        for span in &writer.transcript.spans {
+            let start = span.offset as usize;
+            let range = start..start + span.length as usize;
+            if !variable.is_empty() {
+                // Re-encoding a lock may shift later fields and modify every
+                // enclosing length. Do not silently reinterpret an old span.
+                ensure!(range.end <= witness_start, "variable seals require stable transaction coordinates");
+                if overlaps(&range, &(0..4)) {
+                    reads.extend(&variable);
+                }
+            }
+            for (i, position) in positions.iter().enumerate() {
+                if overlaps(&range, position) {
+                    reads.insert(i);
+                }
+            }
+        }
+        graph.push(reads);
+    }
+    let mut done = BTreeSet::new();
+    while done.len() < graph.len() {
+        let next = (0..graph.len()).find(|i| !done.contains(i) && graph[*i].is_subset(&done));
+        done.insert(next.context("cyclic signing dependency or self-coverage")?);
+    }
+    Ok(graph)
+}
+
+impl<'a, A: Authority> Session<'a, A> {
+    pub fn new(
+        authority: &'a A,
+        preparation: &'a ProtocolBundleReadyToSignEvidence,
+        unsigned: &'a TransactionView,
+        writers: Vec<Writer>,
+    ) -> Result<Self> {
+        validate_prepared_unsigned_transaction(unsigned, preparation)?;
+        let dependencies = dependencies(unsigned, preparation, &writers)?;
+        authority.authorize(preparation, unsigned, &writers)?;
+        let id = canonical_hash("cellscript-packed-signing-session-v1", &(PROFILE, preparation, &writers))?;
+        Ok(Self { authority, preparation, unsigned, writers, dependencies, id, candidate: unsigned.clone(), accepted: Vec::new() })
+    }
+
+    fn response(&self, index: usize) -> Option<&Response> {
+        self.accepted.iter().find(|r| r.request.writer == index)
+    }
+
+    fn request(&self, i: usize, tx: &TransactionView) -> Result<Request> {
+        let writer = self.writers.get(i).context("unknown writer")?;
+        let mut predecessors = Vec::new();
+        for &j in &self.dependencies[i] {
+            let predecessor = self.response(j).context("predecessor missing")?;
+            predecessors.push((j, hash_hex(&predecessor.seal)));
+        }
+        Ok(Request {
+            session: self.id.clone(),
+            writer: i,
+            descriptor: writer.transcript.descriptor_hash()?,
+            digest: writer.transcript.digest(tx.data().as_slice())?,
+            predecessors,
+        })
+    }
+
+    /// Requests in a wave may be fulfilled in any order.
+    pub fn ready(&self) -> Result<Vec<Request>> {
+        self.authority.authorize(self.preparation, self.unsigned, &self.writers)?;
+        for response in &self.accepted {
+            self.recheck(&self.candidate, response)?;
+        }
+        self.dependencies
+            .iter()
+            .enumerate()
+            .filter(|(i, deps)| self.response(*i).is_none() && deps.iter().all(|&j| self.response(j).is_some()))
+            .map(|(i, _)| self.request(i, &self.candidate))
+            .collect()
+    }
+
+    pub fn preparation(&self) -> &ProtocolBundleReadyToSignEvidence {
+        self.preparation
+    }
+
+    pub fn unsigned(&self) -> &TransactionView {
+        self.unsigned
+    }
+
+    pub fn writers(&self) -> &[Writer] {
+        &self.writers
+    }
+
+    pub fn writer(&self, index: usize) -> Option<&Writer> {
+        self.writers.get(index)
+    }
+
+    /// A partial candidate has no chain or authorization evidence.
+    pub fn candidate(&self) -> &TransactionView {
+        &self.candidate
+    }
+
+    pub fn responses(&self) -> &[Response] {
+        &self.accepted
+    }
+
+    fn rebuild(&self, additional: &Response) -> Result<TransactionView> {
+        let mut witnesses: Vec<_> = self.unsigned.witnesses().into_iter().collect();
+        let mut edits =
+            self.accepted.iter().chain([additional]).map(|r| (&self.writers[r.request.writer].seal, &r.seal)).collect::<Vec<_>>();
+        // Apply from the end so earlier positions keep their original coordinates.
+        edits.sort_by_key(|(s, _)| (s.slot, std::cmp::Reverse(s.offset)));
+        for group in edits.chunk_by(|a, b| a.0.slot == b.0.slot) {
+            let slot = group[0].0.slot as usize;
+            let (witness, original) = lock_at(self.unsigned, slot)?;
+            let mut lock = original.to_vec();
+            for (seal, value) in group {
+                let start = seal.offset as usize;
+                lock.splice(start..start + seal.placeholder as usize, value.iter().copied());
+            }
+            witnesses[slot] = witness.as_builder().lock(Some(Bytes::from(lock)).pack()).build().as_bytes().pack();
+        }
+        Ok(self.unsigned.as_advanced_builder().set_witnesses(witnesses).build())
+    }
+
+    fn recheck(&self, candidate: &TransactionView, response: &Response) -> Result<()> {
+        let i = response.request.writer;
+        ensure!(self.request(i, candidate)? == response.request, "changed signing request");
+        self.authority.verify(&self.writers[i], response, candidate)
+    }
+
+    /// An unsuccessful stage leaves all accepted bytes and requests intact.
+    pub fn submit(&mut self, response: Response) -> Result<()> {
+        self.authority.authorize(self.preparation, self.unsigned, &self.writers)?;
+        let i = response.request.writer;
+        ensure!(self.response(i).is_none(), "writer already filled");
+        ensure!(self.request(i, &self.candidate)? == response.request, "stale signing request");
+        let seal = &self.writers[i].seal;
+        ensure!((seal.minimum as usize..=seal.maximum as usize).contains(&response.seal.len()), "seal length outside bounds");
+        let next = self.rebuild(&response)?;
+        for r in self.accepted.iter().chain([&response]) {
+            self.recheck(&next, r)?;
+        }
+        self.candidate = next;
+        self.accepted.push(response);
+        Ok(())
+    }
+
+    /// Reconstruct from the prepared transaction. Never accept saved progress
+    /// flags, signatures or a serialized candidate without replaying each stage.
+    pub fn resume(mut self, responses: impl IntoIterator<Item = Response>) -> Result<Self> {
+        for response in responses {
+            self.submit(response)?;
+        }
+        Ok(self)
+    }
+
+    /// Require an explicit application decision for each proposed transfer.
+    /// The new preparation and original signatures are checked independently.
+    /// Changes in authority, chain, coverage, digest or predecessor seals require
+    /// a fresh response. A rejected verifier aborts the import.
+    pub fn extend_from(mut self, previous: &Self, permit: impl Fn(&Self, &Self, &Response) -> Result<bool>) -> Result<Self> {
+        ensure!(self.accepted.is_empty(), "extension requires a fresh preparation");
+        ensure!(
+            self.preparation.network_genesis_hash == previous.preparation.network_genesis_hash
+                && self.preparation.network_chain_id == previous.preparation.network_chain_id,
+            "extension changed chain"
+        );
+        for response in previous.responses() {
+            let i = response.request.writer;
+            if self.writer(i) != previous.writer(i) {
+                continue;
+            }
+            let Some(request) = self.ready()?.into_iter().find(|r| r.writer == i) else { continue };
+            if request.digest != response.request.digest || request.predecessors != response.request.predecessors {
+                continue;
+            }
+            previous.recheck(previous.candidate(), response)?;
+            if permit(previous, &self, response)? {
+                self.submit(Response { request, seal: response.seal.clone() })?;
+            }
+        }
+        Ok(self)
+    }
+
+    /// Return only a transaction. The application must independently verify
+    /// all active Script groups and establish its own chain evidence.
+    pub fn finish(self) -> Result<TransactionView> {
+        ensure!(self.accepted.len() == self.writers.len(), "partial signing session");
+        self.authority.authorize(self.preparation, self.unsigned, &self.writers)?;
+        for r in &self.accepted {
+            self.recheck(&self.candidate, r)?;
+        }
+        self.authority.verify_final(self.preparation, &self.candidate)?;
+        Ok(self.candidate)
+    }
+}

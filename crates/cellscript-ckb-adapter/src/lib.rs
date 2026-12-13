@@ -32,6 +32,7 @@ use std::{
 pub mod counter_set;
 pub mod policy_witness;
 mod protocol_bundle;
+pub use protocol_bundle::signing;
 pub mod recovery;
 pub mod zk;
 

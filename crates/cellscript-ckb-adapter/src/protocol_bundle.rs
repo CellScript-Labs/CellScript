@@ -23,6 +23,7 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 mod selection;
+pub mod signing;
 mod witness;
 use std::collections::BTreeSet;
 use witness::WitnessWire;

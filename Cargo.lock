@@ -388,6 +388,7 @@ dependencies = [
  "ckb-types",
  "clap",
  "hex",
+ "secp256k1",
  "serde",
  "serde_json",
 ]

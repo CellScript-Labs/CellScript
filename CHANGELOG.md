@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+The CKB adapter coordinates [explicit signing stages](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#prepared-signing-sessions)
+for disjoint lock ranges. Applications supply authorization, signature and
+final transaction checks. The adapter can replay saved responses and recheck
+permitted signatures against a newly prepared transaction.
+
 Native [packed transaction transcripts](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md)
 stream ordered ranges with BLAKE2b-256 personalization. The independent
 checker binds the typed operation to its runtime profile. Rust and generated

@@ -62,3 +62,49 @@ does not specify direct messages, arbitrary control flow, CPC key transitions,
 or a complete Co-Build, channel or post-quantum signing scheme. Preserve
 opaque protocol bytes and use the protocol's signer and final transaction
 verification when the required scope cannot be reproduced.
+
+## Prepared signing sessions
+
+The optional Rust API lives in `cellscript_ckb_adapter::signing`. The
+[executable examples](../crates/cellscript-ckb-adapter/src/protocol_bundle/tests/recovery/signing_sessions.rs)
+use test keys and synthetic resolved Cells. Run them with
+`cargo test --locked -p cellscript-ckb-adapter --lib signing_sessions`.
+
+1. Prepare the exact unsigned ProtocolBundle transaction after resolving
+   inputs and code dependencies. Pass the transaction, preparation, an
+   application `Authority` and an ordered list of 1 to 32 writers to
+   `Session::new`. Each writer names an owner, verifier, policy, replay
+   context, interface, executable, message, seal and optional predecessors.
+   The authority must authenticate these values and the complete writer set.
+2. Allocate nonempty, zero-filled intervals in canonical `WitnessArgs.lock`
+   fields. All offsets are relative to the original lock. Each placeholder
+   and final seal has a limit of 65,536 bytes. Empty and absent lock fields
+   provide no space. Frozen raw slots remain byte-exact even if they happen
+   to parse as WitnessArgs.
+3. Obtain requests from `ready`. Fixed spans reading another seal wait for
+   that writer. Self-coverage, cycles, unknown predecessors and overlapping
+   writes reject. A variable-length seal can shift witness framing. In that
+   case, reads are limited to the bytes before the witness vector. A read
+   of the transaction size waits for all variable-length writers.
+4. A request identifies the exact preparation and ordered plan, writer,
+   descriptor, message digest and predecessor seal commitments. The protocol
+   determines the message actually signed. Session identifiers are host
+   coordination data and confer no cryptographic replay protection by
+   themselves. Check each response with `submit`. A failed stage leaves
+   the prior candidate intact. Rebuilding applies edits in descending offset
+   order within each lock and rechecks every signature.
+5. Save responses in acceptance order. Pass them to `resume` on the same
+   prepared session to replay all checks. For an extension, prepare the new
+   transaction independently. `extend_from` requires matching chain identity,
+   writer position and declaration, digest, predecessor commitments, explicit
+   permission per response and renewed verification. The application must
+   check the old and new transaction and reject unauthorized extensions.
+   Request new signatures for remaining writers.
+6. `finish` requires all responses and the application's final verification
+   hook. It returns a transaction without an evidence upgrade. Verify every
+   active Script group against the intended chain, including any legacy
+   verifier, before claiming node acceptance.
+
+Use external construction and explicit verification for opaque signers,
+raw-slot writes, variable framing that needs witness reads, and other
+unsupported operations. The adapter has no implicit authority provider.

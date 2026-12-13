@@ -12,6 +12,7 @@ mod finance_client;
 use finance_client::FinanceJournal;
 use finance_client::{AmountEncoding, AssetAmountBound, FinanceIntent, FinanceIntentParameters, FinanceRecovery};
 mod real_pool;
+mod signing_sessions;
 use std::{
     fs,
     path::PathBuf,
@@ -166,7 +167,20 @@ impl Fixture {
     }
 
     fn with_owner_capacity(nonce: u8, change: u128, received: u128, fee: u64, wrong_recipient: bool, owner_capacity: u64) -> Self {
+        Self::with_witnesses(nonce, change, received, fee, wrong_recipient, owner_capacity, |_| {})
+    }
+
+    fn with_witnesses(
+        nonce: u8,
+        change: u128,
+        received: u128,
+        fee: u64,
+        wrong_recipient: bool,
+        owner_capacity: u64,
+        configure: impl FnOnce(&mut Value),
+    ) -> Self {
         let mut report = report();
+        configure(&mut report);
         let auth_code = Bytes::from_static(b"recovery-auth-code");
         let token_code = Bytes::from_static(b"recovery-token-code");
         bind_artifact_to_code_data(&mut report, 0, &auth_code);

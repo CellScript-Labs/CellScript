@@ -1458,6 +1458,7 @@ fn validate_browser_record_boundary(metadata: &CompileMetadata) -> Result<()> {
         || !metadata.runtime.vm_target.is_empty()
         || !metadata.runtime.ckb_runtime_accesses.is_empty()
         || !metadata.runtime.transaction_view_handles.is_empty()
+        || !metadata.runtime.signing_transcripts.is_empty()
         || !metadata.runtime.proof_plan.is_empty()
         || !metadata.runtime.trusted_external_verifiers.is_empty()
         || metadata.runtime.proof_plan_soundness != ProofPlanSoundnessReport::default()

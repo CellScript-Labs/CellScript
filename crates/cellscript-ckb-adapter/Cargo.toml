@@ -22,3 +22,6 @@ clap = { version = "4", features = ["derive"] }
 hex = "0.4"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+
+[dev-dependencies]
+secp256k1 = { version = "=0.30.0", features = ["recovery"] }
