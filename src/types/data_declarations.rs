@@ -722,6 +722,16 @@ impl TypeChecker<'_> {
                 const_def.span,
             ));
         }
+        // Validate even unused declarations here so the first reference does
+        // not become the location of an unrelated lowering diagnostic.
+        if matches!(const_def.ty, Type::U8 | Type::U16 | Type::U32 | Type::U64 | Type::U128)
+            && !matches!(const_def.value, Expr::Integer(_))
+        {
+            let module = self.current_module.as_deref().unwrap_or_default();
+            crate::source_bounds::unsigned_constant(&const_def.name, module, const_def.span, |scope, path| {
+                crate::source_bounds::constant_definition(module, self.resolver, &self.constants, scope, path)
+            })?;
+        }
         Ok(())
     }
 }

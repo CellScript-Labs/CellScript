@@ -81,6 +81,27 @@ pub(crate) fn bip340_dep_index(
     Ok(index as u64)
 }
 
+/// Resolve local declarations before following imports in their defining scope.
+/// The type checker and IR must see the same aliases as bound evaluation.
+pub(crate) fn constant_definition(
+    module: &str,
+    resolver: Option<&ModuleResolver>,
+    local_constants: &HashMap<String, ConstDef>,
+    scope: &str,
+    path: &str,
+) -> Option<(String, ConstantDef)> {
+    if scope == module {
+        let local = path.strip_prefix(module).and_then(|suffix| suffix.strip_prefix("::")).unwrap_or(path);
+        if let Some(constant) = local_constants.get(local) {
+            return Some((
+                module.to_string(),
+                ConstantDef { name: constant.name.clone(), ty: constant.ty.clone(), value: constant.value.clone() },
+            ));
+        }
+    }
+    resolver?.resolve_constant_with_module(scope, path)
+}
+
 fn unsigned_argument(
     name: &str,
     call: &CallExpr,
@@ -93,18 +114,7 @@ fn unsigned_argument(
     Ok(match call.args.get(index) {
         Some(Expr::Integer(value)) => *value,
         Some(Expr::Identifier(path)) if !is_local_binding(path) => {
-            let lookup = |scope: &str, path: &str| {
-                if scope == module {
-                    let local = path.strip_prefix(module).and_then(|suffix| suffix.strip_prefix("::")).unwrap_or(path);
-                    if let Some(constant) = local_constants.get(local) {
-                        return Some((
-                            module.to_string(),
-                            ConstantDef { name: constant.name.clone(), ty: constant.ty.clone(), value: constant.value.clone() },
-                        ));
-                    }
-                }
-                resolver?.resolve_constant_with_module(scope, path)
-            };
+            let lookup = |scope: &str, path: &str| constant_definition(module, resolver, local_constants, scope, path);
             let reference = BoundReference { expr: BoundExpr::Name(path.clone()), span: call.span };
             let (ty, value) = resolve_reference(&reference, module, &lookup, &mut Vec::new())
                 .map_err(|cause| error(format!("{name} {label}: {}", cause.message), call.span))?;
@@ -155,6 +165,9 @@ fn constant_expr(value: &Expr, span: Span, depth: usize) -> Result<BoundExpr> {
     let unsupported = || error("only unsigned arithmetic is supported. Other expressions are not evaluated", span);
     Ok(match value {
         Expr::Integer(value) => BoundExpr::Literal(*value),
+        Expr::Cast(_) => {
+            return Err(error("casts are unavailable in unsigned constants. Use a literal or arithmetic at the declared width", span))
+        }
         Expr::Identifier(name) => BoundExpr::Name(name.clone()),
         Expr::Binary(binary) => {
             let op = match binary.op {
@@ -461,6 +474,24 @@ mod tests {
         let end = source.find("module ").unwrap();
         let end = end + source[end..].find(';').unwrap() + 1;
         format!("{}\n{declarations}\n{}", &source[..end], &source[end..])
+    }
+
+    #[test]
+    fn unsigned_declarations_reject_invalid_values_before_ir_or_use() {
+        for (statement, expected) in [
+            ("const TAG: u8 = 0 as u8;", "declared width"),
+            ("const TAG: u64 = 4 / 0;", "zero"),
+            ("const TAG: u64 = 0 - 1;", "underflow"),
+            ("const TAG: u64 = TAG;", "cyclic"),
+        ] {
+            for body in ["", "require TAG == TAG;"] {
+                let source = format!("module limits;\n{statement}\npub action inspect() {{ {body} }}");
+                let err = crate::compile(&source, options()).unwrap_err();
+                assert_eq!(err.code, Some(DiagnosticCode::E2111), "{source}: {err:?}");
+                assert_eq!(err.span.line, 2, "{source}: {err:?}");
+                assert!(err.message.contains(expected), "{source}: {err:?}");
+            }
+        }
     }
 
     #[test]

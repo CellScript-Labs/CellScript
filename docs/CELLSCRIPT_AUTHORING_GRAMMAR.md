@@ -375,7 +375,9 @@ addition and subtraction. Each level associates left to right. A declared
 constant checks all intermediates at its own unsigned width. A direct bound
 uses checked u128 arithmetic before its destination limit is applied.
 Division truncates toward zero. Overflow, underflow and zero divisors reject
-the declaration. Shifts, calls, casts, signed operands and cycles are excluded.
+the declaration, even when no expression uses the constant. Shifts, calls,
+casts, signed operands and cycles are excluded. Write `const TAG: u8 = 7;`
+to select the width at the declaration.
 Names resolve in the defining module with normal alias and visibility rules.
 The direct parser allows at most 64 terms. Resolution permits 32 reference
 levels and 4,096 evaluation steps per bound. For example, a field can use

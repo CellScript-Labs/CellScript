@@ -54,16 +54,7 @@ impl IrGenerator<'_> {
     }
 
     fn constant_definition(&self, scope: &str, name: &str) -> Option<(String, ConstantDef)> {
-        if scope == self.module.name {
-            let local = name.strip_prefix(scope).and_then(|suffix| suffix.strip_prefix("::")).unwrap_or(name);
-            if let Some(definition) = self.constants.get(local) {
-                return Some((
-                    scope.to_string(),
-                    ConstantDef { name: definition.name.clone(), ty: definition.ty.clone(), value: definition.value.clone() },
-                ));
-            }
-        }
-        self.nested_resolver?.resolve_constant_with_module(scope, name)
+        crate::source_bounds::constant_definition(&self.module.name, self.nested_resolver, &self.constants, scope, name)
     }
 
     pub(super) fn lower_zero_value(&self, name: &str) -> Option<IrOperand> {

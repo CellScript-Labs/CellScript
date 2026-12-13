@@ -389,6 +389,12 @@ mod tests {
         let result: serde_json::Value = serde_json::from_str(&compile_metadata_json_diagnostics(invalid, "2027", None)).unwrap();
         assert_eq!(result["error_count"], 1, "{result}");
         assert!(result["diagnostics"][0]["message"].as_str().unwrap().contains("exceeds its declared scalar type"), "{result}");
+        for value in ["7 as u8", "255 + 1 - 1"] {
+            let input = format!("module limits;\nconst TAG: u8 = {value};\npub action verify() {{}}");
+            let result: serde_json::Value = serde_json::from_str(&compile_metadata_json_diagnostics(&input, "2027", None)).unwrap();
+            assert_eq!(result["error_count"], 1, "{result}");
+            assert_eq!(result["diagnostics"][0]["code"], "E2111", "{result}");
+        }
         let invalid = include_str!("../../../tests/syntax_combo/seeds/builtin-type-bound-reject.cell");
         let result: serde_json::Value = serde_json::from_str(&compile_metadata_json_diagnostics(invalid, "2027", None)).unwrap();
         assert!(result["error_count"].as_u64().unwrap() > 0, "{result}");
