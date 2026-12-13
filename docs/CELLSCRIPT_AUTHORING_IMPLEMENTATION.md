@@ -259,7 +259,10 @@ packed record hashing. Fixed records, `Hash` and `Address` can return
 through the ordinary caller-owned result ABI.
 
 Export-owned ordinary helpers can read fixed Cell data through typed
-views, inspect bounded witness fields and check exact Script identities.
+views, count transaction witnesses with `witness::count()`, inspect bounded
+witness fields and check exact Script identities. Counting includes empty
+positions and extra witnesses. The count supplies no bound on an individual
+payload. Apply an explicit byte limit to each bounded view.
 Local Cell and witness views support these operations while the caller
 interface uses copied values and the existing fixed result transport.
 One-byte fieldless enums use their declared scalar tags. The standalone

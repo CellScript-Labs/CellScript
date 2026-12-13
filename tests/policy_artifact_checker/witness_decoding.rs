@@ -662,3 +662,87 @@ fn code_cell_origin_rejects_noncanonical_and_unselected_transaction_structures()
     let wrong_cardinality = TransactionBuilder::default().output(tx.outputs().get(0).unwrap()).build();
     assert!(code_origin(&fixture, wrong_cardinality.data().raw().as_slice(), 0, selected.as_slice()).is_err());
 }
+
+#[test]
+fn retained_policy_helper_counts_and_hashes_extra_witnesses() {
+    use cellscript::artifact::{EntryCellBindings, EntryCoverage};
+    use cellscript::policy_witness::{encode_policy_witness_bundle, PolicyScriptRole, PolicyWitnessRecord};
+    use ckb_testtool::{
+        builtin::ALWAYS_SUCCESS,
+        ckb_hash::blake2b_256,
+        ckb_types::{bytes::Bytes, core::TransactionBuilder, packed, prelude::*},
+        context::Context,
+    };
+    const SOURCE: &str = r#"
+module policy_extra;
+private fn matches_material(index: u64) -> bool {
+    if !(witness::count() == index + 1) { return false; }
+    let raw = witness::bounded_raw(source::input(index), 8193);
+    let digest = witness::blake2b(raw);
+    let receipt = source::group_input(0);
+    if !(ckb::cell_data_size(receipt) == 32) { return false; }
+    return Hash::from_bytes(ckb::cell_data_bytes32(receipt, 0)) == digest;
+}
+public action burn() {
+    require matches_material(ckb::cell_count(source::input(0)));
+}
+"#;
+    for diagnostics in [cellscript::CompilerDiagnostics::without_optimizations(), Default::default()] {
+        let mut policy = declaration();
+        policy.actions.retain(|a| a.action == "burn");
+        policy.common_checks.clear();
+        policy.layout = None;
+        policy.bindings = EntryCellBindings::TransactionAbsolute;
+        policy.coverage = EntryCoverage::ActionDefined;
+        let fixture = Fixture::new_source_with(SOURCE, cellscript::CURRENT_EDITION, diagnostics, policy);
+        // An optimized action can inline the entire helper. Check the retained
+        // call explicitly in the unoptimized build, then execute both forms.
+        if diagnostics == cellscript::CompilerDiagnostics::without_optimizations() {
+            let mut changed = fixture.clone();
+            let helper = changed.record.typed_semantics.entries.iter_mut().find(|e| e.name == "matches_material").unwrap();
+            let count = helper
+                .blocks
+                .iter_mut()
+                .flat_map(|b| &mut b.operations)
+                .filter_map(|op| op.call.as_mut())
+                .find(|call| call.target == "__ckb_witness_count")
+                .expect("retained witness count");
+            assert!(count.params.is_empty());
+            count.params.push("u64".into());
+            changed.rebind_layered_identities();
+            changed.check().expect_err("witness count takes no arguments");
+        }
+        let reads = fixture.metadata["actions"][0]["effects"]["context_reads"].as_array().unwrap();
+        assert!(reads.iter().any(|r| r["source"]["kind"] == "input" && r["access"] == "witness"), "{reads:?}");
+
+        let mut ctx = Context::new_with_deterministic_rng();
+        let lock_code = ctx.deploy_cell(ALWAYS_SUCCESS.clone());
+        let lock = ctx.build_script(&lock_code, Bytes::new()).unwrap();
+        let code = ctx.deploy_cell(Bytes::copy_from_slice(cellscript::strip_vm_abi_trailer(&fixture.artifact)));
+        let script = ctx.build_script(&code, Bytes::new()).unwrap();
+        let payload = encode_policy_witness_bundle(&[PolicyWitnessRecord {
+            role: PolicyScriptRole::Type,
+            script_hash: script.calc_script_hash().as_slice().try_into().unwrap(),
+            tag: 40,
+            args: vec![],
+        }])
+        .unwrap();
+        let first = packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build().as_bytes();
+        let data = Bytes::from(vec![0x4a; 8193]);
+        let cell = packed::CellOutput::new_builder().lock(lock).type_(Some(script).pack()).capacity(100_000_000_000u64).build();
+        let point = ctx.create_cell(cell, Bytes::copy_from_slice(&blake2b_256(&data)));
+        let base = TransactionBuilder::default().input(packed::CellInput::new_builder().previous_output(point).build());
+        let mut run = |extra: &[Bytes]| {
+            let tx = base.clone().witness(first.clone().pack()).witnesses(extra.iter().map(|w| w.pack())).build();
+            let tx = ctx.complete_tx(tx);
+            ctx.verify_tx(&tx, 10_000_000)
+        };
+        run(std::slice::from_ref(&data)).unwrap();
+        let mut changed = data.to_vec();
+        changed[8192] ^= 1;
+        for extras in [vec![], vec![data, Bytes::new()], vec![Bytes::from(changed)]] {
+            let error = run(&extras).unwrap_err().to_string();
+            assert!(error.contains("Inputs[0].Type") && error.contains("error code 5 "), "{error}");
+        }
+    }
+}

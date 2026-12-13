@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+Helpers retained by an exported Type policy action can call
+`witness::count()` before hashing a bounded witness. The compiler and
+independent checker now admit this read whether the helper is inlined or
+retained. The [policy witness encoding and placement](docs/CELLSCRIPT_POLICY_WITNESS_ABI.md)
+are unchanged.
+
 Typed function frames omit unused runtime scratch and expression storage.
 The [allocation rules](docs/CELLSCRIPT_COMPILATION_POLICY.md#runtime-frame-allocation)
 preserve fixed-record index bounds, scratch slot offsets and entry wrappers.

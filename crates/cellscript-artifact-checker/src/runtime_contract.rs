@@ -465,6 +465,7 @@ impl RuntimeHelper {
                 | Self::CkbRequireCellLockScriptHashType
                 | Self::CkbRequireCellTypeScriptHashType
                 | Self::CkbRequireCellTypeArgs32
+                | Self::CkbWitnessCount
                 | Self::CkbWitnessBoundedSize
                 | Self::CkbWitnessBoundedU8
                 | Self::CkbWitnessBoundedU32Le
