@@ -83,6 +83,48 @@ fn normalized_head_preserves_field_presence_and_refuses_malformed_frames() {
     assert!(serde_json::from_str::<Profile>(r#"{"kind":"secp-sighash","normalize":false}"#).is_err());
 }
 
+#[test]
+fn resolved_group_preserves_both_layers_of_type_field_framing_and_omits_the_lock() {
+    let (raw, cell, owner) = input();
+    let observed = [SuppliedInputCell { out_point: [4; 36], output: &cell, data: b"resolved" }];
+    let personalization = *b"test-domain-1234";
+    let profile = Profile::ResolvedGroup { personalization };
+    let inspect = |lock: &[u8], input: &[u8], output: &[u8]| {
+        let head = table(&[lock, input, output]);
+        let packed = table(&[&raw, &table(&[&bytes(&head), &bytes(b"extra")])]);
+        review(&packed, &observed, owner, profile)
+    };
+    let input = bytes(b"batch");
+    let empty = bytes(b"");
+    let signed = inspect(&bytes(&[1; 15_848]), &input, &empty).unwrap();
+    let unsigned = inspect(&[], &input, &empty).unwrap();
+    let absent = inspect(&[], &input, &[]).unwrap();
+    assert_eq!(signed.digest, unsigned.digest);
+    assert_eq!(signed.descriptor, unsigned.descriptor);
+    assert_ne!(signed.packed_hash, unsigned.packed_hash);
+    assert_ne!(absent.digest, unsigned.digest);
+    assert_ne!(absent.descriptor, unsigned.descriptor);
+    let mut expected = ckb_blake2b256(&raw).to_vec();
+    expected.extend_from_slice(&cell);
+    for field in [b"resolved".as_slice(), &input, &empty, b"extra"] {
+        expected.extend_from_slice(&bytes(field));
+    }
+    assert_eq!(
+        signed.digest.as_slice(),
+        blake2b_simd::Params::new().hash_length(32).personal(&personalization).hash(&expected).as_bytes()
+    );
+    let fields = &signed.coverage.updates;
+    assert_eq!(fields[3].source, Source::InputType { slot: 0 });
+    assert_eq!(fields[4].source, Source::OutputType { slot: 0 });
+    assert_eq!((fields[3].bytes, fields[4].bytes), (9, 4));
+    assert_eq!(absent.coverage.updates[4].bytes, 0);
+    assert!(signed.coverage.omitted_slots.is_empty());
+    let malformed = [1, 0, 0, 0];
+    assert!(inspect(&malformed, &input, &empty).is_err());
+    assert!(inspect(&[], &malformed, &empty).is_err());
+    assert!(inspect(&[], &input, &malformed).is_err());
+}
+
 // Two disjoint owners. Extending the first transaction shifts the first
 // message from an extra to an input-aligned slot without changing its bytes.
 #[test]

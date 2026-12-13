@@ -92,6 +92,26 @@ fn normalized_seal_does_not_freeze_the_whole_transaction() {
     w.push(Bytes::new().pack());
     let original = replay(&build(w.clone()));
     assert_ne!(original.digest, empty.digest);
+    let resolved_group = |w: &[ckb_types::packed::Bytes]| {
+        let profile = Profile::ResolvedGroup { personalization: *b"ckb-default-hash" };
+        resolved::review(build(w.to_vec()).data().as_slice(), &data, owner, profile).unwrap()
+    };
+    let trace = resolved_group(&w);
+    assert_eq!(trace.coverage.group_inputs, [0, 2]);
+    assert_eq!(trace.coverage.omitted_slots, [1]);
+    assert_eq!(trace.coverage.updates[9].source, Source::GroupWitness { slot: 2 });
+    assert_eq!(trace.coverage.updates[9].frame, Frame::U32Le);
+    assert_ne!(trace.digest, original.digest);
+    let mut other = w.clone();
+    other[1] = Bytes::from_static(b"another group").pack();
+    assert_eq!(trace.digest, resolved_group(&other).digest);
+    other[2] = Bytes::from_static(b"continuation").pack();
+    assert_ne!(trace.digest, resolved_group(&other).digest);
+    other.truncate(2);
+    let missing = resolved_group(&other);
+    assert_eq!(missing.coverage.absent_group_slots, [2]);
+    other.push(Bytes::new().pack());
+    assert_ne!(missing.digest, resolved_group(&other).digest);
     let args = WitnessArgs::from_slice(&w[0].raw_data()).unwrap();
     w[0] = args.as_builder().lock(Some(Bytes::from(vec![8; 65])).pack()).build().as_bytes().pack();
     let replaced = replay(&build(w.clone()));
@@ -102,6 +122,7 @@ fn normalized_seal_does_not_freeze_the_whole_transaction() {
     assert_eq!(original.digest, replay(&build(w.clone())).digest);
     w.swap(3, 4);
     assert_ne!(original.digest, replay(&build(w.clone())).digest);
+    assert_ne!(trace.digest, resolved_group(&w).digest);
     let mut wrong = data;
     wrong.swap(1, 2);
     assert!(resolved::review(build(w).data().as_slice(), &wrong, owner, Profile::SecpSighash {}).is_err());

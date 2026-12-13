@@ -83,6 +83,16 @@ defines the implemented scope.
 
 ## Authoring v16
 
+* The [two-party extension](https://github.com/CellScript-Labs/cellscript-cobuild/tree/3737467557f18cff95dc303ed75405541b94df1c/research/segment-coverage)
+  at 836d0300d independently reconstructed 20 signer records per deployment
+  across the two ordinary modes and a counted exchange. Two fresh local
+  chains each committed ten signed transactions and refused 22 controls.
+  The first witness at slot 1 was preserved byte for byte when the second
+  input was added. Changing a seal or encoded count while keeping the
+  previous message selection preserved the digest but failed the
+  extension check. The original Locks enforce signatures. Application
+  code authenticates the selection and permits this particular suffix.
+
 * The [mixed deployment](https://github.com/CellScript-Labs/cellscript-cobuild/tree/8389e71512e6cb4f43157f5b4a6794c702c2bfde/research/resolved-coverage)
   at 9821163c6 recovered five ordered signer messages across original
   Co-Build and standard wallet Locks. The new Type used 2,328 ELF bytes
@@ -169,8 +179,8 @@ about an external verifier's internal behavior.
 
 Verify resolution and ordered reads inside the guest for every supported
 legacy profile. Bind resolved arguments to a checked executable and signer
-policy. Test authorized fragment extension, interleaved witness framing and direct
-messages on fresh signed nodes beyond the host session tests. Exercise
+policy. Extend the two-party exchange tests to interleaved witness framing
+and direct messages on fresh signed nodes. Exercise
 variable-size cryptographic proofs
 and policy transitions beyond the single-Cell classical CPC experiment.
 Repeat the assurance checks for any deployment whose executable changes after 48f9aa41b.

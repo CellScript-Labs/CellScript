@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+The read-only signing checker supports a resolved Lock group with
+independently framed WitnessArgs type fields, non-adjacent group witnesses
+and extras. Its descriptor distinguishes absent and present-empty fields
+and excludes the head Lock seal. The packed hash binds the full witness.
+
 The [external Lock review](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#external-lock-message-review)
 can reconstruct a counted transaction segment from observed inputs and
 check an append-only extension. The checker preserves the full signed

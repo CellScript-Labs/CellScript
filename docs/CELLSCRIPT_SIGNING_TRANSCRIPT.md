@@ -142,6 +142,17 @@ selects a profile or a domain.
   little-endian u32 lengths. The caller must establish the external
   message layout, uniqueness and scope. An empty selected range and an
   omitted range have distinct descriptors even when the digests coincide.
+* `ResolvedGroup` hashes the raw transaction hash, every resolved input
+  CellOutput and its data, then the packed `input_type` and `output_type`
+  from the first group witness, subsequent present group witnesses and
+  extras. Data, each type field and each subsequent witness carry
+  little-endian u32 lengths. An absent type field contributes four zero
+  bytes. A present empty one contributes `04 00 00 00 00 00 00 00`
+  because the inner Bytes count remains part of the field. The complete
+  head `lock` field is checked for well-formed encoding and excluded from
+  the digest. This permits review before signing. A verifier must still
+  require a valid seal and check its encoding, policy and key. Supply the
+  exact 16-byte BLAKE2b personalization, including any protocol padding.
 * `ResolvedSegment` starts with an unframed witness range under a 16-byte
   personalization. Four lists follow in order. Each contributes a u32
   little-endian count, including zero, then the selected items in order.

@@ -39,6 +39,9 @@ pub enum Profile {
         #[serde(skip_serializing_if = "Option::is_none")]
         message: Option<WitnessRange>,
     },
+    /// Raw transaction hash, resolved inputs, packed group head type fields,
+    /// group continuations and extras. Excludes the entire head Lock field.
+    ResolvedGroup { personalization: [u8; 16] },
     /// One witness message and four counted transaction ranges. Application
     /// policy authenticates the message, offsets, counts and seal placement.
     ResolvedSegment { personalization: [u8; 16], message: WitnessRange, segment: Segment },
@@ -58,6 +61,8 @@ pub enum Source {
     ResolvedCell { index: usize },
     InputData { index: usize },
     GroupHead { slot: usize, zero_offset: usize, zero_bytes: usize },
+    InputType { slot: usize },
+    OutputType { slot: usize },
     GroupWitness { slot: usize },
     Extra { slot: usize },
 }
@@ -143,16 +148,25 @@ impl Stream {
         Ok(())
     }
 
-    fn normalized_head(&mut self, slot: usize, witness: &[u8]) -> Result<(), CheckerError> {
+    fn group_head(&mut self, slot: usize, witness: &[u8], profile: Profile) -> Result<(), CheckerError> {
         let fields = molecule::fields(witness, 3)?;
-        let lock = molecule::fixed(fields[0], 1, SECP_SEAL)?;
-        if lock.len() != SECP_SEAL {
-            return Err(invalid("expected 65-byte WitnessArgs.lock"));
-        }
         for field in &fields[1..] {
             if !field.is_empty() {
                 molecule::fixed(field, 1, MAX_BYTES)?;
             }
+        }
+        if matches!(profile, Profile::ResolvedGroup { .. }) {
+            if !fields[0].is_empty() {
+                molecule::fixed(fields[0], 1, MAX_BYTES)?;
+            }
+            // Keep the inner Bytes count in each present BytesOpt. A missing
+            // field contributes only the outer zero count.
+            self.update(Source::InputType { slot }, Frame::U32Le, fields[1])?;
+            return self.update(Source::OutputType { slot }, Frame::U32Le, fields[2]);
+        }
+        let lock = molecule::fixed(fields[0], 1, SECP_SEAL)?;
+        if lock.len() != SECP_SEAL {
+            return Err(invalid("expected 65-byte WitnessArgs.lock"));
         }
         // Only this field changes. Preserve the original table including
         // absent vs present-empty values and the exact packed length.
@@ -226,7 +240,9 @@ pub fn review(
     let absent_group_slots = group_inputs.iter().copied().filter(|i| *i >= witnesses.len()).collect();
     let domain = match &profile {
         Profile::SecpSighash {} => CKB_HASH_PERSONALIZATION,
-        Profile::ResolvedInputs { personalization, .. } | Profile::ResolvedSegment { personalization, .. } => personalization,
+        Profile::ResolvedInputs { personalization, .. }
+        | Profile::ResolvedGroup { personalization }
+        | Profile::ResolvedSegment { personalization, .. } => personalization,
     };
     let mut stream = Stream { hash: blake2b_simd::Params::new().hash_length(32).personal(domain).to_state(), updates: Vec::new() };
     if let Profile::ResolvedInputs { message: Some(range), .. } | Profile::ResolvedSegment { message: range, .. } = profile {
@@ -241,32 +257,28 @@ pub fn review(
             omitted_slots.retain(|i| *i != slot);
         }
     }
-    let extra_frame = match profile {
-        Profile::SecpSighash {} => {
-            stream.update(Source::TransactionHash, Frame::None, &ckb_blake2b256(tx[0]))?;
-            stream.normalized_head(head, first)?;
-            omitted_slots.retain(|i| group_inputs.binary_search(i).is_err());
-            for &slot in &group_inputs[1..] {
-                if let Some(w) = witnesses.get(slot) {
-                    stream.update(Source::GroupWitness { slot }, Frame::U64Le, w)?;
-                }
-            }
-            Some(Frame::U64Le)
-        }
-        Profile::ResolvedInputs { .. } => {
-            stream.update(Source::TransactionHash, Frame::None, &ckb_blake2b256(tx[0]))?;
+    if let Profile::ResolvedSegment { segment, .. } = profile {
+        stream.segment(tx[0], supplied, &group_inputs, segment)?;
+    } else {
+        stream.update(Source::TransactionHash, Frame::None, &ckb_blake2b256(tx[0]))?;
+        let frame = if matches!(profile, Profile::SecpSighash {}) {
+            Frame::U64Le
+        } else {
             for (index, cell) in supplied.iter().enumerate() {
                 stream.update(Source::ResolvedCell { index }, Frame::None, cell.output)?;
                 stream.update(Source::InputData { index }, Frame::U32Le, cell.data)?;
             }
-            Some(Frame::U32Le)
+            Frame::U32Le
+        };
+        if matches!(profile, Profile::SecpSighash {} | Profile::ResolvedGroup { .. }) {
+            stream.group_head(head, first, profile)?;
+            omitted_slots.retain(|i| group_inputs.binary_search(i).is_err());
+            for &slot in &group_inputs[1..] {
+                if let Some(w) = witnesses.get(slot) {
+                    stream.update(Source::GroupWitness { slot }, frame, w)?;
+                }
+            }
         }
-        Profile::ResolvedSegment { segment, .. } => {
-            stream.segment(tx[0], supplied, &group_inputs, segment)?;
-            None
-        }
-    };
-    if let Some(frame) = extra_frame {
         omitted_slots.retain(|slot| *slot < inputs.len());
         for (slot, w) in witnesses.iter().enumerate().skip(inputs.len()) {
             stream.update(Source::Extra { slot }, frame, w)?;
