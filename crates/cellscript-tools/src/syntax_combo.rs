@@ -352,21 +352,21 @@ fn seeded_deep_cases(seed: u64) -> Vec<AuditCase> {
         (
             "require_block_lifecycle",
             format!(
-                "action seeded_reject_lifecycle_{suffix}(input coin: Coin, witness to: Address,  output next_coin: Coin) {{\n    require std::lifecycle::transfer(coin, next_coin, to) {{\n        amount,\n        nonce,\n    }};\n}}"
+                "pub action seeded_reject_lifecycle_{suffix}(input coin: Coin, witness to: Address, output next_coin: Coin) {{\n    require std::lifecycle::transfer(coin, next_coin, to) {{\n        amount,\n        nonce,\n    }};\n}}"
             ),
             vec!["require condition".to_owned(), "verifier-boundary syntax".to_owned()],
         ),
         (
             "unknown_stdlib",
             format!(
-                "action seeded_reject_unknown_{suffix}(input coin_before: Coin,  output coin_after: Coin) {{\n    std::cell::teleport(coin_after, coin_before);\n}}"
+                "pub action seeded_reject_unknown_{suffix}(input coin_before: Coin, output coin_after: Coin) {{\n    std::cell::teleport(coin_after, coin_before);\n}}"
             ),
             vec!["unknown stdlib pattern".to_owned()],
         ),
         (
             "transfer_missing_field",
             format!(
-                "action seeded_reject_missing_{suffix}(input coin: Coin, witness to: Address,  output next_coin: Coin) {{\n    std::lifecycle::transfer(coin, next_coin, to) {{\n        amount,\n    }};\n}}"
+                "pub action seeded_reject_missing_{suffix}(input coin: Coin, witness to: Address, output next_coin: Coin) {{\n    std::lifecycle::transfer(coin, next_coin, to) {{\n        amount,\n    }};\n}}"
             ),
             vec!["missing nonce".to_owned()],
         ),
@@ -379,7 +379,7 @@ fn seeded_deep_cases(seed: u64) -> Vec<AuditCase> {
             source: module_source(
                 &format!("seeded_deep_transfer_{suffix}"),
                 &format!(
-                    "action seeded_transfer_{suffix}(input coin: Coin, witness to: Address,  output next_coin: Coin) {{\n    std::lifecycle::transfer(coin, next_coin, to) {{\n{transfer_fields}\n    }};\n}}"
+                    "pub action seeded_transfer_{suffix}(input coin: Coin, witness to: Address, output next_coin: Coin) {{\n    std::lifecycle::transfer(coin, next_coin, to) {{\n{transfer_fields}\n    }};\n}}"
                 ),
             ),
             expected: Expected { phase: "accept".into(), contains: Vec::new() },
@@ -400,7 +400,7 @@ fn seeded_deep_cases(seed: u64) -> Vec<AuditCase> {
             source: module_source(
                 &format!("seeded_deep_cell_helper_{suffix}"),
                 &format!(
-                    "action seeded_helper_{suffix}(input coin_before: Coin,  output coin_after: Coin) {{\n    {helper}(coin_after, coin_before);\n}}"
+                    "pub action seeded_helper_{suffix}(input coin_before: Coin, output coin_after: Coin) {{\n    {helper}(coin_after, coin_before);\n}}"
                 ),
             ),
             expected: Expected { phase: "accept".into(), contains: Vec::new() },
