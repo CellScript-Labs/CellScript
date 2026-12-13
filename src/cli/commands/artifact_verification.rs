@@ -282,6 +282,32 @@ impl CommandExecutor {
     }
 
     pub(super) fn protocol_bundle_check(args: ProtocolBundleCheckArgs) -> Result<()> {
+        if let Some(path) = args.role_rules.as_deref() {
+            if args.artifact_assurance == Some(crate::ArtifactAssurance::Compiled) || args.open_admission.is_some() {
+                return Err(crate::error::CompileError::without_span("role rules require independent direct artifact admission"));
+            }
+            let report = crate::protocol_bundle::ProtocolBundleVerifier::default().analyze_roles_file(&args.manifest, path)?;
+            let machine = serde_json::to_value(&report)?;
+            if let Some(output) = args.output.as_deref() {
+                if let Some(parent) = output.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(output, serde_json::to_vec_pretty(&machine)?)?;
+            }
+            let mut human_lines = vec![
+                format!("Role analysis: {:?} under fixed bindings", report.verdict),
+                format!("  Bundle hash: {}", report.bundle.bundle_hash),
+                "  Runtime evidence: not executed".to_string(),
+            ];
+            for issue in report.conflicts.iter().chain(&report.unknown) {
+                human_lines.push(format!("  {} {}: {}", issue.code, issue.key, issue.detail));
+            }
+            let outcome = CommandOutcome { machine, human_lines };
+            if let Err(error) = report.require_compatible() {
+                return Err(outcome.failure(error.to_string()));
+            }
+            return outcome.emit(args.json);
+        }
         let report = if args.artifact_assurance == Some(crate::ArtifactAssurance::Compiled) {
             if args.open_admission.is_some() {
                 return Err(crate::error::CompileError::without_span("open admission requires independently verified artifacts"));

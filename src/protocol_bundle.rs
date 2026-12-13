@@ -30,6 +30,7 @@ pub use open_handles::{
 
 #[cfg(not(feature = "wasm"))]
 mod compiled;
+pub mod composition;
 mod policy_entry;
 pub mod recipe;
 mod selection;
@@ -635,12 +636,17 @@ fn check_direct_protocol_bundle(
     base: &Path,
     checked: Option<&mut CheckedArtifactReports>,
 ) -> Result<ProtocolBundleReport> {
-    check_protocol_bundle_inner(input, base, checked, |artifacts, metadata| {
-        if !open_handle_parameters(artifacts, metadata).is_empty() {
-            return Err(CompileError::without_span("missing private receipt admission for an open handle; provide checked source policies and final bytes with the native cli feature").with_code(crate::error::DiagnosticCode::E2611));
-        }
-        Ok(Vec::new())
-    })
+    check_protocol_bundle_inner(input, base, checked, direct_handles)
+}
+
+fn direct_handles(
+    artifacts: &[ProtocolArtifactIdentity],
+    metadata: &BTreeMap<String, CompileMetadata>,
+) -> Result<Vec<ResolvedOpenHandle>> {
+    if !open_handle_parameters(artifacts, metadata).is_empty() {
+        return Err(CompileError::without_span("missing private receipt admission for an open handle; provide checked source policies and final bytes with the native cli feature").with_code(crate::error::DiagnosticCode::E2611));
+    }
+    Ok(Vec::new())
 }
 
 fn open_handle_parameters(

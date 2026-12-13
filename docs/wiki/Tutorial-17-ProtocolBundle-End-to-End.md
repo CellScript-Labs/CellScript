@@ -191,6 +191,13 @@ A successful report has `status: "ok"`, no conflicts, verified structural
 admission for every artifact, and one successful metadata transaction-validation
 record per artifact. The command does not use RPC, sign, or execute CKB-VM.
 
+To require a specific role assignment, add `--role-rules rules.json`.
+The [role analysis](../CELLSCRIPT_ROLE_ANALYSIS.md) checks aliases,
+separation, positions, byte predicates, capacity allocation and exact
+producer bindings. It returns a separate report with a three-way verdict.
+Only a compatible assignment passes this additional check. Continue to use
+the ordinary bundle report for materialization.
+
 When the check fails, inspect each conflict's `code`, `key`, and `artifacts`.
 Change the transaction or its explicit ownership claims and run the same check
 again. Do not resolve a conflict by removing the metadata or builder evidence

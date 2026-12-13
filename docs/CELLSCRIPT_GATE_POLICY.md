@@ -398,6 +398,17 @@ The lower-level audit scripts remain available for focused debugging, but they
 are implementation details of the gate policy. Prefer the unified gate when
 deciding whether a change is ready.
 
+## Offline ProtocolBundle role analysis
+
+The [role analysis](CELLSCRIPT_ROLE_ANALYSIS.md) uses the ordinary independent
+artifact checker. Run the focused CLI test below after changing its bounded
+assignment, result or diagnostic contract. It exercises both library and CLI
+admission. Signed group execution requires a separate node fixture.
+
+```sh
+cargo test --locked -p cellscript --test cli protocol_bundle_checks_three -- --test-threads=1
+```
+
 ## Gate Modes
 
 `commit` is the default when no mode is supplied. Choose checks by the decision

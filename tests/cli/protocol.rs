@@ -62,9 +62,9 @@ pub resource SharedRecord has store, create {
     amount: u64,
 }
 
-pub action settle() -> bool {
-
-        true
+pub action settle() -> u64 {
+    if ckb::cell_data_u64_le(source::output(0), 0) != 1 { return 1; }
+    return 0;
 }
 "#,
         ),
@@ -343,6 +343,7 @@ pub lock authorize(witness approved: bool) {
     assert_eq!(authored.closed_roles.len(), 1);
     manifest = serde_json::to_value(draft).unwrap();
     let manifest_path = root.join("protocol-bundle.json");
+    check_role_assignment(root, &manifest);
     std::fs::write(&manifest_path, serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
 
     let first = Command::new(env!("CARGO_BIN_EXE_cellc"))
@@ -2356,4 +2357,137 @@ assert.throws(()=>digest(base,2))
     let run = Command::new("node").arg("--experimental-strip-types").arg(smoke)
         .arg(hex::encode(expected.as_bytes())).arg(serde_json::to_string(&cases).unwrap()).arg(resolved.descriptor_hash().unwrap()).output().unwrap();
     assert!(run.status.success(),"{}",String::from_utf8_lossy(&run.stderr));
+}
+
+fn check_role_assignment(root: &std::path::Path, manifest: &serde_json::Value) {
+    use cellscript::protocol_bundle::{
+        composition::{Requirement, RoleRule, Verdict},
+        ProtocolBundleInput, ProtocolBundleVerifier, ProtocolCellLocation, ProtocolPhysicalRoleRef,
+    };
+    use std::collections::BTreeMap;
+    let mut verifier = ProtocolBundleVerifier::default();
+    let mut input: ProtocolBundleInput = serde_json::from_value(manifest.clone()).unwrap();
+    input.transaction.outputs[0].data = Some("0x01020304".into());
+    let role = |id: &str| ProtocolPhysicalRoleRef { artifact: id.into(), claim: "settlement-output".into() };
+    let rule = |id: &str, requirement| RoleRule { role: role(id), requirement };
+    let mut rules = BTreeMap::from([
+        ("share".to_string(), rule("order", Requirement::Alias { other: role("auth") })),
+        ("first".to_string(), rule("order", Requirement::Capacity { start: 0, amount: 20 })),
+        ("second".to_string(), rule("auth", Requirement::Capacity { start: 20, amount: 5 })),
+        ("prefix".to_string(), rule("order", Requirement::Data { offset: 0, bytes: "0x0102".into(), exact_size: Some(4) })),
+        ("suffix".to_string(), rule("auth", Requirement::Data { offset: 1, bytes: "0x020304".into(), exact_size: None })),
+    ]);
+    let report = verifier.analyze_roles(&input, root, &rules).unwrap();
+    assert_eq!(report.verdict, Verdict::Compatible, "{:?} {:?}", report.conflicts, report.unknown);
+    report.require_compatible().unwrap();
+    let mut unresolved = input.clone();
+    unresolved.transaction.inputs[0].out_point = None;
+    assert!(verifier.analyze_roles(&unresolved, root, &rules).unwrap().unknown.iter().any(|d| d.code == "RC306"));
+    let mut repeated = input.clone();
+    repeated.transaction.inputs.push(repeated.transaction.inputs[0].clone());
+    assert!(verifier.analyze_roles(&repeated, root, &rules).unwrap().conflicts.iter().any(|d| d.code == "RC211"));
+    let mut exact = input.clone();
+    let data = "0x0100000000000000".to_string();
+    exact.transaction.outputs[0].data = Some(data.clone());
+    let binding = &report.bundle.bundle.closed_roles[0];
+    let pin = |reader: &str| {
+        rule(
+            reader,
+            Requirement::Produced {
+                closed_role: binding.role_id.clone(),
+                index: 0,
+                data: data.clone(),
+                producer_handle_hash: binding.provider.exact_handle_hash.clone(),
+                reader_handle_hash: binding.consumers.iter().find(|c| c.artifact == reader).unwrap().exact_handle_hash.clone(),
+            },
+        )
+    };
+    let mut pins = BTreeMap::from([("proof".to_string(), pin("order"))]);
+    let proof = verifier.analyze_roles(&exact, root, &pins).unwrap();
+    assert_eq!(proof.verdict, Verdict::Compatible, "{:?} {:?}", proof.conflicts, proof.unknown);
+    assert!(verifier.analyze_roles(&input, root, &pins).unwrap().conflicts.iter().any(|c| c.code == "RC210"));
+    let mut duplicate = exact.clone();
+    duplicate.transaction.outputs.push(duplicate.transaction.outputs[0].clone());
+    assert!(verifier.analyze_roles(&duplicate, root, &pins).unwrap().conflicts.iter().any(|c| c.code == "RC209"));
+    let mut missing = exact.clone();
+    missing.cell_deps.retain(|c| c.artifact != "token");
+    assert!(verifier.analyze_roles(&missing, root, &pins).unwrap().conflicts.iter().any(|c| c.code == "RC209"));
+    let mut opaque = exact.clone();
+    opaque.closed_roles.clear();
+    assert_eq!(verifier.analyze_roles(&opaque, root, &pins).unwrap().verdict, Verdict::Unknown);
+    for target in ["producer", "reader", "index"] {
+        let mut wrong = pin("order");
+        let Requirement::Produced { producer_handle_hash, reader_handle_hash, index, .. } = &mut wrong.requirement else {
+            unreachable!()
+        };
+        match target {
+            "producer" => *producer_handle_hash = "0".repeat(64),
+            "reader" => *reader_handle_hash = "0".repeat(64),
+            _ => *index = 1,
+        }
+        pins.insert("proof".into(), wrong);
+        assert!(verifier.analyze_roles(&exact, root, &pins).unwrap().conflicts.iter().any(|c| c.code == "RC208"));
+    }
+    pins.insert("proof".into(), pin("auth"));
+    assert_eq!(verifier.analyze_roles(&exact, root, &pins).unwrap().verdict, Verdict::Unknown);
+    let mut partial = input.clone();
+    partial.artifacts.retain(|a| a.id != "auth");
+    partial.roles.retain(|r| r.artifact != "auth");
+    partial.cell_deps.retain(|c| c.artifact != "auth");
+    partial.closed_roles.clear();
+    let opaque = verifier.analyze_roles(&partial, root, &BTreeMap::new()).unwrap();
+    assert_eq!(opaque.verdict, Verdict::Unknown);
+    assert_eq!(opaque.unknown[0].code, "RC302");
+    assert!(opaque.require_compatible().is_err());
+    rules.insert("dynamic".into(), rule("order", Requirement::Opaque {}));
+    assert_eq!(verifier.analyze_roles(&input, root, &rules).unwrap().verdict, Verdict::Unknown);
+    for (expected, requirement) in [
+        ("RC202", Requirement::Separate { other: role("auth") }),
+        ("RC203", Requirement::Position { location: ProtocolCellLocation::Output, index: 1 }),
+        ("RC204", Requirement::Capacity { start: u64::MAX, amount: 1 }),
+        ("RC204", Requirement::Capacity { start: 80_000_000_000, amount: 1 }),
+        ("RC205", Requirement::Data { offset: 1, bytes: "0x03".into(), exact_size: None }),
+        ("RC205", Requirement::Data { offset: 0, bytes: "0x01".into(), exact_size: Some(1) }),
+        ("RC206", Requirement::Capacity { start: 19, amount: 2 }),
+    ] {
+        rules.insert("bad".into(), rule("order", requirement));
+        let result = verifier.analyze_roles(&input, root, &rules).unwrap();
+        assert_eq!(result.verdict, Verdict::Conflict);
+        assert!(result.conflicts.iter().any(|c| c.code == expected));
+        assert!(result.unknown.iter().any(|c| c.code == "RC304"));
+        assert!(result.require_compatible().is_err());
+        assert_ne!(result.rules_hash, report.rules_hash);
+    }
+    let mut mismatched = input.clone();
+    mismatched.transaction.outputs[0].r#type.as_mut().unwrap().args = "0x01".into();
+    let result = verifier.analyze_roles(&mismatched, root, &rules).unwrap();
+    assert!(result.conflicts.iter().any(|c| c.code == "PB204"));
+    assert!(result.conflicts.iter().any(|c| c.code == "RC201"));
+    let mut fake = input.clone();
+    fake.artifacts[0].files.metadata = fake.artifacts[1].files.metadata.clone();
+    assert!(verifier.analyze_roles(&fake, root, &rules).is_err());
+    let rules_path = root.join("role-rules.json");
+    let manifest_path = root.join("role-test.json");
+    std::fs::write(&manifest_path, serde_json::to_vec(&input).unwrap()).unwrap();
+    for (kind, success) in [("alias", true), ("separate", false)] {
+        std::fs::write(
+            &rules_path,
+            serde_json::to_vec(&serde_json::json!([{
+                "name":"same","role":role("order"),"requirement":{"kind":kind,"other":role("auth")}
+            }]))
+            .unwrap(),
+        )
+        .unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_cellc"))
+            .args(["protocol", "bundle", "check"])
+            .arg(&manifest_path)
+            .arg("--role-rules")
+            .arg(&rules_path)
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert_eq!(result.status.success(), success, "{}", String::from_utf8_lossy(&result.stderr));
+        let json = String::from_utf8_lossy(&result.stdout);
+        assert!(json.contains(if success { "compatible" } else { "RC202" }), "{json}");
+    }
 }

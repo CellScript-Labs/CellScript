@@ -923,6 +923,13 @@ impl CliParser {
                                             .help("cellscript-protocol-bundle-input-v1 manifest with relative checked-artifact paths"),
                                     )
                                     .arg(
+                                        Arg::new("role-rules")
+                                            .long("role-rules")
+                                            .value_name("RULES_JSON")
+                                            .conflicts_with("open-admission")
+                                            .help("Require a compatible fixed assignment under checked role and byte predicates"),
+                                    )
+                                    .arg(
                                         Arg::new("open-admission")
                                             .long("open-admission")
                                             .value_name("OPEN_JSON")

@@ -707,6 +707,7 @@ pub struct ProtocolBundleCheckArgs {
     pub manifest: PathBuf,
     pub artifact_assurance: Option<crate::ArtifactAssurance>,
     pub open_admission: Option<PathBuf>,
+    pub role_rules: Option<PathBuf>,
     pub output: Option<PathBuf>,
     pub json: bool,
 }

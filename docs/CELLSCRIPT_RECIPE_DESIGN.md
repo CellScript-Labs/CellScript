@@ -65,6 +65,9 @@ dependency and cost bounds also fit the selected fixture profile.
 An exit path requires explicit transitions, an initial state, finite
 horizon and named external assumptions. A one-transaction plan by itself
 establishes one-step feasibility.
+See [checking a fixed role assignment](CELLSCRIPT_ROLE_ANALYSIS.md) for the
+executable fragment and the boundary of a static result check.
+
 [#109 role compatibility](https://github.com/CellScript-Labs/CellScript/issues/109) · [#110 resource feasibility](https://github.com/CellScript-Labs/CellScript/issues/110) · [#133 producer results](https://github.com/CellScript-Labs/CellScript/issues/133)
 
 ## Ordinary pools and escrowed orders
