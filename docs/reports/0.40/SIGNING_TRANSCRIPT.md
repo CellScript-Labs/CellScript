@@ -144,6 +144,41 @@ defines the implemented scope.
   and rejected old spelling. It occupies 990,264 bytes compressed.
   Browser summaries omit executable admission evidence.
 
+### Framed reads and signing session v4
+
+At [995ca5b1a](https://github.com/CellScript-Labs/CellScript/commit/995ca5b1a7564267bf98fcbc84f9eacca27f10b1)
+the packed reader streams raw, u32-LE and u64-LE operations in order.
+A framed zero-length read contributes its length word. The operation
+list is mandatory in both the runtime record and the independent
+projection. Session v4 binds each frame to its actual read. A prehash
+and a direct message of the same width remain different requests.
+
+* [Two Type groups](https://github.com/CellScript-Labs/cellscript-cobuild/tree/59aefe42ea1f190853205b6403eca305a3bffd41/research/interleaved-frames)
+  covered an 8,193-byte extra witness in three reads, including an empty
+  middle read. Two isolated deployments recorded six signed operations
+  and twelve refusals.
+* [Three-party approval](https://github.com/CellScript-Labs/cellscript-cobuild/tree/af23a0c735c976ac017ebf3514a4f6af2aa529ae/research/framed-approval)
+  used the framed raw transaction and grew a one-byte reservation to a
+  65-byte seal. The two wallets then signed the final extra witness
+  independently. Two deployments committed four transitions and rejected
+  fourteen controls. Omitting the empty frame failed at the Type even
+  with fresh wallet signatures. The [CPC rerun](https://github.com/CellScript-Labs/cellscript-cobuild/tree/af23a0c735c976ac017ebf3514a4f6af2aa529ae/research/framed-approval/cpc)
+  added ten commits and 32 refusals across two fresh deployments.
+* Rebuilding the 69 entries in the twenty linked authoring studies
+  reproduced the ELF bytes, EffectFacts and 2,421 ProofPlan records from
+  ac132ff69. For each entry, compile with explicit `--artifact-assurance
+  compiled` and `--artifact-assurance independent`, then run
+  `gen-builder --target typescript` on each metadata file and `npm test`
+  in each generated package. The verified bundle ID appeared only in
+  independent mode. Both modes agreed on the interface, runtime ABI,
+  typed semantics, signing domains, action and Lock descriptors, view
+  handles and witness contract. Each mode recorded 480 passes and 348
+  conditional skips, including action-only tests for 30 Lock entries.
+  These are SDK generation checks. They add no signed transactions.
+* The [browser bundle](https://github.com/CellScript-Labs/cellscript-website/commit/d83d67205219c28baf80668a11eaf3540e8265c6)
+  passed 62 tests on a clean checkout and occupies 999,615 bytes
+  compressed. Its metadata summary grants no signing authority.
+
 ## Feedback register
 
 | Observation | Reproduction and disposition |
@@ -196,9 +231,8 @@ about an external verifier's internal behavior.
 ## Remaining acceptance work
 
 Verify resolution and ordered reads inside the guest for every supported
-legacy profile. Bind resolved arguments to a checked executable and signer
-policy. Extend the two-party exchange tests to interleaved witness framing
-and direct messages on fresh signed nodes. Exercise
+legacy profile. Extend the checked builder binding to the remaining
+signer policies. Test direct messages on fresh signed nodes. Exercise
 variable-size cryptographic proofs
 and policy transitions beyond the single-Cell classical CPC experiment.
 Repeat the assurance checks for any deployment whose executable changes after 48f9aa41b.

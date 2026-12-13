@@ -65,6 +65,7 @@ example locks changed only their source hashes.
 
 Registry validates interface v9 and rejects a retired contention field even
 when false. Myelin requires a coordinated pin before consuming these plans.
-The website provenance generator at submodule pin `f26c07ead` still reads
-the old parallelism flag and defaults to null. Treat this as unavailable
-evidence until the website is regenerated against the current producer.
+The [website provenance generator](https://github.com/CellScript-Labs/cellscript-website/tree/d83d67205219c28baf80668a11eaf3540e8265c6)
+reads action EffectFacts and omits the retired flag. The browser summary
+does not authorize parallel execution. Consumers still need resolved
+transaction evidence and must serialize unresolved cases.
