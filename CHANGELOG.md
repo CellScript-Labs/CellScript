@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+The independent checker evaluates PC-relative addresses at the original
+ELF instruction after branch relaxation. This corrects a false V2420 on
+a literal Script code hash while preserving exact read-only bounds. Cache
+generation v365 separates results checked with the new address calculation.
+
 The CKB adapter [resolves logical signing reads](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#reads-across-changing-witness-sizes)
 after seal resizing. Requests expose exact packed ranges. Wallets can
 commit to a length-framed extra after all its writers finish. CPC plans

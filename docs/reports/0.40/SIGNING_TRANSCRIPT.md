@@ -49,11 +49,21 @@ defines the implemented scope.
   at 871f2c9e5 reproduce all 152 earlier records, including the original
   fixture cycles. The 62 default-domain pairs also establish the breakdown
   of the cost difference under an independent Type group trace.
+* [Reframed CPC requests](https://github.com/CellScript-Labs/cellscript-cobuild/tree/eae539ced669e1cad5949c8b703118ab06c5609d/research/signing-stages/cpc)
+  at a5c6ac439 add two fresh deployments and recheck both earlier ones.
+  Each one-byte reservation grows to the width required by its verifier.
+  In joint rotation the extra grows from 24 to 342 bytes before the wallet
+  signs. Both reservation strategies and both assurance modes reproduce
+  the same final bytes per transaction. The four deployments total 20
+  committed transitions and 64 refusals. The final verifier encodings
+  have fixed sizes. Host tests separately cover variable bounds, a shorter
+  seal, repeated reads and a changed descriptor with an unchanged digest.
 
 ## Feedback register
 
 | Observation | Reproduction and disposition |
 | --- | --- |
+| PC-relative constant reads, high | At a5c6ac439, compiling the [iCKB Logic entry](https://github.com/CellScript-Labs/cellscript-ickb/blob/b6cba6018e5290660dbe2d13edef7608f7fb1cef/src/logic.cell) rejected its 32-byte Script code hash with V2420. Collapsing far branches shifted the logical address by 48 bytes. The checker now evaluates AUIPC with the physical instruction address. The original read-only bounds remain in force. Run `cargo test --locked -p cellscript --test artifact_checker memory_hashes` for the accepted VM paths and the two one-byte extent changes. |
 | Loop-built vectors, high | [Minimal prefix](https://github.com/CellScript-Labs/cellscript-cobuild/blob/ddc41ca18eb532e9754eb542b9c1e4cea9cbed7a/research/signing-stages/dynamic-prefix.cell) at 94d1d21b4 failed V2420. A loop join lost the exact scalar write address. The backend emits lower and upper address checks for scalar pushes in functions with control-flow joins. The independent lifetime checker remains unchanged. Run `cargo test --locked -p cellscript --test structured_vectors` for the full 256-byte prefix, 32 spans and first excess element at each scalar width. |
 | Explicit default domain cost, medium | [Matched probes](https://github.com/CellScript-Labs/cellscript-cobuild/blob/e5932c83ad684b2ae5feee1f0eb87646b1762d3f/research/signing-transcript/measurements.json) at 99f05c375 show 995 more fixture cycles and 1,112 extra ELF bytes in every one of 62 default-domain cases. At 871f2c9e5 the Type executes 369 more instructions and uses 272 additional stack bytes. The cycle delta comprises 717 instruction cycles and 278 scheduling and loading cycles with unchanged synchronous syscall costs. Keep the fixed gather for that domain. Any compiler specialization must retain descriptor identity, failure order and independent machine verification. |
 | Browser build, blocking | At 731a4af52 the deployment metadata path needed a failure identity conversion compiled only for native targets. The first change shares the conversion. The second updates a stale selector fixture and requires the removed vector constructor to produce the current diagnostic. Run `cargo test --locked -p cellscript-wasm --features wasm`. All 36 tests passed. |
@@ -93,8 +103,8 @@ single compiler and SDK revision is outstanding across the set.
 
 Verify resolution and ordered reads inside the guest for every supported
 legacy profile. Bind resolved arguments to a checked executable and signer
-policy. Extend the three-party session evidence to variable framing and
-authorized fragment extension. Exercise direct messages, variable-size cryptographic proofs
+policy. Exercise authorized fragment extension and interleaved witness
+framing beyond the single-extra study. Exercise direct messages, variable-size cryptographic proofs
 and policy transitions beyond the single-Cell classical CPC experiment.
 Meet the default-domain budget and run both assurance modes on the final pins.
 Full backend acceptance and ABI approval remain open.
