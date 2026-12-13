@@ -60,6 +60,22 @@ operation. Both evaluators require actual argument values and packed bytes.
 The site index selects an admitted operation. The caller must independently
 bind the provided values to the execution and the correct deployment.
 
+Use `reviewPackedTranscript(index, packed, input)` to compare a wallet
+review with a Rust signing request. Match `descriptorHash` against the
+request descriptor and `digest` against the message digest, both lowercase
+hex without a prefix. Independently match the site, preparation, deployed
+executable and policy. The review preserves the order of direct reads,
+including repeated and zero-length spans. Its exclusions are the complement
+of their union in the packed transaction. Bytes outside those reads may
+still affect prefix or suffix computation or another signer's message.
+The summary grants no write permission.
+
+The descriptor hash uses CKB BLAKE2b-256 over the profile name in UTF-8,
+one zero byte and compact JSON. Field order is `personalization`, `prefix`,
+`spans`, `suffix`. Local bytes are unsigned decimal arrays. Each span
+contains `offset` followed by `length`. The checker hashes the typed Rust
+value and the generated SDK reconstructs these fields explicitly.
+
 CSARG and CSPOL encoding and ordinary signing remain unchanged. This profile
 does not by itself specify direct messages, arbitrary control flow, CPC key transitions,
 or a complete Co-Build, channel or post-quantum signing scheme. Preserve

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Generated TypeScript builders with packed transcript sites expose
+[wallet review](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#review-and-replay)
+for the resolved parameters, descriptor hash, ordered reads and excluded
+ranges. Repeated reads remain visible even when their coverage overlaps.
+
 The CKB adapter can plan [Cryptographic Policy Cell rotations](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#cryptographic-policy-cell-rotation)
 from resolved ProtocolBundle inputs. It requires incumbent approval and
 new key participation. Applications pin the deployed Type, state codec,
