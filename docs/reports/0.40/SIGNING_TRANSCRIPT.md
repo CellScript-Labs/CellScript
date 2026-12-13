@@ -223,6 +223,24 @@ Against ac132ff69 the 69 entries across twenty repositories retained
 identical ELF, EffectFacts and 2,421 ProofPlan records. Each generated
 SDK mode passed 480 tests with 348 conditional skips.
 
+## Independent proof lengths during CPC rotation
+
+The [variable-width CPC study](https://github.com/CellScript-Labs/cellscript-cobuild/tree/dff65104d8a68347de1386483a2da24ee0dfe1bb/research/framed-cpc)
+at [b833c00f7](https://github.com/CellScript-Labs/CellScript/commit/b833c00f7339d0f7695348da051abe2381203d3e)
+committed ten transitions and refused 44 controls on two disposable
+chains. Both archived replays reproduced the complete receipts. A
+four-party rotation mixed 70- and 71-byte DER signatures with two BIP340
+approvals. The wallet signed the final 427-byte extra. The rotations used
+16,713,722 and 16,775,491 cycles. A malformed second length failed at
+the Type with 47. A correctly framed but truncated proof failed with 48.
+
+The parent binds the external k256 program, checks the framing and passes
+the exact prehash, selector, proof and key identity. The application
+verifies signatures independently using libsecp256k1. The new receipt and
+verifier identities belong to these deployments. The fixed-width control
+uses another verifier. Differences in total costs cannot isolate the
+effect of framing.
+
 ## Feedback register
 
 | Observation | Reproduction and disposition |
@@ -276,7 +294,7 @@ about an external verifier's internal behavior.
 
 Verify resolution and ordered reads inside the guest for every supported
 legacy profile. Extend the checked builder binding to the remaining
-signer policies. Exercise policy transitions and variable proofs within
-CPC beyond its single-Cell classical experiment.
+signer policies. Check additional CPC policies beyond the single-Cell
+classical and hybrid experiments.
 Repeat the assurance checks for any deployment whose executable changes after 48f9aa41b.
 Full backend acceptance and ABI approval remain open.

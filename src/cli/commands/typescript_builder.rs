@@ -420,6 +420,7 @@ pub(super) fn typescript_builder_index(
     ts.push_str(&format!("export const runtimeErrorCatalog = {runtime_error_catalog_json} as const;\n\n"));
     ts.push_str(&typescript_protocol_bundle_api());
     ts.push_str(include_str!("../signing_message.ts"));
+    ts.push_str(include_str!("../resolved_lock_message.ts"));
     if !metadata.runtime.signing_transcripts.is_empty() {
         let sites = json_string_pretty("signing transcripts", &metadata.runtime.signing_transcripts)?;
         ts.push_str(&format!("export const signingTranscripts = {sites} as const;\n"));

@@ -1,0 +1,262 @@
+
+// SPDX-License-Identifier: MIT
+// Read-only reconstruction of the standalone checker's closed Lock profiles.
+// The caller authenticates the deployment, live observations and profile.
+export type ResolvedLockCell = {out_point: Uint8Array; output: Uint8Array; data: Uint8Array};
+type LockRange = {slot: number; offset: number; length: number};
+type LockColumn = "inputs" | "outputs" | "cell_deps" | "header_deps";
+type LockSegment = Record<LockColumn, {start: number; count: number}>;
+export type ResolvedLockProfile =
+  | {kind: "secp-sighash"}
+  | {kind: "resolved-inputs"; personalization: readonly number[]; message?: LockRange}
+  | {kind: "resolved-group"; personalization: readonly number[]}
+  | {kind: "resolved-segment"; personalization: readonly number[]; message: LockRange; segment: LockSegment};
+type LockUpdateSource =
+  | {kind: "witness-range"; range: LockRange}
+  | {kind: "transaction-hash"}
+  | {kind: "count"; column: "inputs" | "outputs" | "cell-deps" | "header-deps"}
+  | {kind: "input" | "output" | "output-data" | "resolved-cell" | "input-data" | "cell-dep" | "header-dep"; index: number}
+  | {kind: "group-head"; slot: number; zero_offset: number; zero_bytes: number}
+  | {kind: "input-type" | "output-type" | "group-witness" | "extra"; slot: number};
+type LockUpdate = {source: LockUpdateSource; frame: "none" | "u32-le" | "u64-le"; bytes: number; payload_hash: string};
+
+function lockReviewCheck(ok: unknown, reason: string): asserts ok {
+  if (!ok) throw new Error("Resolved Lock message: " + reason);
+}
+
+function lockReviewWord(n: number): number {
+  lockReviewCheck(Number.isInteger(n) && n >= 0 && n <= 0xffffffff, "expected u32");
+  return n;
+}
+
+// Construct every value in checker serialization order. Incoming object
+// property order must have no bearing on the descriptor.
+function lockReviewProfile(profile: ResolvedLockProfile): ResolvedLockProfile {
+  function shape(value: unknown, ...keys: string[]) {
+    lockReviewCheck(value && typeof value === "object" && !Array.isArray(value)
+      && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key)), "invalid profile fields");
+  }
+  function range(value: LockRange): LockRange {
+    shape(value, "slot", "offset", "length");
+    const {slot, offset, length} = value;
+    return {slot: lockReviewWord(slot), offset: lockReviewWord(offset), length: lockReviewWord(length)};
+  }
+  const {kind} = profile;
+  if (kind === "secp-sighash") {
+    shape(profile, "kind");
+    return {kind};
+  }
+  lockReviewCheck(Array.isArray(profile.personalization) && profile.personalization.length === 16, "expected 16 domain bytes");
+  const personalization = Array.from(profile.personalization, n => {
+    lockReviewCheck(Number.isInteger(n) && n >= 0 && n < 256, "invalid domain byte");
+    return n;
+  });
+  if (kind === "resolved-group") {
+    shape(profile, "kind", "personalization");
+    return {kind, personalization};
+  }
+  if (kind === "resolved-inputs") {
+    if (profile.message === undefined) {
+      shape(profile, "kind", "personalization");
+      return {kind, personalization};
+    }
+    shape(profile, "kind", "personalization", "message");
+    return {kind, personalization, message: range(profile.message)};
+  }
+  lockReviewCheck(kind === "resolved-segment", "unsupported profile");
+  shape(profile, "kind", "personalization", "message", "segment");
+  const {segment} = profile;
+  shape(segment, "inputs", "outputs", "cell_deps", "header_deps");
+  const column = (key: LockColumn) => {
+    const selection = segment[key];
+    shape(selection, "start", "count");
+    return {start: lockReviewWord(selection.start), count: lockReviewWord(selection.count)};
+  };
+  return {kind, personalization, message: range(profile.message), segment: {
+    inputs: column("inputs"), outputs: column("outputs"), cell_deps: column("cell_deps"), header_deps: column("header_deps")
+  }};
+}
+
+function lockReviewU32(data: Uint8Array, offset = 0): number {
+  lockReviewCheck(offset + 4 <= data.length, "truncated length");
+  return new DataView(data.buffer, data.byteOffset + offset, 4).getUint32(0, true);
+}
+
+function lockReviewTable(data: Uint8Array, fields?: number): Uint8Array[] {
+  lockReviewCheck(lockReviewU32(data) === data.length, "wrong table length");
+  if (fields === undefined && data.length === 4) return [];
+  const head = lockReviewU32(data, 4);
+  const count = head / 4 - 1;
+  lockReviewCheck(Number.isInteger(count) && count > 0 && count <= 256 && head <= data.length &&
+    (fields === undefined || count === fields), "invalid table header");
+  const result: Uint8Array[] = [];
+  let start = head;
+  for (let i = 1; i <= count; i++) {
+    const end = i === count ? data.length : lockReviewU32(data, 4 + i * 4);
+    lockReviewCheck(end >= start && end <= data.length, "invalid field offset");
+    result.push(data.subarray(start, end));
+    start = end;
+  }
+  return result;
+}
+
+function lockReviewFixed(data: Uint8Array, width: number, limit: number): Uint8Array {
+  const count = lockReviewU32(data);
+  lockReviewCheck(count <= limit && 4 + count * width === data.length, "invalid vector extent");
+  return data.subarray(4);
+}
+
+function lockReviewCell(output: Uint8Array): Uint8Array {
+  const [capacity, lock, type] = lockReviewTable(output, 3);
+  lockReviewCheck(capacity.length === 8, "invalid capacity");
+  for (const script of type.length ? [lock, type] : [lock]) {
+    lockReviewCheck(script.length <= 4096, "oversized Script");
+    const [hash, kind, args] = lockReviewTable(script, 3);
+    lockReviewCheck(hash.length === 32 && kind.length === 1 && [0,1,2,4].includes(kind[0]), "invalid Script");
+    lockReviewFixed(args, 1, 4096);
+  }
+  return lock;
+}
+
+function lockReviewHex(data: Uint8Array): string {
+  return Array.from(data, n => n.toString(16).padStart(2, "0")).join("");
+}
+
+function lockReviewRows(data: Uint8Array, width: number, limit: number): Uint8Array[] {
+  const bytes = lockReviewFixed(data, width, limit);
+  const keys = new Set<string>();
+  const rows: Uint8Array[] = [];
+  for (let index = 0; index < bytes.length; index += width) {
+    const row = bytes.subarray(index, index + width);
+    if (width === 37) lockReviewCheck(row[36] <= 1, "invalid dependency type");
+    const key = lockReviewHex(width === 44 ? row.subarray(8) : row.subarray(0, 36));
+    lockReviewCheck(!keys.has(key), "duplicate dependency or spent OutPoint");
+    keys.add(key);
+    rows.push(row);
+  }
+  return rows;
+}
+
+/** Rebuild the ordered updates, normalized payload hashes and message.
+ * This grants no authority to sign, edit bytes or trust an observed Cell. */
+export function reviewResolvedLockMessage(packed: Uint8Array, supplied: readonly ResolvedLockCell[],
+                                          lockHash: Uint8Array, requested: ResolvedLockProfile) {
+  const schema = "cellscript-resolved-lock-message-v1";
+  const limit = 16 * 1024 * 1024;
+  const profile = lockReviewProfile(requested);
+  lockReviewCheck(packed instanceof Uint8Array && packed.length <= limit && Array.isArray(supplied)
+    && supplied.length <= 256 && lockHash instanceof Uint8Array && lockHash.length === 32, "invalid transaction, inputs or Lock");
+  let remaining = limit - packed.length;
+  for (const cell of supplied) {
+    lockReviewCheck(cell.out_point instanceof Uint8Array && cell.out_point.length === 36 &&
+      cell.output instanceof Uint8Array && cell.data instanceof Uint8Array, "invalid observed Cell");
+    remaining -= cell.output.length + cell.data.length;
+    lockReviewCheck(remaining >= 0, "resolved inputs exceed byte budget");
+  }
+  const utf8 = new TextEncoder();
+  const ckb = utf8.encode("ckb-default-hash");
+  const hash = (data: Uint8Array) => lockReviewHex(transcriptBlake2b(ckb, [data]));
+  const [raw, slots] = lockReviewTable(packed, 2);
+  const [version, deps, headers, spends, created, data] = lockReviewTable(raw, 6);
+  lockReviewCheck(version.length === 4 && lockReviewU32(version) === 0, "unsupported transaction version");
+  const cellDeps = lockReviewRows(deps, 37, 64);
+  const headerDeps = lockReviewRows(headers, 32, 64);
+  const rows = lockReviewRows(spends, 44, 256);
+  const outputs = lockReviewTable(created);
+  for (const output of outputs) lockReviewCell(output);
+  const outputData = lockReviewTable(data).map(value => lockReviewFixed(value, 1, 4 * 1024 * 1024));
+  lockReviewCheck(outputs.length === outputData.length && supplied.length === rows.length, "incorrect Cell count");
+  const lock_hash = lockReviewHex(lockHash);
+  const group_inputs: number[] = [];
+  const inputs = rows.map((row, index) => {
+    const {out_point, output, data} = supplied[index];
+    const point = lockReviewHex(row.subarray(8));
+    lockReviewCheck(point === lockReviewHex(out_point), "input OutPoint mismatch");
+    if (hash(lockReviewCell(output)) === lock_hash) group_inputs.push(index);
+    return {out_point: point, output_hash: hash(output), data_hash: hash(data)};
+  });
+  const witnesses = lockReviewTable(slots).map(value => lockReviewFixed(value, 1, limit));
+  const head = group_inputs[0];
+  lockReviewCheck(head !== undefined && head < witnesses.length, "missing Lock group or head witness");
+  const omitted = new Set(witnesses.keys());
+  const updates: LockUpdate[] = [];
+  const chunks: Uint8Array[] = [];
+  const lengthWord = (n: number, width = 4) => {
+    const bytes = new Uint8Array(width);
+    new DataView(bytes.buffer).setUint32(0, lockReviewWord(n), true);
+    return bytes;
+  };
+  const append = (source: LockUpdateSource, payload: Uint8Array, frame: LockUpdate["frame"] = "none") => {
+    if (frame !== "none") chunks.push(lengthWord(payload.length, frame === "u64-le" ? 8 : 4));
+    chunks.push(payload);
+    updates.push({source, frame, bytes: payload.length, payload_hash: hash(payload)});
+  };
+  const resolved = (index: number) => {
+    append({kind: "resolved-cell", index}, supplied[index].output);
+    append({kind: "input-data", index}, supplied[index].data, "u32-le");
+  };
+  if ((profile.kind === "resolved-inputs" || profile.kind === "resolved-segment") && profile.message) {
+    const range = profile.message;
+    const {slot, offset, length} = range;
+    lockReviewCheck(slot < witnesses.length && offset + length <= witnesses[slot].length, "witness range outside slot");
+    append({kind: "witness-range", range}, witnesses[slot].subarray(offset, offset + length));
+    if (length) omitted.delete(slot);
+  }
+  if (profile.kind === "resolved-segment") {
+    const {segment} = profile;
+    const {start, count} = segment.inputs;
+    lockReviewCheck(group_inputs.every(i => start <= i && i < start + count), "incomplete Lock group in segment");
+    const visit = (key: LockColumn, size: number, emit: (i: number) => void) => {
+      const {start, count} = segment[key];
+      lockReviewCheck(start + count <= size, "segment exceeds transaction");
+      const column = key === "cell_deps" ? "cell-deps" : key === "header_deps" ? "header-deps" : key;
+      append({kind: "count", column}, lengthWord(count));
+      for (let i = start; i < start + count; i++) emit(i);
+    };
+    visit("inputs", rows.length, index => {
+      append({kind: "input", index}, rows[index]);
+      resolved(index);
+    });
+    visit("outputs", outputs.length, index => {
+      append({kind: "output", index}, outputs[index]);
+      append({kind: "output-data", index}, outputData[index], "u32-le");
+    });
+    visit("cell_deps", cellDeps.length, index => append({kind: "cell-dep", index}, cellDeps[index]));
+    visit("header_deps", headerDeps.length, index => append({kind: "header-dep", index}, headerDeps[index]));
+  } else {
+    append({kind: "transaction-hash"}, transcriptBlake2b(ckb, [raw]));
+    const frame = profile.kind === "secp-sighash" ? "u64-le" : "u32-le";
+    if (profile.kind !== "secp-sighash") for (let i = 0; i < inputs.length; i++) resolved(i);
+    if (profile.kind !== "resolved-inputs") {
+      const first = witnesses[head];
+      const [lock, input, output] = lockReviewTable(first, 3);
+      for (const field of [lock, input, output]) if (field.length) lockReviewFixed(field, 1, limit);
+      if (profile.kind === "secp-sighash") {
+        const seal = lockReviewFixed(lock, 1, 65);
+        lockReviewCheck(seal.length === 65, "expected 65-byte seal");
+        const zero_offset = seal.byteOffset - first.byteOffset;
+        const normalized = Uint8Array.from(first);
+        normalized.fill(0, zero_offset, zero_offset + 65);
+        append({kind:"group-head", slot:head, zero_offset, zero_bytes:65}, normalized, frame);
+      } else {
+        append({kind:"input-type", slot:head}, input, frame);
+        append({kind:"output-type", slot:head}, output, frame);
+      }
+      for (const slot of group_inputs) {
+        omitted.delete(slot);
+        if (slot !== head && slot < witnesses.length) append({kind:"group-witness", slot}, witnesses[slot], frame);
+      }
+    }
+    for (let slot = inputs.length; slot < witnesses.length; slot++) {
+      append({kind:"extra", slot}, witnesses[slot], frame);
+      omitted.delete(slot);
+    }
+  }
+  const coverage = {profile, lock_hash, group_inputs, inputs, witness_count: witnesses.length,
+    omitted_slots: Array.from(omitted), absent_group_slots: group_inputs.filter(i => i >= witnesses.length), updates};
+  const descriptor = lockReviewHex(transcriptBlake2b(ckb, [
+    utf8.encode(schema), Uint8Array.of(0), utf8.encode(JSON.stringify(coverage))
+  ]));
+  const domain = profile.kind === "secp-sighash" ? ckb : Uint8Array.from(profile.personalization);
+  return {schema, descriptor, packed_hash: hash(packed), coverage, digest: Array.from(transcriptBlake2b(domain, chunks))};
+}

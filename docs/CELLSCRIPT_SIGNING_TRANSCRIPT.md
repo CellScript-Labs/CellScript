@@ -254,6 +254,35 @@ the exact final transaction and verify signatures and active groups separately.
 | `message.packed_hash` | CKB hash of every serialized transaction byte including omitted and normalized fields. |
 | `binding` | Canonical hash under `cellscript-bundle-lock-review-v1` of the bundle hash, assurance, chain ID, genesis hash, packed hash, descriptor and digest in that order. |
 
+### Generated wallet review
+
+Every generated TypeScript package exports `reviewResolvedLockMessage`.
+Supply the exact packed transaction, an array of observations in absolute
+input order, the expected 32-byte Lock Script hash and a reviewed profile.
+Each observation has `out_point` (36 packed bytes), `output` (packed
+CellOutput) and `data` (unframed payload), all as `Uint8Array`. Array
+indices in the returned coverage are absolute. The return value has
+the same shape as the checker's `Review` including ordered payload
+commitments, group membership, omissions and the normalized digest.
+
+```typescript
+const observed = reviewResolvedLockMessage(packed, inputs, expectedLockHash, {
+  kind: "secp-sighash"
+})
+if (observed.descriptor !== approved.descriptor ||
+    observed.packed_hash !== approved.packed_hash ||
+    observed.digest.some((byte, i) => byte !== approved.digest[i])) {
+  throw new Error("Lock signing request changed")
+}
+```
+
+Select `resolved-inputs`, `resolved-group` or `resolved-segment` only
+under the corresponding contract above. Supply exactly 16 initialization
+bytes as a number array. The SDK checks the canonical containers, all
+supplied OutPoints, data and count limits, and replays the selected
+ordering from the transaction. It never selects a profile from the
+witness bytes. Use the adapter for materialization and assurance binding.
+
 The observed inputs require independent authentication. Review does not
 grant write access, prove signature validity or promote a host check into
 a Type rule. When intent occurs in an extra and a native entry, the
