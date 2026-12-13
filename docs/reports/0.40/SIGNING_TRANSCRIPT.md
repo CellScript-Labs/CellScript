@@ -597,6 +597,42 @@ spend used more cycles, with differences from 87,691 to 2,927,733.
 The programs matched their pinned hashes. Signing checkpoints run on
 the host. Different deployments, inputs and proofs affect VM costs.
 
+### Signing a raw group head
+
+[Session v7](https://github.com/CellScript-Labs/CellScript/commit/7ccba5e205329d34b6e612d484cc3821e41f7c92)
+requires an explicit field on each writer. The ordinary SDK unlocker
+keeps raw slots frozen. A [raw reservation](../../CELLSCRIPT_SIGNING_TRANSCRIPT.md#raw-witness-reservations)
+requires a builder-bound direct Lock, an exclusive claim on its first
+input, a complete unsigned commitment and nonoverlapping fixed intervals.
+The application authenticates the writer and authorizes the layout.
+The host declaration adds no bytes to the on-chain signing message.
+
+Two [Fiber trials](https://github.com/CellScript-Labs/cellscript-fiber/tree/73123c2e2067aaf7d9c86a20b47bb68da82c67d9/research/raw-session)
+checked the operation executed by each blank Lock against both prepared
+sessions before requesting one signature. Funding used bytes 48 through
+111, settlement used 92 through 156 and revocation used 57 through 120.
+Both SDKs reconstructed the reservation hash and checked a one-byte
+displacement. Both sessions preserved the prefix, rejected a changed
+proof and rejected a checkpoint from the other assurance mode. Every
+restored transaction matched its signed bytes and executed in the VM.
+
+Each local node committed five original and five translated spends,
+rejected eight controls per implementation and accepted two dependency
+reorders in dry runs. The five translated spends used 7,156,252 and
+7,207,693 cycles across the two trials. The original spends used
+7,419,675 and 7,367,769. The transactions, keys and proofs vary. These
+totals exclude host work and do not isolate the cost of a reservation.
+The external authorization binary and both translated ELFs matched their
+pins. The policy selects a single fixed tail on each of three layouts.
+
+The [CPC replay](https://github.com/CellScript-Labs/cellscript-cobuild/tree/5941214ad869d6e4dd9be0175f9590b4834340d4/research/explicit-fields)
+kept the ordinary Lock route. The two historical extension records
+required a field on every seal. The updated SDK comparison rejected
+both an absent field and a raw declaration on the standard wallet.
+Fresh sessions matched the recorded packed candidates at 136
+checkpoints across ten transitions. These are offline comparisons
+against the two earlier deployments. No v6 session was imported.
+
 ## Feedback register
 
 | Observation | Reproduction and disposition |
