@@ -7,6 +7,6 @@ if [[ $# != 1 ]]; then
 fi
 
 destination="$1"
-revision=611b104f3b9a5749e6247c6c6cd2f79ecb265a4c
+revision=daec24d8e5d4dc49d71834b3dc83f2bd8e796fa2
 git clone --no-checkout -- https://github.com/CellScript-Labs/NovaSeal.git "$destination"
 git -C "$destination" checkout --detach "$revision"

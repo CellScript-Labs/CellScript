@@ -78,6 +78,12 @@ exports and removes the intermediate contention clause. Rebuild all packages,
 builders and sidecars for metadata 81, package interface v9, typed semantics
 v18 and cache generation v374.
 
+The [NovaSeal checkout](https://github.com/CellScript-Labs/NovaSeal/tree/daec24d8e5d4dc49d71834b3dc83f2bd8e796fa2)
+now pairs all eight authoring-v16 packages with the certification fixtures
+and business corpus. Update any existing sibling checkout to this revision.
+The frozen checks and assembly builds pass. Independent ELF checks still
+stop at V2420 on fixed hash input or compression stack provenance.
+
 [Fallible byte reads](docs/CELLSCRIPT_BYTE_ACCESS.md#fallible-source-reads)
 distinguish full fields, prefixes and subranges. Source loans can supply
 bounded witness reads. Imported records use resolved enum widths. Nested
