@@ -489,11 +489,20 @@ impl CodeGenerator {
         self.emit_label(&done_label);
     }
 
+    // A payload enum's scalar slot holds an address. Compare its complete
+    // tagged representation, including the zeroed inactive payload.
+    pub(super) fn comparison_width(&self, operand: &IrOperand) -> Option<usize> {
+        operand_fixed_byte_width(operand).or_else(|| match operand {
+            IrOperand::Var(var) => self.payload_enum_width(&var.ty),
+            _ => None,
+        })
+    }
+
     pub(super) fn emit_fixed_byte_comparison(&mut self, dest: &IrVar, op: BinaryOp, left: &IrOperand, right: &IrOperand) -> bool {
-        let Some(width) = operand_fixed_byte_width(left) else {
+        let Some(width) = self.comparison_width(left) else {
             return false;
         };
-        if operand_fixed_byte_width(right) != Some(width) {
+        if self.comparison_width(right) != Some(width) {
             return false;
         }
         let Some(left_source) = self.expected_fixed_byte_source(left, width) else {

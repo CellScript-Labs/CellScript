@@ -6,6 +6,8 @@ pub enum ByteStatus {
     Empty,
     WrongLength,
     Malformed,
+    OutOfBounds,
+    Mismatch,
     Ready,
 }
 
@@ -37,48 +39,177 @@ pub fn type_args_equal(cell: SourceView, digest: [u8; 32], width: u64) -> bool {
     return true;
 }
 
-// A canonical WitnessArgs table has three optional Bytes fields. An empty
-// interval is absent. A four-byte interval with a zero count is present.
-pub enum WitnessField {
+// A range is relative to one freshly resolved field. It contains no pointer
+// or source token and never establishes the identity of the Cell.
+pub enum ByteField {
+    Data,
+    LockArgs,
+    TypeArgs,
+    RawWitness,
     Lock,
     InputType,
     OutputType,
 }
 
+pub enum Region {
+    Complete,
+    Prefix,
+    From(u64),
+}
+
+pub struct Window {
+    region: Region,
+    length: u64,
+}
+
+struct Frame {
+    status: ByteStatus,
+    start: u64,
+    size: u64,
+}
+
+fn failed(reason: ByteStatus) -> Frame {
+    return new Frame { status: reason, start: 0, size: 0, };
+}
+
+fn present(start: u64, size: u64) -> Frame {
+    if size == 0 { return failed(ByteStatus::Empty); }
+    return new Frame { status: ByteStatus::Ready, start: start, size: size, };
+}
+
+// A canonical WitnessArgs table has three optional Bytes fields. An empty
+// interval is absent. A four-byte interval with a zero count is present.
 fn well_formed(slot: SourceView, start: u64, end: u64) -> bool {
     if start == end { return true; }
-    return end - start >= 4 && witness::u32_le(slot, start) == end - start - 4;
+    // Both endpoints are bounded by the already verified u32 table size.
+    if start + 4 > end { return false; }
+    return witness::u32_le(slot, start) + start + 4 == end;
 }
 
-fn classify(start: u64, end: u64, width: u64) -> ByteStatus {
-    if start == end { return ByteStatus::Absent; }
-    let size = end - start - 4;
-    if size == 0 { return ByteStatus::Empty; }
-    if size != width { return ByteStatus::WrongLength; }
-    return ByteStatus::Ready;
+fn optional(start: u64, end: u64) -> Frame {
+    if start == end { return failed(ByteStatus::Absent); }
+    return present(start + 4, end - start - 4);
 }
 
-// Check the complete container before returning any field. The caller owns
-// the source coordinate. Transport failures retain their native failure code.
-pub fn witness_field(slot: SourceView, field: WitnessField, width: u64) -> ByteStatus {
+fn witness_frame(slot: SourceView, field: ByteField) -> Frame {
     let n = witness::size(slot);
     if n < 16 || witness::u32_le(slot, 0) != n || witness::u32_le(slot, 4) != 16 {
-        return ByteStatus::Malformed;
+        return failed(ByteStatus::Malformed);
     }
     let a = witness::u32_le(slot, 8);
     let b = witness::u32_le(slot, 12);
-    if a < 16 || a > b || b > n { return ByteStatus::Malformed; }
+    if a < 16 || a > b || b > n { return failed(ByteStatus::Malformed); }
     if !well_formed(slot, 16, a) || !well_formed(slot, a, b) || !well_formed(slot, b, n) {
-        return ByteStatus::Malformed;
+        return failed(ByteStatus::Malformed);
     }
-    if field == WitnessField::Lock { return classify(16, a, width); }
-    if field == WitnessField::InputType { return classify(a, b, width); }
-    return classify(b, n, width);
+    if field == ByteField::Lock { return optional(16, a); }
+    if field == ByteField::InputType { return optional(a, b); }
+    return optional(b, n);
+}
+
+fn script_frame(total: u64) -> Frame {
+    if total < SCRIPT_HEADER { return failed(ByteStatus::Malformed); }
+    return present(SCRIPT_HEADER, total - SCRIPT_HEADER);
+}
+
+fn resolve(slot: SourceView, field: ByteField) -> Frame {
+    if field == ByteField::Data { return present(0, ckb::cell_data_size(slot)); }
+    if field == ByteField::LockArgs { return script_frame(ckb::cell_lock_size(slot)); }
+    if field == ByteField::TypeArgs {
+        if !ckb::cell_has_type(slot) { return failed(ByteStatus::Absent); }
+        return script_frame(ckb::cell_type_size(slot));
+    }
+    if field == ByteField::RawWitness { return present(0, witness::size(slot)); }
+    return witness_frame(slot, field);
+}
+
+fn checked(slot: SourceView, field: ByteField, window: Window) -> Frame {
+    let frame = resolve(slot, field);
+    if frame.status != ByteStatus::Ready { return frame; }
+    let offset = match window.region {
+        Region::From(index) => index,
+        _ => 0,
+    };
+    if window.region == Region::Complete && frame.size != window.length {
+        return failed(ByteStatus::WrongLength);
+    }
+    if offset > frame.size || window.length > frame.size - offset {
+        return failed(ByteStatus::OutOfBounds);
+    }
+    return present(frame.start + offset, window.length);
+}
+
+pub fn inspect(slot: SourceView, field: ByteField, window: Window) -> ByteStatus {
+    let frame = checked(slot, field, window);
+    return frame.status;
+}
+
+fn raw(slot: SourceView, field: ByteField, pos: u64) -> u64 {
+    if field == ByteField::Data { return ckb::cell_data_u8(slot, pos); }
+    if field == ByteField::LockArgs { return ckb::cell_lock_u8(slot, pos); }
+    if field == ByteField::TypeArgs { return ckb::cell_type_u8(slot, pos); }
+    return witness::byte(slot, pos);
+}
+
+pub fn compare(slot: SourceView, field: ByteField, window: Window, expected: [u8; 32]) -> ByteStatus {
+    let frame = checked(slot, field, window);
+    if frame.status != ByteStatus::Ready { return frame.status; }
+    if frame.size > 32 { return ByteStatus::WrongLength; }
+    for i in 0..frame.size {
+        if raw(slot, field, frame.start + i) != expected[i] as u64 { return ByteStatus::Mismatch; }
+    }
+    return ByteStatus::Ready;
+}
+
+pub enum Number {
+    Error(ByteStatus),
+    Value(u128),
+}
+
+pub struct Word {
+    result: Number,
+}
+
+pub fn read_word(slot: SourceView, field: ByteField, window: Window, offset: u64, width: u64, big_endian: bool) -> Word {
+    let frame = checked(slot, field, window);
+    if frame.status != ByteStatus::Ready { return new Word { result: Number::Error(frame.status), }; }
+    if width == 0 || width > 16 { return new Word { result: Number::Error(ByteStatus::WrongLength), }; }
+    if offset > frame.size || width > frame.size - offset {
+        return new Word { result: Number::Error(ByteStatus::OutOfBounds), };
+    }
+    let mut value: u128 = 0;
+    for i in 0..width {
+        let j: u64 = if big_endian { i } else { width - 1 - i };
+        value = value * 256 + (raw(slot, field, frame.start + offset + j) as u128);
+    }
+    return new Word { result: Number::Value(value), };
 }
 
 pub fn lock_at(index: u64, width: u64) -> ByteStatus {
     if index >= witness::count() { return ByteStatus::Absent; }
-    return witness_field(source::input_view(index), WitnessField::Lock, width);
+    let window = new Window { region: Region::Complete, length: width, };
+    return inspect(source::input_view(index), ByteField::Lock, window);
+}
+
+// Presence-only callers can stop before materializing any field. The
+// presence condition adds four bytes to the minimum first interval.
+pub fn lock_present(index: u64) -> bool {
+    if index >= witness::count() { return false; }
+    let slot = source::input_view(index);
+    let n = witness::size(slot);
+    if n < 20 { return false; }
+    if witness::u32_le(slot, 0) != n || witness::u32_le(slot, 4) != 16 { return false; }
+    let a = witness::u32_le(slot, 8);
+    let b = witness::u32_le(slot, 12);
+    if a < 20 || a > b || b > n { return false; }
+    return well_formed(slot, 16, a) && well_formed(slot, a, b) && well_formed(slot, b, n);
+}
+
+// Only the declared end of lock is tested. Use this when an existing wire
+// contract maps that guard but leaves all decoding failures terminal.
+pub fn lock_end_matches(slot: SourceView, width: u64) -> bool {
+    return witness::size(slot) >= 16 && width <= 4294967275 &&
+        witness::u32_le(slot, 8) == 20 + width;
 }
 
 // Reject extra fields for protocols whose entire witness is a single lock.
@@ -87,24 +218,4 @@ pub fn only_lock(slot: SourceView, width: u64) -> bool {
     return n >= 20 && n - 20 == width && witness::u32_le(slot, 0) == n &&
         witness::u32_le(slot, 4) == 16 && witness::u32_le(slot, 8) == n &&
         witness::u32_le(slot, 12) == n && witness::u32_le(slot, 16) == width;
-}
-
-pub enum CheckedWord {
-    WrongLength,
-    Value(u64),
-}
-
-// Byte widths from one through eight include non-native protocol integers.
-// Subtract only after ordering the endpoints, including at u64::MAX.
-pub fn data_word(cell: SourceView, offset: u64, width: u64, big_endian: bool) -> CheckedWord {
-    let size = ckb::cell_data_size(cell);
-    if width == 0 || width > 8 || offset > size || width > size - offset {
-        return CheckedWord::WrongLength;
-    }
-    let mut value: u64 = 0;
-    for i in 0..width {
-        let j: u64 = if big_endian { i } else { width - 1 - i };
-        value = value * 256 + ckb::cell_data_u8(cell, offset + j);
-    }
-    return CheckedWord::Value(value);
 }

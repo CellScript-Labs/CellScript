@@ -341,7 +341,7 @@ and `source::group_output_view(i)` produce a `SourceView`. These loans carry no
 authentication. A plain integer cannot supply source evidence. The checker
 follows constructor evidence through each reached helper call.
 
-The [checked byte helpers](../examples/checked-bytes/checked.cell) distinguish
+The [checked byte helpers](CELLSCRIPT_BYTE_ACCESS.md#fallible-source-reads) distinguish
 complete Script args, raw byte comparisons, optional WitnessArgs fields and
 bounded word reads. A caller can match the status before reading a value.
 The first executed failed guard determines the mapped error. A fatal VM

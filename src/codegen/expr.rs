@@ -94,7 +94,7 @@ impl CodeGenerator {
             return Ok(());
         }
         if matches!(op, BinaryOp::Eq | BinaryOp::Ne)
-            && (operand_fixed_byte_width(left).is_some() || operand_fixed_byte_width(right).is_some())
+            && (self.comparison_width(left).is_some() || self.comparison_width(right).is_some())
         {
             if self.emit_fixed_byte_comparison(dest, op, left, right) {
                 return Ok(());

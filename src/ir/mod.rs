@@ -387,11 +387,12 @@ pub struct IrEnumFieldLayout {
 impl IrEnumFieldLayout {
     /// Serialized width does not choose a scalar representation for a record,
     /// tuple or array. Linear payloads retain their existing local handle ABI.
-    pub(crate) fn has_scalar_storage(&self) -> bool {
+    pub(crate) fn has_scalar_storage(&self, layouts: &HashMap<String, IrEnumLayout>) -> bool {
         self.linear
             || (self.width <= 8
                 && (matches!(self.ty, IrType::Bool | IrType::U8 | IrType::U16 | IrType::U32 | IrType::I32 | IrType::U64)
-                    || matches!(&self.ty, IrType::Named(name) if is_ckb_temporal_scalar_name(name))))
+                    || matches!(&self.ty, IrType::Named(name) if is_ckb_temporal_scalar_name(name)
+                        || layouts.get(name).is_some_and(|layout| !layout.has_payload() && layout.encoded_size == self.width))))
     }
 }
 
@@ -1955,6 +1956,12 @@ impl<'scope> IrGenerator<'scope> {
         }
 
         self.register_enum_layouts();
+        // Imported fields need the same resolved enum widths as local fields.
+        let mut imported = std::mem::take(&mut self.module.external_type_defs);
+        for definition in &mut imported {
+            self.layout_ir_fields(&mut definition.fields);
+        }
+        self.module.external_type_defs = imported;
         self.register_flows(&ast.items);
 
         // Every declaration identity is available before any body lowers,
@@ -2987,7 +2994,7 @@ fn generate_with_resolver_diagnostics_inner(
             enum_def.name = local_name.clone();
             external_enum_definitions.insert(local_name.clone(), enum_def);
         }
-        if let Some(mut ir_type_def) = resolver_type_def_to_ir(&local_name, &type_def, &type_fields) {
+        if let Some(mut ir_type_def) = resolver_type_def_to_ir(&local_name, &type_def) {
             qualify_external_validity_predicates(&mut ir_type_def, &owner_module, resolver);
             external_type_defs.push(ir_type_def);
         }
@@ -3064,9 +3071,9 @@ fn generate_with_resolver_diagnostics_inner(
             param.binding.ty = param.ty.clone();
         }
     }
+    generator.module.external_type_defs = external_type_defs;
     let mut ir = generator.lower_diagnostics(ast)?;
     ir.generic_contracts.extend(imported_generic_contracts);
-    ir.external_type_defs = external_type_defs;
     ir.external_callable_abis = external_callable_abis;
     if include_external_callables {
         append_external_callable_bodies(&mut ir, ast, resolver, module_name).map_err(|error| vec![error])?;
@@ -3580,11 +3587,7 @@ fn resolver_type_fields_to_ir(type_def: &TypeDef) -> Option<HashMap<String, IrTy
     Some(fields.iter().map(|field| (field.name.clone(), ast_type_to_ir(&field.ty))).collect())
 }
 
-fn resolver_type_def_to_ir(
-    local_name: &str,
-    type_def: &TypeDef,
-    type_fields: &HashMap<String, HashMap<String, IrType>>,
-) -> Option<IrTypeDef> {
+fn resolver_type_def_to_ir(local_name: &str, type_def: &TypeDef) -> Option<IrTypeDef> {
     match type_def {
         TypeDef::Resource(resource) => Some(IrTypeDef {
             name: local_name.to_string(),
@@ -3592,7 +3595,7 @@ fn resolver_type_def_to_ir(
             default_hash_type: resource.default_hash_type.as_ref().map(|hash_type| hash_type.value.clone()),
             capacity_floor_shannons: resource.capacity_floor.as_ref().map(|floor| floor.shannons),
             kind: IrTypeKind::Resource,
-            fields: layout_resolver_fields(&resource.fields, type_fields),
+            fields: resolver_fields(&resource.fields),
             capabilities: resource.capabilities.clone(),
             value_abilities: Vec::new(),
             claim_output: resource.claim_output.as_ref().map(ast_type_to_ir),
@@ -3613,7 +3616,7 @@ fn resolver_type_def_to_ir(
             default_hash_type: struct_def.default_hash_type.as_ref().map(|hash_type| hash_type.value.clone()),
             capacity_floor_shannons: struct_def.capacity_floor.as_ref().map(|floor| floor.shannons),
             kind: IrTypeKind::Struct,
-            fields: layout_resolver_fields(&struct_def.fields, type_fields),
+            fields: resolver_fields(&struct_def.fields),
             capabilities: Vec::new(),
             value_abilities: struct_def.abilities.clone(),
             claim_output: None,
@@ -3642,59 +3645,12 @@ fn lower_identity_policy_ast(policy: &IdentityPolicy) -> IrIdentityPolicy {
     }
 }
 
-fn layout_resolver_fields(fields: &[Field], type_fields: &HashMap<String, HashMap<String, IrType>>) -> Vec<IrField> {
-    let mut next_offset = Some(0usize);
+// Layout is completed after projections and enum widths are available.
+fn resolver_fields(fields: &[Field]) -> Vec<IrField> {
     fields
         .iter()
-        .map(|field| {
-            let ty = ast_type_to_ir(&field.ty);
-            let fixed_size = fixed_encoded_size_for_resolver_ir_type(&ty, type_fields, &mut HashSet::new());
-            let offset = next_offset.unwrap_or(0);
-            next_offset = next_offset.and_then(|current| fixed_size.and_then(|size| current.checked_add(size)));
-            IrField { name: field.name.clone(), ty, offset, fixed_size }
-        })
+        .map(|field| IrField { name: field.name.clone(), ty: ast_type_to_ir(&field.ty), offset: 0, fixed_size: None })
         .collect()
-}
-
-fn fixed_encoded_size_for_resolver_ir_type(
-    ty: &IrType,
-    type_fields: &HashMap<String, HashMap<String, IrType>>,
-    seen: &mut HashSet<String>,
-) -> Option<usize> {
-    match ty {
-        IrType::Commitment(_) => Some(32),
-        IrType::Opening(value) => fixed_encoded_size_for_resolver_ir_type(value, type_fields, seen),
-        IrType::Applied(_) | IrType::OpenHandle(_) | IrType::WitnessBytes(_) | IrType::Selection(_) => None,
-        IrType::U8 | IrType::Bool => Some(1),
-        IrType::U16 => Some(2),
-        IrType::U32 => Some(4),
-        IrType::I32 => Some(4),
-        IrType::U64 => Some(8),
-        IrType::U128 => Some(16),
-        IrType::Address | IrType::Hash => Some(32),
-        IrType::Array(inner, len) => {
-            fixed_encoded_size_for_resolver_ir_type(inner, type_fields, seen).and_then(|inner_size| inner_size.checked_mul(*len))
-        }
-        IrType::Tuple(items) => items.iter().try_fold(0usize, |acc, item| {
-            fixed_encoded_size_for_resolver_ir_type(item, type_fields, seen).and_then(|size| acc.checked_add(size))
-        }),
-        IrType::Unit => Some(0),
-        IrType::Named(name) => {
-            let base_name = name.as_str();
-            if !seen.insert(base_name.to_string()) {
-                return None;
-            }
-            let size = type_fields.get(base_name).and_then(|fields| {
-                fields.values().try_fold(0usize, |acc, field_ty| {
-                    fixed_encoded_size_for_resolver_ir_type(field_ty, type_fields, seen)
-                        .and_then(|field_size| acc.checked_add(field_size))
-                })
-            });
-            seen.remove(base_name);
-            size
-        }
-        IrType::Context(_) | IrType::Vector(_) | IrType::Bounded(_) | IrType::Nested(_) | IrType::Ref(_) | IrType::MutRef(_) => None,
-    }
 }
 
 fn resolver_type_kind(type_def: &TypeDef) -> Option<IrTypeKind> {

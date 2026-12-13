@@ -3489,9 +3489,34 @@ impl CodeGenerator {
             "# cellscript abi: construct payload enum {}::{} var{} tagged-union-v1 size={}",
             enum_name, variant_name, dest.id, layout.encoded_size
         ));
-        self.emit_sp_addi("a0", dest_offset);
-        self.emit(format!("li a1, {}", layout.encoded_size));
-        self.emit("call __cellscript_memzero_fixed");
+        // The tag and active fields cover a packed prefix. Canonicalize only
+        // the unused suffix. The runtime memzero helper *tests* for zero.
+        let used = layout.tag_width + variant.payload_width;
+        let padding = layout
+            .encoded_size
+            .checked_sub(used)
+            .ok_or_else(|| CompileError::without_span(format!("payload enum '{enum_name}' variant exceeds its layout")))?;
+        // Keep every write at a statically known stack offset. A moving
+        // pointer in a loop would lose its frame provenance at the back edge.
+        let mut cursor = dest_offset + used;
+        let end = cursor + padding;
+        while end - cursor >= 256 {
+            let zeros = self.const_data_label_for_bytes(vec![0; 256]);
+            self.emit(format!("la a0, {zeros}"));
+            self.emit_sp_addi("a1", cursor);
+            self.emit("li a2, 256");
+            self.emit("call __cellscript_memcpy_fixed");
+            cursor += 256;
+        }
+        while cursor < end {
+            if cursor.is_multiple_of(8) && end - cursor >= 8 {
+                self.emit_stack_store("zero", cursor);
+                cursor += 8;
+            } else {
+                self.emit_stack_store_byte("zero", cursor);
+                cursor += 1;
+            }
+        }
         self.emit_sp_addi("t4", dest_offset);
         self.emit(format!("li t0, {}", variant.tag));
         self.emit_memory_store_with_avoid(StoreOp::Byte, "t0", "t4", 0, &["t0", "t4"]);
@@ -3500,7 +3525,7 @@ impl CodeGenerator {
             if field.width == 0 {
                 continue;
             }
-            if field.has_scalar_storage() {
+            if field.has_scalar_storage(&self.enum_layouts) {
                 self.emit(format!(
                     "# cellscript abi: payload enum field {}.{}[{}] offset={} size={}{}",
                     enum_name,
@@ -3602,7 +3627,7 @@ impl CodeGenerator {
             self.emit_stack_store("zero", self.scalar_slot_offset(dest.id));
             return Ok(());
         }
-        if field.has_scalar_storage() {
+        if field.has_scalar_storage(&self.enum_layouts) {
             self.emit_unaligned_scalar_load("t4", "t0", "t2", field.offset, field.width);
             if field.ty == IrType::I32 {
                 self.emit_sign_extend_i32("t0");

@@ -141,10 +141,9 @@ pub(super) fn metadata_type_layouts(ir: &ir::IrModule) -> MetadataTypeLayouts {
             .iter()
             .flat_map(|(name, layout)| {
                 layout.variants.iter().flat_map(move |variant| {
-                    variant
-                        .fields
-                        .iter()
-                        .map(move |field| ((name.clone(), variant.name.clone(), field.index), field.has_scalar_storage()))
+                    variant.fields.iter().map(move |field| {
+                        ((name.clone(), variant.name.clone(), field.index), field.has_scalar_storage(&ir.enum_layouts))
+                    })
                 })
             })
             .collect(),

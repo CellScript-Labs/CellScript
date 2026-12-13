@@ -110,17 +110,21 @@ impl IrGenerator<'_> {
     }
 
     fn layout_fields(&self, fields: &[Field]) -> Vec<IrField> {
-        let mut next_offset = Some(0usize);
-        fields
+        let mut fields = fields
             .iter()
-            .map(|field| {
-                let ty = self.convert_type(&field.ty);
-                let fixed_size = self.fixed_encoded_size(&ty);
-                let offset = next_offset.unwrap_or(0);
-                next_offset = next_offset.and_then(|current| fixed_size.and_then(|size| current.checked_add(size)));
-                IrField { name: field.name.clone(), ty, offset, fixed_size }
-            })
-            .collect()
+            .map(|field| IrField { name: field.name.clone(), ty: self.convert_type(&field.ty), offset: 0, fixed_size: None })
+            .collect::<Vec<_>>();
+        self.layout_ir_fields(&mut fields);
+        fields
+    }
+
+    pub(super) fn layout_ir_fields(&self, fields: &mut [IrField]) {
+        let mut next_offset = Some(0usize);
+        for field in fields {
+            field.fixed_size = self.fixed_encoded_size(&field.ty);
+            field.offset = next_offset.unwrap_or(0);
+            next_offset = next_offset.and_then(|current| field.fixed_size.and_then(|size| current.checked_add(size)));
+        }
     }
 
     pub(super) fn register_enum_layouts(&mut self) {
@@ -278,7 +282,7 @@ impl IrGenerator<'_> {
                 }
                 let size = self.type_fields.get(base_name).and_then(|fields| {
                     fields.values().try_fold(0usize, |acc, field_ty| {
-                        self.fixed_encoded_size_with_seen(field_ty, seen).map(|field_size| acc + field_size)
+                        self.fixed_encoded_size_with_seen(field_ty, seen).and_then(|field_size| acc.checked_add(field_size))
                     })
                 });
                 seen.remove(base_name);

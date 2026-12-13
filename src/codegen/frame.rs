@@ -1695,7 +1695,7 @@ impl CodeGenerator {
                     .get(enum_name)
                     .and_then(|layout| layout.variants.iter().find(|candidate| candidate.name == *variant))
                     .and_then(|variant| variant.fields.get(*field_index))
-                    && !field.has_scalar_storage()
+                    && !field.has_scalar_storage(&self.enum_layouts)
                     && field.width > 0
                 {
                     offsets.insert(dest.id, field.width);

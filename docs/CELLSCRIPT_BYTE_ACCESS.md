@@ -34,6 +34,81 @@ Low-word getters omit the remaining hash bytes and cannot establish complete
 identity. Source coordinates identify where a read occurs; the application
 still checks identity and authority. HeaderDep is not a Cell-data source.
 
+## Fallible source reads
+
+Import the [checked byte module](../examples/checked-bytes/checked.cell)
+as ordinary Edition 2027 source. The module uses existing enums, fixed
+records, `SourceView` parameters and CKB readers. Include the file in the
+source set. This example checks a three-byte big-endian field inside a
+six-byte slice of the current Type Script arguments.
+
+```cellscript
+module inspect;
+error Layout { NoType = 11, BadField = 12, WrongVersion = 13, }
+use cellscript::checked_bytes::{ByteField, ByteStatus, Number, Region, Window, read_word};
+
+pub action verify() {
+    let slot = source::group_output_view(0);
+    let area = new Window { region: Region::From(2), length: 6, };
+    let word = read_word(slot, ByteField::TypeArgs, area, 1, 3, true);
+    let missing = match word.result {
+        Number::Error(reason) => reason == ByteStatus::Absent,
+        _ => false,
+    };
+    require !missing else Layout::NoType;
+    let decoded = match word.result { Number::Value(_) => true, _ => false, };
+    require decoded else Layout::BadField;
+    let accepted = match word.result { Number::Value(value) => value == 0x010203, _ => false, };
+    require accepted else Layout::WrongVersion;
+}
+```
+
+`ByteField` selects Cell `Data`, `LockArgs`, `TypeArgs`, `RawWitness` or a
+WitnessArgs field (`Lock`, `InputType`, `OutputType`). Script readers address
+the args payload of the canonical Script supplied by CKB. Raw witness
+reads preserve the caller's encoding. A window describes a range relative
+to the chosen field. It carries no pointer, ownership, or authentication.
+Each call resolves its own source coordinate and validates the range.
+String and digest conversions remain explicit.
+
+| Operation | Contract |
+| --- | --- |
+| `inspect(slot, field, window)` | Return the field and range status. |
+| `compare(slot, field, window, expected)` | Compare 1 to 32 bytes against the leading bytes of a raw `[u8; 32]`. A differing byte returns `Mismatch`. |
+| `read_word(slot, field, window, offset, width, big_endian)` | Read 1 to 16 bytes inside the checked window. The result record contains either `Number::Value(u128)` or `Number::Error(ByteStatus)`. |
+| `lock_at(index, width)` | Check an absolute witness index and the complete lock field. |
+| `lock_present(index)` | Validate the entire three-field table and accept a present lock, including a present empty lock. |
+| `lock_end_matches(slot, width)` | Check only the declared end of the lock interval. A subsequent bounded decoder still owns the framing and length checks. |
+
+Validation uses this order.
+
+1. `lock_at` and `lock_present` check the absolute witness count before a
+   load. A missing Type Script or optional field returns `Absent`. A
+   structured witness must have its declared total size, the canonical
+   first offset, ordered intervals, and valid byte counts in **all**
+   present fields. An invalid neighbor gives `Malformed` before absence or
+   length of the selected field. A present zero-byte payload gives `Empty`.
+2. `Region::Complete` requires the entire nonempty payload to match
+   `length` or gives `WrongLength`. `Prefix` starts at zero and
+   `From(offset)` allows an explicit start. Both permit a trailing suffix.
+   An out-of-range slice gives `OutOfBounds`. A valid zero-length slice
+   gives `Empty`.
+3. The scalar width and comparison limit are checked before reading data.
+   Invalid widths give `WrongLength`. The scalar must fit inside the
+   window even when more bytes exist in the parent. Each bounds check
+   orders the endpoints before subtracting them.
+4. Only a successful read provides a value. Match the result and reject
+   other branches explicitly. A failed syscall, VM limit or fatal decoder
+   still terminates evaluation with its own runtime outcome. A mapped
+   `require` only translates a false condition. To preserve a historical
+   preflight followed by a fatal decoder, use `lock_end_matches` for the
+   preflight and keep the bounded read and its decoded-length check.
+
+The fixed record transports the complete tagged result in caller-owned
+storage. The direct enum return width limit is unchanged. Compare each
+protocol's generated code and VM costs before replacing a specialized
+reader. The general range and status checks can add work.
+
 ## Checked boundaries
 
 The standalone checker binds the admitted raw, consensus-field, exact-witness,

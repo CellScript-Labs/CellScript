@@ -13,7 +13,13 @@ Cell declarations use `resource`, with `claim_to(T)` for claimable resources.
 The [offline migration](tools/authoring-migration/README.md) recovers original
 exports and removes the intermediate contention clause. Rebuild all packages,
 builders and sidecars for metadata 81, package interface v9, typed semantics
-v18 and cache generation v372.
+v18 and cache generation v373.
+
+[Fallible byte reads](docs/CELLSCRIPT_BYTE_ACCESS.md#fallible-source-reads)
+distinguish full fields, prefixes and subranges. Source loans can supply
+bounded witness reads. Imported records use resolved enum widths. Nested
+fieldless discriminants retain scalar storage. Constructors zero inactive
+payload bytes and equality compares tagged values across helper calls.
 
 Integer patterns follow contextual literal ranges, including negative
 `i32` values. Ordered literal arms with a wildcard default use the same

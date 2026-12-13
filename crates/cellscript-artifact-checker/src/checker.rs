@@ -1993,10 +1993,10 @@ mod tests {
             let input = vector["input"].as_str().unwrap();
             let expected = vector["trimmed"].as_bool().unwrap() && vector["maximum"].as_u64().is_some_and(|maximum| maximum <= 65_536);
             assert_eq!(super::bounded_witness_view_parts(input).is_some(), expected, "{input:?}");
-            for source in ["u64", "WitnessArgsView"] {
+            for source in ["u64", "WitnessArgsView", "SourceView"] {
                 assert_eq!(super::bounded_witness_view_retyping_move(source, input), expected, "{source}/{input:?}");
             }
-            for source in ["Hash", "SourceView", "InputView<Token>", "WitnessBytesView<raw,64>", " u64"] {
+            for source in ["Hash", "CellDepView", "InputView<Token>", "WitnessBytesView<raw,64>", " u64"] {
                 assert!(!super::bounded_witness_view_retyping_move(source, input), "{source}/{input:?}");
             }
         }

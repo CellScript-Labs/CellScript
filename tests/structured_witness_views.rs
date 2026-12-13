@@ -295,7 +295,7 @@ fn checked_fields_distinguish_presence_length_and_malformed_neighbors() {
         &entry,
         r#"module inspect;
 error Layout { Missing = 11, Empty = 12, Length = 13, Encoding = 14, Mismatch = 15, }
-use cellscript::checked_bytes::{ByteStatus, CheckedWord, lock_at, data_word, type_args_equal};
+use cellscript::checked_bytes::{ByteStatus, Number, Window, Region, ByteField, lock_at, read_word, type_args_equal};
 pub action verify() {
     let status = lock_at(0, 2);
     require status != ByteStatus::Absent else Layout::Missing;
@@ -305,10 +305,14 @@ pub action verify() {
     let cell = source::group_output_view(0);
     let digest = Hash::from_bytes(b"abcdefghijklmnopqrstuvwx12345678");
     require type_args_equal(cell, digest.0, 20) else Layout::Mismatch;
-    let little = match data_word(cell, 1, 4, false) { CheckedWord::Value(word) => word, _ => 0, };
-    let big = match data_word(cell, 1, 4, true) { CheckedWord::Value(word) => word, _ => 0, };
-    let outside = match data_word(cell, 18446744073709551615, 1, true) { CheckedWord::WrongLength => true, _ => false, };
-    require little == 0x04030201 && big == 0x01020304 && outside;
+    let sub = new Window { region: Region::From(1), length: 4, };
+    let little = read_word(cell, ByteField::Data, sub, 0, 4, false);
+    let big = read_word(cell, ByteField::Data, sub, 0, 4, true);
+    let outside = read_word(cell, ByteField::Data, sub, 18446744073709551615, 1, true);
+    let le = match little.result { Number::Value(word) => word == 0x04030201, _ => false, };
+    let be = match big.result { Number::Value(word) => word == 0x01020304, _ => false, };
+    let bounds = match outside.result { Number::Error(reason) => reason == ByteStatus::OutOfBounds, _ => false, };
+    require le && be && bounds;
 }"#,
     )
     .unwrap();
@@ -340,6 +344,187 @@ pub action verify() {
             fixture.outputs[0].data = Bytes::from_static(&[0, 1, 2, 3, 4]);
             let observed = ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, &fixture);
             assert_eq!(observed.exit_code, if exit == 0 { mismatch } else { exit }, "{raw:?}: {observed:?}");
+        }
+    }
+}
+
+#[test]
+fn checked_windows_preserve_nested_layout_coordinates_and_wide_results() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("checked.cell"), include_str!("../examples/checked-bytes/checked.cell")).unwrap();
+    let entry = root.path().join("main.cell");
+    std::fs::write(
+        &entry,
+        r#"module windows;
+error Failure { Present = 11, Absent = 12, Extent = 13, Prefix = 14, Subrange = 15,
+    Big = 16, Little = 17, Wide = 18, Coordinate = 19, Length = 20, Bounds = 21, Wrong = 22, }
+use cellscript::checked_bytes::{ByteStatus, Number, Window, Region, ByteField, read_word, compare, inspect, lock_present};
+pub action verify() {
+    let raw = b"abcdefghijklmnopqrstuvwx12345678";
+    let group = source::group_input_view(0);
+    let absolute = source::input_view(0);
+    let whole = new Window { region: Region::Complete, length: 32, };
+    let first = new Window { region: Region::Prefix, length: 20, };
+    let short = new Window { region: Region::Complete, length: 20, };
+    let sub = new Window { region: Region::From(1), length: 16, };
+    require lock_present(0) else Failure::Present;
+    require inspect(absolute, ByteField::TypeArgs, whole) == ByteStatus::Absent else Failure::Absent;
+    require inspect(absolute, ByteField::LockArgs, whole) == ByteStatus::Empty else Failure::Absent;
+    require short.region == Region::Complete else Failure::Wrong;
+    let shape = compare(group, ByteField::TypeArgs, short, raw);
+    require shape == ByteStatus::WrongLength else Failure::Extent;
+    require inspect(group, ByteField::TypeArgs, short) == ByteStatus::WrongLength else Failure::Length;
+    require compare(group, ByteField::TypeArgs, first, raw) == ByteStatus::Ready else Failure::Prefix;
+    require compare(group, ByteField::TypeArgs, whole, raw) == ByteStatus::Ready else Failure::Wrong;
+    let high = read_word(group, ByteField::Data, sub, 0, 16, true);
+    let correct = match high.result { Number::Value(value) => value == 0x800102030405060708090a0b0c0d0eff, _ => false, };
+    require correct else Failure::Big;
+    let low = read_word(group, ByteField::Data, sub, 0, 16, false);
+    let reversed = match low.result { Number::Value(value) => value == 0xff0e0d0c0b0a09080706050403020180, _ => false, };
+    require reversed else Failure::Little;
+    let full = read_word(absolute, ByteField::InputType, sub, 0, 16, true);
+    let max = match full.result { Number::Value(word) => word == 0xffffffffffffffffffffffffffffffff, _ => false, };
+    require max else Failure::Wide;
+    let output = read_word(absolute, ByteField::OutputType, sub, 0, 2, true);
+    let missing = match output.result { Number::Error(status) => status == ByteStatus::Absent, _ => false, };
+    require missing else Failure::Coordinate;
+    let last = read_word(group, ByteField::TypeArgs, first, 18, 2, true);
+    let letters = match last.result { Number::Value(value) => value == 0x7374, _ => false, };
+    require letters else Failure::Subrange;
+    let outside = read_word(group, ByteField::TypeArgs, first, 19, 2, true);
+    let crosses = match outside.result { Number::Error(status) => status == ByteStatus::OutOfBounds, _ => false, };
+    require crosses else Failure::Bounds;
+    let invalid = read_word(group, ByteField::TypeArgs, first, 0, 17, true);
+    let too_wide = match invalid.result { Number::Error(status) => status == ByteStatus::WrongLength, _ => false, };
+    require too_wide else Failure::Length;
+    let huge = new Window { region: Region::From(18446744073709551615), length: 1, };
+    require inspect(group, ByteField::Data, huge) == ByteStatus::OutOfBounds else Failure::Bounds;
+}"#,
+    )
+    .unwrap();
+    for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+        let options = CompileOptions { target: Some("riscv64-elf".into()), diagnostics, ..Default::default() };
+        let result = cellscript::compile_file(entry.to_str().unwrap(), options).unwrap();
+        result.validate().unwrap();
+        let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::from_static(b"abcdefghijklmnopqrstuvwx12345678"), 2, 1);
+        fixture.current_type_script_input_indices = vec![1];
+        fixture.inputs[1].data = Bytes::from_static(&[0, 128, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 255]);
+        let witness = packed::WitnessArgs::new_builder()
+            .lock(Some(Bytes::new()).pack())
+            .input_type(Some(Bytes::from(vec![255; 17])).pack())
+            .build()
+            .as_bytes();
+        fixture.witnesses = vec![witness.clone()];
+        let run = |fixture: &ckb_script_runner::CkbVmFixture, expected| {
+            let result = ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, fixture);
+            assert_eq!(result.exit_code, expected, "{result:?}");
+        };
+        run(&fixture, 0);
+        fixture.inputs[1].data = Bytes::from(vec![0; 17]);
+        run(&fixture, 16);
+        fixture.script_args = Bytes::from_static(b"abcdefghijklmnopqrstuvwx12345679");
+        run(&fixture, 22);
+        fixture.script_args = Bytes::from_static(b"abcdefghijklmnopqrst");
+        run(&fixture, 13);
+        let mut malformed = witness.to_vec();
+        malformed[20] = 255;
+        fixture.witnesses = vec![malformed.into()];
+        run(&fixture, 11);
+        fixture.witnesses.clear();
+        run(&fixture, 11);
+    }
+}
+
+#[test]
+fn payload_equality_survives_repeated_calls_with_different_active_widths() {
+    let source = r#"module padding;
+enum Status { Missing, Invalid, }
+enum Item { Missing, Error(Status), Bytes([u8; 32]), Large([u8; 288]), }
+struct Record { item: Item, }
+fn make(choice: u64) -> Record {
+    if choice == 0 { return new Record { item: Item::Bytes(b"abcdefghijklmnopqrstuvwx12345678"), }; }
+    if choice == 1 { return new Record { item: Item::Error(Status::Invalid), }; }
+    return new Record { item: Item::Missing, };
+}
+pub action verify() {
+    for i in 0..3 {
+        let current = make(i);
+        if i == 0 {
+            require current.item == Item::Bytes(b"abcdefghijklmnopqrstuvwx12345678");
+            require current.item != Item::Bytes(b"abcdefghijklmnopqrstuvwx12345679");
+        }
+        if i == 1 {
+            require current.item == Item::Error(Status::Invalid);
+            require current.item != Item::Error(Status::Missing);
+            let rejected = match current.item { Item::Error(reason) => reason == Status::Invalid, _ => false, };
+            require rejected;
+        }
+        if i == 2 {
+            require current.item == Item::Missing;
+            require current.item != Item::Error(Status::Missing);
+        }
+    }
+}"#;
+    for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+        let options = CompileOptions { target: Some("riscv64-elf".into()), diagnostics, ..Default::default() };
+        let result = cellscript::compile(source, options).unwrap();
+        result.validate().unwrap();
+        let fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+        let observed = ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, &fixture);
+        assert_eq!(observed.exit_code, 0, "{observed:?}");
+    }
+}
+
+#[test]
+fn declared_lock_extent_maps_only_the_original_preflight_failures() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("checked.cell"), include_str!("../examples/checked-bytes/checked.cell")).unwrap();
+    let entry = root.path().join("main.cell");
+    let compile = |guard: &str| {
+        let source = format!(
+            r#"module envelope;
+error Policy {{ Length = 43, }}
+use cellscript::checked_bytes::{{lock_end_matches}};
+pub action verify() {{
+    let slot = source::input_view(0);
+    {guard}
+    let lock_bytes = witness::bounded_lock(slot, 2);
+    require lock_bytes.size == 2 else Policy::Length;
+    require witness::byte(lock_bytes, 0) == 97;
+}}"#
+        );
+        std::fs::write(&entry, source).unwrap();
+        let options = CompileOptions { target: Some("riscv64-elf".into()), ..Default::default() };
+        let result = cellscript::compile_file(entry.to_str().unwrap(), options).unwrap();
+        result.validate().unwrap();
+        result.artifact_bytes
+    };
+    let control =
+        compile("require witness::size(slot) >= 16 else Policy::Length; require witness::u32_le(slot, 8) == 22 else Policy::Length;");
+    let candidate = compile("require lock_end_matches(slot, 2) else Policy::Length;");
+    let run = |elf: &[u8], witnesses: &[Bytes]| {
+        let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+        fixture.witnesses = witnesses.to_owned();
+        ckb_script_runner::execute_cellscript_script(elf, &fixture).exit_code
+    };
+    let make = |lock: &'static [u8]| packed::WitnessArgs::new_builder().lock(Some(Bytes::from_static(lock)).pack()).build().as_bytes();
+    let mut bad_count = make(b"ab").to_vec();
+    bad_count[16] = 4;
+    for (witnesses, expected) in [
+        (vec![], Some(43)),
+        (vec![Bytes::from_static(b"x")], Some(43)),
+        (vec![make(b"")], Some(43)),
+        (vec![make(b"a")], Some(43)),
+        (vec![make(b"abc")], Some(43)),
+        (vec![bad_count.into()], None),
+        (vec![make(b"ab")], Some(0)),
+    ] {
+        let exit = run(&control, &witnesses);
+        assert_eq!(exit, run(&candidate, &witnesses), "{witnesses:?}");
+        if let Some(expected) = expected {
+            assert_eq!(exit, expected, "{witnesses:?}");
+        } else {
+            assert!(![0, 43].contains(&exit), "{witnesses:?} {exit}");
         }
     }
 }

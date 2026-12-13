@@ -2603,7 +2603,9 @@ pub(super) fn typed_value_assignable(actual: &str, expected: &str) -> bool {
 }
 
 pub(super) fn bounded_witness_view_retyping_move(actual: &str, expected: &str) -> bool {
-    matches!(actual, "u64" | "WitnessArgsView") && bounded_witness_view_parts(expected).is_some()
+    // SourceView is the borrow returned by source::{input,output,group_*}_view.
+    // The handle verifier independently binds its concrete witness coordinate.
+    matches!(actual, "u64" | "WitnessArgsView" | "SourceView") && bounded_witness_view_parts(expected).is_some()
 }
 
 pub(super) fn semantic_hash_domain_retyping_move(actual: &str, expected: &str) -> bool {
