@@ -209,5 +209,13 @@ Two isolated deployments committed the notice. Each rejected eight signed
 controls and nine contradictory host requirements. The wallet remained
 outside static artifact admission.
 
+The [wallet replay](https://github.com/CellScript-Labs/cellscript-unique-cell/tree/56e43b40839a32c0ec61921a79296928275b9ec7/research/role-wallet)
+repeated both experiments twice with CellScript 34bb03f4a. The generated
+SDKs resolved the funding Lock and reproduced the signature digests for
+32 cases. The 26 signed refusals passed wallet verification and failed
+at a Type group. Editing just the notice header, sequence or extra length
+kept the raw transaction hash and changed the wallet digest. In each
+deployment the role report retained RC302 for the external wallet.
+
 See the [Recipe design](CELLSCRIPT_RECIPE_DESIGN.md) and
 [ProtocolBundle tutorial](wiki/Tutorial-17-ProtocolBundle-End-to-End.md).

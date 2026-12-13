@@ -546,6 +546,29 @@ lifecycle. These trials cover the application and SDK checks for raw OTX
 witnesses. Separate adapter tests exercise signed prefix import into a
 prepared WitnessArgs session.
 
+### Selecting partial approvals for a CPC rotation
+
+At [34bb03f4a](https://github.com/CellScript-Labs/CellScript/commit/34bb03f4a39ba3be96a76f4e9a4ac35ee07ed583)
+the [Rust adapter](../../CELLSCRIPT_SIGNING_TRANSCRIPT.md#reviewing-an-extension)
+recomputes a proposed import before the application selects responses.
+It rejects a stale proposal, a change of network or artifact assurance
+and a selection missing a required predecessor.
+
+In the [two CPC deployments](https://github.com/CellScript-Labs/cellscript-cobuild/tree/3633bb8bd856c5b284b35f2f48993fe4e978370b/research/extension-review)
+the application expanded only the fourth reservation from one byte to
+96 bytes. The application approved three prior responses. The adapter
+rejected the fourth response, required a fresh request and then released
+the ordinary wallet request. The deterministic signature bytes repeated.
+The request log distinguishes a new approval from importing the old one.
+
+Both SDKs reconstructed 64 rotation requests across the two trials.
+Each trial committed five transitions and refused 22 controls. Nine
+additional host checks per trial rejected consistent changes to both
+reports or omission of the new request. The 23,600-byte control and
+24,424-byte branched Type matched their pinned ELF hashes in both modes.
+The application still checks the entire permitted edit and the node
+still executes all active Script groups.
+
 ## Feedback register
 
 | Observation | Reproduction and disposition |
@@ -578,6 +601,15 @@ guest bytes. Compared with the initial v16 migration, 62 guests kept
 their exact bytes, six shrank and one changed at the same size.
 The eight hash operations include two diagnostic copies and a Cells
 account commitment that confers no signing authority.
+
+At 34bb03f4a all 20 pairs of `research/authoring-v16` and
+`research/operation-review` Git trees matched the pins in the final
+column. Running each `research/operation-review/verify.mjs` with that
+native compiler, Node 22.23.2, npm 10.9.8 and TypeScript 5.9.3 matched
+all 69 recorded entries. Each assurance mode covered 2,425 ProofPlan
+rows and passed 480 generated SDK tests with 348 conditional skips.
+The operation review checks builds, artifact identity and SDK tests.
+Fresh node evidence is reported separately for each deployment.
 
 | Project | Required signing and verification boundary | Both SDK modes at 48f9aa41b | Operation review at 4b653752c |
 | --- | --- | --- | --- |
