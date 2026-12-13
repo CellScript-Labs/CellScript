@@ -50,6 +50,16 @@ cargo test --locked -p cellscript --test cli -- --test-threads=1
 cargo test --locked -p cellscript --test ickb_diff -- --test-threads=1
 ```
 
+### Multiple failing Type groups
+
+The wrong-owner mint cases exercise one and two receipt inputs. The pinned
+verifier visits Type groups in Script hash order. Rebuilding an executable
+can change that order. Both fixtures run the receipt Type and the xUDT Type
+separately, require measured exits of 48 and −52 respectively, then check
+the transaction exit against the first group in hash order. The recorded
+transaction error remains part of the full matrix comparison. A deployment
+change still requires review of the measured evidence.
+
 ## Explicit candidate export
 
 Initialize the benchmark submodule before executing its original binaries.
