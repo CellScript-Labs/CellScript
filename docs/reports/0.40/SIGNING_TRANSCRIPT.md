@@ -421,6 +421,45 @@ all twenty operation reviews below reproduced 69 entries in both modes.
 Each mode checked 2,425 ProofPlan records. Generated SDK tests reported
 480 passes and 348 conditional skips per mode.
 
+### Checking the executed call against the wallet request
+
+At [4a38eb910](https://github.com/CellScript-Labs/CellScript/commit/4a38eb910dac076575e04b1492162131a95ec67a)
+the checker binds each observed signing operation to a machine entry and
+return location. It checks the ordered calls, concrete arguments and digest
+against a request supplied by the application. The observer must authenticate
+the program and supply every step of the same VM generation. The
+[execution guide](../../CELLSCRIPT_SIGNING_TRANSCRIPT.md#checking-which-signing-operations-ran)
+describes the limits. A blank seal can take a different branch. The following
+trials repeated the check after signing and verified the actual transactions.
+
+The [CPC trials](https://github.com/CellScript-Labs/cellscript-cobuild/tree/3ed5c5bf28bf009fc65114a5ddd62451912066cc/research/execution-review)
+matched 196 Type calls on two development chains. These included 108 policy
+probes, 44 checks before wallet dispatch and 44 signed reviews. The policy
+request stayed available when the wallet signed its own message. The
+23,600-byte Type and the external verifier matched the previous binaries.
+Ten signed transitions committed and the nodes refused 44 controls.
+
+| Rotation with full reservations and independent assurance | First trial, cycles | Repeat, cycles |
+| --- | ---: | ---: |
+| Five local Type checks before dispatch | 38,906,595 | 38,916,493 |
+| Signed Type execution | 15,005,317 | 15,007,210 |
+| Committed transaction | 16,731,290 | 16,747,491 |
+
+The [Fiber trials](https://github.com/CellScript-Labs/cellscript-fiber/tree/41fb19f8bb5a92b7150fbf404b5d08a4b7886892/research/execution-review)
+matched twenty executions to three call locations across two development
+chains. The funding Lock selected raw site 0. The same commitment program
+selected raw site 1 for settlement and packed site 0 for revocation.
+Malformed headers stopped before hashing. The checker rejected the expected
+call when no call ran. Each chain committed five original and five translated
+spends and refused sixteen controls. Five translated signed Lock executions
+used 7,154,790 and 7,135,226 cycles across the respective trials.
+
+These measurements exclude host observation time. Repeated local executions
+are separate from the cycles charged for a submitted transaction. Both
+assurance modes reproduced all 69 operation entries across the twenty
+repositories, including 2,425 ProofPlan records per mode. Each mode reported
+480 SDK passes and 348 conditional skips.
+
 ## Feedback register
 
 | Observation | Reproduction and disposition |
@@ -480,10 +519,10 @@ account commitment that confers no signing authority.
 ## Remaining acceptance work
 
 Verify resolution and ordered reads inside the guest for every supported
-legacy profile. Bind branch selection and bounded iteration to executable
-evidence across the supported profiles. Extend the checked builder binding to the remaining
+legacy profile. Extend the observed branch and bounded iteration checks
+to the remaining production candidates. Extend the checked builder binding to the remaining
 signer policies. Extend the execution checks beyond the single-Cell
 unanimous CPC policy and its standard wallet. In particular, demonstrate
 how the signer selects a branch when the policy inspects the seal itself.
-Repeat the assurance checks for any deployment whose executable changes after 48f9aa41b.
+Repeat the assurance checks whenever a deployment's executable changes.
 Full backend acceptance and ABI approval remain open.
