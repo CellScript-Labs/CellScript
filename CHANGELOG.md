@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+The CKB adapter can plan [Cryptographic Policy Cell rotations](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#cryptographic-policy-cell-rotation)
+from resolved ProtocolBundle inputs. It requires incumbent approval and
+new key participation. Applications pin the deployed Type, state codec,
+permitted algorithm migration and verifier contracts.
+
 Stack vectors can build scalar transcript inputs in loops. When control
 flow can merge different lengths, the backend now emits explicit address
 bounds that the independent checker can verify. Existing capacity limits

@@ -9,6 +9,8 @@ use ckb_types::{bytes::Bytes, core::TransactionView, packed::WitnessArgs, prelud
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, ops::Range};
 
+pub mod cpc;
+
 const MAX_WRITERS: usize = 32;
 const MAX_SEAL: u32 = 65536;
 
