@@ -111,6 +111,36 @@ fn native_catalog_rejects_other_pinned_networks_missing_candidates_and_narrow_bu
 }
 
 #[test]
+fn optional_rate_keeps_the_private_prelude_owner_in_both_frozen_modes() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = r#"module client;
+error History { Missing = 2, }
+pub action verify() {
+    require let Option::Some(first) = dao::try_input_accumulated_rate(source::input(0)) else History::Missing;
+    require let Option::Some(second) = dao::try_input_accumulated_rate(source::group_input(0)) else History::Missing;
+    require first == second;
+}
+"#;
+    package(directory.path(), "client", source, "");
+    lock(directory.path());
+    let ordinary = compile_ordinary_module(
+        Utf8Path::from_path(directory.path()).unwrap(),
+        "dev",
+        CompileOptions::default(),
+        EntrySelection::Action("verify".into()),
+    )
+    .unwrap();
+    let record = &ordinary.metadata().typed_semantics;
+    let [option] = record.generic_declarations.as_ref().unwrap().declarations.as_slice() else {
+        panic!("expected one Option declaration")
+    };
+    assert_eq!((option.module.as_str(), option.name.as_str(), option.visibility.as_str()), ("client", "Option", "private"));
+    assert!(!ordinary.metadata().public_interface.types.iter().any(|ty| ty.name == "Option"));
+    let independent = compile(directory.path(), Default::default());
+    assert_eq!(ordinary.artifact(), independent.bundle()[0]);
+}
+
+#[test]
 fn frozen_context_binds_actual_sources_and_pinned_environment_without_lock_writes() {
     let directory = tempfile::tempdir().unwrap();
     package(directory.path(), "client", SOURCE, "");

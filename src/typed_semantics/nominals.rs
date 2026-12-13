@@ -130,7 +130,8 @@ pub(crate) fn nominal_catalog(
         crate::generics::validate_specialization_origins(module).ok()?;
         let effects = crate::effects::infer_module(module, resolver).ok()?;
         let mut bindings = BTreeMap::new();
-        for item in module.items.iter().chain(&module.interface_templates) {
+        let option = super::declarations::prelude_option(module);
+        for item in module.items.iter().chain(&module.interface_templates).chain(&option) {
             if let Some(name) = item.name() {
                 if item.is_specialization() {
                     continue;

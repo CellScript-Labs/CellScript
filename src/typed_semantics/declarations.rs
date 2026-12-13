@@ -7,10 +7,22 @@ use cellscript_artifact_checker::{
     GENERIC_DECLARATION_CATALOG_SCHEMA,
 };
 
+// The prelude has no user-written template. Derive its owner from a
+// validated specialization, including ones introduced by a runtime reader.
+pub(super) fn prelude_option(module: &Module) -> Option<Item> {
+    module
+        .specializations
+        .keys()
+        .any(|name| crate::generics::is_builtin_option_specialization(module, name))
+        .then(|| Item::Enum(crate::generics::builtin_option_template()))
+}
+
 pub(crate) fn generic_catalog(module: &Module) -> Option<GenericDeclarationCatalog> {
+    let option = prelude_option(module);
     let mut declarations = module
         .interface_templates
         .iter()
+        .chain(&option)
         .filter_map(|item| {
             let renderer = crate::generics::SourceTypeRenderer::new(&module.specializations, item.type_parameters());
             let (name, kind, parameters, declaration) = match item {
@@ -75,7 +87,7 @@ pub(crate) fn generic_catalog(module: &Module) -> Option<GenericDeclarationCatal
                 module: module.name.clone(),
                 name: name.clone(),
                 kind: kind.to_string(),
-                visibility: module.visibility_of(name).as_str().to_string(),
+                visibility: if name == "Option" { "private".into() } else { module.visibility_of(name).as_str().to_string() },
                 parameters: parameters.iter().map(parameter_contract).collect(),
                 declaration,
             })

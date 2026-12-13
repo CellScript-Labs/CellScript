@@ -60,6 +60,10 @@ exit 2. A bad index, wrong reported width or other syscall failure still
 terminates with 44, 4 or 1 respectively. Use `match` for a nonterminal
 absence path.
 
+A frozen package records the private prelude declaration and its owner
+when this reader introduces `Option<u64>`. Both assurance modes can
+reconstruct the same artifact without adding a public type to the package.
+
 ### Detecting a missing input header
 
 Use this guard when the protocol assigns a specific error to an absent
