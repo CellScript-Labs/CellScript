@@ -501,7 +501,7 @@ fn run_cellscript_mint_from_receipt_with_header_dep_and_receipt_data_mode(
         packed::CellOutput::new_builder()
             .capacity::<packed::Uint64>(MINT_RECEIPT_INPUT_CAPACITY.pack())
             .lock(always_success_lock.clone())
-            .type_(packed::ScriptOpt::from(cellscript_script))
+            .type_(packed::ScriptOpt::from(cellscript_script.clone()))
             .build(),
         receipt_group_input_data(receipt_data_mode, 0),
     );
@@ -523,7 +523,40 @@ fn run_cellscript_mint_from_receipt_with_header_dep_and_receipt_data_mode(
     let fee_shannons = fee_shannons(MINT_RECEIPT_INPUT_CAPACITY, &outputs);
     let run =
         side_run_from_result(context.verify_tx(&tx, MINT_FROM_RECEIPT_MAX_CYCLES), &tx, occupied_capacity_shannons, fee_shannons);
+    if matches!(xudt_binding, MintXudtBinding::WrongOwnerHash) {
+        check_wrong_owner_groups(&context, &tx, &cellscript_script, &xudt_script, run.exit_code);
+    }
     (run, cellscript_elf)
+}
+
+// The pinned verifier orders Type groups by script hash. A new deployment
+// can change the first transaction error while both individual exits hold.
+fn check_wrong_owner_groups(
+    context: &ckb_testtool::context::Context,
+    tx: &TransactionView,
+    cellscript_script: &packed::Script,
+    xudt_script: &packed::Script,
+    first_exit: i64,
+) {
+    let receipt_hash = cellscript_script.calc_script_hash();
+    let token_hash = xudt_script.calc_script_hash();
+    assert_ne!(receipt_hash, token_hash);
+    assert_eq!(first_exit, if receipt_hash < token_hash { 48 } else { -52 });
+    for (script, expected) in [(cellscript_script, 48), (xudt_script, -52)] {
+        let observed = cost_measurement::measure_group(
+            context,
+            tx,
+            script,
+            ckb_testtool::ckb_script::ScriptGroupType::Type,
+            MINT_FROM_RECEIPT_MAX_CYCLES,
+        );
+        assert!(observed.required_cycles() > 0);
+        let cost_measurement::CycleObservation::Measured { exit_code, .. } = observed.observation else {
+            unreachable!("required_cycles already rejected unavailable evidence")
+        };
+        assert_eq!(exit_code, expected, "wrong-owner group outcome changed: {observed:?}");
+        eprintln!("wrong-owner group: {}", serde_json::to_string(&observed).unwrap());
+    }
 }
 
 fn run_original_receipt_group_mint(
@@ -646,24 +679,7 @@ fn run_cellscript_receipt_group_mint(
     let run =
         side_run_from_result(context.verify_tx(&tx, MINT_FROM_RECEIPT_MAX_CYCLES), &tx, occupied_capacity_shannons, fee_shannons);
     if matches!(xudt_binding, MintXudtBinding::WrongOwnerHash) {
-        // A changed CellScript code hash can reorder the Type groups in the
-        // pinned verifier's BTreeMap. Both groups reject this fixture; the
-        // transaction's first error is not the selected CellScript outcome.
-        for (script, expected) in [(&cellscript_script, 48), (&xudt_script, -52)] {
-            let observed = cost_measurement::measure_group(
-                &context,
-                &tx,
-                script,
-                ckb_testtool::ckb_script::ScriptGroupType::Type,
-                MINT_FROM_RECEIPT_MAX_CYCLES,
-            );
-            assert!(observed.required_cycles() > 0);
-            let cost_measurement::CycleObservation::Measured { exit_code, .. } = observed.observation else {
-                unreachable!("required_cycles already rejected unavailable evidence")
-            };
-            assert_eq!(exit_code, expected, "wrong-owner group outcome changed: {observed:?}");
-            eprintln!("wrong-owner group: {}", serde_json::to_string(&observed).unwrap());
-        }
+        check_wrong_owner_groups(&context, &tx, &cellscript_script, &xudt_script, run.exit_code);
     }
     (run, cellscript_elf)
 }
