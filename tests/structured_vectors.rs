@@ -890,6 +890,89 @@ pub action verify(witness identity: Hash, witness expected: Hash) {{
 }
 
 #[test]
+fn integer_patterns_check_signed_boundaries_and_alternatives() {
+    let source = r#"module signed_switch;
+pub action verify(witness mode:i32,witness expected:u64) {
+    let result:u64 = match mode { -2147483648 => 1, -7 | -0x02 => 2, 0 => 3, 2147483647 => 4, _ => 5, };
+    require result == expected;
+}"#;
+    let edition = CellScriptEdition::Edition2027;
+    let formatted = cellscript::fmt::format_source(source, edition, Default::default()).unwrap();
+    assert!(formatted.contains("-2147483648") && formatted.contains("-0x02"), "{formatted}");
+    use cellscript::simulate::{SimValue, SimulateInterpreter};
+    let module = cellscript::frontend::parse(&formatted, edition).unwrap();
+    for (mode, expected) in [(i32::MIN, 1), (-7, 2), (-2, 2), (0, 3), (i32::MAX, 4), (7, 5), (-1, 5)] {
+        execute(&formatted, &[EntryWitnessArg::I32(mode), EntryWitnessArg::U64(expected)]);
+        let mut sim = SimulateInterpreter::new(&module, 1000);
+        sim.simulate_action("verify", &[SimValue::I32(mode), SimValue::Integer(u128::from(expected))]).unwrap();
+    }
+    for (from, to, diagnostic) in [
+        ("-2147483648", "-2147483649", "does not fit"),
+        ("-7 | -0x02", "-2 | -0x02", "duplicate integer pattern"),
+        ("-2147483648", "-0", "duplicate integer pattern"),
+        ("-2147483648", "-mode", "integer literal after"),
+        ("-7 | -0x02", "_ | -7", "unreachable alternative"),
+        ("mode:i32", "mode:u32", "requires an i32"),
+    ] {
+        let error = cellscript::compile(&source.replace(from, to), CompileOptions::default()).unwrap_err();
+        assert!(error.message.contains(diagnostic), "{error:?}");
+    }
+}
+
+#[test]
+fn integer_patterns_distinguish_high_bits_at_each_unsigned_width() {
+    for (ty, maximum, argument) in [
+        ("u16", u16::MAX as u128, EntryWitnessArg::U16(u16::MAX)),
+        ("u32", u32::MAX as u128, EntryWitnessArg::U32(u32::MAX)),
+        ("u64", u64::MAX as u128, EntryWitnessArg::U64(u64::MAX)),
+        ("u128", u128::MAX, EntryWitnessArg::U128(u128::MAX)),
+    ] {
+        let source=format!("module full_width; pub action verify(witness x:{ty}) {{ let b = match x {{ {maximum} => true, _ => false, }}; require b; }}");
+        execute(&source, &[argument]);
+        if ty == "u128" {
+            let lower = source.replace("require b;", "require !b;");
+            execute(&lower, &[EntryWitnessArg::U128(u64::MAX as u128)]);
+        }
+    }
+}
+
+#[test]
+fn integer_patterns_have_the_same_vm_cost_as_ordered_constant_returns() {
+    let code = "module lengths;
+        fn rate(n:u64) -> u64 { BODY }
+        pub action verify(witness n:u64, witness wanted:u64) -> u64 {
+            if rate(n) != wanted {return 17;}
+            return 0;
+        }";
+    let compile = |body: &str| {
+        let checked = cellscript::compile_with_executable_surface_policy(
+            &code.replace("BODY", body),
+            CompileOptions { target: Some("riscv64-elf".into()), ..Default::default() },
+            ExecutableSurfacePolicy::DenyFailClosed,
+        )
+        .unwrap();
+        checked.validate().unwrap();
+        checked
+    };
+    let original = compile("if n==0{return 10;} if n==1{return 11;} if n==2{return 12;} return 13;");
+    let dispatch = compile("match n {0=>10,1=>11,2=>12,_=>13,}");
+    assert!(dispatch.artifact_bytes.len() <= original.artifact_bytes.len());
+    for (n, wanted, exit) in [(0, 10, 0), (1, 11, 0), (2, 12, 0), (3, 13, 0), (u64::MAX, 13, 0), (1, 0, 17)] {
+        let payload = cellscript::encode_entry_witness_args_for_params(
+            &original.metadata.actions[0].params,
+            &[EntryWitnessArg::U64(n), EntryWitnessArg::U64(wanted)],
+        )
+        .unwrap();
+        let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+        fixture.witnesses = vec![packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build().as_bytes()];
+        let control = ckb_script_runner::execute_cellscript_script(&original.artifact_bytes, &fixture);
+        let candidate = ckb_script_runner::execute_cellscript_script(&dispatch.artifact_bytes, &fixture);
+        assert_eq!((control.exit_code, candidate.exit_code), (exit, exit));
+        assert!(candidate.cycles <= control.cycles, "case {n}: {} vs {}", candidate.cycles, control.cycles);
+    }
+}
+
+#[test]
 fn integer_patterns_dispatch_by_width_and_preserve_the_fallback() {
     let source = r#"module integer_switch;
 pub action verify(witness mode: u8, witness expected: u64) {

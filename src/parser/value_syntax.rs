@@ -247,6 +247,16 @@ impl Parser<'_> {
     }
 
     fn parse_match_pattern_primary_inner(&mut self) -> Result<MatchPattern> {
+        if self.check(&TokenKind::Minus) {
+            let start = self.current().span;
+            self.advance();
+            let TokenKind::Integer(magnitude) = self.current().kind else {
+                return Err(CompileError::new("expected an integer literal after '-' in a pattern", self.current().span));
+            };
+            self.advance();
+            self.record_syntax_node(SyntaxKind::PrefixExpression, start);
+            return Ok(MatchPattern::NegatedInteger(magnitude));
+        }
         if let TokenKind::Integer(value) = self.current().kind {
             self.advance();
             return Ok(MatchPattern::Integer(value));

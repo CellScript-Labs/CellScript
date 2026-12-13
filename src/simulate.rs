@@ -1240,6 +1240,7 @@ impl SimulateInterpreter {
     fn match_value(pattern: &MatchPattern, value: &SimValue) -> Option<Vec<(String, SimValue)>> {
         let mut bindings = Vec::new();
         match (pattern, value) {
+            (MatchPattern::NegatedInteger(n), SimValue::I32(value)) if crate::ast::checked_negative_i32(*n) == Some(*value) => {}
             (MatchPattern::Integer(n), SimValue::Integer(value)) if n == value => {}
             (MatchPattern::Integer(n), SimValue::I32(value)) if u128::try_from(*value) == Ok(*n) => {}
             (MatchPattern::Wildcard, _) => {}

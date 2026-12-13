@@ -1756,7 +1756,8 @@ impl SemanticEq for MatchArm {
 impl SemanticEq for MatchPattern {
     fn same_semantics(&self, other: &Self) -> bool {
         match self {
-            Self::Integer(n) => matches!(other, Self::Integer(m) if m==n),
+            Self::Integer(n) => matches!(other, Self::Integer(m) if m == n),
+            Self::NegatedInteger(n) => matches!(other, Self::NegatedInteger(m) if m == n),
             Self::Wildcard => matches!(other, Self::Wildcard),
             Self::Binding(a0) => {
                 if let Self::Binding(b0) = other {

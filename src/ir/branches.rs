@@ -180,9 +180,20 @@ impl IrGenerator<'_> {
             return LoweredExpr { operand: IrOperand::Const(IrConst::U64(0)), current: Some(check_block) };
         }
 
-        let mut arm_entries = Vec::with_capacity(match_expr.arms.len());
-        for _ in &match_expr.arms {
+        // Place literal tests in source order with their arm bodies. This
+        // lets the backend use the same fallthroughs as an ordered if ladder.
+        let arms = &match_expr.arms;
+        let numeric = arms.last().is_some_and(|arm| matches!(arm.pattern, MatchPattern::Wildcard))
+            && arms[..arms.len() - 1]
+                .iter()
+                .all(|arm| matches!(arm.pattern, MatchPattern::Integer(_) | MatchPattern::NegatedInteger(_)));
+        let mut arm_entries = Vec::with_capacity(arms.len());
+        let mut next_tests = Vec::new();
+        for index in 0..arms.len() {
             arm_entries.push(self.push_block(blocks));
+            if numeric && index + 2 < arms.len() {
+                next_tests.push(self.push_block(blocks));
+            }
         }
         let join = self.push_block(blocks);
         let mut result_dest: Option<IrVar> = None;
@@ -195,9 +206,14 @@ impl IrGenerator<'_> {
                 return LoweredExpr { operand: IrOperand::Const(IrConst::U64(0)), current: Some(check_block) };
             };
             if matches!(condition, IrOperand::Const(IrConst::Bool(true))) {
-                self.block_mut(blocks, check_block).terminator = IrTerminator::Jump(arm_entry);
+                if check_block != arm_entry {
+                    self.block_mut(blocks, check_block).terminator = IrTerminator::Jump(arm_entry);
+                }
             } else {
-                let else_block = if index + 1 < match_expr.arms.len() {
+                let else_block = if numeric && index + 1 < arms.len() {
+                    // A final wildcard needs no test or jump of its own.
+                    next_tests.get(index).copied().unwrap_or(arm_entries[index + 1])
+                } else if index + 1 < arms.len() {
                     self.push_block(blocks)
                 } else {
                     let fail_block = self.push_block(blocks);
@@ -249,6 +265,17 @@ impl IrGenerator<'_> {
         span: Span,
     ) -> Option<IrOperand> {
         match pattern {
+            MatchPattern::NegatedInteger(magnitude) => {
+                if self.operand_type(&operand) != IrType::I32 {
+                    self.record_error("negative integer pattern requires i32", span);
+                    return None;
+                }
+                let Some(literal) = self.negative_i32_operand(*magnitude, self.block_mut(blocks, current)) else {
+                    self.record_error("negative integer pattern does not fit i32", span);
+                    return None;
+                };
+                Some(self.lower_match_equality(operand, literal, current, blocks))
+            }
             MatchPattern::Integer(value) => {
                 let ty = self.operand_type(&operand);
                 let Some(literal) = self.integer_operand_for_expected_type(*value, &ty, self.block_mut(blocks, current)) else {
@@ -420,7 +447,7 @@ impl IrGenerator<'_> {
         span: Span,
     ) -> bool {
         match pattern {
-            MatchPattern::Integer(_) | MatchPattern::Wildcard => true,
+            MatchPattern::Integer(_) | MatchPattern::NegatedInteger(_) | MatchPattern::Wildcard => true,
             MatchPattern::Binding(name) => {
                 let var = match operand {
                     IrOperand::Var(var) => var,

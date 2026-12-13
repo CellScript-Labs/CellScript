@@ -9,9 +9,14 @@ use std::collections::{HashMap, HashSet};
 
 // Only unguarded whole-value literals cover subsequent integer cases.
 // A literal nested in a tuple or variant is qualified by its siblings.
-fn check_integer_coverage(pattern: &MatchPattern, seen: &mut HashSet<u128>, span: Span) -> Result<()> {
+fn check_integer_coverage(pattern: &MatchPattern, seen: &mut HashSet<(bool, u128)>, span: Span) -> Result<()> {
     match pattern {
-        MatchPattern::Integer(n) if !seen.insert(*n) => return Err(CompileError::new(format!("duplicate integer pattern {n}"), span)),
+        MatchPattern::Integer(n) | MatchPattern::NegatedInteger(n) => {
+            let negative = *n != 0 && matches!(pattern, MatchPattern::NegatedInteger(_));
+            if !seen.insert((negative, *n)) {
+                return Err(CompileError::new(format!("duplicate integer pattern {pattern}"), span));
+            }
+        }
         MatchPattern::Or(items) => {
             for item in items {
                 check_integer_coverage(item, seen, span)?;
@@ -81,6 +86,19 @@ impl TypeChecker<'_> {
 
     pub(super) fn analyze_match_pattern(&self, expected: &Type, pattern: &MatchPattern, span: Span) -> Result<MatchPatternAnalysis> {
         let mut analysis = match pattern {
+            MatchPattern::NegatedInteger(magnitude) => {
+                if *expected != Type::I32 {
+                    return Err(CompileError::new(
+                        format!("negative integer pattern requires an i32 scrutinee, found {}", type_repr(expected)),
+                        span,
+                    ));
+                }
+                if crate::ast::checked_negative_i32(*magnitude).is_none() {
+                    return Err(crate::error::SourceDiagnosticCode::IntegerLiteralOutOfRange
+                        .error(format!("integer literal -{magnitude} does not fit expected type i32"), span));
+                }
+                MatchPatternAnalysis { bindings: Vec::new(), covered_variants: Vec::new(), irrefutable: false }
+            }
             MatchPattern::Integer(value) => {
                 if Self::integer_literal_type_for_expected(*value, expected, span)?.is_none() {
                     return Err(CompileError::new(
@@ -219,6 +237,9 @@ impl TypeChecker<'_> {
                 }
                 let alternatives =
                     patterns.iter().map(|pattern| self.analyze_match_pattern(expected, pattern, span)).collect::<Result<Vec<_>>>()?;
+                if alternatives[..alternatives.len() - 1].iter().any(|alternative| alternative.irrefutable) {
+                    return Err(CompileError::new("unreachable alternative after an irrefutable pattern", span));
+                }
                 if alternatives.iter().any(|alternative| !alternative.bindings.is_empty()) {
                     return Err(CompileError::new(
                         "or-pattern alternatives cannot bind values in the 0.25 deterministic pattern kernel",

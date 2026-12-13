@@ -1170,6 +1170,17 @@ pub action inspect() -> bool {
     }
 
     #[test]
+    fn integer_patterns_browser_agrees_on_signed_range_and_duplicates() {
+        let source = "module codes; pub action select(witness x:i32) -> u64 { match x { -2147483648 | -7 => 1, _ => 0, } }";
+        for (literal, valid) in [("-2147483648", true), ("-2147483649", false), ("-7", false)] {
+            let text = source.replace("-2147483648", literal);
+            let report: serde_json::Value = serde_json::from_str(&compile_metadata_json_diagnostics(&text, "2027", None)).unwrap();
+            assert_eq!(report["error_count"] == 0, valid, "{report}");
+            assert_eq!(report["metadata"].is_object(), valid);
+        }
+    }
+
+    #[test]
     fn wasm_bare_spawn_rejects_but_resolved_user_spawn_compiles() {
         let source = "module spawn_boundary;\npub action verify() -> u64 {  return spawn(\"child\"); }";
         {

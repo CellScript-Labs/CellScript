@@ -78,7 +78,12 @@ impl IrGenerator<'_> {
         if *expected_ty != IrType::I32 {
             return None;
         }
-        let value = checked_negative_i32(expr.negated_integer_magnitude()?)?;
+        self.negative_i32_operand(expr.negated_integer_magnitude()?, block)
+    }
+
+    pub(super) fn negative_i32_operand(&mut self, magnitude: u128, block: &mut IrBlock) -> Option<IrOperand> {
+        let expected_ty = &IrType::I32;
+        let value = checked_negative_i32(magnitude)?;
         // The checked IR represents negative i32 values with signed
         // arithmetic. A LoadConst carrying an arbitrary U32 bit pattern
         // would leave the sign bit unextended and has no checker admission.

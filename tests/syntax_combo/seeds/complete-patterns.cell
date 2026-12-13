@@ -11,6 +11,9 @@ fn pair_sum(left: u64, right: u64) -> u64 { left + right }
 
 pub action verify() -> u64 {
 
+        let signed: i32 = -7;
+        let code: u64 = match signed { -2147483648 | -7 => 1, 0 => 2, _ => 3, };
+        require code == 1;
         let point: Point = new Point { x: 1, y: 2, };
         let point_sum = match point { Point { x, y } => { x + y } };
         let Point { x: start, y } = new Point { ..point, x: 2, };

@@ -757,7 +757,7 @@ impl Optimizer {
                 items.iter().for_each(|item| self.shadow_match_pattern(item));
             }
             MatchPattern::Struct { fields, .. } => fields.iter().for_each(|(_, item)| self.shadow_match_pattern(item)),
-            MatchPattern::Integer(_) | MatchPattern::Wildcard => {}
+            MatchPattern::Integer(_) | MatchPattern::NegatedInteger(_) | MatchPattern::Wildcard => {}
         }
     }
 

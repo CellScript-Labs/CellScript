@@ -325,7 +325,12 @@ integer type. Dispatch evaluates the scrutinee once and checks arms in source
 order. Whole-value duplicates, including duplicates in alternatives, are
 errors. A numeric match requires a final irrefutable arm. For example,
 `match mode { 0 | 1 => 10, 2 => 20, _ => 30, }` has a fallback even for a
-narrow source. Integer patterns do not evaluate expressions.
+narrow source. An `i32` scrutinee also admits a minus sign followed by one
+integer literal, including `-2147483648`. The negative spelling requires
+`i32` even for `-0`. Zero and negative zero count as one pattern for
+coverage. A preceding irrefutable alternative makes subsequent alternatives
+unreachable. General expressions are excluded. For example, a signed
+status can use `match code { -7 | -2 => 1, 0 => 2, _ => 3, }`.
 
 An observation-only helper may borrow `InputView<T>` or `OutputView<T>`
 as a direct immutable parameter. An exported helper uses a concrete,

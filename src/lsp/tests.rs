@@ -3,6 +3,21 @@ use super::*;
 use tempfile::tempdir;
 
 #[test]
+fn integer_patterns_editor_reports_signed_overflow_at_the_arm() {
+    let source = "module signed_editor;
+pub action dispatch(witness x:i32) -> u64 {
+    match x { -2147483648 | -2 => 1, _ => 0, }
+}";
+    let uri = "untitled:signed-pattern";
+    let mut server = LspServer::new();
+    server.open_document_with_edition(uri.into(), source.into(), crate::CURRENT_EDITION);
+    assert!(server.get_diagnostics(uri).is_empty(), "{:?}", server.get_diagnostics(uri));
+    server.open_document_with_edition(uri.into(), source.replace("-2147483648", "-2147483649"), crate::CURRENT_EDITION);
+    let diagnostics = server.get_diagnostics(uri);
+    assert!(diagnostics.iter().any(|d| d.message.contains("does not fit") && d.range.start.line == 2), "{diagnostics:?}");
+}
+
+#[test]
 fn named_unsigned_bounds_editor_keeps_policy_hover_symbols_and_budget_revision() {
     let source = "module bounded_editor; private const BYTES: u32 = 256; private const EVENTS: u32 = 3; private const ITEMS: u32 = 3;
         data_shape Messages { element: Vec<u8>, limits { items: ITEMS, payload_bytes: 8, encoded_bytes: 128 } }

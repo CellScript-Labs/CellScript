@@ -1852,6 +1852,7 @@ pub struct MatchArm {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MatchPattern {
     Integer(u128),
+    NegatedInteger(u128),
     Wildcard,
     Binding(String),
     Tuple(Vec<MatchPattern>),
@@ -1864,6 +1865,7 @@ impl fmt::Display for MatchPattern {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Integer(value) => value.fmt(formatter),
+            Self::NegatedInteger(magnitude) => write!(formatter, "-{magnitude}"),
             Self::Wildcard => formatter.write_str("_"),
             Self::Binding(name) => formatter.write_str(name),
             Self::Tuple(items) => write!(formatter, "({})", items.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")),

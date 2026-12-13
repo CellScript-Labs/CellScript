@@ -13,7 +13,15 @@ Cell declarations use `resource`, with `claim_to(T)` for claimable resources.
 The [offline migration](tools/authoring-migration/README.md) recovers original
 exports and removes the intermediate contention clause. Rebuild all packages,
 builders and sidecars for metadata 81, package interface v9, typed semantics
-v18 and cache generation v371.
+v18 and cache generation v372.
+
+Integer patterns follow contextual literal ranges, including negative
+`i32` values. Ordered literal arms with a wildcard default use the same
+branch layout strategy as a sequence of constant returns.
+
+[Role analysis](docs/CELLSCRIPT_ROLE_ANALYSIS.md) checks concrete Cell
+assignments and exact output dependencies under independent admission.
+A missing producer proof or an opaque group leaves the analysis unresolved.
 
 [Scheduling](docs/CELLSCRIPT_SCHEDULER_HINTS.md) uses EffectFacts and resolved
 transaction access sets. The v2 plan and v3 scheduler witness carry no
