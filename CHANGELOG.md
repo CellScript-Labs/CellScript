@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+The CKB adapter [resolves logical signing reads](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#reads-across-changing-witness-sizes)
+after seal resizing. Requests expose exact packed ranges. Wallets can
+commit to a length-framed extra after all its writers finish. CPC plans
+now specify each placeholder width separately from the final proof size.
+
 Generated TypeScript builders with packed transcript sites expose
 [wallet review](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#review-and-replay)
 for the resolved parameters, descriptor hash, ordered reads and excluded

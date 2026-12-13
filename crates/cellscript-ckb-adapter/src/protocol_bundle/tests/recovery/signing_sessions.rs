@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: MIT
 //! Host coordination with real ECDSA signatures and synthetic resolved Cells.
 use super::*;
-use crate::signing::{Authority, Request, Response, Seal, Session, Writer};
+use crate::signing::{Authority, Read, Request, Response, Seal, Session, Transcript, Writer};
 use anyhow::ensure;
 use cellscript_artifact_checker::transcript::{PackedTranscript, Span};
 use secp256k1::{ecdsa::Signature, Message, PublicKey, Secp256k1, SecretKey};
 
 fn prepared(extra: Option<&[u8]>) -> (TransactionView, ProtocolBundleReadyToSignEvidence) {
+    prepared_with_width(extra, 192)
+}
+
+fn prepared_with_width(extra: Option<&[u8]>, width: usize) -> (TransactionView, ProtocolBundleReadyToSignEvidence) {
     let fixture = Fixture::with_witnesses(51, 900, 100, 1_000_000_000, false, 70_000_000_000, |report| {
-        let lock = [0u8; 192];
+        let lock = vec![0u8; width];
         let slot = &mut report["bundle"]["transaction"]["witnesses"][0];
-        slot["lock_bytes"] = format!("0x{}", hex::encode(lock)).into();
+        slot["lock_bytes"] = format!("0x{}", hex::encode(&lock)).into();
         slot["lock"] = hash_hex(&lock).into();
         if let Some(bytes) = extra {
             append_raw_slot(report, bytes);
@@ -67,10 +71,10 @@ fn writer(i: usize) -> Writer {
         replay_context: [5; 32],
         interface: [6; 32],
         executable: [7; 32],
-        transcript: PackedTranscript {
+        transcript: Transcript {
             personalization: b"test-domain".to_vec(),
             prefix: vec![i as u8],
-            spans: vec![Span { offset: 12, length: 32 }],
+            reads: vec![Read::Packed(Span { offset: 12, length: 32 })],
             suffix: vec![],
         },
         seal: Seal { slot: 0, offset: 64 * i as u32, placeholder: 64, minimum: 64, maximum: 64 },
@@ -90,7 +94,7 @@ fn lock_start(tx: &TransactionView) -> u32 {
 fn parallel_disjoint_seals_then_covered_writer_resume_and_rollback() {
     let (tx, prep) = prepared(Some(b"legacy"));
     let mut writers = vec![writer(0), writer(1), writer(2)];
-    writers[2].transcript.spans.push(Span { offset: lock_start(&tx), length: 128 });
+    writers[2].transcript.reads.push(Read::Packed(Span { offset: lock_start(&tx), length: 128 }));
     let start = || Session::new(&POLICY, &prep, &tx, writers.clone()).unwrap();
     let mut live = start();
     let wave = live.ready().unwrap();
@@ -130,7 +134,7 @@ fn bounded_resize_preserves_original_coordinates_and_orders_size_reader() {
     variable.seal.minimum = 60;
     variable.seal.maximum = 72;
     let mut other = writer(1);
-    other.transcript.spans.push(Span { offset: 0, length: 4 });
+    other.transcript.reads.push(Read::Packed(Span { offset: 0, length: 4 }));
     let mut live = Session::new(&POLICY, &prep, &tx, vec![variable.clone(), other.clone()]).unwrap();
     let requests = live.ready().unwrap();
     assert_eq!(requests.len(), 1);
@@ -140,7 +144,7 @@ fn bounded_resize_preserves_original_coordinates_and_orders_size_reader() {
     }
     live.submit(first.clone()).unwrap();
     let second = sign(live.ready().unwrap().remove(0));
-    assert_ne!(second.request.digest, other.transcript.digest(tx.data().as_slice()).unwrap());
+    assert_ne!(second.request.digest, second.request.transcript.digest(tx.data().as_slice()).unwrap());
     live.submit(second.clone()).unwrap();
     let finished = live.finish().unwrap();
     let args = WitnessArgs::from_slice(&finished.witnesses().get(0).unwrap().raw_data()).unwrap();
@@ -149,7 +153,7 @@ fn bounded_resize_preserves_original_coordinates_and_orders_size_reader() {
     assert_eq!(&bytes[0..64], first.seal);
     assert_eq!(&bytes[96..160], second.seal);
     assert_eq!(finished.witnesses().get(1), tx.witnesses().get(1));
-    other.transcript.spans.push(Span { offset: lock_start(&tx), length: 1 });
+    other.transcript.reads.push(Read::Packed(Span { offset: lock_start(&tx), length: 1 }));
     assert!(Session::new(&POLICY, &prep, &tx, vec![variable, other]).is_err());
 }
 
@@ -158,7 +162,7 @@ fn explicit_extension_reuses_only_unaffected_authorized_responses() {
     let (tx, p) = prepared(None);
     let (extended, q) = prepared(Some(b"extra"));
     let mut writers = vec![writer(0), writer(1)];
-    writers[1].transcript.spans.push(Span { offset: 0, length: 4 });
+    writers[1].transcript.reads.push(Read::Packed(Span { offset: 0, length: 4 }));
     let mut original = Session::new(&POLICY, &p, &tx, writers.clone()).unwrap();
     for r in original.ready().unwrap() {
         original.submit(sign(r)).unwrap();
@@ -199,7 +203,7 @@ fn refuse_conflicting_unknown_frozen_and_cyclic_plans() {
     b.after.insert(0);
     refuse(vec![a, b]);
     let mut a = writer(0);
-    a.transcript.spans.push(Span { offset: lock_start(&tx), length: 1 });
+    a.transcript.reads.push(Read::Packed(Span { offset: lock_start(&tx), length: 1 }));
     refuse(vec![a]);
     let mut a = writer(0);
     a.seal.offset = u32::MAX;
@@ -207,4 +211,122 @@ fn refuse_conflicting_unknown_frozen_and_cyclic_plans() {
     let mut a = writer(0);
     a.owner = [0; 32];
     refuse(vec![a]);
+}
+
+#[test]
+fn logical_reads_reframe_after_growth_and_shrink_in_either_order() {
+    let (tx, prep) = prepared(Some(b"immutable"));
+    for reserved in [16, 80] {
+        let mut writers = vec![writer(0), writer(1), writer(2)];
+        writers[0].seal.placeholder = reserved;
+        writers[0].seal.minimum = 56;
+        writers[0].seal.maximum = 72;
+        writers[1].seal.offset = reserved;
+        writers[2].seal.offset = reserved + 64;
+        writers[2].seal.placeholder = 32;
+        writers[2].transcript.reads = vec![Read::Seal { writer: 1 }, Read::Seal { writer: 0 }, Read::Seal { writer: 1 }];
+        // The reader cannot change its own earlier coordinates. Its final
+        // seal lies after every range it reads, so resizing it is safe.
+        let writers: Vec<Writer> = serde_json::from_slice(&serde_json::to_vec(&writers).unwrap()).unwrap();
+        let start = || Session::new(&POLICY, &prep, &tx, writers.clone()).unwrap();
+        let wave = start().ready().unwrap();
+        assert_eq!(wave.len(), 2);
+        let first = sign(wave[0].clone());
+        let second = sign(wave[1].clone());
+        let mut live = start().resume([second.clone(), first.clone()]).unwrap();
+        let request = live.ready().unwrap().remove(0);
+        let base = lock_start(&tx);
+        let reference = PackedTranscript {
+            personalization: b"test-domain".to_vec(),
+            prefix: vec![2],
+            spans: vec![
+                Span { offset: base + 64, length: 64 },
+                Span { offset: base, length: 64 },
+                Span { offset: base + 64, length: 64 },
+            ],
+            suffix: vec![],
+        };
+        assert_eq!(request.transcript, reference);
+        assert_eq!(request.descriptor, reference.descriptor_hash().unwrap());
+        let mut message = vec![2];
+        for part in [&second, &first, &second] {
+            message.extend_from_slice(&part.seal);
+        }
+        let mut hash = ckb_hash::Blake2bBuilder::new(32).personal(b"test-domain").build();
+        hash.update(&message);
+        let mut expected = [0; 32];
+        hash.finalize(&mut expected);
+        assert_eq!(request.digest, expected);
+        let mut stale = request.clone();
+        stale.transcript.spans[0].offset = base + reserved;
+        assert!(live.submit(sign(stale)).is_err());
+        let third = sign(request);
+        live.submit(third.clone()).unwrap();
+        let other = start().resume([first, second, third]).unwrap().finish().unwrap();
+        assert_eq!(live.finish().unwrap().data().as_slice(), other.data().as_slice());
+    }
+}
+
+#[test]
+fn structural_dependency_moves_a_framed_frozen_witness_without_modifying_it() {
+    let (tx, prep) = prepared(Some(b"immutable"));
+    let mut writers = vec![writer(0), writer(1)];
+    writers[0].seal.placeholder = 1;
+    writers[1].transcript.reads = vec![Read::FramedWitness { slot: 1 }, Read::Witness { slot: 1 }];
+    let mut session = Session::new(&POLICY, &prep, &tx, writers).unwrap();
+    let wave = session.ready().unwrap();
+    assert_eq!(wave.len(), 1);
+    session.submit(sign(wave[0].clone())).unwrap();
+    let request = session.ready().unwrap().remove(0);
+    let len = session.candidate().data().as_slice().len();
+    assert_eq!(len, tx.data().as_slice().len() + 63);
+    assert_eq!(request.transcript.prefix, [vec![1], 9u64.to_le_bytes().to_vec()].concat());
+    assert_eq!(request.transcript.spans, vec![Span { offset: (len - 9) as u32, length: 9 }; 2]);
+    assert_eq!(request.predecessors.len(), 1);
+    session.submit(sign(request)).unwrap();
+    assert_eq!(session.finish().unwrap().witnesses().get(1), tx.witnesses().get(1));
+}
+
+#[test]
+fn logical_reads_reject_invalid_layout_and_self_dependencies_before_dispatch() {
+    let (tx, prep) = prepared(Some(b"immutable"));
+    let reject = |reads| {
+        let mut w = writer(0);
+        w.transcript.reads = reads;
+        assert!(Session::new(&POLICY, &prep, &tx, vec![w]).is_err());
+    };
+    reject(vec![Read::Witness { slot: 0 }]);
+    reject(vec![Read::Seal { writer: 0 }]);
+    reject(vec![Read::Seal { writer: 1 }]);
+    reject(vec![Read::Witness { slot: 2 }]);
+    reject(vec![Read::Witness { slot: 1 }, Read::FramedWitness { slot: 1 }]);
+    reject(vec![Read::Witness { slot: 1 }; 33]);
+    let mut w = writer(0);
+    w.transcript.prefix = vec![0; 249];
+    w.transcript.reads = vec![Read::FramedWitness { slot: 1 }];
+    assert!(Session::new(&POLICY, &prep, &tx, vec![w.clone()]).is_err());
+    w.transcript.prefix.pop();
+    assert!(Session::new(&POLICY, &prep, &tx, vec![w.clone()]).is_ok());
+    w.seal.placeholder = 32;
+    assert!(Session::new(&POLICY, &prep, &tx, vec![w]).is_err());
+}
+
+#[test]
+fn extension_cannot_reuse_an_unchanged_digest_at_a_changed_witness_coordinate() {
+    let (first, p) = prepared_with_width(Some(b"same"), 192);
+    let (next, q) = prepared_with_width(Some(b"same"), 193);
+    let mut w = writer(0);
+    w.transcript.reads = vec![Read::FramedWitness { slot: 1 }];
+    let mut old = Session::new(&POLICY, &p, &first, vec![w.clone()]).unwrap();
+    let original = old.ready().unwrap().remove(0);
+    old.submit(sign(original.clone())).unwrap();
+    let extended = Session::new(&POLICY, &q, &next, vec![w])
+        .unwrap()
+        .extend_from(&old, |_, _, _| panic!("a changed descriptor cannot be imported"))
+        .unwrap();
+    assert!(extended.responses().is_empty());
+    let current = extended.ready().unwrap().remove(0);
+    assert_eq!(current.digest, original.digest);
+    assert_ne!(current.descriptor, original.descriptor);
+    assert_eq!(current.transcript.spans[0].offset, original.transcript.spans[0].offset + 1);
 }

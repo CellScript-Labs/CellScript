@@ -98,6 +98,8 @@ impl Policy {
 pub struct Transition<'a> {
     pub policy_type: &'a Script,
     pub rotation: Option<Rotation>,
+    /// Unsigned lock widths in approval order. Final widths come from the verifier contracts.
+    pub placeholders: &'a [u32],
     pub materialization: &'a ProtocolBundleMaterializationEvidence,
     pub interface: [u8; 32],
     pub input: &'a ProtocolBundleLiveCellObservation,
@@ -203,7 +205,9 @@ impl Transition<'_> {
         );
         let mut offset = 0u32;
         let mut writers = Vec::new();
-        for m in &approvals {
+        ensure!(self.placeholders.len() == approvals.len(), "CPC placeholder count mismatch");
+        for (m, &placeholder) in approvals.iter().zip(self.placeholders) {
+            ensure!((1..=MAX_SEAL).contains(&placeholder), "invalid CPC placeholder width");
             let n = m.seal_bytes;
             writers.push(Writer {
                 owner: m.key,
@@ -212,11 +216,16 @@ impl Transition<'_> {
                 replay_context,
                 interface: self.interface,
                 executable,
-                transcript: transcript.clone(),
-                seal: Seal { slot: 1, offset, placeholder: n, minimum: n, maximum: n },
+                transcript: super::Transcript {
+                    personalization: transcript.personalization.clone(),
+                    prefix: transcript.prefix.clone(),
+                    reads: transcript.spans.iter().cloned().map(super::Read::Packed).collect(),
+                    suffix: transcript.suffix.clone(),
+                },
+                seal: Seal { slot: 1, offset, placeholder, minimum: n, maximum: n },
                 after: BTreeSet::new(),
             });
-            offset = offset.checked_add(n).context("CPC seal overflow")?;
+            offset = offset.checked_add(placeholder).context("CPC seal overflow")?;
         }
         ensure!(lock.len() == offset as usize && lock.iter().all(|&b| b == 0), "CPC placeholder mismatch");
         Ok(Plan { previous, next, approvals, writers })

@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, ops::Range};
 
 pub mod cpc;
+mod reads;
+pub use reads::{Read, Transcript};
 
 const MAX_WRITERS: usize = 32;
 const MAX_SEAL: u32 = 65536;
@@ -35,7 +37,7 @@ pub struct Writer {
     pub replay_context: [u8; 32],
     pub interface: [u8; 32],
     pub executable: [u8; 32],
-    pub transcript: PackedTranscript,
+    pub transcript: Transcript,
     pub seal: Seal,
     /// Additional protocol ordering constraints, indexed by writer position.
     pub after: BTreeSet<usize>,
@@ -46,6 +48,7 @@ pub struct Writer {
 pub struct Request {
     pub session: String,
     pub writer: usize,
+    pub transcript: PackedTranscript,
     pub descriptor: String,
     pub digest: [u8; 32],
     pub predecessors: Vec<(usize, String)>,
@@ -77,6 +80,12 @@ pub struct Session<'a, A: Authority> {
     id: String,
     candidate: TransactionView,
     accepted: Vec<Response>,
+}
+
+impl Seal {
+    fn can_resize(&self) -> bool {
+        self.minimum != self.placeholder || self.maximum != self.placeholder
+    }
 }
 
 fn lock_at(tx: &TransactionView, slot: usize) -> Result<(WitnessArgs, Bytes)> {
@@ -123,26 +132,40 @@ fn dependencies(tx: &TransactionView, prep: &ProtocolBundleReadyToSignEvidence, 
         let range = start..start + placeholder.len();
         ensure!(!positions.iter().any(|other| overlaps(other, &range)), "overlapping signing authority");
         positions.push(range);
-        if seal.minimum != seal.placeholder || seal.maximum != seal.placeholder {
+        if seal.can_resize() {
             variable.insert(index);
         }
     }
     let mut graph = Vec::new();
     for writer in writers {
-        writer.transcript.chunks(bytes)?;
+        let initial = writer.transcript.resolve(&packed, writers, |i| Ok(writers[i].seal.placeholder as usize))?;
         let mut reads = writer.after.clone();
         ensure!(reads.iter().all(|&id| id < writers.len()), "unknown predecessor");
-        for span in &writer.transcript.spans {
-            let start = span.offset as usize;
-            let range = start..start + span.length as usize;
-            if !variable.is_empty() {
-                // Re-encoding a lock may shift later fields and modify every
-                // enclosing length. Do not silently reinterpret an old span.
-                ensure!(range.end <= witness_start, "variable seals require stable transaction coordinates");
-                if overlaps(&range, &(0..4)) {
-                    reads.extend(&variable);
+        for (read, span) in writer.transcript.reads.iter().zip(&initial.spans) {
+            let range = span.offset as usize..span.offset as usize + span.length as usize;
+            match read {
+                Read::Packed(_) if !variable.is_empty() => {
+                    ensure!(range.end <= witness_start, "use a logical witness or seal read when a seal can resize");
+                    if overlaps(&range, &(0..4)) {
+                        reads.extend(&variable);
+                    }
                 }
+                Read::Witness { slot } | Read::FramedWitness { slot } => {
+                    // Earlier variable slots affect this descriptor's coordinates.
+                    reads.extend(variable.iter().filter(|&&i| writers[i].seal.slot < *slot));
+                }
+                Read::Seal { writer } => {
+                    // The initial resolution checked that the named writer exists.
+                    let target = &writers[*writer].seal;
+                    reads.extend(variable.iter().filter(|&&i| {
+                        let seal = &writers[i].seal;
+                        (seal.slot, seal.offset) < (target.slot, target.offset)
+                    }));
+                }
+                Read::Packed(_) => {}
             }
+            // Initial overlap identifies the owner of each selected seal, even
+            // if an earlier writer later shifts the owner's packed position.
             for (i, position) in positions.iter().enumerate() {
                 if overlaps(&range, position) {
                     reads.insert(i);
@@ -169,7 +192,7 @@ impl<'a, A: Authority> Session<'a, A> {
         validate_prepared_unsigned_transaction(unsigned, preparation)?;
         let dependencies = dependencies(unsigned, preparation, &writers)?;
         authority.authorize(preparation, unsigned, &writers)?;
-        let id = canonical_hash("cellscript-packed-signing-session-v1", &(PROFILE, preparation, &writers))?;
+        let id = canonical_hash("cellscript-packed-signing-session-v2", &(PROFILE, preparation, &writers))?;
         Ok(Self { authority, preparation, unsigned, writers, dependencies, id, candidate: unsigned.clone(), accepted: Vec::new() })
     }
 
@@ -184,11 +207,15 @@ impl<'a, A: Authority> Session<'a, A> {
             let predecessor = self.response(j).context("predecessor missing")?;
             predecessors.push((j, hash_hex(&predecessor.seal)));
         }
+        let data = tx.data();
+        let transcript =
+            writer.transcript.resolve(&data, &self.writers, |j| Ok(self.response(j).context("unresolved seal width")?.seal.len()))?;
         Ok(Request {
             session: self.id.clone(),
             writer: i,
-            descriptor: writer.transcript.descriptor_hash()?,
-            digest: writer.transcript.digest(tx.data().as_slice())?,
+            descriptor: transcript.descriptor_hash()?,
+            digest: transcript.digest(data.as_slice())?,
+            transcript,
             predecessors,
         })
     }
@@ -300,7 +327,10 @@ impl<'a, A: Authority> Session<'a, A> {
                 continue;
             }
             let Some(request) = self.ready()?.into_iter().find(|r| r.writer == i) else { continue };
-            if request.digest != response.request.digest || request.predecessors != response.request.predecessors {
+            if request.transcript != response.request.transcript
+                || request.digest != response.request.digest
+                || request.predecessors != response.request.predecessors
+            {
                 continue;
             }
             previous.recheck(previous.candidate(), response)?;

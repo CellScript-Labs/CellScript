@@ -102,11 +102,12 @@ use test keys and synthetic resolved Cells. Run them with
    to parse as WitnessArgs.
 3. Obtain requests from `ready`. Fixed spans reading another seal wait for
    that writer. Self-coverage, cycles, unknown predecessors and overlapping
-   writes reject. A variable-length seal can shift witness framing. In that
-   case, reads are limited to the bytes before the witness vector. A read
-   of the transaction size waits for all variable-length writers.
+   writes reject. With variable-length seals, use the logical witness
+   selectors below for reads inside the witness vector. A read of the
+   transaction size waits for all variable-length writers.
 4. A request identifies the exact preparation and ordered plan, writer,
-   descriptor, message digest and predecessor seal commitments. The protocol
+   resolved packed transcript, descriptor hash, message digest and
+   predecessor seal commitments. The protocol
    determines the message actually signed. Session identifiers are host
    coordination data and confer no cryptographic replay protection by
    themselves. Check each response with `submit`. A failed stage leaves
@@ -115,7 +116,8 @@ use test keys and synthetic resolved Cells. Run them with
 5. Save responses in acceptance order. Pass them to `resume` on the same
    prepared session to replay all checks. For an extension, prepare the new
    transaction independently. `extend_from` requires matching chain identity,
-   writer position and declaration, digest, predecessor commitments, explicit
+   writer position and declaration, resolved coordinates, digest, predecessor
+   commitments, explicit
    permission per response and renewed verification. The application must
    check the old and new transaction and reject unauthorized extensions.
    Request new signatures for remaining writers.
@@ -125,8 +127,37 @@ use test keys and synthetic resolved Cells. Run them with
    verifier, before claiming node acceptance.
 
 Use external construction and explicit verification for opaque signers,
-raw-slot writes, variable framing that needs witness reads, and other
-unsupported operations. The adapter has no implicit authority provider.
+raw-slot writes and unsupported operations. The adapter has no implicit
+authority provider.
+
+### Reads across changing witness sizes
+
+Each writer supplies a [Transcript](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/reads.rs).
+The ordered reads are part of the authorized plan. Each request includes
+the concrete packed transcript for independent digest and descriptor replay.
+The signing session identity uses `cellscript-packed-signing-session-v2`.
+Prepare a new session when changing plans. There is no import of v1 sessions.
+
+| Read | Bytes and prerequisites |
+| --- | --- |
+| `Packed` | An absolute range. If a seal can resize, the range must end before or at the witness vector start. |
+| `Witness` | One complete witness payload without the Molecule Bytes count. Wait for all writers in it and earlier slots that can move its start. |
+| `FramedWitness` | As above, with the current payload size as a little-endian u64 appended to the local prefix. It must be the first read and fit the 256-byte prefix limit. |
+| `Seal` | A named writer's final lock bytes. Wait for that writer and any preceding variable-width seals that can shift its position. |
+
+For a single extra witness, a standard wallet can supply the transaction
+hash, framed zero-normalized group head and any other fixed group material
+as its prefix, then read `FramedWitness { slot: 1 }`. The application
+checks the precise group, normalization and presence rules. Additional
+interleaved length words, arbitrary branches and external input resolution
+are outside this profile.
+
+The session checks the initial layout and re-resolves reads against the
+current serialized transaction before dispatch and after each response.
+A changed coordinate invalidates an imported response even if its digest
+is identical. Empty witness payloads occupy an explicit zero-length read.
+An absent slot rejects. A read of a resizable writer's own output or a
+cycle of structural dependencies rejects before dispatch.
 
 ## Cryptographic Policy Cell rotation
 
@@ -167,7 +198,10 @@ message, a different prehash or a historical signing convention.
    A hybrid cannot drop an algorithm. A changed verifier or encoding for
    a retained algorithm requires another policy contract.
 3. The second witness is a dedicated, canonical WitnessArgs. Its lock
-   field contains consecutive zero placeholders with exact declared sizes.
+   field contains consecutive zeros. Supply one nonzero placeholder width
+   per approval in `Transition::placeholders`. The final widths come from
+   the verifier contracts. A wallet reading the extra must bind its final
+   length and payload.
    Other fields must be absent. The plan binds signer requests to the
    network, deployed identity, interface, old Cell, old and new policies,
    rotation rule, raw transaction and ordered transcript. The binding is
