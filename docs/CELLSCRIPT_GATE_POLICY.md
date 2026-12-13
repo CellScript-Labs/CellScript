@@ -10,6 +10,13 @@ group exits and cycles. Keep the observer's memory reads out of resource
 comparisons.
 Signing authority and node execution require independent evidence.
 
+For [CPC execution review](CELLSCRIPT_SIGNING_TRANSCRIPT.md#reviewing-cpc-execution-before-dispatch),
+run `cargo test --locked -p cellscript-ckb-adapter`. Require the same
+typed message contract across all candidate sites. In downstream trials
+compare the selected caller to a fresh VM observation on both probe and
+signed bytes. Include a wrong caller with the same digest and a complete
+report supplied without a trace.
+
 For [shared Lock and Type status entries](CELLSCRIPT_PROTOCOL_BUNDLE.md#one-status-entry-for-lock-and-type-groups),
 run `cargo test --locked -p cellscript --lib --test policy_artifact_checker lock_and_type`.
 The focused tests compare machine bytes, execute both roles, exercise editor

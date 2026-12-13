@@ -576,10 +576,12 @@ message, a different prehash or a historical signing convention.
    for that assurance mode. The report cannot supply its own trust root.
    The adapter checks the manifest commitment and matches the executable,
    interface and typed semantics. Pass the result as
-   `Transition::signing_sites`. The policy requires a single packed hash
-   site in the selected Type action with the exact raw transaction span,
-   prefix width, empty suffix and domain above. A dynamic argument cannot
-   replace a checked literal. The application still verifies that the
+   `Transition::signing_sites`. `SigningSites::packed_type_sites` returns
+   the ordered operations in the selected Type action. The policy can
+   branch between distinct callers. Every caller must declare the same
+   exact raw transaction span, prefix width, empty suffix and domain above.
+   Repeated locations, raw Lock projections and mixed message contracts
+   fail before the first request. The application still verifies that the
    deployed policy enforces the prefix value and uses the digest.
    Each new preparation, including a change of witness reservations,
    needs its own binding. Pass a materialization, original
@@ -655,7 +657,7 @@ the raw transaction hash and the length and bytes of the zeroed head.
 The logical read of slot one includes its final u64 little-endian length.
 The application must pin the Lock program and authenticate the wallet.
 
-Call `transition.review_execution(&session, stage, decode, observe)`.
+Call `transition.review_execution(&session, stage, decode, select, observe)`.
 Use the same trusted state decoder as for `resolve`. Review runs before
 each signer call and again on the fully signed candidate. Each call
 resolves the plan anew and rechecks the session, accepted signatures,
@@ -668,9 +670,26 @@ unchanged. Stop dispatch on any error.
 | `SecpWallet(request)` | Require every approval and match its encoded bytes to the actual candidate. Independently reconstruct the standard wallet digest from the resolved input and current witnesses. The complete Type must accept before wallet dispatch. |
 | `Signed` | Require every response, including the wallet. Repeat the wallet check, execute the Type on these exact signed bytes and require success before calling `finish`. Accepted responses may have been restored in any dependency-valid order. |
 
-The trusted observer receives the exact transaction and Type Script.
-Run the selected group locally using the authentic dependencies. Report
-the full packed transaction hash, Type Script hash, executable data hash,
+The trusted selector receives the exact transaction that will run, including
+the probe's framed placeholders. Return `PolicySite { program, loaded, index }`
+using the independently admitted program, authenticated executable bytes
+and the index the policy should call. Derive the index before execution
+from the deployment policy and the current bytes. A selector for a
+single-site Type can use index zero. A policy that inspects proof bytes
+must select again after a response, restoration or extension. Two callers
+can produce the same digest, so a digest match cannot select the caller.
+
+The trusted observer receives that transaction, Type Script and a
+`PolicyTrace`. Run the selected group with the authentic dependencies.
+Feed `trace.step(pc, registers, read)` every parent VM instruction before
+execution, following the [observation contract](#checking-which-signing-operations-ran).
+Drop the trace before returning the `TypeExecution` report. The SDK
+finishes the capture against the first policy writer's actual request,
+including at the wallet and signed stages. It returns the single checked
+`Invocation`. Missing steps at the selected call, an unreturned helper,
+an extra call or a different caller invalidate the review.
+
+Report the full packed transaction hash, Type Script hash, executable data hash,
 one executed packed hash operation with its original arguments and result,
 every verifier invocation in execution order and the Type exit. For each
 call report the actual program data hash, algorithm, key identity, digest,

@@ -126,15 +126,16 @@ impl SigningSites {
         &self.sites
     }
 
-    /// Match one Type group against the expected deployment, public
-    /// interface and active preparation. Ambiguous operations fail closed.
-    pub fn single_type_site(
+    /// Bind every packed operation to the same deployed Type, public
+    /// interface and preparation. The caller must still select and check
+    /// the executed operation on each concrete transaction.
+    pub fn packed_type_sites(
         &self,
         prep: &ProtocolBundleReadyToSignEvidence,
         identity: [u8; 32],
         executable: [u8; 32],
         interface: [u8; 32],
-    ) -> Result<&Site> {
+    ) -> Result<Vec<&Site>> {
         let binding = &self.binding;
         ensure!(
             binding.bundle_hash == prep.bundle_hash
@@ -145,8 +146,15 @@ impl SigningSites {
                 && binding.interface == interface,
             "signing builder belongs to another preparation, Type or interface"
         );
-        let [site] = self.sites() else { anyhow::bail!("expected exactly one signing operation") };
-        site.packed().context("the selected operation is not a packed gather")
+        let mut locations = std::collections::BTreeSet::new();
+        self.sites()
+            .iter()
+            .map(|op| {
+                let site = op.packed().context("expected only packed Type operations")?;
+                ensure!(locations.insert((&site.entry, site.block, site.operation)), "repeated Type signing operation in builder");
+                Ok(site)
+            })
+            .collect()
     }
 }
 

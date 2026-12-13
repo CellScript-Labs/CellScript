@@ -11,6 +11,47 @@ fn transaction(bytes: &[u8]) -> TransactionView {
 }
 
 #[test]
+fn proof_dependent_callers_must_agree_before_any_approval() {
+    let blank = Site {
+        entry: "helper:blank".into(),
+        profile: PROFILE.into(),
+        block: 0,
+        operation: 6,
+        offsets: 0,
+        lengths: 1,
+        prefix: 2,
+        suffix: 3,
+        personalization: Personalization::Local { id: 4 },
+        digest: 5,
+        frames: vec![],
+        constraints: message_constraints(),
+    };
+    let proof = Site { entry: "helper:proof".into(), ..blank.clone() };
+    let tx = transaction(&[0; 64]);
+    let input = policy_transcript([1; 32], &tx).unwrap();
+    let check = |sites: &[&Site]| check_policy_sites(sites, &input, tx.data().as_slice());
+    check(&[&blank]).unwrap();
+    check(&[&blank, &proof]).unwrap();
+    assert!(check(&[]).is_err());
+    let edits: [fn(&mut Site); 8] = [
+        |s| s.profile = "unreviewed".into(),
+        |s| s.frames.push(Frame::Raw),
+        |s| s.personalization = Personalization::CkbDefaultHash,
+        |s| s.constraints.prefix = ByteConstraint::Width { length: 31 },
+        |s| s.constraints.suffix = ByteConstraint::Literal { bytes: vec![1] },
+        |s| s.constraints.personalization = ByteConstraint::Literal { bytes: b"other".to_vec() },
+        |s| s.constraints.offsets = ColumnConstraint::Dynamic,
+        |s| s.constraints.lengths = ColumnConstraint::Dynamic,
+    ];
+    for edit in edits {
+        let mut other = proof.clone();
+        edit(&mut other);
+        assert!(check(&[&blank, &other]).is_err());
+        assert!(check(&[&other, &blank]).is_err());
+    }
+}
+
+#[test]
 fn wallet_uses_only_the_zeroed_head_and_logical_framed_extra() {
     let empty = transaction(&[0]);
     assert!(secp_wallet_transcript(&empty).is_err());

@@ -553,17 +553,17 @@ fn prepared_builder_cannot_substitute_sites_or_move_between_transactions() {
     let sites = prep.signing_sites(&prep.bundle_hash, "token", &bytes).unwrap();
     assert_eq!(sites.sites(), &[site]);
     let interface = [0xee; 32];
-    assert!(sites.single_type_site(&prep, identity, executable, interface).is_ok());
-    assert!(sites.single_type_site(&prep, [0; 32], executable, interface).is_err());
-    assert!(sites.single_type_site(&prep, identity, [0; 32], interface).is_err());
-    assert!(sites.single_type_site(&prep, identity, executable, [1; 32]).is_err());
+    assert!(sites.packed_type_sites(&prep, identity, executable, interface).is_ok());
+    assert!(sites.packed_type_sites(&prep, [0; 32], executable, interface).is_err());
+    assert!(sites.packed_type_sites(&prep, identity, [0; 32], interface).is_err());
+    assert!(sites.packed_type_sites(&prep, identity, executable, [1; 32]).is_err());
     assert!(prep.signing_sites(&prep.bundle_hash, "auth", &bytes).is_err());
     assert!(prep.signing_sites("other", "token", &bytes).is_err());
     let (mut other, _) = prepare(52, &builder);
-    assert!(sites.single_type_site(&other, identity, executable, interface).is_err());
+    assert!(sites.packed_type_sites(&other, identity, executable, interface).is_err());
     other.bundle_hash.clone_from(&prep.bundle_hash);
     assert!(other.signing_sites(&prep.bundle_hash, "token", &bytes).is_err());
-    assert!(sites.single_type_site(&other, identity, executable, interface).is_err());
+    assert!(sites.packed_type_sites(&other, identity, executable, interface).is_err());
     for field in ["interface_hash", "artifact_hash", "typed_semantics_hash"] {
         let mut altered = builder.clone();
         altered[field] = "a".repeat(64).into();
@@ -571,6 +571,15 @@ fn prepared_builder_cannot_substitute_sites_or_move_between_transactions() {
         let changed = serde_json::to_vec(&altered).unwrap();
         assert!(rebound.signing_sites(&rebound.bundle_hash, "token", &changed).is_err(), "{field}");
     }
+    let mut branched = builder.clone();
+    let mut second = branched["signing_transcripts"][0].clone();
+    second["entry"] = "helper:other".into();
+    branched["signing_transcripts"].as_array_mut().unwrap().push(second);
+    let (both, _) = prepare(51, &branched);
+    let admitted = both.signing_sites(&both.bundle_hash, "token", &serde_json::to_vec(&branched).unwrap()).unwrap();
+    let sites_in_order = admitted.packed_type_sites(&both, identity, executable, interface).unwrap();
+    assert_eq!(sites_in_order.iter().map(|s| s.entry.as_str()).collect::<Vec<_>>(), ["helper:hash", "helper:other"]);
+    assert!(admitted.packed_type_sites(&prep, identity, executable, interface).is_err());
     let mut changed = builder;
     changed["signing_transcripts"][0]["constraints"]["prefix"]["length"] = 31.into();
     assert!(prep.signing_sites(&prep.bundle_hash, "token", &serde_json::to_vec(&changed).unwrap()).is_err());
@@ -581,7 +590,7 @@ fn prepared_builder_cannot_substitute_sites_or_move_between_transactions() {
         if n == 0 {
             assert!(checked.is_err());
         } else {
-            assert!(checked.unwrap().single_type_site(&rebound, identity, executable, interface).is_err());
+            assert!(checked.unwrap().packed_type_sites(&rebound, identity, executable, interface).is_err());
         }
     }
 }

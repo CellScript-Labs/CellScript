@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+[CPC signing reviews](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#reviewing-cpc-execution-before-dispatch)
+now select a caller from the concrete probe or signed transaction before
+execution. The adapter checks a shared message contract across all sites
+and requires the executed caller to match the selection, even when the
+digests agree. Update Rust integrations to supply the selector and feed
+the Type VM trace to `review_execution`. A report alone is insufficient.
+
 The [signing execution review](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#checking-which-signing-operations-ran)
 binds the four transaction hash helpers to ordered machine calls. The
 Rust SDK checks a concrete branch or repeated calls against the admitted

@@ -4,9 +4,35 @@
 //! check never installs a probe witness or supplies signature or chain evidence.
 use super::super::{Authority, Frame, Mode, Read, Request, Session, Transcript};
 use super::*;
-use cellscript_artifact_checker::{code_origin::SuppliedInputCell, transcript::resolved};
+use cellscript_artifact_checker::{
+    code_origin::SuppliedInputCell,
+    transcript::{
+        execution::{Capture, Expected, Invocation, Program},
+        resolved,
+    },
+};
 use ckb_types::bytes::Bytes;
-use std::num::NonZeroI8;
+use std::{cell::RefCell, num::NonZeroI8, rc::Rc, sync::Arc};
+
+/// Select from the authenticated program using the actual probe bytes,
+/// before the observer runs. Recompute the index after every seal change.
+pub struct PolicySite<'a> {
+    pub program: &'a Arc<Program>,
+    pub loaded: &'a [u8],
+    pub index: usize,
+}
+
+/// Feed the parent Type's pre-instruction states from one trusted VM
+/// generation. Drop the trace when the observer returns. The SDK owns
+/// completion, so the observer cannot substitute a different capture.
+pub struct PolicyTrace(Rc<RefCell<Capture>>);
+
+impl PolicyTrace {
+    pub fn step(&mut self, pc: u64, registers: &[u64], read: impl FnMut(u64, &mut [u8]) -> bool) -> Result<()> {
+        self.0.borrow_mut().step(pc, registers, read)?;
+        Ok(())
+    }
+}
 
 /// A serial execution probe follows the Type's verifier order even when the
 /// underlying signatures are independent. Pin the rejection code locally.
@@ -46,13 +72,14 @@ impl Transition<'_> {
     /// observe exactly one disposable probe or the complete candidate.
     /// The caller authenticates the observer, rejection code, decoder,
     /// verifier deployments, and the standard input Lock.
-    pub fn review_execution<A: Authority>(
+    pub fn review_execution<'p, A: Authority>(
         &self,
         session: &Session<'_, A>,
         stage: ReviewStage<'_>,
         decode: impl Fn(&[u8]) -> Result<Policy>,
-        observe: impl FnOnce(&TransactionView, &Script) -> Result<TypeExecution>,
-    ) -> Result<()> {
+        select: impl FnOnce(&TransactionView) -> Result<PolicySite<'p>>,
+        observe: impl FnOnce(&TransactionView, &Script, PolicyTrace) -> Result<TypeExecution>,
+    ) -> Result<Invocation> {
         let plan = self.resolve(session.preparation(), session.unsigned(), decode)?;
         let count = plan.approvals.len();
         let [wallet] = session.writers().strip_prefix(plan.writers.as_slice()).context("CPC writer plan changed")? else {
@@ -92,8 +119,30 @@ impl Transition<'_> {
             let review = resolved::review(probe.data().as_slice(), &[cell], lock_hash, resolved::Profile::SecpSighash {})?;
             ensure!(review.digest == request.message.digest()?, "CPC wallet digest changed");
         }
-        let observed = observe(&probe, self.policy_type)?;
-        observed.check(&probe, self.policy_type, &plan, approved, exit)
+        // The last request belongs to the wallet, whose message is different.
+        // Every policy member explicitly signs the same prehash as writer 0.
+        let request = if approved == 0 {
+            ready.iter().find(|request| request.writer == 0).context("missing first CPC request")?
+        } else {
+            &session.response(0).context("missing first CPC approval")?.request
+        };
+        let PolicySite { program, loaded, index } = select(&probe)?;
+        let site = self.signing_sites.sites().get(index).and_then(|op| op.packed()).context("unknown CPC signing site")?;
+        request.check_packed_site(site, &probe)?;
+        let group = crate::ScriptRef { role: crate::ScriptRole::Type, script: self.policy_type.clone() };
+        let capture = self.signing_sites.capture_execution(program, &group, loaded, &probe, 1)?;
+        let shared = Rc::new(RefCell::new(capture));
+        let observed = observe(&probe, self.policy_type, PolicyTrace(shared.clone()))?;
+        observed.check(&probe, self.policy_type, &plan, approved, exit)?;
+        let capture = Rc::into_inner(shared).context("CPC observer retained the execution trace")?.into_inner();
+        let review = capture.finish(probe.data().as_slice(), &[Expected::Packed { site: index, transcript: &request.transcript }])?;
+        let mut calls = review.calls.into_iter();
+        let call = calls.next().context("missing CPC signing call")?;
+        ensure!(
+            calls.next().is_none() && call.site == index && call.descriptor == request.descriptor && call.digest == observed.digest,
+            "CPC execution differs from the policy request"
+        );
+        Ok(call)
     }
 }
 

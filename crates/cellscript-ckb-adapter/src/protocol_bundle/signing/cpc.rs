@@ -6,7 +6,9 @@
 use super::{lock_at, validate_prepared_unsigned_transaction, ProtocolBundleReadyToSignEvidence, Seal, Writer, MAX_SEAL, MAX_WRITERS};
 use crate::{protocol_bundle_live_resolution_evidence, ProtocolBundleLiveCellObservation, ProtocolBundleMaterializationEvidence};
 use anyhow::{ensure, Context, Result};
-use cellscript_artifact_checker::transcript::{ByteConstraint, ColumnConstraint, Constraints, Coordinate, PackedTranscript, Span};
+use cellscript_artifact_checker::transcript::{
+    ByteConstraint, ColumnConstraint, Constraints, Coordinate, PackedTranscript, Personalization, Site, Span, PROFILE,
+};
 use ckb_hash::blake2b_256;
 use ckb_types::{
     core::{ScriptHashType, TransactionView},
@@ -19,7 +21,7 @@ use std::collections::BTreeSet;
 mod encoding;
 mod execution;
 pub use encoding::SealEncoding;
-pub use execution::{secp_wallet_transcript, ReviewStage, TypeExecution, VerifierCall};
+pub use execution::{secp_wallet_transcript, PolicySite, PolicyTrace, ReviewStage, TypeExecution, VerifierCall};
 
 pub const DOMAIN: &[u8] = b"cs-cpc-auth-v1";
 
@@ -47,6 +49,25 @@ fn message_constraints() -> Constraints {
         offsets: ColumnConstraint::Ordered { values: vec![Coordinate::Literal { value: 12 }] },
         lengths: ColumnConstraint::Ordered { values: vec![Coordinate::PackedU32Le { offset: 8, subtract: 12, add: 0 }] },
     }
+}
+
+// A proof may change the executed caller. Before requesting any signature
+// require the same message contract on every possible branch. Validate
+// coordinates and hash the raw transaction once, independent of site count.
+fn check_policy_sites(sites: &[&Site], input: &PackedTranscript, packed: &[u8]) -> Result<()> {
+    let first = sites.first().context("missing CPC signing operation")?;
+    let constraints = message_constraints();
+    for site in sites {
+        ensure!(
+            site.profile == PROFILE
+                && site.frames.is_empty()
+                && matches!(site.personalization, Personalization::Local { .. })
+                && site.constraints == constraints,
+            "all CPC branches must use the exact typed raw transaction hash contract"
+        );
+    }
+    first.digest(input, packed)?;
+    Ok(())
 }
 
 /// An algorithm identifier is interpreted by the pinned verifier contract.
@@ -202,10 +223,9 @@ impl Transition<'_> {
         let approvals = next.approvals(previous.as_ref(), self.rotation)?;
         let identity: [u8; 32] = self.policy_type.calc_script_hash().unpack();
         let executable = self.policy_type.code_hash().unpack();
-        let site = self.signing_sites.single_type_site(prep, identity, executable, self.interface)?;
+        let sites = self.signing_sites.packed_type_sites(prep, identity, executable, self.interface)?;
         let transcript = policy_transcript(identity, tx)?;
-        ensure!(site.constraints == message_constraints(), "CPC requires the exact typed raw transaction hash contract");
-        site.digest(&transcript, tx.data().as_slice())?;
+        check_policy_sites(&sites, &transcript, tx.data().as_slice())?;
         let state = super::canonical_hash(
             "cellscript-cpc-rotation-v2",
             &(

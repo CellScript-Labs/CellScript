@@ -254,7 +254,7 @@ fn direct_lock_builder_binds_typed_operation_and_materialized_inputs() {
     let sites = ev.signing_sites(&ev.bundle_hash, "auth", &bytes).unwrap();
     let prep = protocol_bundle_ready_to_sign_evidence(tx, ev, &f.live, &f.dependencies).unwrap();
     assert_eq!(prep.signing_sites(&ev.bundle_hash, "auth", &bytes).unwrap().sites(), sites.sites());
-    assert!(sites.single_type_site(&prep, [0; 32], [0; 32], [0; 32]).is_err());
+    assert!(sites.packed_type_sites(&prep, [0; 32], [0; 32], [0; 32]).is_err());
     assert!(ev.signing_sites("wrong", "auth", &bytes).is_err());
     assert!(ev.signing_sites(&ev.bundle_hash, "token", &bytes).is_err());
     manifest["signing_transcripts"][0]["kind"] = "packed".into();
