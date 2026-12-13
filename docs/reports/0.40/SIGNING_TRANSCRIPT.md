@@ -633,6 +633,30 @@ Fresh sessions matched the recorded packed candidates at 136
 checkpoints across ten transitions. These are offline comparisons
 against the two earlier deployments. No v6 session was imported.
 
+### Reconstructing policy approvals in the wallet
+
+The [wallet study](https://github.com/CellScript-Labs/cellscript-cobuild/tree/c76e8a25bd52e74616f405ffc6517e02f140089a/research/policy-sdk)
+used [8c3d4cfb0](https://github.com/CellScript-Labs/CellScript/commit/8c3d4cfb0c8118d7bff91e79ebd5ba64617dfc30)
+on two new local CKB deployments. Each committed five transitions.
+Each node rejected 21 Type controls and one stale wallet signature.
+Rotating both keys consumed 16,750,485 and 16,749,124 cycles for the
+complete transactions. The two transactions used different OutPoints
+and proofs. The wallet review runs off chain.
+
+In each ELF assurance mode the generated SDK matched the Rust approval
+order, signing descriptor, CPC digest, rotation context and standard
+wallet digest for all ten signed transactions. It checked 22 approval
+ranges and 20 unsigned proposals and rejected 128 malformed reviews.
+Compact and maximum-width reservations produced the same policy
+commitments. A proof byte change altered the standard wallet message
+and preserved the CPC digest. A network change altered the rotation
+context and preserved the digest.
+
+The [review API](../../CELLSCRIPT_SIGNING_TRANSCRIPT.md#reviewing-cpc-transitions-in-a-generated-wallet)
+requires trusted live inputs, a pinned Type and an application decoder.
+It reconstructs the required approvals. Separate verifier execution
+establishes whether the supplied signatures satisfy them.
+
 ## Feedback register
 
 | Observation | Reproduction and disposition |
