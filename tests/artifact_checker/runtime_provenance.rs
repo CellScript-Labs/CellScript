@@ -694,6 +694,49 @@ pub action inspect(witness index: u64, witness expected: Hash) -> u64 {
 }
 
 #[test]
+fn checker_binds_input_header_presence_to_item_missing_and_exact_length() {
+    let fixture = Fixture::from_result(
+        compile(
+            r#"
+module input_headers;
+pub action inspect() { require ckb::input_has_header(source::group_input(0)); }
+"#,
+            CompileOptions {
+                edition: CURRENT_EDITION,
+                target: Some("riscv64-elf".to_string()),
+                target_profile: Some("ckb".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap(),
+    );
+    fixture.check().unwrap();
+    let site = fixture.record.syscall_sites.iter().find(|s| s.contract == "ckb-input-has-header-v1").unwrap();
+    let decoded = parse_elf(&fixture.artifact, CheckerBudgets::default().instructions).unwrap();
+    // Capacity, index, source, status discriminants, exact length and both results.
+    for delta in [-32_i64, -16, -12, 4, 12, 36, 44, 52] {
+        let address = site.address.checked_add_signed(delta).unwrap();
+        let instruction = decoded.instructions.iter().find(|i| i.address == address).unwrap();
+        let mut changed = fixture.clone();
+        changed.replace_machine_word(address, instruction.word ^ (1 << 20));
+        assert!(changed.check().is_err(), "rebound input header mutation at {delta}");
+    }
+    let mut changed = fixture.clone();
+    for pointer in ["/runtime/ckb_runtime_accesses", "/actions/0/ckb_runtime_accesses"] {
+        let accesses = changed.metadata.pointer_mut(pointer).and_then(Value::as_array_mut).unwrap();
+        let access = accesses.iter_mut().find(|a| a["operation"] == "input-has-header").unwrap();
+        access["source"] = Value::String("HeaderDep".into());
+    }
+    changed.rebind_sidecars();
+    assert_code(&changed, CheckerRejectionCode::V2410MetadataBindingMismatch);
+    let mut wrong_site = fixture.clone();
+    let site = wrong_site.record.syscall_sites.iter_mut().find(|s| s.contract == "ckb-input-has-header-v1").unwrap();
+    site.buffer_limit_bytes = 208;
+    wrong_site.rebind_sidecars();
+    assert_code(&wrong_site, CheckerRejectionCode::V2417SyscallContractInvalid);
+}
+
+#[test]
 fn checker_binds_cell_creation_header_sources_and_exact_hash_extent() {
     let fixture = Fixture::from_result(
         compile(

@@ -357,6 +357,8 @@ complete Script args, raw byte comparisons, optional WitnessArgs fields and
 bounded word reads. A caller can match the status before reading a value.
 The first executed failed guard determines the mapped error. A fatal VM
 read during expression evaluation keeps its original failure code.
+For an input creation header, [`ckb::input_has_header(input)`](CELLSCRIPT_BYTE_ACCESS.md#detecting-a-missing-input-header)
+exposes absence as a boolean before reading a field.
 
 ### Fixed byte construction
 

@@ -1,6 +1,50 @@
 use super::super::{ckb_abi, CellScriptRuntimeError, CodeGenerator};
 
 impl CodeGenerator {
+    pub(super) fn emit_runtime_input_has_header(&mut self, enabled: bool) {
+        self.emit_global("__ckb_input_has_header");
+        self.emit_label("__ckb_input_has_header");
+        if !enabled {
+            self.emit_process_failure(CellScriptRuntimeError::SyscallFailed);
+            return;
+        }
+        let invalid = self.fresh_label("input_header_invalid_source");
+        let absent = self.fresh_label("input_header_absent");
+        let malformed = self.fresh_label("input_header_malformed");
+        let done = self.fresh_label("input_header_done");
+        self.emit_stack_adjustment(-16);
+        self.emit_decode_input_source_view_to_t1_t2(&invalid);
+        // LOAD_HEADER with capacity zero writes the available byte count.
+        // No header bytes are copied. t1/t2 hold the checked index and source.
+        self.emit_stack_store("zero", 0);
+        self.emit_sp_addi("a0", 8);
+        self.emit_sp_addi("a1", 0);
+        self.emit("li a2, 0");
+        self.emit("mv a3, t1");
+        self.emit("mv a4, t2");
+        self.emit(format!("li a7, {}", self.runtime_abi().load_header));
+        self.emit("ecall");
+        self.emit(format!("li t0, {}", ckb_abi::syscall_error::ITEM_MISSING));
+        self.emit(format!("beq a0, t0, {absent}"));
+        self.emit(format!("li t0, {}", ckb_abi::syscall_error::INDEX_OUT_OF_BOUND));
+        self.emit(format!("beq a0, t0, {invalid}"));
+        self.emit_return_on_syscall_error(CellScriptRuntimeError::SyscallFailed);
+        self.emit_stack_load("t0", 0);
+        self.emit(format!("li t1, {}", ckb_abi::header::SERIALIZED_SIZE));
+        self.emit(format!("bne t0, t1, {malformed}"));
+        self.emit("li a0, 1");
+        self.emit(format!("j {done}"));
+        self.emit_label(&absent);
+        self.emit("li a0, 0");
+        self.emit_label(&done);
+        self.emit_stack_adjustment(16);
+        self.emit("ret");
+        self.emit_label(&invalid);
+        self.emit_process_failure(CellScriptRuntimeError::CkbSourceViewInvalid);
+        self.emit_label(&malformed);
+        self.emit_process_failure(CellScriptRuntimeError::ExactSizeMismatch);
+    }
+
     pub(super) fn emit_runtime_header_field_u64(
         &mut self,
         symbol: &str,

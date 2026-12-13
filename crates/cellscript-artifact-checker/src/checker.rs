@@ -771,6 +771,7 @@ fn validate_runtime_access_provenance_metadata(
         }
     }
     validate_header_dep_runtime_accesses(&module_accesses, &typed_handles, typed_semantics)?;
+    validate_input_header_queries(&module_accesses, typed_semantics)?;
     validate_creation_header_runtime_accesses(&module_accesses, &typed_handles, typed_semantics)?;
     validate_dependency_data_runtime_accesses(&module_accesses, &typed_handles, typed_semantics)?;
     validate_script_hash_runtime_accesses(&module_accesses, typed_semantics)?;
@@ -1266,6 +1267,34 @@ fn validate_header_dep_runtime_accesses(
                 )));
             }
         }
+    }
+    Ok(())
+}
+
+fn validate_input_header_queries(accesses: &[RuntimeAccess], semantics: &TypedSemanticRecord) -> Result<(), CheckerError> {
+    let mut queries = accesses.iter().filter(|a| a.operation == "input-has-header");
+    for op in semantics.entries.iter().flat_map(|e| &e.blocks).flat_map(|b| &b.operations) {
+        let Some(call) = op.call.as_ref().filter(|call| call.target == "__ckb_input_has_header") else { continue };
+        if call.contract != "versioned-runtime-helper"
+            || call.return_type != "bool"
+            || !matches!(op.operands.as_slice(), [view] if (view.ty == "u64" || view.ty.starts_with("InputView<"))
+                && call.params == [view.ty.as_str()])
+        {
+            return Err(metadata_binding_error("input header presence requires one input selector and a boolean result"));
+        }
+        let Some(access) = queries.next() else {
+            return Err(metadata_binding_error("missing input header presence access"));
+        };
+        if access.source != "Input/GroupInput"
+            || access.syscall != "LOAD_HEADER"
+            || access.binding != "ckb::input_has_header"
+            || access.provenance.range.kind != "not-applicable"
+        {
+            return Err(metadata_binding_error("input header presence requires a length-only LOAD_HEADER query"));
+        }
+    }
+    if queries.next().is_some() {
+        return Err(metadata_binding_error("unexpected input header presence access"));
     }
     Ok(())
 }

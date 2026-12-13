@@ -1088,6 +1088,7 @@ fn ckb_v014_runtime_access(func: &str) -> Option<(&'static str, &'static str, &'
         "__ckb_cell_type_size" => Some(("cell-type-script-size", "LOAD_CELL_BY_FIELD", "SourceView", "ckb::cell_type_size")),
         "__ckb_cell_lock_u8" => Some(("cell-lock-script-byte", "LOAD_CELL_BY_FIELD", "SourceView", "ckb::cell_lock_u8")),
         "__ckb_cell_type_u8" => Some(("cell-type-script-byte", "LOAD_CELL_BY_FIELD", "SourceView", "ckb::cell_type_u8")),
+        "__ckb_input_has_header" => Some(("input-has-header", "LOAD_HEADER", "Input/GroupInput", "ckb::input_has_header")),
         "__ckb_input_since_at" => Some(("input-since-at", "LOAD_INPUT_BY_FIELD", "SourceView", "ckb::input_since_at")),
         "__ckb_cell_count" => Some(("cell-source-count", "LOAD_CELL_BY_FIELD", "SourceView", "ckb::cell_count")),
         "__ckb_cell_has_type" => Some(("cell-type-presence", "LOAD_CELL_BY_FIELD", "SourceView", "ckb::cell_has_type")),

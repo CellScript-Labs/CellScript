@@ -770,6 +770,12 @@ pub(super) fn body_ckb_runtime_features(
                 }
                 ir::IrInstruction::Call { func, .. }
                     if func.runtime_helper()
+                        == Some(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbInputHasHeader) =>
+                {
+                    features.insert("ckb-input-header-presence".to_string());
+                }
+                ir::IrInstruction::Call { func, .. }
+                    if func.runtime_helper()
                         == Some(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbInputSinceAt) =>
                 {
                     features.insert("ckb-input-since".to_string());

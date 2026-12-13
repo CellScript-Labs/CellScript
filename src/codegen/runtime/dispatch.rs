@@ -673,6 +673,7 @@ impl CodeGenerator {
                 S::CkbCellLockU8 => self.emit_runtime_exact_byte_word_helper(name, RuntimeByteSource::CellLock, 1, enabled),
                 S::CkbCellTypeU8 => self.emit_runtime_exact_byte_word_helper(name, RuntimeByteSource::CellType, 1, enabled),
                 S::CkbInputSinceAt => self.emit_runtime_input_since_at(enabled),
+                S::CkbInputHasHeader => self.emit_runtime_input_has_header(enabled),
                 S::CkbCellDataU32Le => self.emit_runtime_exact_byte_word_helper(name, RuntimeByteSource::CellData, 4, enabled),
                 S::CkbCellDataU64Le => self.emit_runtime_exact_byte_word_helper(name, RuntimeByteSource::CellData, 8, enabled),
                 S::DaoAccumulatedRate => self.emit_runtime_dao_accumulated_rate_helper(enabled),

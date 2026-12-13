@@ -804,6 +804,13 @@ impl TypeChecker<'_> {
                             }
                             Type::Array(Box::new(Type::U8), 32)
                         }
+                        ("ckb", "input_has_header") => {
+                            self.validate_builtin_arity(name, 1, arg_types, call.span)?;
+                            if !Self::is_input_view_type(&arg_types[0]) {
+                                return Err(CompileError::new("ckb::input_has_header expects an Input or GroupInput view", call.span));
+                            }
+                            Type::Bool
+                        }
                         ("ckb", "cell_lock_args_empty" | "cell_type_args_empty" | "cell_has_type") => {
                             self.validate_builtin_arity(name, 1, arg_types, call.span)?;
                             if !Self::is_cell_view_type(&arg_types[0]) {

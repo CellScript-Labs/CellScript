@@ -22,6 +22,7 @@ mod exact_cache;
 mod guarded_writes;
 mod hash_fields;
 mod header_hash;
+mod input_header;
 mod lifetime;
 mod memory_hashes;
 mod out_point_hash;
@@ -43,6 +44,7 @@ pub(crate) use cell_read_hashes::validate_all as validate_cell_data_reads;
 pub(crate) use hash_fields::validate as validate_hash_property_runtime;
 pub(crate) use header_hash::CREATION_OWNER as CREATION_HEADER_HASH_OWNER;
 pub(crate) use header_hash::OWNER as HEADER_HASH_OWNER;
+pub(crate) use input_header::OWNER as INPUT_HEADER_OWNER;
 pub(crate) use parameters::checked_incoming_stack_words;
 pub(crate) use scalar_status::validate_all as validate_scalar_status_calls;
 
@@ -66,6 +68,9 @@ pub(crate) fn validate(
     // A runtime identity never substitutes for its complete arithmetic body,
     // including in programs that need no nested-memory caller summary.
     product_buffers::validate_all(record, elf)?;
+    if record.entries.iter().any(|entry| entry.id == INPUT_HEADER_OWNER) {
+        input_header::validate(record, elf)?;
+    }
     for owner in [header_hash::OWNER, header_hash::CREATION_OWNER] {
         if record.entries.iter().any(|entry| entry.id == owner) {
             header_hash::validate(record, elf, owner)?;

@@ -291,6 +291,7 @@ helpers! {
         CkbCellDataU64Le => ("__ckb_cell_data_u64_le", "SourceView cell data little-endian u64 read", ScalarZeroStatusOrAbort, RuntimeAvailability::Implemented),
         DaoAccumulatedRate => ("__dao_accumulated_rate", "DAO accumulated rate from HeaderDep SourceView", ScalarStatusA1, RuntimeAvailability::Implemented),
         DaoInputAccumulatedRate => ("__dao_input_accumulated_rate", "DAO accumulated rate from an Input/GroupInput committed header", ScalarStatusA1, RuntimeAvailability::Implemented),
+        CkbInputHasHeader => ("__ckb_input_has_header", "Input/GroupInput committed header presence", ScalarOrAbort, RuntimeAvailability::Implemented),
         DaoHasDaoType => ("__dao_has_dao_type", "DAO type hash classifier", ScalarStatusA1, RuntimeAvailability::Implemented),
         DaoIsDepositData => ("__dao_is_deposit_data", "DAO deposit data classifier", ScalarStatusA1, RuntimeAvailability::Implemented),
         DaoIsWithdrawalRequestData => ("__dao_is_withdrawal_request_data", "DAO withdrawal request data classifier", ScalarStatusA1, RuntimeAvailability::Implemented),
@@ -508,7 +509,7 @@ mod coverage_tests {
             );
             assert_eq!(document.matches(&row).count(), 1, "helper coverage index drift: {row}");
         }
-        assert_eq!(RuntimeHelper::ALL.len(), 231, "review coverage when helper inventory changes");
+        assert_eq!(RuntimeHelper::ALL.len(), 232, "review coverage when helper inventory changes");
         assert_eq!(RuntimeHelper::ALL.iter().filter(|helper| !helper.has_standalone_symbol()).count(), 8);
     }
 }

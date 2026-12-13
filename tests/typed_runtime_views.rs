@@ -570,6 +570,83 @@ fn persistent_runtime_view_fixture() -> ckb_script_runner::CkbVmFixture {
 }
 
 #[test]
+fn input_header_presence_distinguishes_missing_headers_from_invalid_coordinates() {
+    let source = r#"
+module runtime_views::header_presence;
+error History { Missing = 2, WrongHeader = 18, }
+fn present(input: u64) -> bool { return ckb::input_has_header(input); }
+pub action inspect() {
+    require !present(source::input(0)) else History::WrongHeader;
+    require present(source::group_input(0)) else History::Missing;
+    require dao::input_accumulated_rate(source::group_input(0)) == 123;
+}
+"#;
+    let mut fixture = ckb_script_runner::build_dao_fixture(Bytes::new(), 123, 2, 1);
+    fixture.header_dao_fields.insert(0, [17; 32]);
+    fixture.current_type_script_input_indices = vec![1];
+    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        let options = CompileOptions {
+            target: Some("riscv64-elf".into()),
+            target_profile: Some("ckb".into()),
+            diagnostics,
+            ..Default::default()
+        };
+        let checked =
+            compile_with_executable_surface_policy(source, options.clone(), ExecutableSurfacePolicy::DenyFailClosed).unwrap();
+        checked.validate().unwrap();
+        assert!(checked
+            .metadata
+            .runtime
+            .ckb_runtime_accesses
+            .iter()
+            .any(|a| a.operation == "input-has-header" && a.syscall == "LOAD_HEADER"));
+        let elf = strip_vm_abi_trailer(&checked.artifact_bytes);
+        for (indices, expected) in [(vec![1], 0), (vec![], 2), (vec![0], 18), (vec![0, 1], 18)] {
+            let run = execute_cellscript_script_with_transaction_transform(elf, &fixture, |tx, _| {
+                let deps = indices.iter().map(|&i| tx.header_deps().get(i).unwrap()).collect();
+                tx.as_advanced_builder().set_header_deps(deps).build()
+            });
+            assert_eq!(run.exit_code, expected, "{indices:?}: {run:?}");
+        }
+        for invalid in ["source::input(2)", "source::group_input(1)", "source::output(0)"] {
+            let program = source.replace("!present(source::input(0))", &format!("!present({invalid})"));
+            let result = cellscript::compile(&program, options.clone()).unwrap();
+            let run = execute_cellscript_script(&result.artifact_bytes, &fixture);
+            assert_eq!(run.exit_code, 44, "{invalid}: {run:?}");
+        }
+        let forged = source.replace("source::input(0)", "0");
+        let err = cellscript::compile(&forged, options).unwrap_err();
+        assert_eq!(err.code.as_deref(), Some("E1016"), "{err:?}");
+    }
+}
+
+#[test]
+fn input_header_presence_accepts_typed_inputs_and_short_circuits_the_rate_read() {
+    let source = r#"
+module runtime_views::typed_history;
+error History { WrongRate = 19, }
+resource State has store { value: u64, }
+pub action inspect() {
+    let selected = ckb::input::<State>(0);
+    require !ckb::input_has_header(selected) || dao::input_accumulated_rate(selected) == 123
+        else History::WrongRate;
+}
+"#;
+    let checked = compile(source);
+    checked.validate().unwrap();
+    let fixture = ckb_script_runner::build_dao_fixture(Bytes::new(), 124, 1, 1);
+    let run = execute_cellscript_script(&checked.artifact_bytes, &fixture);
+    assert_eq!(run.exit_code, 19, "{run:?}");
+    let missing = execute_cellscript_script_with_transaction_transform(&checked.artifact_bytes, &fixture, |tx, _| {
+        tx.as_advanced_builder().set_header_deps(Vec::new()).build()
+    });
+    assert_eq!(missing.exit_code, 0, "{missing:?}");
+    let wrong = source.replace("ckb::input::<State>(0)", "ckb::output::<State>(0)");
+    let err = cellscript::compile(&wrong, Default::default()).unwrap_err();
+    assert!(err.message.contains("input_has_header") && err.span.line > 0, "{err:?}");
+}
+
+#[test]
 fn typed_header_hash_uses_the_complete_selected_packed_header() {
     let result = compile(
         r#"

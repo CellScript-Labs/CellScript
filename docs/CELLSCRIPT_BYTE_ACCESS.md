@@ -18,6 +18,7 @@ and interface versions.
 | `witness::lock_exact32`, `input_type_exact32`, `output_type_exact32` | The complete selected field must contain exactly 32 payload bytes; other fields may be larger |
 | `witness::bounded_raw`, `bounded_lock`, `bounded_entry`, `bounded_output_type` | A complete read-only byte view with an explicit maximum, source and full length |
 | `ckb::input_out_point_index`, `input_out_point_tx_hash_low` | An index or low hash word from an exact 36-byte OutPoint; a failed read cannot publish its scalar value |
+| `ckb::input_has_header(input)` | Whether the input's creation header is available through the transaction header dependencies. Only `ITEM_MISSING` yields `false`. |
 | `ckb::cell_lock_hash_low`, `cell_type_hash_low` | The low word of a Script hash; missing Type Scripts and failed reads reject |
 
 Consensus DATA_HASH and BLAKE2b of Cell data are different operations. An empty
@@ -33,6 +34,31 @@ raw bytes. Exact/prefix/suffix Script requirements compare explicit bytes.
 Low-word getters omit the remaining hash bytes and cannot establish complete
 identity. Source coordinates identify where a read occurs; the application
 still checks identity and authority. HeaderDep is not a Cell-data source.
+
+### Detecting a missing input header
+
+Use this guard when the protocol assigns a specific error to an absent
+creation header. It checks the selected input, even when the transaction
+lists unrelated header dependencies.
+
+```cellscript
+module history;
+error History { Missing = 2, }
+pub action verify() {
+    let input = source::group_input(0);
+    require ckb::input_has_header(input) else History::Missing;
+    require dao::input_accumulated_rate(input) > 0;
+}
+```
+
+An absolute input, a group input or an immutable typed input view supplies
+the coordinate. The predicate issues one zero-capacity `LOAD_HEADER` and
+checks the reported 208-byte width. A missing header returns `false`.
+An invalid source or out-of-range index stops with 44, an unexpected width
+with 4 and another syscall error with 1. The [node's source selection](https://github.com/nervosnetwork/ckb/blob/f7fa4436737756f97a24e254f22c13a36316ecea/script/src/syscalls/load_header.rs#L56-L109)
+distinguishes an absent header from an invalid input. Only a successful
+guard reaches the rate reader in this example. The rate reader performs
+its own load, so omit the guard when its terminal failure is sufficient.
 
 ## Fallible source reads
 

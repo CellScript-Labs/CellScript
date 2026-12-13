@@ -4,7 +4,7 @@ Status: current coverage inventory, 2026-12-13. This inventories assurance;
 it does not claim complete runtime-body verification or source equivalence.
 
 The [closed registry](../src/runtime_contract.rs)
-contains 231 helper contracts across 12 return conventions, including eight
+contains 232 helper contracts across 12 return conventions, including eight
 inline contracts. Counts below include inline and deferred/failing contracts.
 They count descriptions, not independent proofs. The checker test
 `runtime_abi_coverage_inventory_matches_documented_counts` binds these counts to
@@ -13,7 +13,7 @@ the actual registry and requires an explicit row for every convention.
 | Return convention | Helpers | Return obligation | Independent machine evidence and explicit limit |
 | --- | ---: | --- | --- |
 | `ScalarValue` | 11 | Result in a0 | Selected fixed memory/hash dependency bodies have pinned complete shapes; there is no generic proof of every scalar helper's value. |
-| `ScalarOrAbort` | 19 | Result in a0; failures terminate internally | Bounded header, witness and profile recognizers cover their admitted paths. The exact child result has a machine-body and call-site proof. Raw IPC read and inherited-fd have focused VM controls. |
+| `ScalarOrAbort` | 20 | Result in a0; failures terminate internally | Bounded header, witness and profile recognizers cover their admitted paths. The exact child result has a machine-body and call-site proof. Raw IPC read and inherited-fd have focused VM controls. |
 | `ScalarZeroStatusOrAbort` | 16 | Value in a0 and zero in a1; failure aborts | Typed Cell property recognizers validate capacity/data-size bodies and caller transport; the compiler inventory requires decoded normal returns to establish zero in a1. This regression is separate from production body admission and memory-content proof. |
 | `ScalarStatusA1` | 53 | a0 valid only after checking a1 | Four legacy getters have complete helper and incoming-guard decoding; typed property recognizers cover additional named shapes. No generic decoder covers all 53. |
 | `StatusA0` | 59 | Caller interprets a0; EXEC may return only on failure | Selected membership/instance/handle/profile paths are checked separately. No single class-wide proof establishes successful status semantics. |
@@ -207,6 +207,7 @@ above to each row. No unlisted helper can acquire an implicit ABI contract.
 | `__ckb_header_epoch_number` | `ScalarOrAbort` | standalone |
 | `__ckb_header_epoch_start_block_number` | `ScalarOrAbort` | standalone |
 | `__ckb_inherited_fd` | `ScalarOrAbort` | standalone |
+| `__ckb_input_has_header` | `ScalarOrAbort` | standalone |
 | `__ckb_input_out_point_index` | `ScalarStatusA1` | standalone |
 | `__ckb_input_out_point_tx_hash` | `BufferStatusA0` | standalone |
 | `__ckb_input_out_point_tx_hash_low` | `ScalarStatusA1` | standalone |

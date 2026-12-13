@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+[`ckb::input_has_header`](docs/CELLSCRIPT_BYTE_ACCESS.md#detecting-a-missing-input-header)
+lets an action assign a protocol failure to an unavailable input creation
+header. The independent checker verifies the source selection, zero-capacity
+query, status branches and exact length check. Invalid input coordinates
+remain terminal.
+
 E1016 now locates the Cell reader when a literal or arithmetic expression
 lacks source evidence. The diagnostic explains how to select an input by
 transaction or group index. A helper parameter that lacks evidence still

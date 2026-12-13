@@ -308,6 +308,8 @@ pub(crate) fn build_verified_artifact_boundary(
                     "ckb-cell-creation-header-hash-v1",
                     crate::ckb_abi::header::SERIALIZED_SIZE as u32,
                 )),
+                // Only the eight-byte length slot is writable by LOAD_HEADER.
+                "runtime:__ckb_input_has_header" => Some((crate::ckb_abi::syscall::LOAD_HEADER, "ckb-input-has-header-v1", 8)),
                 "runtime:__ckb_header_dep_timestamp_millis" => {
                     Some((crate::ckb_abi::syscall::LOAD_HEADER, "ckb-header-dep-timestamp-millis-v1", 208))
                 }
@@ -318,10 +320,10 @@ pub(crate) fn build_verified_artifact_boundary(
                     (
                         Some(syscall_number),
                         contract.to_string(),
-                        if contract == "ckb-cell-creation-header-hash-v1" {
-                            "SourceView/source=Input|GroupInput|CellDep"
-                        } else {
-                            "HeaderDepView/source=HeaderDep"
+                        match contract {
+                            "ckb-cell-creation-header-hash-v1" => "SourceView/source=Input|GroupInput|CellDep",
+                            "ckb-input-has-header-v1" => "SourceView/source=Input|GroupInput",
+                            _ => "HeaderDepView/source=HeaderDep",
                         }
                         .to_string(),
                         "u32-source-view".to_string(),

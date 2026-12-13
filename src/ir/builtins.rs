@@ -1122,6 +1122,15 @@ impl IrGenerator<'_> {
                 "ckb::trusted_spawn_read_cell_dep_bytes" if call.args.len() == 3 => {
                     self.lower_trusted_external_call("spawn-wait", "__ckb_spawn_read_cell_dep_bytes", call, current, blocks, vars)
                 }
+                "ckb::input_has_header" if call.args.len() == 1 => self.lower_simple_runtime_call(
+                    "__ckb_input_has_header",
+                    "input_has_header",
+                    IrType::Bool,
+                    &call.args,
+                    current,
+                    blocks,
+                    vars,
+                ),
                 "ckb::cell_count" | "ckb::cell_has_type" if call.args.len() == 1 => self.lower_simple_runtime_call(
                     if name == "ckb::cell_count" { "__ckb_cell_count" } else { "__ckb_cell_has_type" },
                     if name == "ckb::cell_count" { "ckb_cell_count" } else { "ckb_cell_has_type" },

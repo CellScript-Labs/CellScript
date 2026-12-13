@@ -620,6 +620,7 @@ impl CodeGenerator {
             | RuntimeHelper::CkbSourceBytesZero
             | RuntimeHelper::CkbCellCount
             | RuntimeHelper::CkbCellHasType
+            | RuntimeHelper::CkbInputHasHeader
             | RuntimeHelper::CkbCellDataU32Le
             | RuntimeHelper::CkbCellDataU64Le
             | RuntimeHelper::DaoAccumulatedRate
