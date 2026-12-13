@@ -179,6 +179,26 @@ and a direct message of the same width remain different requests.
   passed 62 tests on a clean checkout and occupies 999,615 bytes
   compressed. Its metadata summary grants no signing authority.
 
+### Direct messages and variable signer responses
+
+The [direct approval](https://github.com/CellScript-Labs/cellscript-cobuild/tree/78b75e8abe3237309338617764017710ddcc5547/research/direct-approval)
+and [DER approval](https://github.com/CellScript-Labs/cellscript-cobuild/tree/78b75e8abe3237309338617764017710ddcc5547/research/direct-approval/der)
+use [2150ee262](https://github.com/CellScript-Labs/CellScript/commit/2150ee262aebf8ef28f4c8f4e3b478286eb8b7cd).
+Four disposable CKB deployments recorded eight signed transitions and
+34 refusals. All four archives reproduced the group costs and signatures.
+The first pair passed 624 bytes directly to a Schnorr signer. The other
+pair produced 70- and 71-byte ECDSA responses under one bounded DER policy.
+Both wallets used the actual final witness in each case. Signing the
+wrong message or truncating a DER signature failed at the Type even when
+the wallets signed the changed witness correctly.
+
+Each application checks authority and verifies signatures using libsecp256k1.
+The zero-argument child reads the transaction and verifies with k256.
+The independent checker covers the parent invocation. The generated
+builder can reconstruct the host request without claiming a guest hash
+operation. Repeating the 69-entry comparison at 2150ee262 reproduced
+the same executable and proof results and the same SDK test counts.
+
 ## Feedback register
 
 | Observation | Reproduction and disposition |
@@ -232,8 +252,7 @@ about an external verifier's internal behavior.
 
 Verify resolution and ordered reads inside the guest for every supported
 legacy profile. Extend the checked builder binding to the remaining
-signer policies. Test direct messages on fresh signed nodes. Exercise
-variable-size cryptographic proofs
-and policy transitions beyond the single-Cell classical CPC experiment.
+signer policies. Exercise policy transitions and variable proofs within
+CPC beyond its single-Cell classical experiment.
 Repeat the assurance checks for any deployment whose executable changes after 48f9aa41b.
 Full backend acceptance and ABI approval remain open.
