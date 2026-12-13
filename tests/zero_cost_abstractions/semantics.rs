@@ -604,6 +604,48 @@ fn short_circuit_values_feed_conditional_branches_without_materialization() {
 }
 
 #[test]
+fn nested_boolean_tail_returns_share_the_final_result_slot() {
+    let case = Case {
+        name: "nested_boolean_tail",
+        declarations: "fn direct(enabled: bool, divisor: u64) -> bool {
+                           if !enabled { return false; }
+                           if divisor == 1 { return true; }
+                           return 42 / divisor > 7;
+                       }",
+        parameters: "witness enabled: bool, witness divisor: u64, witness expected: bool",
+        helper: "fn compare(divisor: u64) -> bool {
+                     if divisor == 1 { return true; }
+                     return 42 / divisor > 7;
+                 }
+                 fn guarded(enabled: bool, divisor: u64) -> bool {
+                     if !enabled { return false; }
+                     return compare(divisor);
+                 }",
+        inline: "require direct(enabled, divisor) == expected;",
+        abstraction: "require guarded(enabled, divisor) == expected;",
+        inputs: [
+            (false, 0, false, 0),
+            (false, 0, true, ASSERTION),
+            (true, 0, false, DIVISION),
+            (true, 1, true, 0),
+            (true, 2, true, 0),
+            (true, 2, false, ASSERTION),
+            (true, 6, false, 0),
+        ]
+        .into_iter()
+        .map(|(enabled, divisor, expected, exit_code)| Input {
+            arguments: vec![Arg::Bool(enabled), Arg::U64(divisor), Arg::Bool(expected)],
+            exit_code,
+        })
+        .collect(),
+    };
+    let direct = compile_case(&case, false, CompilerDiagnostics::default());
+    let nested = compile_case(&case, true, CompilerDiagnostics::default());
+    assert!(nested.artifact_bytes == direct.artifact_bytes, "nested return allocated extra storage or code");
+    check_pair(&case, "compare", 0, 1, true);
+}
+
+#[test]
 fn chained_short_circuit_bindings_share_one_checked_decision_graph() {
     let case = Case {
         name: "chained_short_circuit_bindings",

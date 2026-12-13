@@ -503,6 +503,7 @@ pub(super) struct InlineControlFlow {
     cast_sources: HashSet<usize>,
     expanded_calls: HashSet<(BlockId, usize)>,
     call_aliases: HashSet<usize>,
+    tail_result: Option<usize>,
     projection_aliases: HashSet<usize>,
     borrows: InlineBorrows,
     returns: usize,
@@ -636,6 +637,28 @@ impl InlineControlFlow {
         let owned_locals = types.owns_arena.then_some(&locals);
         let borrows = InlineBorrows::plan(function, &blocks, types.allocated_owners, owned_locals)?;
         projection_aliases.retain(|id| !mutable_locals.contains(id) && borrows.is_empty());
+        // An expanded multi-return child produces a fresh Boolean join
+        // slot. When its only definition is a tail call, the enclosing
+        // returns are disjoint from the child's execution and can share
+        // that slot. Replay installs the alias before binding the return.
+        let tail_result = if returns > 1 && *result == IrType::Bool && borrows.is_empty() {
+            blocks.iter().find_map(|block| {
+                let IrTerminator::Return(Some(IrOperand::Var(value))) = &block.terminator else { return None };
+                let IrInstruction::Call { dest: Some(dest), func: IrCallTarget::Function(target), .. } = block.instructions.last()?
+                else {
+                    return None;
+                };
+                (value.id == dest.id
+                    && call_aliases.contains(&dest.id)
+                    && matches!(&helpers.plans.get(target)?.body, InlineBody::ControlFlow(child) if child.returns > 1))
+                .then_some(dest.id)
+            })
+        } else {
+            None
+        };
+        if let Some(id) = tail_result {
+            locals.remove(&id);
+        }
         (returns > 0).then_some((
             Self {
                 materialized_branches: body.materialized_branches.clone(),
@@ -646,6 +669,7 @@ impl InlineControlFlow {
                 cast_sources,
                 expanded_calls,
                 call_aliases,
+                tail_result,
                 projection_aliases,
                 borrows,
                 returns,
@@ -863,7 +887,9 @@ impl ControlFlowReplay {
         let InlineBody::ControlFlow(plan) = &self.helper.body else { unreachable!("CFG replay owns a control-flow plan") };
         let result = &self.helper.result;
         let join = (plan.returns > 1).then(|| generator.push_block(blocks));
-        let output = join.filter(|_| *result != IrType::Unit).map(|_| generator.new_var("inline_return", result.clone()));
+        let output = join.filter(|_| *result != IrType::Unit).map(|_| {
+            plan.tail_result.map_or_else(|| generator.new_var("inline_return", result.clone()), |id| self.locals[&id].clone())
+        });
         let mut returned = (output.clone().map_or(IrOperand::Const(IrConst::Unit), IrOperand::Var), join.unwrap_or(self.entry));
         for &(id, index) in &self.exits {
             let block = generator.block_mut(blocks, id);
@@ -877,7 +903,9 @@ impl ControlFlowReplay {
                 IrTerminator::Return(value) => {
                     let value = value.as_ref().map_or(IrOperand::Const(IrConst::Unit), |operand| self.bind(operand));
                     if let Some(join) = join {
-                        if let Some(dest) = &output {
+                        if let Some(dest) = &output
+                            && !matches!(&value, IrOperand::Var(var) if var.id == dest.id)
+                        {
                             block.instructions.push(IrInstruction::Move { dest: dest.clone(), src: value });
                         }
                         IrTerminator::Jump(join)

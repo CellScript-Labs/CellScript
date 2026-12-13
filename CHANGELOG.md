@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+The inliner shares the result slot when a Boolean helper immediately
+returns another expanded helper's multi-branch result. The outer helper
+must have disjoint returns and no active borrow records. A paired VM test
+checks identical executable bytes to a single helper, including an early
+exit that skips division.
+
+[Signing transcript evidence](docs/reports/0.40/SIGNING_TRANSCRIPT.md#signing-responsibilities-across-twenty-projects)
+now links all twenty independent repositories' Developer and Architect
+checks at 48f9aa41b, including fresh CPC and Type ID deployments.
+
 [Role analysis v2](docs/CELLSCRIPT_ROLE_ANALYSIS.md#derived-output-identifiers)
 checks creation identifiers against the first CellInput, output position,
 producer deployment and independently admitted reader. Recipe can require
