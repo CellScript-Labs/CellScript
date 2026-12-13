@@ -142,6 +142,29 @@ selects a profile or a domain.
   little-endian u32 lengths. The caller must establish the external
   message layout, uniqueness and scope. An empty selected range and an
   omitted range have distinct descriptors even when the digests coincide.
+* `ResolvedSegment` starts with an unframed witness range under a 16-byte
+  personalization. Four lists follow in order. Each contributes a u32
+  little-endian count, including zero, then the selected items in order.
+  Each input contributes a packed CellInput, its resolved CellOutput and
+  length-prefixed data. Each output contributes its CellOutput and
+  length-prefixed data. Data lengths use little-endian u32. The last two
+  lists contribute packed CellDeps and header hashes. There is no implicit
+  transaction hash or extra witness. Each interval uses an absolute start
+  and count. It must fit its list, and the input interval must contain every
+  member of the selected Lock group.
+
+For an append-only exchange, call
+[`review_segment_extension`](../crates/cellscript-artifact-checker/src/transcript/resolved/segment.rs)
+with both packed transactions and both ordered sets of observations.
+The version and dependency lists must match. Inputs, outputs, data and
+witnesses must each grow and preserve every previous item byte for byte.
+An extra witness may become input-aligned at the same absolute slot.
+The check also requires unchanged prior input fingerprints, Lock group,
+ordered hash updates and digest. The two descriptors can differ. A matching
+digest alone would admit replacement of a seal outside the selected range.
+Review each new segment separately. The application must validate the
+external layout, range allocation, participant identities, allowed
+extensions, deployment and signatures against the final transaction.
 
 For already assembled transactions use
 [signing::coverage::review](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/coverage.rs).
@@ -163,9 +186,9 @@ The observed inputs require independent authentication. Review does not
 grant write access, prove signature validity or promote a host check into
 a Type rule. When intent occurs in an extra and a native entry, the
 application must compare the copies unless a deployed program enforces
-the relation. OTX, alternative seal normalizations and other unsupported
-formats retain external verification. The two profiles describe external
-interoperability and add no new on-chain instruction or authoring syntax.
+the relation. External OTX policy and seal verification remain with the
+application and deployed Locks. These profiles add no on-chain instruction
+or authoring syntax.
 
 ## Prepared signing sessions
 

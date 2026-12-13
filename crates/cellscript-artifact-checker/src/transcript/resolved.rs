@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
-//! Reconstruct two closed, externally defined transaction messages. The
+//! Reconstruct closed, externally defined transaction messages. The
 //! profile and Lock identity must be selected by a trusted application.
 //! Bytes supplied for an OutPoint are observations, never a proof of liveness.
+mod segment;
+pub use segment::{review_segment_extension, Column, IndexRange, Segment, SegmentExtension};
+
 use super::invalid;
 use crate::{
     canonical_hash, ckb_blake2b256,
@@ -36,6 +39,9 @@ pub enum Profile {
         #[serde(skip_serializing_if = "Option::is_none")]
         message: Option<WitnessRange>,
     },
+    /// One witness message and four counted transaction ranges. Application
+    /// policy authenticates the message, offsets, counts and seal placement.
+    ResolvedSegment { personalization: [u8; 16], message: WitnessRange, segment: Segment },
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -43,6 +49,12 @@ pub enum Profile {
 pub enum Source {
     WitnessRange { range: WitnessRange },
     TransactionHash,
+    Count { column: Column },
+    Input { index: usize },
+    Output { index: usize },
+    OutputData { index: usize },
+    CellDep { index: usize },
+    HeaderDep { index: usize },
     ResolvedCell { index: usize },
     InputData { index: usize },
     GroupHead { slot: usize, zero_offset: usize, zero_bytes: usize },
@@ -50,7 +62,7 @@ pub enum Source {
     Extra { slot: usize },
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Frame {
     None,
@@ -82,8 +94,9 @@ pub struct Coverage {
     pub group_inputs: Vec<usize>,
     pub inputs: Vec<Input>,
     pub witness_count: usize,
-    /// Input slots with no bytes in the message. A partially included slot
-    /// appears as an exact range in updates. Extras always participate.
+    /// Present witness slots with no bytes in the message. A partially
+    /// included slot appears as an exact range in updates. A segment can
+    /// omit extras as well as input-aligned slots.
     pub omitted_slots: Vec<usize>,
     pub absent_group_slots: Vec<usize>,
     pub updates: Vec<Update>,
@@ -209,14 +222,14 @@ pub fn review(
         .collect::<Result<Vec<_>, _>>()?;
     let head = group_inputs[0];
     let first = witnesses.get(head).ok_or_else(|| invalid("missing Lock group head witness"))?;
-    let mut omitted_slots = (0..inputs.len().min(witnesses.len())).collect::<Vec<_>>();
+    let mut omitted_slots = (0..witnesses.len()).collect::<Vec<_>>();
     let absent_group_slots = group_inputs.iter().copied().filter(|i| *i >= witnesses.len()).collect();
     let domain = match &profile {
         Profile::SecpSighash {} => CKB_HASH_PERSONALIZATION,
-        Profile::ResolvedInputs { personalization, .. } => personalization,
+        Profile::ResolvedInputs { personalization, .. } | Profile::ResolvedSegment { personalization, .. } => personalization,
     };
     let mut stream = Stream { hash: blake2b_simd::Params::new().hash_length(32).personal(domain).to_state(), updates: Vec::new() };
-    if let Profile::ResolvedInputs { message: Some(range), .. } = profile {
+    if let Profile::ResolvedInputs { message: Some(range), .. } | Profile::ResolvedSegment { message: range, .. } = profile {
         let slot = range.slot as usize;
         let end = range.offset.checked_add(range.length).ok_or_else(|| invalid("witness message overflow"))?;
         let message = witnesses
@@ -228,9 +241,9 @@ pub fn review(
             omitted_slots.retain(|i| *i != slot);
         }
     }
-    stream.update(Source::TransactionHash, Frame::None, &ckb_blake2b256(tx[0]))?;
-    match profile {
+    let extra_frame = match profile {
         Profile::SecpSighash {} => {
+            stream.update(Source::TransactionHash, Frame::None, &ckb_blake2b256(tx[0]))?;
             stream.normalized_head(head, first)?;
             omitted_slots.retain(|i| group_inputs.binary_search(i).is_err());
             for &slot in &group_inputs[1..] {
@@ -238,20 +251,26 @@ pub fn review(
                     stream.update(Source::GroupWitness { slot }, Frame::U64Le, w)?;
                 }
             }
+            Some(Frame::U64Le)
         }
         Profile::ResolvedInputs { .. } => {
+            stream.update(Source::TransactionHash, Frame::None, &ckb_blake2b256(tx[0]))?;
             for (index, cell) in supplied.iter().enumerate() {
                 stream.update(Source::ResolvedCell { index }, Frame::None, cell.output)?;
                 stream.update(Source::InputData { index }, Frame::U32Le, cell.data)?;
             }
+            Some(Frame::U32Le)
         }
-    }
-    for (slot, w) in witnesses.iter().enumerate().skip(inputs.len()) {
-        let frame = match profile {
-            Profile::SecpSighash {} => Frame::U64Le,
-            Profile::ResolvedInputs { .. } => Frame::U32Le,
-        };
-        stream.update(Source::Extra { slot }, frame, w)?;
+        Profile::ResolvedSegment { segment, .. } => {
+            stream.segment(tx[0], supplied, &group_inputs, segment)?;
+            None
+        }
+    };
+    if let Some(frame) = extra_frame {
+        omitted_slots.retain(|slot| *slot < inputs.len());
+        for (slot, w) in witnesses.iter().enumerate().skip(inputs.len()) {
+            stream.update(Source::Extra { slot }, frame, w)?;
+        }
     }
     let coverage = Coverage {
         profile,

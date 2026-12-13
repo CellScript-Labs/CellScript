@@ -146,3 +146,38 @@ fn checked_message_ranges_preserve_empty_and_reject_truncation_and_stale_observa
         assert!(review(&changed, &f.materialization, &f.cells, owner, profile).is_err());
     }
 }
+
+#[test]
+fn counted_segment_binds_observations_and_output_serialization() {
+    use crate::signing::coverage::{Column, IndexRange, Segment};
+    let f = fixture();
+    let tx = &f.transaction;
+    let cell = &f.cells[0];
+    let owner = blake2b_256(cell.output.lock().as_slice());
+    let one = IndexRange { start: 0, count: 1 };
+    let empty = IndexRange { start: 0, count: 0 };
+    let profile = Profile::ResolvedSegment {
+        personalization: *b"ckb-default-hash",
+        message: WitnessRange { slot: 1, offset: 0, length: 6 },
+        segment: Segment { inputs: one, outputs: one, cell_deps: empty, header_deps: empty },
+    };
+    let checked = review(tx, &f.materialization, &f.cells, owner, profile).unwrap();
+    let mut preimage = b"intent".to_vec();
+    preimage.extend_from_slice(&1u32.to_le_bytes());
+    preimage.extend_from_slice(tx.inputs().get(0).unwrap().as_slice());
+    preimage.extend_from_slice(cell.output.as_slice());
+    preimage.extend_from_slice(cell.data.pack().as_slice());
+    preimage.extend_from_slice(&1u32.to_le_bytes());
+    preimage.extend_from_slice(tx.outputs().get(0).unwrap().as_slice());
+    preimage.extend_from_slice(tx.outputs_data().get(0).unwrap().as_slice());
+    preimage.extend_from_slice(&[0; 8]);
+    assert_eq!(checked.message.digest, blake2b_256(&preimage));
+    assert_eq!(checked.message.coverage.omitted_slots, [0]);
+    let updates = &checked.message.coverage.updates;
+    assert_eq!(updates[1].source, Source::Count { column: Column::Inputs });
+    assert_eq!(updates[7].source, Source::OutputData { index: 0 });
+    assert_eq!(updates[7].frame, Frame::U32Le);
+    let mut changed = f.cells.clone();
+    changed[0].data = Bytes::from_static(b"other");
+    assert!(review(tx, &f.materialization, &changed, owner, profile).is_err());
+}

@@ -5,7 +5,7 @@ use crate::CheckerError;
 use std::collections::BTreeSet;
 
 pub(crate) const MAX_CELLS: usize = 256;
-const MAX_DEPS: usize = 64;
+pub(crate) const MAX_DEPS: usize = 64;
 
 fn u32_at(bytes: &[u8], offset: usize) -> Result<usize, CheckerError> {
     let end = offset.checked_add(4).ok_or_else(|| invalid("Molecule offset overflow"))?;

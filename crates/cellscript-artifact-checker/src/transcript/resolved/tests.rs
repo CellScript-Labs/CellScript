@@ -82,3 +82,99 @@ fn normalized_head_preserves_field_presence_and_refuses_malformed_frames() {
     assert!(review(&oversized, &observed, owner, Profile::SecpSighash {}).is_err());
     assert!(serde_json::from_str::<Profile>(r#"{"kind":"secp-sighash","normalize":false}"#).is_err());
 }
+
+// Two disjoint owners. Extending the first transaction shifts the first
+// message from an extra to an input-aligned slot without changing its bytes.
+#[test]
+fn segment_tracks_resolved_data_and_explicit_counts_across_an_extension() {
+    let (raw, cell, owner) = input();
+    let second_lock = table(&[&[5; 32], &[4], &bytes(&[6; 20])]);
+    let second = table(&[&[7; 8], &second_lock, &[]]);
+    let observed = [
+        SuppliedInputCell { out_point: [4; 36], output: &cell, data: b"first" },
+        SuppliedInputCell { out_point: [9; 36], output: &second, data: b"second" },
+    ];
+    let raw_fields = molecule::fields(&raw, 6).unwrap();
+    let first = &raw_fields[3][4..];
+    let next = [&[2u8; 8][..], &[9u8; 36]].concat();
+    let mut inputs = 2u32.to_le_bytes().to_vec();
+    inputs.extend_from_slice(first);
+    inputs.extend_from_slice(&next);
+    let dep = [&[3u8; 36][..], &[1]].concat();
+    let headers = [&1u32.to_le_bytes()[..], &[8u8; 32]].concat();
+    let deps = [&1u32.to_le_bytes()[..], dep.as_slice()].concat();
+    let prefix_raw = table(&[&[0; 4], &deps, &headers, raw_fields[3], raw_fields[4], raw_fields[5]]);
+    let prefix = table(&[&prefix_raw, &table(&[&bytes(b"header"), &bytes(b"abcS")])]);
+    let extended = |second_data: &[u8], slot: &[u8]| {
+        let outputs = table(&[&cell, &second]);
+        let data = table(&[&bytes(b""), &bytes(second_data)]);
+        let raw = table(&[&[0; 4], &deps, &headers, &inputs, &outputs, &data]);
+        table(&[&raw, &table(&[&bytes(b"header"), &bytes(slot), &bytes(b"xyzT")])])
+    };
+    let full = extended(b"out", b"abcS");
+    let one = IndexRange { start: 0, count: 1 };
+    let range = Segment { inputs: one, outputs: one, cell_deps: one, header_deps: one };
+    let domain = *b"test-domain-1234";
+    let select = |slot, segment| Profile::ResolvedSegment {
+        personalization: domain,
+        message: WitnessRange { slot, offset: 0, length: 3 },
+        segment,
+    };
+    let original = review(&prefix, &observed[..1], owner, select(1, range)).unwrap();
+    let extension = review_segment_extension(&prefix, &observed[..1], &full, &observed, owner, select(1, range)).unwrap();
+    assert_eq!(extension.prior, original);
+    let retained = extension.extended;
+    assert!(review_segment_extension(&prefix, &observed[..1], &prefix, &observed[..1], owner, select(1, range)).is_err());
+    assert!(review_segment_extension(&prefix, &observed[..1], &full, &observed, owner, Profile::SecpSighash {}).is_err());
+    let count = &1u32.to_le_bytes()[..];
+    let preimage =
+        [b"abc".as_slice(), count, first, &cell, &bytes(b"first"), count, &cell, &bytes(b""), count, &dep, count, &[8; 32]].concat();
+    let digest = |data: &[u8]| blake2b_simd::Params::new().hash_length(32).personal(&domain).hash(data);
+    assert_eq!(original.digest.as_slice(), digest(&preimage).as_bytes());
+    assert_eq!(original.digest, retained.digest);
+    assert_eq!(original.coverage.updates, retained.coverage.updates);
+    assert_eq!(original.coverage.omitted_slots, [0]);
+    assert_eq!(retained.coverage.omitted_slots, [0, 2]);
+    assert_ne!(original.descriptor, retained.descriptor);
+    assert_ne!(original.packed_hash, retained.packed_hash);
+    let later = IndexRange { start: 1, count: 1 };
+    let empty = IndexRange { start: 1, count: 0 };
+    let tail = Segment { inputs: later, outputs: later, cell_deps: empty, header_deps: empty };
+    let other = ckb_blake2b256(&second_lock);
+    let second_review = review(&full, &observed, other, select(2, tail)).unwrap();
+    let expected = [b"xyz".as_slice(), count, &next, &second, &bytes(b"second"), count, &second, &bytes(b"out"), &[0; 8]].concat();
+    assert_eq!(second_review.digest.as_slice(), digest(&expected).as_bytes());
+    let changed = extended(b"changed", b"abcX");
+    assert_ne!(review(&changed, &observed, other, select(2, tail)).unwrap().digest, second_review.digest);
+    let unchanged = review(&changed, &observed, owner, select(1, range)).unwrap();
+    assert_eq!(unchanged.digest, retained.digest);
+    // The changed seal lies outside the signed message. Digest equality
+    // must not authorize replacing any byte of the retained witness.
+    assert!(review_segment_extension(&prefix, &observed[..1], &changed, &observed, owner, select(1, range)).is_err());
+    assert_ne!(unchanged.packed_hash, retained.packed_hash);
+    let altered = [SuppliedInputCell { data: b"other", ..observed[0] }, SuppliedInputCell { ..observed[1] }];
+    assert!(review_segment_extension(&prefix, &observed[..1], &full, &altered, owner, select(1, range)).is_err());
+    let same_owner = [SuppliedInputCell { ..observed[0] }, SuppliedInputCell { output: &cell, ..observed[1] }];
+    assert!(review(&full, &same_owner, owner, select(1, range)).is_err());
+    // Even a field omitted by the chosen segment remains fixed in an extension.
+    let without_deps = select(1, Segment { cell_deps: empty, ..range });
+    let mut modified = full.clone();
+    let start = modified.windows(dep.len()).position(|bytes| bytes == dep).unwrap();
+    modified[start] ^= 1;
+    let prior = review(&prefix, &observed[..1], owner, without_deps).unwrap();
+    let updated = review(&modified, &observed, owner, without_deps).unwrap();
+    assert_eq!(prior.digest, updated.digest);
+    assert!(review_segment_extension(&prefix, &observed[..1], &modified, &observed, owner, without_deps).is_err());
+    assert_ne!(review(&extended(b"out", b"aBcS"), &observed, owner, select(1, range)).unwrap().digest, retained.digest);
+    assert!(review(&full, &observed, owner, select(2, tail)).is_err());
+    assert!(review(&full, &observed, other, select(1, range)).is_err());
+    let bad = IndexRange { start: u32::MAX, count: 1 };
+    for invalid in [
+        Segment { inputs: bad, ..range },
+        Segment { outputs: IndexRange { start: 3, count: 0 }, ..range },
+        Segment { cell_deps: later, ..range },
+        Segment { header_deps: later, ..range },
+    ] {
+        assert!(review(&full, &observed, owner, select(1, invalid)).is_err());
+    }
+}

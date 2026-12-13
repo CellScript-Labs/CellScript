@@ -10,7 +10,7 @@ use cellscript_artifact_checker::{code_origin::SuppliedInputCell, transcript::re
 use ckb_types::{core::TransactionView, prelude::*};
 use serde::Serialize;
 
-pub use resolved::{Coverage, Frame, Profile, Review, Source, Update, WitnessRange};
+pub use resolved::{Column, Coverage, Frame, IndexRange, Profile, Review, Segment, Source, Update, WitnessRange};
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct BundleReview {

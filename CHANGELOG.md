@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+The [external Lock review](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#external-lock-message-review)
+can reconstruct a counted transaction segment from observed inputs and
+check an append-only extension. The checker preserves the full signed
+prefix, including seal bytes outside the message. Applications still
+validate the protocol layout, participant policy and signatures.
+
 A single consumed resource can supply a guarded unsigned decrease or a
 checked update to its own limit. The proof binds the exact predecessor,
 operands and rejecting edge. Output fields and Lock checks still apply.
