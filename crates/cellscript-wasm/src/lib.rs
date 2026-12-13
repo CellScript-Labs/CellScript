@@ -1303,15 +1303,20 @@ action inspect() -> bool {
         typed_record.typed_semantics.schema = "cellscript-typed-semantics-v1".into();
         let mut native_vm = base.clone();
         native_vm.runtime.vm_target = "ckb-vm".into();
-        let mut claimed_transcript = base.clone();
-        claimed_transcript.runtime.signing_transcripts.push(
-            serde_json::from_value(serde_json::json!({
-                "profile":"cellscript-packed-transaction-blake2b-256-v1","entry":"inspect","block":0,"operation":1,
-                "offsets":1,"lengths":2,"prefix":3,"suffix":4,"personalization":5,"digest":6
-            }))
-            .unwrap(),
-        );
-        for changed in [module_access, action_access, paired_access, claimed_proof, typed_record, native_vm, claimed_transcript] {
+        let with_transcript = |domain: serde_json::Value| {
+            let mut claimed = base.clone();
+            claimed.runtime.signing_transcripts.push(
+                serde_json::from_value(serde_json::json!({
+                    "profile":"cellscript-packed-transaction-blake2b-256-v1","entry":"inspect","block":0,"operation":1,
+                    "offsets":1,"lengths":2,"prefix":3,"suffix":4,"personalization":domain,"digest":6
+                }))
+                .unwrap(),
+            );
+            claimed
+        };
+        let local = with_transcript(serde_json::json!({"kind":"local","id":5}));
+        let fixed = with_transcript(serde_json::json!({"kind":"ckb-default-hash"}));
+        for changed in [module_access, action_access, paired_access, claimed_proof, typed_record, native_vm, local, fixed] {
             let error = cellscript::validate_compile_metadata(&changed, cellscript::ArtifactFormat::RiscvAssembly).unwrap_err();
             assert!(error.message.contains("browser metadata cannot carry native proof or provenance records"), "{error}");
         }

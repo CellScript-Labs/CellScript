@@ -68,6 +68,18 @@ defines the implemented scope.
   committed transitions and 64 refusals. The final verifier encodings
   have fixed sizes. Host tests separately cover variable bounds, a shorter
   seal, repeated reads and a changed descriptor with an unchanged digest.
+* [Default gather comparison](https://github.com/CellScript-Labs/cellscript-cobuild/tree/c5e023d8f1830f184717ae6f853f79652e058ef0/research/signing-transcript#default-domain-specialization)
+  at [202614e86](https://github.com/CellScript-Labs/CellScript/commit/202614e869501825a016c84fee7f240eda5705e3)
+  meets the matched one-span budget for all 62 default-domain inputs.
+  The direct gather and the explicit private literal produce identical
+  ELF files. The remaining 90 measurements reproduce the earlier records.
+  This experiment covers host-resolved preimages.
+* [Partial rotation extension](https://github.com/CellScript-Labs/cellscript-cobuild/tree/c5e023d8f1830f184717ae6f853f79652e058ef0/research/signing-stages/cpc#partial-rotation-extension)
+  at the same compiler revision adds two deployments. The application
+  permits only a resize of the fourth reservation. It retains the first
+  three verified approvals, requests the fourth again and asks the wallet
+  last. The six deployments total 30 committed transitions and 96 refusals.
+  No input or output changes are authorized by this experiment.
 
 ## Feedback register
 
@@ -75,10 +87,11 @@ defines the implemented scope.
 | --- | --- |
 | PC-relative constant reads, high | At a5c6ac439, compiling the [iCKB Logic entry](https://github.com/CellScript-Labs/cellscript-ickb/blob/b6cba6018e5290660dbe2d13edef7608f7fb1cef/src/logic.cell) rejected its 32-byte Script code hash with V2420. Collapsing far branches shifted the logical address by 48 bytes. The checker now evaluates AUIPC with the physical instruction address. The original read-only bounds remain in force. Run `cargo test --locked -p cellscript --test artifact_checker memory_hashes` for the accepted VM paths and the two one-byte extent changes. |
 | Loop-built vectors, high | [Minimal prefix](https://github.com/CellScript-Labs/cellscript-cobuild/blob/ddc41ca18eb532e9754eb542b9c1e4cea9cbed7a/research/signing-stages/dynamic-prefix.cell) at 94d1d21b4 failed V2420. A loop join lost the exact scalar write address. The backend emits lower and upper address checks for scalar pushes in functions with control-flow joins. The independent lifetime checker remains unchanged. Run `cargo test --locked -p cellscript --test structured_vectors` for the full 256-byte prefix, 32 spans and first excess element at each scalar width. |
-| Explicit default domain cost, medium | [Matched probes](https://github.com/CellScript-Labs/cellscript-cobuild/blob/e5932c83ad684b2ae5feee1f0eb87646b1762d3f/research/signing-transcript/measurements.json) at 99f05c375 show 995 more fixture cycles and 1,112 extra ELF bytes in every one of 62 default-domain cases. At 871f2c9e5 the Type executes 369 more instructions and uses 272 additional stack bytes. The cycle delta comprises 717 instruction cycles and 278 scheduling and loading cycles with unchanged synchronous syscall costs. Keep the fixed gather for that domain. Any compiler specialization must retain descriptor identity, failure order and independent machine verification. |
+| Explicit default domain cost, medium | [Matched probes](https://github.com/CellScript-Labs/cellscript-cobuild/blob/e5932c83ad684b2ae5feee1f0eb87646b1762d3f/research/signing-transcript/measurements.json) at 99f05c375 show 995 more fixture cycles and 1,112 extra ELF bytes in every one of 62 default-domain cases. At 871f2c9e5 the Type executes 369 more instructions and uses 272 additional stack bytes. The cycle delta comprises 717 instruction cycles and 278 scheduling and loading cycles with unchanged synchronous syscall costs. At 202614e86 the measured difference falls to zero. The optimization requires the private literal shape described above. |
+| Browser transcript fixture, resolved | At 202614e86 the test still supplied a numeric domain ID. Both current domain bindings must be rejected by the metadata-only summary. Run `cargo test --locked -p cellscript-wasm --features wasm` for all 36 browser tests. |
 | Browser build, blocking | At 731a4af52 the deployment metadata path needed a failure identity conversion compiled only for native targets. The first change shares the conversion. The second updates a stale selector fixture and requires the removed vector constructor to produce the current diagnostic. Run `cargo test --locked -p cellscript-wasm --features wasm`. All 36 tests passed. |
 | Generated SDK multi-block hashing, resolved before push | Split updates exposed two incorrect message permutation rows during development. The corrected SDK matches the independent vectors. Run `cargo test --locked -p cellscript --test cli personalized -- --test-threads=1` with Node 22. |
-| Historical iCKB matrix, blocking backend acceptance | At 5f47d0dbf run `cargo test --locked -p cellscript --test ickb_diff -- --test-threads=1` with the pinned benchmark submodule. 51 passed, 173 failed, one ignored. Each failed case retains both the expected and measured execution values seen at 731a4af52. The historical archive and strict assertions remain intact. |
+| Historical iCKB matrix, blocking backend acceptance | At 5f47d0dbf run `cargo test --locked -p cellscript --test ickb_diff -- --test-threads=1` with the pinned benchmark submodule. 51 passed, 173 failed, one ignored. All 173 pairs of expected and measured execution values remained unchanged through 202614e86. A separate export at that pin reproduced 37 accepts and 150 refusals across 187 pairs. The historical archive and strict assertions remain intact. |
 
 ## Signing responsibilities across twenty projects
 
@@ -116,5 +129,5 @@ legacy profile. Bind resolved arguments to a checked executable and signer
 policy. Exercise authorized fragment extension and interleaved witness
 framing beyond the single-extra study. Exercise direct messages, variable-size cryptographic proofs
 and policy transitions beyond the single-Cell classical CPC experiment.
-Meet the default-domain budget and run both assurance modes on the final pins.
+Measure broader message construction and run both assurance modes on the final pins.
 Full backend acceptance and ABI approval remain open.
