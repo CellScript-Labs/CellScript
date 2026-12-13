@@ -86,9 +86,7 @@ struct SchedulerWitness {
     magic: u16,
     version: u8,
     effects: ir::EffectFacts,
-    parallelizable: bool,
-    touches_shared_count: u32,
-    touches_shared: Vec<[u8; 32]>,
+    serial_required: bool,
     estimated_cycles: u64,
     access_count: u32,
     accesses: Vec<SchedulerAccessWitness>,
@@ -96,7 +94,7 @@ struct SchedulerWitness {
 
 fn decode_molecule_scheduler_witness_hex(hex: &str) -> SchedulerWitness {
     let bytes = decode_scheduler_witness_hex(hex).expect("scheduler witness hex should decode");
-    let fields = decode_molecule_table(&bytes, 9);
+    let fields = decode_molecule_table(&bytes, 7);
     SchedulerWitness {
         magic: read_u16(fields[0], "magic"),
         version: read_u8(fields[1], "version"),
@@ -105,12 +103,10 @@ fn decode_molecule_scheduler_witness_hex(hex: &str) -> SchedulerWitness {
             assert_eq!(length, fields[2].len() - 4);
             serde_json::from_slice(&fields[2][4..]).expect("current structured effect facts")
         },
-        parallelizable: read_bool(fields[3], "parallelizable"),
-        touches_shared_count: read_u32(fields[4], "touches_shared_count"),
-        touches_shared: read_fixvec_byte32(fields[5]),
-        estimated_cycles: read_u64(fields[6], "estimated_cycles"),
-        access_count: read_u32(fields[7], "access_count"),
-        accesses: read_scheduler_accesses(fields[8]),
+        serial_required: read_bool(fields[3], "serial_required"),
+        estimated_cycles: read_u64(fields[4], "estimated_cycles"),
+        access_count: read_u32(fields[5], "access_count"),
+        accesses: read_scheduler_accesses(fields[6]),
     }
 }
 
@@ -143,12 +139,6 @@ fn read_scheduler_accesses(bytes: &[u8]) -> Vec<SchedulerAccessWitness> {
             binding_hash: chunk[6..38].try_into().expect("binding hash width"),
         })
         .collect()
-}
-
-fn read_fixvec_byte32(bytes: &[u8]) -> Vec<[u8; 32]> {
-    let count = read_u32(&bytes[..4], "byte32_count") as usize;
-    assert_eq!(bytes.len(), 4 + count * 32, "byte32 fixvec byte length mismatch");
-    bytes[4..].chunks_exact(32).map(|chunk| chunk.try_into().expect("byte32 width")).collect()
 }
 
 fn read_u8(bytes: &[u8], field: &str) -> u8 {

@@ -77,6 +77,14 @@ pub(super) fn body_pool_primitive_metadata(
     resource_policies: &crate::metadata_layout::ResourcePolicies,
     pure_const_returns: &HashMap<String, ir::IrConst>,
 ) -> Vec<PoolPrimitiveMetadata> {
+    // The AMM evidence describes a two-reserve pool and its LP supply.
+    // An ordinary resource named Pool has no such obligations.
+    if !type_layouts
+        .get("Pool")
+        .is_some_and(|fields| ["reserve_a", "reserve_b", "total_lp"].iter().all(|field| fields.contains_key(*field)))
+    {
+        return Vec::new();
+    }
     let scope = format!("{}:{}", scope_kind, name);
     let source_invariant_count = body_assert_invariant_count(body);
     let param_schema_vars = schema_pointer_var_ids(body, params);
@@ -132,7 +140,7 @@ pub(super) fn body_pool_primitive_metadata(
         let runtime_required_components = pool_runtime_required_components(name, "create", &checked_protocol_components);
         let runtime_input_requirements = pool_runtime_input_requirements(name, "create", body, params, &checked_protocol_components);
         let mut checked_components =
-            vec!["ordinary-shared-create-summary".to_string(), format!("create-output-fields={}", create_fields_status)];
+            vec!["ordinary-cell-create-summary".to_string(), format!("create-output-fields={}", create_fields_status)];
         if source_invariant_count > 0 {
             checked_components.push(format!("assert-invariant-cfg={}", source_invariant_count));
         }
@@ -300,7 +308,7 @@ pub(super) fn body_pool_primitive_metadata(
                 let runtime_input_requirements =
                     pool_runtime_input_requirements(name, "composition", body, params, &checked_protocol_components);
                 let mut checked_components =
-                    vec!["call-return-type=known".to_string(), "shared-touch-propagation=checked-metadata".to_string()];
+                    vec!["call-return-type=known".to_string(), "pool-reserve-layout=checked-metadata".to_string()];
                 if source_invariant_count > 0 {
                     checked_components.push(format!("assert-invariant-cfg={}", source_invariant_count));
                 }

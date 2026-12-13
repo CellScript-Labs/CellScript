@@ -211,7 +211,6 @@ pub(super) fn metadata_flow_state_fields(ir: &ir::IrModule) -> HashMap<String, S
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct ResourcePolicy {
-    pub shared_contention: bool,
     pub claimable: bool,
 }
 pub(crate) type ResourcePolicies = HashMap<String, ResourcePolicy>;
@@ -220,10 +219,7 @@ pub(super) fn metadata_resource_policies(ir: &ir::IrModule) -> crate::metadata_l
     let mut kinds = HashMap::new();
     for type_def in &ir.external_type_defs {
         if type_def.kind != ir::IrTypeKind::Struct {
-            kinds.insert(
-                type_def.name.clone(),
-                ResourcePolicy { shared_contention: type_def.shared_contention, claimable: type_def.claim_output.is_some() },
-            );
+            kinds.insert(type_def.name.clone(), ResourcePolicy { claimable: type_def.claim_output.is_some() });
         }
     }
     for item in &ir.items {
@@ -231,10 +227,7 @@ pub(super) fn metadata_resource_policies(ir: &ir::IrModule) -> crate::metadata_l
             continue;
         };
         if type_def.kind != ir::IrTypeKind::Struct {
-            kinds.insert(
-                type_def.name.clone(),
-                ResourcePolicy { shared_contention: type_def.shared_contention, claimable: type_def.claim_output.is_some() },
-            );
+            kinds.insert(type_def.name.clone(), ResourcePolicy { claimable: type_def.claim_output.is_some() });
         }
     }
     kinds

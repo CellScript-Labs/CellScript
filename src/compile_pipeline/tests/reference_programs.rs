@@ -14,7 +14,7 @@ pub action bad(mut token: Token) {
 const MUT_READ_REF_PARAM_PROGRAM: &str = r#"
 module test;
 
-pub resource Config contention(shared) {
+pub resource Config {
     threshold: u64,
 }
 
@@ -27,7 +27,7 @@ pub action bad(mut read cfg: Config) -> u64 {
 const REDUNDANT_MUT_REF_PARAM_PROGRAM: &str = r#"
 module test;
 
-pub resource Pool contention(shared) {
+pub resource Pool {
     reserve: u64,
 }
 
@@ -40,7 +40,7 @@ pub action bad(mut pool: &mut Pool) {
 const FUNCTION_MUT_REF_PARAM_PROGRAM: &str = r#"
 module test;
 
-pub resource Pool contention(shared) {
+pub resource Pool {
     reserve: u64,
 }
 
@@ -53,7 +53,7 @@ pub fn bad(pool: &mut Pool) -> u64 {
 const LOCK_MUT_REF_PARAM_PROGRAM: &str = r#"
 module test;
 
-pub resource Pool contention(shared) {
+pub resource Pool {
     reserve: u64,
 }
 
@@ -67,7 +67,7 @@ pub lock bad(pool: &mut Pool) {
 const MUT_REF_LOCAL_ALIAS_PROGRAM: &str = r#"
 module test;
 
-pub resource Pool contention(shared) {
+pub resource Pool {
     reserve: u64,
 }
 
@@ -82,7 +82,7 @@ pub action bad(pool: &mut Pool) -> u64 {
 const MUT_REF_TUPLE_ALIAS_PROGRAM: &str = r#"
 module test;
 
-pub resource Pool contention(shared) {
+pub resource Pool {
     reserve: u64,
 }
 
@@ -97,7 +97,7 @@ pub action bad(pool: &mut Pool) -> u64 {
 const MUT_REF_IF_ALIAS_PROGRAM: &str = r#"
 module test;
 
-pub resource Pool contention(shared) {
+pub resource Pool {
     reserve: u64,
 }
 
@@ -112,7 +112,7 @@ pub action bad(pool: &mut Pool, witness flag: bool) -> u64 {
 const MUT_REF_ASSIGN_ALIAS_PROGRAM: &str = r#"
 module test;
 
-pub resource Pool contention(shared) {
+pub resource Pool {
     reserve: u64,
 }
 
@@ -352,7 +352,7 @@ pub fn bad(pair: &(Token, u64)) -> u64 {
 const CALLABLE_MUT_REFERENCE_TO_CELL_AGGREGATE_PARAM_PROGRAM: &str = r#"
 module test;
 
-pub resource Pool contention(shared) {
+pub resource Pool {
     reserve: u64,
 }
 
@@ -416,7 +416,7 @@ pub fn bad(pair: (&Point, u64)) -> u64 {
 const CALLABLE_ARRAY_MUT_REFERENCE_PARAM_PROGRAM: &str = r#"
 module test;
 
-pub resource Pool contention(shared) {
+pub resource Pool {
     reserve: u64,
 }
 
@@ -531,7 +531,7 @@ pub resource Token {
 const DUPLICATE_SHARED_FIELD_PROGRAM: &str = r#"
 module test;
 
-pub resource Pool contention(shared) {
+pub resource Pool {
     reserve: u64,
     reserve: u64,
 }

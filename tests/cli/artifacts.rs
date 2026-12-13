@@ -1264,7 +1264,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-pub resource Config contention(shared) {
+pub resource Config {
     threshold: u64,
 }
 
@@ -1570,7 +1570,7 @@ target_profile = "ckb"
         r#"
 module demo::dao;
 
-pub resource DaoConfig has store, create, read_ref contention(shared) {
+pub resource DaoConfig has store, create, read_ref {
     admin: Address,
     quorum_bps: u64,
 }

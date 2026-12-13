@@ -36,10 +36,10 @@ deployment ABIs have separate identities. A spelling change does not implicitly
 change an entry payload or its `WitnessArgs.input_type` placement. See the
 [current source contract](CELLSCRIPT_SOURCE_CONTRACT.md).
 
-## Explicit source syntax: authoring-v15
+## Explicit source syntax: authoring-v16
 
 The current source-semantics identity is
-`cellscript-source-semantics-2027-0.33-authoring-v15`. There is one current
+`cellscript-source-semantics-2027-0.33-authoring-v16`. There is one current
 parser, with no legacy syntax switch. A source epoch is independent of the
 Cargo release version and of deployed wire/hash domains.
 
@@ -53,19 +53,17 @@ Only exported names appear in the package interface. Unqualified helper
 parameters retain their private call labels.
 
 `resource` is the only Cell declaration. After the optional capabilities,
-write at most one `contention(shared)` and one `claim_to(T)` in either order,
-then any identity, default hash and capacity policies. Contention preserves
-the conservative scheduler hint for unresolved shared touches. A parallel
-hint cannot erase those touches. The annotation grants no authority and
-imposes no singleton identity. Selection and actual OutPoints determine
-instance overlap when available. The claim policy names a non-claimable
+write at most one `claim_to(T)`, followed by identity, default hash and capacity
+policies. The compiler rejects `contention(shared)`. It records EffectFacts and
+access templates for [transaction-level scheduling](CELLSCRIPT_SCHEDULER_HINTS.md).
+The claim policy names a non-claimable
 resource. A successful claim consumes its named operand once. Its result
 type alone supplies no conservation or authorization guarantee.
 
 ```cellscript
 pub resource Token has store { amount: u64, }
 pub resource Voucher has store, consume claim_to(Token) { amount: u64, }
-pub resource Pool has store, replace contention(shared) { reserve: u128, }
+pub resource Pool has store, replace { reserve_a: u128, reserve_b: u128, }
 pub action redeem(input voucher: Voucher) -> Token { claim voucher }
 ```
 
@@ -181,7 +179,7 @@ A formatter never inserts that discard to normalize the appearance of braces.
 | --- | --- |
 | Imports and constants | `use path::{name, ...};`, optional aliases; `const NAME: Type = expression;` |
 | Value records and enums | `struct`/`enum`, optional bounded type parameters and value abilities; comma-separated fields/variants; existing public fixed-layout admission |
-| Cell-backed types | Concrete `resource` with optional capabilities, `contention(shared)`, `claim_to(T)` and explicit identity, hash and capacity policies |
+| Cell-backed types | Concrete `resource` with optional capabilities, `claim_to(T)` and explicit identity, hash and capacity policies |
 | Ordinary callables | `fn`, `action`, `lock`; comma-separated ports and parameters; optional argument labels derived from private function parameters; retained source qualifiers, return/output signatures and action transition clauses |
 | State transitions | Existing state-path/state-name forms; transition clauses and flow edges end in `;`; initial/terminal state lists retain their explicit terminators |
 | Invariants and validity | An aggregate requires an enclosing `scope`. Bare targets inherit it and explicit views must agree with it. Predicate/count/assertion clauses end in `;`. `forall binding in view<T>` derives its role from the finite view |

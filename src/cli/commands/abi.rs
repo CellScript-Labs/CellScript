@@ -187,45 +187,16 @@ impl CommandExecutor {
             .actions
             .iter()
             .map(|action| {
-                let mut reasons = Vec::new();
-                if !action.parallelizable {
-                    reasons.push("parallelizable=false".to_string());
-                }
-                if !action.touches_shared.is_empty() {
-                    reasons.push("touches-shared-state".to_string());
-                }
                 serde_json::json!({
                     "action": action.name,
                     "effects": action.effects,
-                    "parallelizable": action.parallelizable,
-                    "touches_shared": action.touches_shared,
+                    "accesses": action.ckb_runtime_accesses,
                     "estimated_cycles": action.estimated_cycles,
                     "scheduler_witness_abi": action.scheduler_witness_abi,
-                    "admission": if action.parallelizable && action.touches_shared.is_empty() {
-                        "parallel-candidate"
-                    } else {
-                        "serial-required"
-                    },
-                    "reasons": reasons,
+                    "admission": if action.serial_required { "serial-required" } else { "resolution-required" },
                 })
             })
             .collect::<Vec<_>>();
-
-        let mut conflicts = Vec::new();
-        for (left_index, left) in result.metadata.actions.iter().enumerate() {
-            for right in result.metadata.actions.iter().skip(left_index + 1) {
-                let shared =
-                    left.touches_shared.iter().filter(|touch| right.touches_shared.contains(*touch)).cloned().collect::<Vec<_>>();
-                if !shared.is_empty() {
-                    conflicts.push(serde_json::json!({
-                        "left": left.name,
-                        "right": right.name,
-                        "shared_touches": shared,
-                        "policy": "must-not-run-in-parallel",
-                    }));
-                }
-            }
-        }
 
         let total_estimated_cycles = result.metadata.actions.iter().map(|action| action.estimated_cycles).sum::<u64>();
         let max_estimated_cycles = result.metadata.actions.iter().map(|action| action.estimated_cycles).max().unwrap_or_default();
@@ -233,17 +204,16 @@ impl CommandExecutor {
             .metadata
             .actions
             .iter()
-            .filter(|action| !action.parallelizable || !action.touches_shared.is_empty())
+            .filter(|action| action.serial_required)
             .map(|action| action.name.as_str())
             .collect::<Vec<_>>();
         let summary = serde_json::json!({
             "status": "ok",
             "target_profile": result.metadata.target_profile.name,
-            "policy": "cellscript-scheduler-hints-v1",
+            "policy": "cellscript-scheduler-plan-v2",
             "action_count": result.metadata.actions.len(),
             "serial_required_actions": serial_required_actions,
-            "conflict_count": conflicts.len(),
-            "conflicts": conflicts,
+            "conflicts": null,
             "estimated_cycles": {
                 "total": total_estimated_cycles,
                 "max_action": max_estimated_cycles,

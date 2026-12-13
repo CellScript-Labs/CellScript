@@ -199,7 +199,7 @@ pub action bad() -> u64 {
 const READ_REF_FIELD_ASSIGN_PROGRAM: &str = r#"
 module test;
 
-pub resource Config contention(shared) {
+pub resource Config {
     threshold: u64,
 }
 
@@ -213,7 +213,7 @@ pub action bad() -> u64 {
 const READ_REF_BINDING_FIELD_ASSIGN_PROGRAM: &str = r#"
 module test;
 
-pub resource Config contention(shared) {
+pub resource Config {
     threshold: u64,
 }
 

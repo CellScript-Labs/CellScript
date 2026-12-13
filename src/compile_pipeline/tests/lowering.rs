@@ -413,7 +413,7 @@ pub action create_listing(read nft: NFT, witness price: u64,  output listing: Li
         let program = r#"
 module test;
 
-pub resource Config has store contention(shared) {
+pub resource Config has store {
     admin: Address,
 }
 
@@ -1597,7 +1597,7 @@ pub action main(input amount: u64) -> u64 {
         let source = r#"
 module test;
 
-pub resource Config has store contention(shared) {
+pub resource Config has store {
     admin: Address,
 }
 
@@ -1684,7 +1684,7 @@ pub action accept(input input: Offer,  output output: Offer) {
         assert_eq!(action.body.consume_set.len(), 1);
         assert_eq!(action.body.read_refs[0].binding, "read_ref_Config");
         assert_eq!(action.body.create_set[0].ty, "Token");
-        assert!(!action.scheduler_hints.touches_shared.is_empty());
+        assert!(!action.scheduler_hints.serial_required);
         assert!(action.scheduler_hints.estimated_cycles > 32);
     }
 

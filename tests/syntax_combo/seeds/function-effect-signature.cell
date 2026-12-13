@@ -1,7 +1,7 @@
 // audit: phase=accept
 module cellscript::audit::seed_function_effect_signature;
 
-pub resource Config contention(shared) {
+pub resource Config {
     threshold: u64,
 }
 

@@ -1,0 +1,70 @@
+# Instance scheduling migration
+
+## Compiler comparison
+
+The control is `a8f085f596d1e89c4434d5e16d873b8326a66ea2` (authoring v15).
+The candidate selects authoring v16, metadata 81, typed semantics v18,
+package interface v9 and the CKB profile. Each pair uses the same file
+contents apart from removing the resource contention clause. The small
+control below and the three example modules produced identical ELF bytes
+within each pair. All 18 actions retained their names, structured effects,
+runtime access records and estimated cycles. Each candidate passed
+`cellc verify-artifact`. This compares emitted bytes and estimates.
+It does not measure execution time or establish production readiness.
+
+| Module | Actions | v15 marked serial | v16 serial required | v16 needs resolution |
+| --- | ---: | ---: | ---: | ---: |
+| schedule | 5 | 4 | 1 | 4 |
+| amm_pool | 4 | 4 | 0 | 4 |
+| token | 4 | 0 | 0 | 4 |
+| vesting | 5 | 3 | 1 | 4 |
+
+The vesting grant contains additional expression and header accesses and
+stays conservative. All four AMM actions still require concrete resolution.
+Removing the former serial flag does not authorize execution.
+
+## Reproduction
+
+Use the five-action source in
+[`cellc_scheduler_plan_checks_resolved_transaction_instances`](../../../tests/cli/packages.rs).
+For the v15 control only, insert `contention(shared)` immediately after
+the capability list of Pool. Use the examples from each revision.
+In separate output directories compile each file and compare the pairs.
+
+```sh
+cellc schedule.cell --target riscv64-elf --target-profile ckb -o schedule.elf
+cellc verify-artifact schedule.elf
+cellc scheduler-plan schedule.cell --target-profile ckb
+cargo test --locked -p cellscript --test cli cellc_scheduler_plan -- --test-threads=1
+```
+
+| Action | v15 outcome | Current consumer decision |
+| --- | --- | --- |
+| spend | Global barrier | Same Pool conflicts, two disjoint Pools may proceed |
+| read_pool | Global barrier | Two reads can share a dependency when funding inputs differ |
+| pay | Parallel candidate | The same Token input conflicts |
+| hinted | Global barrier | A parallel hint cannot override a shared input |
+| barrier | Global barrier | Explicit barrier retained |
+
+The regression uses complete CKB transaction views with funding inputs,
+outputs and dependencies. It tests distinct OutPoints sharing a logical
+identity, producer/consumer overlap, stale ABI versions, incomplete
+EffectFacts bindings and missing identity evidence. An unresolved case
+forces serial execution. The scheduler consumes no type hash as a conflict
+key. See the [wire contract](../../CELLSCRIPT_SCHEDULER_HINTS.md) and
+[external adoption boundary](../../CELLSCRIPT_MYELIN_HANDOFF.md).
+
+## Source and consumer checks
+
+The standalone migration readers converted a two-package graph from v14
+and from v15. Each converted graph passed frozen checks, and repeating
+conversion produced identical files. The native identity fixtures retained
+their source and ELF digests. Public-interface, typed-semantic and checked
+projection hashes changed with their versioned contracts. The four affected
+example locks changed only their source hashes.
+
+Registry validates interface v9 and rejects a retired contention field even
+when false. Myelin requires a coordinated pin before consuming these plans.
+The website provenance generator at submodule pin `f26c07ead` still reads
+the old parallelism flag and defaults to null. Treat this as unavailable
+evidence until the website is regenerated against the current producer.

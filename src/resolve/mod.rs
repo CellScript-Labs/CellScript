@@ -741,7 +741,6 @@ mod tests {
             specializations: Default::default(),
             visibilities: Default::default(),
             items: vec![Item::Resource(ResourceDef {
-                shared_contention: false,
                 claim_output: None,
                 name: "Token".to_string(),
                 type_id: None,
@@ -775,7 +774,6 @@ mod tests {
                 visibilities: [("Token".to_owned(), Visibility::Public), ("MintAuthority".to_owned(), Visibility::Public)].into(),
                 items: vec![
                     Item::Resource(ResourceDef {
-                        shared_contention: false,
                         claim_output: None,
                         name: "Token".to_string(),
                         type_id: None,
@@ -788,7 +786,6 @@ mod tests {
                         span: Span::default(),
                     }),
                     Item::Resource(ResourceDef {
-                        shared_contention: false,
                         claim_output: None,
                         name: "MintAuthority".to_string(),
                         type_id: None,
@@ -840,7 +837,6 @@ mod tests {
                 visibilities: Default::default(),
                 items: vec![
                     Item::Resource(ResourceDef {
-                        shared_contention: false,
                         claim_output: None,
                         name: "Token".to_string(),
                         type_id: None,
@@ -883,7 +879,6 @@ mod tests {
                 specializations: Default::default(),
                 visibilities: Default::default(),
                 items: vec![Item::Resource(ResourceDef {
-                    shared_contention: false,
                     claim_output: None,
                     name: "Token".to_string(),
                     type_id: None,

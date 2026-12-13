@@ -579,7 +579,7 @@ pub action merge(input left: Token, input right: Token) -> Token {
 const DUPLICATE_READ_REF_PROGRAM: &str = r#"
 module test;
 
-pub resource Config contention(shared) {
+pub resource Config {
     threshold: u64,
 }
 

@@ -6,7 +6,7 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "multi_phase_dao"
 version = "0.1.0"
-source_hash = "310af28e9f2cbff2f93806e806094c9764b39478513017e24d438ad92c07ff1b"
+source_hash = "f1c7223df34419543e4a29d5dd3b59b73511491c3827b238932eb923e0e5c41a"
 compiler_requirement = ">=0.33.0-alpha.2"
 resolver_compiler_version = "0.33.0-alpha.2"
 

@@ -319,7 +319,7 @@ fn normal_enum_tuple_returns_and_reference_arguments_preserve_their_abi() {
 fn external_schema_reference_arguments_keep_real_lengths_through_aliases() {
     let source = r#"
 module verifier_failure;
-pub resource Config contention(shared) { value: u64, }
+pub resource Config { value: u64, }
 pub fn value(config: &Config) -> u64 { config.value }
 pub fn forward(config: &Config) -> u64 { let alias = config;
 value(alias) }
@@ -362,7 +362,7 @@ fn discarded_schema_reads_cannot_hide_malformed_cell_data() {
         let use_call = result_use.source("outer()");
         let source = format!(
             "module verifier_failure;\n\
-             resource Config contention(shared) {{ value: u64, }}\n\
+             resource Config {{ value: u64, }}\n\
              fn load() -> u64 {{ let config = read_ref::<Config>();\nconfig.value }}\n\
              fn outer() -> u64 {{ load() }}\n\
              fn ignore(value: u64) -> u64 {{ 0 }}\n\

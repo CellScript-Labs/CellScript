@@ -376,60 +376,6 @@ impl IrGenerator<'_> {
         }
     }
 
-    pub(super) fn infer_touches_shared(&self, params: &[IrParam], body: &IrBody) -> Vec<[u8; 32]> {
-        let shared_hashes = self.contended_resources.iter().map(|name| type_hash_for_name(name)).collect::<Vec<_>>();
-        let mut hashes = Vec::new();
-        for param in params {
-            if let Some(type_name) = self.param_shared_type_name(param) {
-                hashes.push(type_hash_for_name(type_name));
-            }
-        }
-        for pattern in body.read_refs.iter().chain(body.consume_set.iter()) {
-            if let Some(type_hash) = pattern.type_hash
-                && shared_hashes.contains(&type_hash)
-            {
-                hashes.push(type_hash);
-            }
-        }
-        for pattern in &body.create_set {
-            if self.contended_resources.contains(&pattern.ty) {
-                hashes.push(type_hash_for_name(&pattern.ty));
-            }
-        }
-        for block in &body.blocks {
-            for instruction in &block.instructions {
-                if let IrInstruction::Call { dest: Some(dest), .. } = instruction {
-                    self.collect_shared_type_hashes_from_type(&dest.ty, &mut hashes);
-                }
-            }
-        }
-        hashes.sort();
-        hashes.dedup();
-        hashes
-    }
-
-    fn param_shared_type_name<'a>(&self, param: &'a IrParam) -> Option<&'a str> {
-        let type_name = Self::named_type_name_from_ir_type(&param.ty)?;
-        (self.contended_resources.contains(type_name)).then_some(type_name)
-    }
-
-    fn collect_shared_type_hashes_from_type(&self, ty: &IrType, hashes: &mut Vec<[u8; 32]>) {
-        match ty {
-            IrType::Named(name) if self.contended_resources.contains(name) => {
-                hashes.push(type_hash_for_name(name));
-            }
-            IrType::Ref(inner) | IrType::MutRef(inner) | IrType::Array(inner, _) => {
-                self.collect_shared_type_hashes_from_type(inner, hashes);
-            }
-            IrType::Tuple(items) => {
-                for item in items {
-                    self.collect_shared_type_hashes_from_type(item, hashes);
-                }
-            }
-            _ => {}
-        }
-    }
-
     pub(super) fn estimate_cycles(&self, body: &IrBody) -> u64 {
         let instruction_count = body.blocks.iter().map(|block| block.instructions.len() as u64).sum::<u64>();
         let branch_count =

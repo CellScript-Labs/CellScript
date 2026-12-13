@@ -213,7 +213,7 @@ fn scope_ir_to_fungible_type_group_v1(ir: &ir::IrModule, selected_type: Option<&
             }],
         },
         effects: ir::EffectFacts::empty(),
-        scheduler_hints: ir::SchedulerHints { parallelizable: false, touches_shared: Vec::new(), estimated_cycles: 0 },
+        scheduler_hints: ir::SchedulerHints { serial_required: true, estimated_cycles: 0 },
     });
 
     let mut items = Vec::new();

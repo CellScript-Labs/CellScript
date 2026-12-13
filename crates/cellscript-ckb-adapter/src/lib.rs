@@ -34,6 +34,7 @@ pub mod policy_witness;
 mod protocol_bundle;
 pub use protocol_bundle::signing;
 pub mod recovery;
+pub mod scheduler;
 pub mod zk;
 
 pub use protocol_bundle::{

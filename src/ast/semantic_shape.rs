@@ -330,7 +330,6 @@ impl SemanticEq for ResourceDef {
             default_hash_type: _,
             capacity_floor: _,
             claim_output: _,
-            shared_contention: _,
             capabilities: _,
             fields: _,
             validity: _,
@@ -341,7 +340,6 @@ impl SemanticEq for ResourceDef {
             && self.identity.same_semantics(&other.identity)
             && self.default_hash_type.same_semantics(&other.default_hash_type)
             && self.capacity_floor.same_semantics(&other.capacity_floor)
-            && self.shared_contention == other.shared_contention
             && self.claim_output.same_semantics(&other.claim_output)
             && self.capabilities.same_semantics(&other.capabilities)
             && self.fields.same_semantics(&other.fields)
@@ -1812,8 +1810,8 @@ impl SemanticEq for StdlibCallExpr {
 
 impl SemanticEq for SchedulerHint {
     fn same_semantics(&self, other: &Self) -> bool {
-        let Self { parallelizable: _, estimated_cycles: _ } = self;
-        self.parallelizable.same_semantics(&other.parallelizable) && self.estimated_cycles.same_semantics(&other.estimated_cycles)
+        let Self { sequential: _, estimated_cycles: _ } = self;
+        self.sequential.same_semantics(&other.sequential) && self.estimated_cycles.same_semantics(&other.estimated_cycles)
     }
 }
 

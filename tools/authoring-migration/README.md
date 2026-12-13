@@ -9,35 +9,42 @@ environment you need to verify, in separate output directories.
 
 Build the old reader outside the current compiler. With a clean checkout of
 `281689b635185c3b939cc960f8def00fcff739cb` at `$OLD`, run the following from
-the v15 checkout using the pinned Rust toolchain.
+the v16 checkout using the pinned Rust toolchain.
 
 ```bash
 export CARGO_TARGET_DIR="$(mktemp -d)"
 (cd "$OLD" && cargo build --locked -p cellscript --lib --bin cellc)
-export V14_CELLC="$CARGO_TARGET_DIR/debug/cellc"
-export V14_READER="$CARGO_TARGET_DIR/read-v14"
+export OLD_CELLC="$CARGO_TARGET_DIR/debug/cellc"
+export OLD_READER="$CARGO_TARGET_DIR/read-v14"
 rustc --edition=2024 tools/authoring-migration/v14.rs \
     --extern cellscript="$CARGO_TARGET_DIR/debug/libcellscript.rlib" \
-    -L dependency="$CARGO_TARGET_DIR/debug/deps" -o "$V14_READER"
+    -L dependency="$CARGO_TARGET_DIR/debug/deps" -o "$OLD_READER"
 export CARGO_TARGET_DIR="$(mktemp -d)"
 cargo build --locked -p cellscript --bin cellc
-export V15_CELLC="$CARGO_TARGET_DIR/debug/cellc"
+export V16_CELLC="$CARGO_TARGET_DIR/debug/cellc"
 node tools/authoring-migration/migrate.mjs input converted dev library app
 node tools/authoring-migration/migrate.mjs converted repeat dev library app
 diff -rq converted repeat
 ```
 
+For sources already on v15, set `$OLD` to
+`a8f085f596d1e89c4434d5e16d873b8326a66ea2` and compile `v15.rs` in
+place of `v14.rs`. This reader removes only the parsed contention clause
+from resource headers and preserves comments. Both readers are standalone
+programs linked to the specified old compiler. Rebuild scheduler integrations
+using the [current contract](../../docs/CELLSCRIPT_SCHEDULER_HINTS.md).
+
 Replace `dev` with `-` for the default environment. A single package at the
 input root uses `.` as its only package argument. Every package must pass
 frozen checking in both epochs. The old AST determines which implicit exports
-need `pub`. A shared declaration gains explicit contention. Only an explicit
+need `pub`. A shared declaration becomes an ordinary resource. Only an explicit
 Cell claim result can produce a claim policy. Examine any failed claim site
 before changing it. A scalar claim has no automatic conversion. Two named transcript columns
 become a single pair of vectors. For computed argument expressions, review
 the evaluation order and use inline offset and length pairs where appropriate.
 
 The tool permits changes to source hashes in locks and rejects other graph
-changes. Inspect `.authoring-v15.json` for before and after file digests and
+changes. Inspect `.authoring-v16.json` for before and after file digests and
 the tab-separated declaration inventory. A second run checks that receipt and
 the current frozen packages before copying unchanged files. Keep the receipt
 with the review evidence. Separately verify the exported interface, policy

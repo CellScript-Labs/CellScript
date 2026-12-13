@@ -12,6 +12,7 @@ pub(crate) use isa::{
 };
 use isa::{is_and, is_bgeu, is_bltu, is_lui, is_mul, is_sb, is_srli, is_sw};
 
+mod scheduler;
 mod source_map;
 #[cfg(test)]
 use source_map::safe_source_path;
@@ -352,6 +353,7 @@ pub fn check_bundle_values(
     // check is the cross-machine backstop for everything else.
     validate_ra_frame_slots(record, &elf)?;
     validate_source_map(source_map, record, artifact, &elf)?;
+    scheduler::validate(metadata)?;
 
     Ok(CheckerReport {
         schema: CHECKER_REPORT_SCHEMA.to_string(),

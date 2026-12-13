@@ -860,11 +860,11 @@ export function validateInterfaceUpgrade(previous: unknown, candidate: unknown):
 function validatePublicInterfaceVersion(publicInterface: Record<string, unknown>): void {
   const schema = publicInterface["schema"];
   const version = publicInterface["version"];
-  if (schema !== "cellscript-package-interface-v8" || version !== 8) {
+  if (schema !== "cellscript-package-interface-v9" || version !== 9) {
     throw new ApiError(
       400,
       "unsupported_public_interface",
-      "public interface must use cellscript-package-interface-v8; rebuild with the current compiler",
+      "public interface must use cellscript-package-interface-v9; rebuild with the current compiler",
     );
   }
   const runtime = assertPlainObject(publicInterface["runtime_contract"], "invalid_public_interface");
@@ -981,7 +981,6 @@ function validatePublicInterfaceGenerics(publicInterface: Record<string, unknown
 function validateCellPolicyDeclaration(item: Record<string, unknown>): void {
   const kind = item["kind"];
   const cell = kind === "resource";
-  const contention = item["shared_contention"];
   const validKind = cell || kind === "struct" || kind === "enum";
   const policy = item["identity_policy"];
   const result = item["claim_output"];
@@ -997,7 +996,7 @@ function validateCellPolicyDeclaration(item: Record<string, unknown>): void {
     && (["none", "ckb-type-id", "script-args", "singleton-type"].includes(policy) || fieldPolicy);
   const validResult = !hasResult || cell && typeof result === "string"
     && result.length > 0 && result.length <= 512 && new TextEncoder().encode(result).length <= 512;
-  if (!validKind || typeof contention !== "boolean" || (!cell && contention) || cell !== hasPolicy || !validPolicy || !validResult) {
+  if (!validKind || Object.hasOwn(item, "shared_contention") || cell !== hasPolicy || !validPolicy || !validResult) {
     throw new ApiError(400, "invalid_public_interface", `${requireString(item, "identity")} has missing, invalid or out-of-domain Cell policies`);
   }
 }
@@ -1027,7 +1026,6 @@ function interfaceCompatibilityShape(kind: "types" | "constants" | "callables", 
       layout_identity: item["layout_identity"],
       type_identity: item["type_identity"] ?? null,
       identity_policy: item["identity_policy"] ?? null,
-      shared_contention: item["shared_contention"],
       claim_output: item["claim_output"] ?? null,
     };
   }

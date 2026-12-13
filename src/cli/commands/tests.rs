@@ -169,7 +169,7 @@ fn generated_builder_witness_requirement_matches_the_entry_payload_contract() {
             false,
         ),
         (
-            "resource Config contention(shared) { value: u64 }\n\
+            "resource Config { value: u64 }\n\
                  action main(read config: Config) -> u64 {  require config.value > 0; return 0; }",
             false,
         ),
@@ -179,7 +179,7 @@ fn generated_builder_witness_requirement_matches_the_entry_payload_contract() {
             false,
         ),
         (
-            "resource Config contention(shared) { value: u64 }\n\
+            "resource Config { value: u64 }\n\
                  action main(read config: Config, witness expected: u64) -> u64 {\n\
                       require config.value == expected; return 0;\n\
                  }",

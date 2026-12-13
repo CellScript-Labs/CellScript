@@ -1226,24 +1226,55 @@ pub(super) fn consumed_schema_var_id(instruction: &ir::IrInstruction) -> Option<
     }
 }
 
-pub(super) fn scheduler_accesses_from_metadata(accesses: &[CkbRuntimeAccessMetadata]) -> Vec<crate::stdlib::SchedulerAccess> {
-    accesses
-        .iter()
-        .filter(|access| scheduler_access_is_cell_state_access(access))
-        .map(|access| crate::stdlib::SchedulerAccess {
+/// A lifecycle ordinal identifies a transaction role only. Preserve all other
+/// access evidence in the sidecar and fail closed on unresolved Cell selectors.
+pub(super) fn scheduler_accesses_from_metadata(
+    effects: &ir::EffectFacts,
+    accesses: &[CkbRuntimeAccessMetadata],
+) -> (Vec<crate::stdlib::SchedulerAccess>, bool) {
+    use cellscript_artifact_checker::effect_facts::{ContextSource, LifecycleOperation};
+    let mut unresolved = !effects.process_ops().is_empty()
+        || effects.context_reads().iter().any(|read| {
+            matches!(read.source, ContextSource::Parameter { .. } | ContextSource::GroupInput | ContextSource::GroupOutput)
+        });
+    let mut roles = Vec::new();
+    for access in accesses {
+        if !scheduler_access_is_cell_state_access(access) {
+            // No mapping from group indices, scans or raw selectors to a static lifecycle role.
+            unresolved |= !matches!(access.source.as_str(), "CurrentScript" | "Transaction" | "HeaderDep" | "Witness");
+            continue;
+        }
+        let selector = &access.provenance.index;
+        let Some(index) = selector.value.and_then(|n| u32::try_from(n).ok()) else {
+            unresolved = true;
+            continue;
+        };
+        if selector.kind != "static" || access.provenance.source.resolved_source != access.source {
+            unresolved = true;
+            continue;
+        }
+        roles.push(crate::stdlib::SchedulerAccess {
             operation: access.operation.clone(),
             source: access.source.clone(),
-            // This witness only describes statically allocated lifecycle roles.
-            // Runtime selectors, scans and summary ordinals are never scheduler slots.
-            index: access
-                .provenance
-                .index
-                .value
-                .and_then(|n| u32::try_from(n).ok())
-                .expect("scheduler lifecycle access must have an allocated u32 ordinal"),
+            index,
             binding: access.binding.clone(),
-        })
-        .collect()
+        });
+    }
+    let has_role = |source: &str| roles.iter().any(|role| role.source == source);
+    unresolved |= effects.lifecycle_ops().iter().any(|op| match op {
+        LifecycleOperation::Consume | LifecycleOperation::Destroy => !has_role("Input"),
+        LifecycleOperation::Create => !has_role("Output"),
+        LifecycleOperation::Replace | LifecycleOperation::Transfer | LifecycleOperation::Claim | LifecycleOperation::Settle => {
+            !has_role("Input") || !has_role("Output")
+        }
+    });
+    unresolved |= effects.context_reads().iter().any(|read| match read.source {
+        ContextSource::Input => !has_role("Input"),
+        ContextSource::Output => !has_role("Output"),
+        ContextSource::CellDep => !has_role("CellDep"),
+        _ => false,
+    });
+    (roles, unresolved)
 }
 
 pub(super) fn ckb_script_group_metadata(

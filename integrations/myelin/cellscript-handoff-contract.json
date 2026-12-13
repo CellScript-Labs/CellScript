@@ -13,8 +13,8 @@
   },
   "compatibility_profile": {
     "schema": "cellscript-resolved-compatibility-profile-v1",
-    "source_semantics": "cellscript-source-semantics-2027-0.33-authoring-v15",
-    "metadata_schema_version": 80,
+    "source_semantics": "cellscript-source-semantics-2027-0.33-authoring-v16",
+    "metadata_schema_version": 81,
     "source_metadata_schema_version": 2,
     "artifact_metadata_schema_version": 1,
     "constraints_metadata_schema_version": 4,
@@ -47,6 +47,9 @@
     "compiler_access_template_authority": "untrusted-template",
     "authenticated_concrete_cell_resolution": "myelin-owned",
     "scheduler_plan_location": "sidecar",
+    "scheduler_plan_policy": "cellscript-scheduler-plan-v2",
+    "scheduler_witness_abi": "cellscript-scheduler-facts-molecule-v3",
+    "unresolved_access_policy": "serial-required",
     "raw_transaction_identity_binding_required": true
   },
   "forbidden_cellscript_profiles": [

@@ -135,7 +135,6 @@ pub(crate) fn build(module: &ir::IrModule, metadata: &CompileMetadata) -> TypedS
                 capabilities,
                 value_abilities,
                 identity_policy,
-                shared_contention: definition.shared_contention,
                 claim_output: definition.claim_output.as_ref().map(render_type),
                 layout_hash,
             }
@@ -180,7 +179,6 @@ pub(crate) fn build(module: &ir::IrModule, metadata: &CompileMetadata) -> TypedS
             name: layout.name.clone(),
             kind: "enum".to_string(),
             claim_output: None,
-            shared_contention: false,
             encoded_size,
             fields,
             tag_width_bytes,

@@ -48,4 +48,7 @@ fn myelin_adoption_requires_all_artifact_checker_and_source_bindings() {
     assert_eq!(value["scheduler_boundary"]["compiler_access_template_authority"], "untrusted-template");
     assert_eq!(value["scheduler_boundary"]["authenticated_concrete_cell_resolution"], "myelin-owned");
     assert_eq!(value["scheduler_boundary"]["scheduler_plan_location"], "sidecar");
+    assert_eq!(value["scheduler_boundary"]["scheduler_plan_policy"], "cellscript-scheduler-plan-v2");
+    assert_eq!(value["scheduler_boundary"]["scheduler_witness_abi"], "cellscript-scheduler-facts-molecule-v3");
+    assert_eq!(value["scheduler_boundary"]["unresolved_access_policy"], "serial-required");
 }

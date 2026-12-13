@@ -730,13 +730,13 @@ fn scheduler_hint_known_names_keep_literal_values_and_defaults() {
             let module = frontend::parse(&source, edition).unwrap();
             let cellscript::ast::Item::Action(action) = &module.items[0] else { panic!("action") };
             let hint = action.scheduler_hint.as_ref().unwrap();
-            assert_eq!(hint.parallelizable, parallelizable);
+            assert_eq!(hint.sequential, !parallelizable);
             assert_eq!(hint.estimated_cycles, estimated_cycles);
             let formatted = cellscript::fmt::format_default(&module).unwrap();
             let reparsed = frontend::parse(&formatted, edition).unwrap();
             let cellscript::ast::Item::Action(action) = &reparsed.items[0] else { panic!("action") };
             let hint = action.scheduler_hint.as_ref().unwrap();
-            assert_eq!(hint.parallelizable, parallelizable);
+            assert_eq!(hint.sequential, !parallelizable);
             assert_eq!(hint.estimated_cycles, estimated_cycles);
             cellscript::compile_metadata(&source, edition, None).unwrap();
         }

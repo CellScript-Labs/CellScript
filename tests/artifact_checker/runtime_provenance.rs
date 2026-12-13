@@ -798,3 +798,32 @@ pub action inspect(witness index: u64) -> u64 {
     changed.replace_machine_word(status.address, status.word ^ (1 << 12));
     assert!(changed.check().is_err(), "a rebound artifact with a changed load-status branch was admitted");
 }
+
+#[test]
+fn checker_binds_scheduler_template_after_sidecar_rebinding() {
+    let source = r#"
+module schedule;
+pub resource Pool has store, consume { value: u64, }
+pub action spend(input pool: Pool) { consume pool; }
+"#;
+    let valid = Fixture::from_result(compile(source, CompileOptions {target: Some("riscv64-elf".into()),target_profile:Some("ckb".into()),..Default::default()}).unwrap());
+    assert_eq!(valid.metadata["actions"][0]["serial_required"],false);
+    for (key, value) in [
+        ("parallelizable",Value::Bool(false)),
+        ("touches_shared",serde_json::json!([])),
+        ("serial_required",Value::Bool(true)),
+        ("estimated_cycles",Value::from(0)),
+        ("scheduler_witness_abi",Value::from("cellscript-scheduler-facts-molecule-v2")),
+    ] {
+        let mut changed = valid.clone();
+        changed.metadata["actions"][0][key]=value;
+        changed.rebind_sidecars();
+        assert_code(&changed, CheckerRejectionCode::V2410MetadataBindingMismatch);
+    }
+    let mut changed = valid.clone();
+    let hex = changed.metadata["actions"][0]["scheduler_witness_hex"].as_str().unwrap();
+    let last = if hex.ends_with('0') { "1" } else { "0" };
+    changed.metadata["actions"][0]["scheduler_witness_hex"]=format!("{}{last}",&hex[..hex.len()-1]).into();
+    changed.rebind_sidecars();
+    assert_code(&changed, CheckerRejectionCode::V2410MetadataBindingMismatch);
+}

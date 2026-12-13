@@ -32,7 +32,7 @@ For each named input/output transition, generated metadata records:
 
 - input cell data binding
 - output cell data binding
-- scheduler-visible input/output access for shared state
+- scheduler-visible input/output access for concrete resolution
 - field reads needed by `require` and `transition`
 - declared state transition edges from `flow`/`transition`
 
@@ -65,7 +65,7 @@ runtime error code.
 
 ## AMM Pool Example
 
-`examples/amm_pool.cell` is the canonical advanced shared-output example:
+`examples/amm_pool.cell` is the canonical pool output example:
 
 - `swap_a_for_b` updates pool reserves through explicit add/sub requirements
 - `add_liquidity` updates reserves and LP supply through proportional updates
@@ -74,7 +74,7 @@ runtime error code.
   state, arithmetic bounds, LP mint/burn amounts, and LP provider ownership
 
 The generated metadata exposes input/output bindings, runtime requirements, CKB
-runtime accesses, and scheduler shared-state domains.
+runtime accesses, and [transaction-level scheduling](CELLSCRIPT_SCHEDULER_HINTS.md).
 
 ## Builder Contract
 

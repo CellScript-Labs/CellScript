@@ -422,7 +422,6 @@ pub struct IrTypeDef {
     pub capabilities: Vec<Capability>,
     pub value_abilities: Vec<ValueAbility>,
     pub claim_output: Option<IrType>,
-    pub shared_contention: bool,
     pub flow_states: Option<Vec<String>>,
     pub flow_state_field: Option<String>,
     pub flow_rules: Vec<IrFlowRule>,
@@ -1422,14 +1421,13 @@ pub use cellscript_artifact_checker::effect_facts::EffectFacts;
 
 #[derive(Debug, Clone)]
 pub struct SchedulerHints {
-    pub parallelizable: bool,
-    pub touches_shared: Vec<[u8; 32]>,
+    pub serial_required: bool,
     pub estimated_cycles: u64,
 }
 
 impl Default for SchedulerHints {
     fn default() -> Self {
-        Self { parallelizable: true, touches_shared: Vec::new(), estimated_cycles: 1000 }
+        Self { serial_required: false, estimated_cycles: 1000 }
     }
 }
 
@@ -1467,7 +1465,6 @@ pub struct IrGenerator<'a> {
     type_capacity_floors: HashMap<String, u64>,
     type_identities: HashMap<String, IrIdentityPolicy>,
     claim_outputs: HashMap<String, IrType>,
-    contended_resources: HashSet<String>,
     flow_states: HashMap<String, Vec<String>>,
     flow_state_fields: HashMap<String, String>,
     flow_rules: HashMap<String, Vec<IrFlowRule>>,
@@ -1695,7 +1692,6 @@ struct IrImportContext {
     type_kinds: HashMap<String, IrTypeKind>,
     type_identities: HashMap<String, IrIdentityPolicy>,
     claim_outputs: HashMap<String, IrType>,
-    contended_resources: HashSet<String>,
     flow_states: HashMap<String, Vec<String>>,
     type_validity: HashMap<String, Vec<IrValidityPredicate>>,
     enum_definitions: HashMap<String, EnumDef>,
@@ -1746,7 +1742,6 @@ impl<'scope> IrGenerator<'scope> {
             type_capacity_floors: HashMap::new(),
             type_identities: HashMap::new(),
             claim_outputs: HashMap::new(),
-            contended_resources: HashSet::new(),
             flow_states: HashMap::new(),
             flow_state_fields: HashMap::new(),
             flow_rules: HashMap::new(),
@@ -1795,7 +1790,6 @@ impl<'scope> IrGenerator<'scope> {
             type_kinds,
             type_identities,
             claim_outputs,
-            contended_resources,
             flow_states,
             type_validity,
             enum_definitions,
@@ -1809,7 +1803,6 @@ impl<'scope> IrGenerator<'scope> {
         generator.type_kinds.extend(type_kinds);
         generator.type_identities.extend(type_identities);
         generator.claim_outputs.extend(claim_outputs);
-        generator.contended_resources.extend(contended_resources);
         generator.flow_states.extend(flow_states);
         generator.type_validity.extend(type_validity);
         for (name, mut definition) in enum_definitions {
@@ -1892,9 +1885,6 @@ impl<'scope> IrGenerator<'scope> {
             match item {
                 Item::Resource(r) => {
                     self.type_kinds.insert(r.name.clone(), IrTypeKind::Resource);
-                    if r.shared_contention {
-                        self.contended_resources.insert(r.name.clone());
-                    }
                     if let Some(output) = &r.claim_output {
                         self.claim_outputs.insert(r.name.clone(), self.convert_type(output));
                     }
@@ -3043,7 +3033,6 @@ fn generate_with_resolver_diagnostics_inner(
                 .map(|definition| (definition.name.clone(), definition.identity.clone()))
                 .collect(),
             claim_outputs,
-            contended_resources: external_type_defs.iter().filter(|t| t.shared_contention).map(|t| t.name.clone()).collect(),
             flow_states,
             type_validity: imported_type_validity,
             enum_definitions: external_enum_definitions,
@@ -3607,7 +3596,6 @@ fn resolver_type_def_to_ir(
             capabilities: resource.capabilities.clone(),
             value_abilities: Vec::new(),
             claim_output: resource.claim_output.as_ref().map(ast_type_to_ir),
-            shared_contention: resource.shared_contention,
             flow_states: None,
             flow_state_field: None,
             flow_rules: Vec::new(),
@@ -3629,7 +3617,6 @@ fn resolver_type_def_to_ir(
             capabilities: Vec::new(),
             value_abilities: struct_def.abilities.clone(),
             claim_output: None,
-            shared_contention: false,
             flow_states: None,
             flow_state_field: None,
             flow_rules: Vec::new(),

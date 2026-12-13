@@ -499,7 +499,7 @@ impl<'a> Parser<'a> {
                         return Err(CompileError::new("duplicate scheduler_hint attribute", self.current().span));
                     }
                     let mut seen = std::collections::BTreeSet::new();
-                    let mut parallelizable = true;
+                    let mut sequential = false;
                     let mut estimated_cycles = 1000;
                     while !self.check(&TokenKind::RParen) && !self.check(&TokenKind::Eof) {
                         let hint_span = self.current().span;
@@ -513,8 +513,8 @@ impl<'a> Parser<'a> {
                             return Err(CompileError::new("duplicate or conflicting scheduler hint", hint_span));
                         }
                         match hint_name.as_str() {
-                            "parallel" => parallelizable = true,
-                            "sequential" => parallelizable = false,
+                            "parallel" => sequential = false,
+                            "sequential" => sequential = true,
                             "estimated_cycles" => {
                                 self.expect(TokenKind::Eq)?;
                                 estimated_cycles = match &self.current().kind {
@@ -542,7 +542,7 @@ impl<'a> Parser<'a> {
                             break;
                         }
                     }
-                    attrs.scheduler_hint = Some(SchedulerHint { parallelizable, estimated_cycles });
+                    attrs.scheduler_hint = Some(SchedulerHint { sequential, estimated_cycles });
                 }
                 _ => {
                     return Err(CompileError::new(format!("unknown attribute '{}'", attr_name), self.current().span));
@@ -655,7 +655,7 @@ impl<'a> Parser<'a> {
             }
             TokenKind::Resource => Ok(Item::Resource(self.parse_resource(attrs.type_id)?)),
             TokenKind::Shared => Err(crate::error::SourceDiagnosticCode::RemovedAuthoringSpelling
-                .error("use resource with contention(shared) after capabilities", self.current().span)),
+                .error("use resource without a contention marker", self.current().span)),
             TokenKind::Receipt => Err(crate::error::SourceDiagnosticCode::RemovedAuthoringSpelling
                 .error("use resource and declare claim_to(T) after capabilities for a claimable resource", self.current().span)),
             TokenKind::Struct => Ok(Item::Struct(self.parse_struct(attrs.type_id)?)),

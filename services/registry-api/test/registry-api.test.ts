@@ -538,7 +538,6 @@ describe("CellScript public interface admission", () => {
     ...publicInterface(),
     types: [{
       identity: "cellscript::demo::Value",
-      shared_contention: false,
       kind: "struct",
       type_parameters: [],
       value_abilities: ["copy"],
@@ -557,7 +556,7 @@ describe("CellScript public interface admission", () => {
       const published = payload.registry_entry.versions[0];
       published.interface = { ...publicInterface(), schema: `cellscript-package-interface-v${version}`, version };
       published.interface_hash = ckbBlake2bHex(canonicalJson(published.interface));
-      expect(() => validatePublishPayload(payload, DEFAULT_REGISTRY_ORIGIN, now)).toThrow(/cellscript-package-interface-v8/);
+      expect(() => validatePublishPayload(payload, DEFAULT_REGISTRY_ORIGIN, now)).toThrow(/cellscript-package-interface-v9/);
     }
   });
 
@@ -1117,12 +1116,11 @@ describe("registry api", () => {
     const temporal = temporalInterface();
     const currentInterface = {
       ...published.interface,
-      schema: "cellscript-package-interface-v8",
-      version: 8,
+      schema: "cellscript-package-interface-v9",
+      version: 9,
       types: [{
         identity: "cellscript::demo::Pair",
         kind: "struct",
-        shared_contention: false,
         type_parameters: [{
           name: "T",
           phantom: false,

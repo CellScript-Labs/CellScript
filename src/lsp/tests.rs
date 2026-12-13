@@ -1274,7 +1274,7 @@ fn test_action_hover_includes_lowering_metadata() {
     let source = r#"
 module metadata_hover;
 
-pub resource Config contention(shared) {
+pub resource Config {
     threshold: u64,
 }
 
@@ -1474,7 +1474,7 @@ fn test_lowering_diagnostics_warn_for_fail_closed_runtime_actions() {
     let source = r#"
 module metadata_diagnostic;
 
-pub resource Config contention(shared) {
+pub resource Config {
     threshold: u64,
 }
 

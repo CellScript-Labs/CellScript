@@ -2,10 +2,14 @@
 
 **Status**: current inferred-facts implementation; final alpha.2 acceptance is pending
 
-**Schemas**: `cellscript-package-interface-v7` (current only), and
+**Schemas**: `cellscript-package-interface-v9` (current only), and
 `cellscript-interface-compatibility-v1`
 
 ## What The Interface Represents
+
+Resource declarations carry no contention or parallelism policy. See
+[instance scheduling](CELLSCRIPT_SCHEDULER_HINTS.md) for the separate
+action template and transaction binding contract.
 
 Every successful compile now constructs a canonical public package interface.
 It is stored in compile metadata as `public_interface`; its CKB BLAKE2b-256
@@ -15,11 +19,11 @@ The interface contains only exported items and records the contracts that a
 consumer or Registry upgrade must preserve:
 
 - canonical module, type, constant, action, lock, and function identities;
-- explicit `public`, `public(package)`, and `private` visibility;
+- explicit `pub`, `pub(package)`, and `private` visibility;
 - type parameters, phantom parameters, value abilities, and Cell lifecycle
   capabilities as separate fields;
 - fields, enum variants, fixed layouts, and type identities;
-- declaration-owned Cell identity policies and receipt claim result contracts;
+- declaration-owned Cell identity policies and `claim_to(T)` contracts;
 - callable parameters, source qualifiers, outputs, return types, effects, and
   entry witness ABI;
 - source generic templates and applied types in exported signatures, without
@@ -36,7 +40,7 @@ consumer or Registry upgrade must preserve:
 
 An Edition 2027 Type group artifact selects an ordinary `action`. Its
 semantic foundation records the Type group context separately from the
-resolved Cell role bindings, coverage, layout, and witness dispatch. The
+resolved Cell role bindings, coverage, layout, and witness dispatch.
 An explicit Lock artifact selects an ordinary `lock` and records
 its exact `lock-group` authorization boundary. The source edition, public
 interface, core semantics, and entry contract remain distinct identities; see
@@ -46,12 +50,12 @@ the
 ```cellscript
 module example::math;
 
-public struct Pair<T: fixed_value> {
+pub struct Pair<T: fixed_value> {
     left: T,
     right: T,
 }
 
-public(package) fn sum_pair(pair: Pair<u64>) -> u64 {
+pub(package) fn sum_pair(pair: Pair<u64>) -> u64 {
     return pair.left + pair.right;
 }
 
@@ -60,7 +64,7 @@ private fn implementation_detail(value: u64) -> u64 {
 }
 ```
 
-`public(package)` items are visible to modules in the same package but are not emitted
+`pub(package)` items are visible to modules in the same package but are not emitted
 as dependency-facing exports. `private` items are local to their module.
 Imported public generic templates may be specialized across package boundaries;
 the specialization is generated in the template's owning module and linked by
@@ -158,7 +162,7 @@ layout, runtime ABI, effects/capabilities, builder, and deployment dimensions
 remain independently compatible. Changing parameter count, name, order, or
 phantom status and tightening any constraint are breaking.
 
-Readers require the complete current v7 interface. Old or mixed generations
+Readers require the complete current v9 interface. Old or mixed generations
 reject and must be rebuilt; there is no default temporal/effect contract or
 older-interface comparison reader. Callable `effects` is mandatory: concrete
 declarations carry canonical `context_reads`, `lifecycle_ops` and `process_ops`;
@@ -192,7 +196,7 @@ deployment evidence, and chain commitment remain separate states.
 ## Typed Semantics Relationship
 
 The public interface answers “what can a dependency rely on?” The
-`cellscript-typed-semantics-v16` record answers “what typed operations and
+`cellscript-typed-semantics-v18` record answers “what typed operations and
 control-flow facts were lowered?” Its embedded
 `cellscript-semantic-foundation-v8` additionally answers where values came
 from, which transaction roles they bind, how Cells are disposed, where claims

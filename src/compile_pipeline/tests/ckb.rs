@@ -241,7 +241,7 @@ pub lock guarded(protected token: Token, lock_args owner: Address, witness proof
         let source = r#"
 module test::shared_create;
 
-pub resource Config has store contention(shared) {
+pub resource Config has store {
     admin: Address,
     enabled: bool,
 }
@@ -259,7 +259,7 @@ pub action create_config(witness admin: Address, witness enabled: bool) -> Confi
         let action = result.metadata.actions.iter().find(|action| action.name == "create_config").expect("create_config metadata");
 
         assert_eq!(result.metadata.target_profile.name.as_str(), "ckb");
-        assert!(!action.touches_shared.is_empty(), "shared creation should remain scheduler-visible metadata");
+        assert!(action.ckb_runtime_accesses.iter().any(|a| a.source == "Output" && a.operation == "create"));
         assert!(action.fail_closed_runtime_features.is_empty(), "shared create should not carry fail-closed debt");
         assert!(action.transaction_runtime_input_requirements.iter().any(|requirement| {
             requirement.feature == "create-output:Config:create_Config"

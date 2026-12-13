@@ -79,7 +79,7 @@ impl Formatter {
             if let Item::Action(action) = item
                 && let Some(hint) = &action.scheduler_hint
             {
-                let mode = if hint.parallelizable { "parallel" } else { "sequential" };
+                let mode = if hint.sequential { "sequential" } else { "parallel" };
                 self.push_line(&format!("#[scheduler_hint({}, estimated_cycles = {})]", mode, hint.estimated_cycles));
             }
             if let Some(name) = item.name() {
@@ -260,9 +260,6 @@ impl Formatter {
             if !resource.capabilities.is_empty() {
                 let rendered = resource.capabilities.iter().map(format_capability).collect::<Vec<_>>().join(", ");
                 header.push_str(&format!(" has {}", rendered));
-            }
-            if resource.shared_contention {
-                header.push_str(" contention(shared)");
             }
             if let Some(output) = &resource.claim_output {
                 header.push_str(&format!(" claim_to({})", format_type(output)));
@@ -1737,7 +1734,7 @@ identity(field(token_id))
     amount: u64,
 }
 
-pub resource Config has store contention(shared)
+pub resource Config has store
 identity(singleton_type)
 {
     value: u64,

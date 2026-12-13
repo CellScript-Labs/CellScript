@@ -150,7 +150,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-pub resource Config contention(shared) {
+pub resource Config {
     threshold: u64,
 }
 

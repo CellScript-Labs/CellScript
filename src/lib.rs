@@ -2102,6 +2102,7 @@ pub struct PoolPrimitiveMetadata {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TypeMetadata {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2123,7 +2124,6 @@ pub struct TypeMetadata {
     pub capability_set_version: u32,
     pub capabilities: Vec<String>,
     pub claim_output: Option<String>,
-    pub shared_contention: bool,
     pub flow_states: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flow_state_field: Option<String>,
@@ -2212,8 +2212,8 @@ pub struct ActionMetadata {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub return_type: Option<String>,
     pub effects: ir::EffectFacts,
-    pub parallelizable: bool,
-    pub touches_shared: Vec<String>,
+    /// A serial barrier. A false value still requires concrete transaction resolution.
+    pub serial_required: bool,
     pub estimated_cycles: u64,
     pub scheduler_witness_abi: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -2250,12 +2250,7 @@ impl ActionMetadata {
         ckb_type_id_output_indexes_from_create_set(&self.create_set)
     }
 
-    /// Decode the public compiled CellScript scheduler witness bytes for this action.
-    ///
-    /// Transaction builders can pass the returned bytes to
-    /// `CellTx::push_cellscript_compiled_scheduler_witness` and use the returned
-    /// access summary as the trusted scheduler policy input. Public scheduler
-    /// witness bytes are Molecule-only.
+    /// Validate the entire current template. Its slots still require authenticated Cell resolution.
     pub fn scheduler_witness_bytes(&self) -> Result<Vec<u8>> {
         if self.scheduler_witness_abi != SCHEDULER_WITNESS_ABI_MOLECULE {
             return Err(CompileError::without_span(format!("unsupported scheduler witness ABI '{}'", self.scheduler_witness_abi)));
@@ -2264,7 +2259,13 @@ impl ActionMetadata {
             return Err(CompileError::without_span("scheduler witness metadata is missing"));
         }
         let bytes = decode_scheduler_witness_hex(&self.scheduler_witness_hex)?;
-        crate::stdlib::SchedulerMetadata::validate_current(&bytes, &self.effects)?;
+        let (accesses, unresolved) = runtime_metadata::scheduler_accesses_from_metadata(&self.effects, &self.ckb_runtime_accesses);
+        if (unresolved && !self.serial_required)
+            || bytes
+                != crate::stdlib::SchedulerMetadata::generate(&self.effects, self.serial_required, self.estimated_cycles, accesses)
+        {
+            return Err(CompileError::without_span("invalid current scheduler fact witness"));
+        }
         Ok(bytes)
     }
 
@@ -2278,7 +2279,7 @@ impl ActionMetadata {
     }
 }
 
-const SCHEDULER_WITNESS_ABI_MOLECULE: &str = "cellscript-scheduler-facts-molecule-v2";
+const SCHEDULER_WITNESS_ABI_MOLECULE: &str = "cellscript-scheduler-facts-molecule-v3";
 
 impl LockMetadata {
     /// Output indexes where a CKB builder should install the built-in TYPE_ID

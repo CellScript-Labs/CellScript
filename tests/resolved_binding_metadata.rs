@@ -269,7 +269,7 @@ pub action split(input seed: Token, witness recipient: Address,  output named: T
 const MIXED_INPUTS: &str = r#"
 module resolved_bindings::mixed_inputs;
 pub resource Token has store, consume { amount: u64, }
-pub resource Config contention(shared) { value: u64, }
+pub resource Config { value: u64, }
 
 pub action inspect(
     witness tag: u64,
@@ -293,7 +293,7 @@ pub action inspect(
 
 const MIXED_READS: &str = r#"
 module resolved_bindings::mixed_reads;
-pub resource Config contention(shared) { value: u64, }
+pub resource Config { value: u64, }
 pub action inspect(witness tag: u64, read first: Config, read second: Config) -> u64 {
 
         let third = read_ref::<Config>();
@@ -310,7 +310,7 @@ pub action inspect(witness tag: u64, read first: Config, read second: Config) ->
 const MIXED_LOCK: &str = r#"
 module resolved_bindings::mixed_lock;
 pub resource Token { amount: u64, }
-pub resource Config contention(shared) { value: u64, }
+pub resource Config { value: u64, }
 
 pub lock permit(
     lock_args minimum: u64,
@@ -330,7 +330,7 @@ pub lock permit(
 const ORDINARY_SUCCESSOR: &str = r#"
 module resolved_bindings::ordinary_successor;
 pub resource Token has store, replace, relock { amount: u64, }
-pub resource Config contention(shared) { value: u64, }
+pub resource Config { value: u64, }
 
 pub action transfer(read config: Config, input token: Token, witness recipient: Address,  output next: Token) {
 

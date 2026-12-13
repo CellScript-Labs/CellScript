@@ -66,7 +66,8 @@ fn removed_declarations_are_not_accepted_as_aliases() {
     for (old, hint) in [
         ("public fn helper() {}", "pub"),
         ("public(package) struct Value { x:u64, }", "pub(package)"),
-        ("shared Pool has store { x:u64, }", "contention(shared)"),
+        ("resource Pool has store contention(shared) { x:u64, }", "remove contention"),
+        ("shared Pool has store { x:u64, }", "resource"),
         ("receipt Voucher -> Token has consume { x:u64, }", "claim_to(T)"),
     ] {
         let source = format!("module retired;\n{old}");
@@ -82,7 +83,7 @@ fn resource_policy_and_visibility_have_independent_contracts() {
     let source = r#"module modern;
         pub resource Token has store { amount:u64, }
         pub resource Voucher has store, consume claim_to(Token) { amount:u64, }
-        pub resource Pool has store contention(shared) { amount:u64, }
+        pub resource Pool has store { amount:u64, }
         fn same(amount: u64) -> bool { return amount > 0; }
         #[scheduler_hint(parallel, estimated_cycles = 100)]
         action observe(read pool: Pool) { require same(amount: pool.amount); }
@@ -94,19 +95,22 @@ fn resource_policy_and_visibility_have_independent_contracts() {
     assert_eq!(meta.public_interface.callables.len(), 1);
     assert_eq!(meta.public_interface.callables[0].name, "redeem");
     assert!(meta.public_interface.types.iter().all(|ty| ty.kind == "resource"));
-    assert!(meta.public_interface.types.iter().find(|ty| ty.name == "Pool").unwrap().shared_contention);
+    for flag in [false, true] {
+        let mut old = serde_json::to_value(&meta.public_interface).unwrap();
+        old["types"][0]["shared_contention"] = flag.into();
+        assert!(serde_json::from_value::<cellscript_artifact_checker::interface::PackageInterface>(old).is_err());
+        let mut old = serde_json::to_value(&meta.types[0]).unwrap();
+        old["shared_contention"] = flag.into();
+        assert!(serde_json::from_value::<cellscript::TypeMetadata>(old).is_err());
+    }
     let private = meta.actions.iter().find(|action| action.name == "observe").unwrap();
-    assert!(!private.parallelizable);
-    assert_eq!(private.touches_shared.len(), 1);
+    assert!(!private.serial_required);
+    assert_eq!(private.read_refs.len(), 1);
     for bad in ["claim_to(Token) claim_to(Token)", "claim_to(Voucher)", "claim_to(u64)", "claim_to(&Token)", ""] {
         let err = cellscript::compile(&source.replace("claim_to(Token)", bad), CompileOptions::default()).unwrap_err();
         assert!(err.message.contains("claim"), "{bad} {err:?}");
     }
-    assert!(cellscript::compile(
-        &source.replace("contention(shared)", "contention(shared) contention(shared)"),
-        CompileOptions::default()
-    )
-    .is_err());
+    assert!(private.scheduler_witness_bytes().is_ok());
 }
 
 #[test]

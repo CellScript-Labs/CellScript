@@ -46,7 +46,6 @@ impl IrGenerator<'_> {
         }
 
         let effects = EffectFacts::empty();
-        let touches_shared = self.infer_touches_shared(&params, &body);
         let estimated_cycles = self.estimate_cycles(&body);
 
         IrAction {
@@ -72,11 +71,10 @@ impl IrGenerator<'_> {
                 .scheduler_hint
                 .as_ref()
                 .map(|hint| SchedulerHints {
-                    parallelizable: hint.parallelizable && touches_shared.is_empty(),
-                    touches_shared: touches_shared.clone(),
+                    serial_required: hint.sequential,
                     estimated_cycles: hint.estimated_cycles.max(estimated_cycles),
                 })
-                .unwrap_or(SchedulerHints { parallelizable: touches_shared.is_empty(), touches_shared, estimated_cycles }),
+                .unwrap_or(SchedulerHints { serial_required: false, estimated_cycles }),
         }
     }
 

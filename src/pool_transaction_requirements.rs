@@ -976,11 +976,11 @@ fn pool_primitive_obligation_detail(primitive: &PoolPrimitiveMetadata) -> String
     };
     match primitive.operation.as_str() {
         "create" => format!(
-            "'{}' creation is lowered as ordinary shared Cell creation plus pool-pattern metadata; {}",
+            "'{}' creation is lowered as ordinary Cell creation plus pool-pattern metadata; {}",
             primitive.ty, unresolved_detail
         ),
         "mutation-invariants" => format!(
-            "Generic shared mutation checks for '{}' prove input/output identity and source-level field transitions; {}",
+            "Generic Cell mutation checks for '{}' prove input/output identity and source-level field transitions; {}",
             primitive.ty, unresolved_detail
         ),
         "composition" => format!(
@@ -1012,7 +1012,7 @@ pub(super) fn body_assert_invariant_count(body: &ir::IrBody) -> usize {
 }
 
 pub(super) fn is_pool_pattern_candidate(type_name: &str, resource_policies: &crate::metadata_layout::ResourcePolicies) -> bool {
-    type_name == "Pool" && resource_policies.get(type_name).is_some_and(|policy| policy.shared_contention)
+    type_name == "Pool" && resource_policies.contains_key(type_name)
 }
 
 pub(super) fn pool_pattern_candidate_type_names(

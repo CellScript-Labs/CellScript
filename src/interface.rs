@@ -243,7 +243,6 @@ pub(crate) fn build_with_resolver(
         if let Item::Resource(def) = item {
             let ty = types.last_mut().expect("exported Cell declaration has an interface type");
             ty.identity_policy = Some(def.identity.semantic_label());
-            ty.shared_contention = def.shared_contention;
             ty.claim_output = def.claim_output.as_ref().map(|ty| renderer.render(ty));
         }
     }
@@ -477,7 +476,6 @@ fn interface_structural_type(
         type_identity,
         identity_policy: None,
         claim_output: None,
-        shared_contention: false,
     }
 }
 
@@ -579,11 +577,8 @@ fn compare_types(old: &PackageInterface, new: &PackageInterface, changes: &mut V
         if old_type.identity_policy != new_type.identity_policy {
             push_breaking(changes, "ICOMP4001", "effects_capabilities", identity, "Cell identity policy changed");
         }
-        if old_type.shared_contention != new_type.shared_contention {
-            push_breaking(changes, "ICOMP4001", "effects_capabilities", identity, "resource contention policy changed");
-        }
         if old_type.claim_output != new_type.claim_output {
-            push_breaking(changes, "ICOMP1002", "source_api", identity, "receipt claim result type changed");
+            push_breaking(changes, "ICOMP1002", "source_api", identity, "resource claim result type changed");
         }
     }
     for identity in new_types.keys().filter(|identity| !old_types.contains_key(*identity)) {

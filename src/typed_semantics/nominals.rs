@@ -319,7 +319,6 @@ fn nominal(module: &Module, item: &Item) -> Option<NominalDeclarationContract> {
     };
     let mut declaration = structural(module, name, kind, fields, abilities, capabilities, identity, type_identity);
     if let Item::Resource(definition) = item {
-        declaration.shared_contention = definition.shared_contention;
         declaration.claim_output =
             definition.claim_output.as_ref().map(|ty| crate::generics::render_source_type(ty, &module.specializations));
     }
@@ -354,7 +353,6 @@ fn structural(
         capabilities: capabilities.iter().map(|capability| capability.as_str().into()).collect(),
         identity_policy: identity.unwrap_or(&IdentityPolicy::None).semantic_label(),
         claim_output: None,
-        shared_contention: false,
         type_identity: type_identity.map(|identity| identity.value.clone()),
     }
 }

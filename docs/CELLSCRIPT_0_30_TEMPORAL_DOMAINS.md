@@ -155,7 +155,7 @@ The language-server quick fix preserves comments and the surrounding `u64`
 result. It rewrites the no-argument GroupInput#0 reader to
 `ckb::input_since_raw()`.
 
-Canonical `cellscript-package-interface-v7` records the fixed scalar/wire
+Canonical `cellscript-package-interface-v9` records the fixed scalar/wire
 representation, all six constructors, both checked decoder entry points, the
 complete domain inventory, `since_abi`, and the migration identity. Earlier
 interface readers are removed; old bundles require rebuilding. Changing the

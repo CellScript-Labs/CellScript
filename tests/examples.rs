@@ -1971,7 +1971,7 @@ fn vesting_read_ref_params_are_scheduler_visible() {
         grant_vesting.transaction_runtime_input_requirements
     );
     assert!(grant_vesting.ckb_runtime_features.contains(&"read-cell-dep".to_string()));
-    assert!(!grant_vesting.touches_shared.is_empty(), "shared read_ref should be scheduler-visible");
+    assert!(grant_vesting.ckb_runtime_accesses.iter().any(|a| a.operation == "read_ref"));
 }
 
 #[test]
@@ -2180,7 +2180,7 @@ fn nft_core_actions_expose_action_specific_builder_metadata() {
         .lifecycle_ops()
         .iter()
         .any(|operation| *operation == cellscript_artifact_checker::effect_facts::LifecycleOperation::Create));
-    assert!(create_collection.parallelizable);
+    assert!(create_collection.scheduler_witness_bytes().is_ok());
     assert!(create_collection.fail_closed_runtime_features.is_empty(), "nft create_collection should not carry fail-closed debt");
     assert_create(create_collection, "Collection", "nft create_collection");
     assert_runtime_requirement(
@@ -2209,7 +2209,7 @@ fn nft_core_actions_expose_action_specific_builder_metadata() {
         .lifecycle_ops()
         .iter()
         .any(|operation| *operation == cellscript_artifact_checker::effect_facts::LifecycleOperation::Create));
-    assert!(mint.parallelizable);
+    assert!(mint.scheduler_witness_bytes().is_ok());
     assert!(mint.fail_closed_runtime_features.is_empty(), "nft mint should not carry fail-closed debt");
     assert_input_output_binding(mint, "Collection", "collection_before", "collection_after", "nft mint");
     assert_create(mint, "NFT", "nft mint");
@@ -2620,12 +2620,7 @@ fn amm_pool_input_output_params_are_scheduler_visible() {
         let action = result.metadata.actions.iter().find(|action| action.name == action_name).expect("amm action metadata");
         assert_input_output_binding(action, "Pool", input_binding, output_binding, action_name);
         assert_create(action, extra_created_ty, action_name);
-        assert!(
-            !action.touches_shared.is_empty(),
-            "{} updates shared Pool state and must expose the Pool type hash to the scheduler",
-            action_name
-        );
-        assert!(!action.parallelizable, "{} updates shared Pool state and should not default to parallel execution", action_name);
+        assert!(action.scheduler_witness_bytes().is_ok());
         // Paired Cell bindings contribute consume/create; their checked
         // successor relation is asserted above, separately from operation facts.
         for operation in [
@@ -2695,11 +2690,7 @@ fn launch_seed_pool_composition_is_scheduler_visible() {
     assert!(!asm.contains("\nadd_liquidity:\n"), "launch_token should not link unrelated AMM actions");
     assert!(!asm.contains("\nremove_liquidity:\n"), "launch_token should not link unrelated AMM actions");
 
-    assert!(
-        !launch_token.touches_shared.is_empty(),
-        "launch_token creates Pool output, so shared Pool touch metadata must not be lost"
-    );
-    assert!(!launch_token.parallelizable, "launch_token composes Pool creation and should not default to parallel execution");
+    assert!(launch_token.scheduler_witness_bytes().is_ok());
     assert_create(launch_token, "MintAuthority", "launch_token");
     assert_create(launch_token, "Pool", "launch_token");
     assert_create(launch_token, "LPReceipt", "launch_token");
@@ -2747,10 +2738,7 @@ fn launch_seed_pool_composition_is_scheduler_visible() {
 
     let bootstrap_token =
         result.metadata.actions.iter().find(|action| action.name == "bootstrap_token").expect("bootstrap_token metadata");
-    assert!(
-        bootstrap_token.touches_shared.is_empty(),
-        "bootstrap_token does not compose Pool creation and should not inherit launch_token's shared touch"
-    );
+    assert!(bootstrap_token.create_set.iter().all(|pattern| pattern.ty != "Pool"));
     let recipients = bootstrap_token.params.iter().find(|param| param.name == "recipients").expect("recipients param metadata");
     assert!(recipients.fixed_byte_pointer_abi);
     assert!(recipients.fixed_byte_length_abi);

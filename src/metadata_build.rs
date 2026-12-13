@@ -26,7 +26,6 @@ fn browser_type_metadata(type_def: &ir::IrTypeDef, type_defs: &BTreeMap<String, 
             .map(|capability| metadata_capability_name(&capability))
             .collect(),
         claim_output: None,
-        shared_contention: false,
         flow_states: Vec::new(),
         flow_state_field: None,
         flow_transitions: Vec::new(),
@@ -144,8 +143,7 @@ fn browser_action_metadata(
         params: action.params.iter().map(browser_param_metadata).collect(),
         return_type: None,
         effects: action.effects.clone(),
-        parallelizable: false,
-        touches_shared: Vec::new(),
+        serial_required: true,
         estimated_cycles: action.scheduler_hints.estimated_cycles,
         scheduler_witness_abi: String::new(),
         scheduler_witness_hex: String::new(),
@@ -530,12 +528,12 @@ pub(super) fn compile_metadata_from_ir(
                         &pool_primitives,
                     );
                     let standalone_runner_compatible = ckb_runtime_features.is_empty() && action.params.is_empty();
-                    let scheduler_accesses = scheduler_accesses_from_metadata(&ckb_runtime_accesses);
+                    let (scheduler_accesses, unresolved) = scheduler_accesses_from_metadata(&action.effects, &ckb_runtime_accesses);
+                    let serial_required = action.scheduler_hints.serial_required || unresolved;
                     let scheduler_effects = action.effects.clone();
                     let scheduler_witness_molecule = crate::stdlib::SchedulerMetadata::generate(
                         &scheduler_effects,
-                        action.scheduler_hints.parallelizable,
-                        action.scheduler_hints.touches_shared.clone(),
+                        serial_required,
                         action.scheduler_hints.estimated_cycles,
                         scheduler_accesses,
                     );
@@ -550,8 +548,7 @@ pub(super) fn compile_metadata_from_ir(
                         ),
                         return_type: action.return_type.as_ref().map(ir_type_to_string),
                         effects: scheduler_effects,
-                        parallelizable: action.scheduler_hints.parallelizable,
-                        touches_shared: action.scheduler_hints.touches_shared.iter().map(hex_hash).collect(),
+                        serial_required,
                         estimated_cycles: action.scheduler_hints.estimated_cycles,
                         scheduler_witness_abi: SCHEDULER_WITNESS_ABI_MOLECULE.to_string(),
                         scheduler_witness_hex,

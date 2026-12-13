@@ -6,7 +6,7 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "amm_pool"
 version = "0.1.0"
-source_hash = "b3104e365114faf71fbf03a4aa533b9d1bebe37fca3e7d6ab54d8975c7d73c2c"
+source_hash = "27e3bb8aea4189bef971106930716311836bbb8476bd699e1b29cf34cd94076b"
 compiler_requirement = ">=0.33.0-alpha.2"
 resolver_compiler_version = "0.33.0-alpha.2"
 

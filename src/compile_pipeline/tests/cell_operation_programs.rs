@@ -249,7 +249,7 @@ pub action same_symbol(input left: Token, input right: Token) -> bool {
 const PACKED_SCALAR_FIELD_PROGRAM: &str = r#"
 module test;
 
-pub resource Flags contention(shared) {
+pub resource Flags {
     enabled: bool,
     nonce: u32,
 }
@@ -305,7 +305,7 @@ pub action pass(input flags: Flags) -> Flags {
 const READ_REF_FIELD_PROGRAM: &str = r#"
 module test;
 
-pub resource Config contention(shared) {
+pub resource Config {
     threshold: u64,
 }
 

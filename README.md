@@ -37,7 +37,7 @@ checked `u128` arithmetic produces the same ELF bytes and takes the same cycles
 as the hand-written form. See the [compilation policy](docs/CELLSCRIPT_COMPILATION_POLICY.md#zero-cost-abstractions).
 
 Edition 2027 is the sole source contract. Its current source semantics are
-`cellscript-source-semantics-2027-0.33-authoring-v15`. The explicit authoring
+`cellscript-source-semantics-2027-0.33-authoring-v16`. The explicit authoring
 rules were introduced in [issue #106](https://github.com/CellScript-Labs/CellScript/issues/106).
 Semicolons distinguish discarded values from final tail values; constructors,
 generic calls, comma-separated lists and operator binding have one current

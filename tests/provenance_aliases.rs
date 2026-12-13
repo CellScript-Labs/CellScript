@@ -21,7 +21,7 @@ pub action main() -> u64 {  return 0; }
 
 const COLLIDING_READ_NAMES: &str = r#"
 module provenance_aliases::colliding_names;
-pub resource Config contention(shared) { value: u64, }
+pub resource Config { value: u64, }
 pub action inspect(read read_ref_Config: Config) -> u64 {
 
         let config = read_ref::<Config>();
@@ -33,7 +33,7 @@ pub action inspect(read read_ref_Config: Config) -> u64 {
 
 const READ_ALIASES: &str = r#"
 module provenance_aliases::read_aliases;
-pub resource Config contention(shared) { value: u64, }
+pub resource Config { value: u64, }
 pub action inspect(read first: Config) -> u64 {
 
         let first_alias = first;
@@ -47,7 +47,7 @@ pub action inspect(read first: Config) -> u64 {
 
 const HELPER_READS: &str = r#"
 module provenance_aliases::helper_reads;
-pub resource Config contention(shared) { value: u64, }
+pub resource Config { value: u64, }
 pub fn inspect_helper(read forwarded: Config) -> u64 {
     let alias = forwarded;
     let independent = read_ref::<Config>();
@@ -70,7 +70,7 @@ pub action inspect(witness empty: (), witness amount: u64) -> u64 {
 
 const WITNESS_READ_NAME_COLLISION: &str = r#"
 module provenance_aliases::witness_read_name_collision;
-pub resource Config contention(shared) { value: u64, }
+pub resource Config { value: u64, }
 pub action inspect(witness read_ref_Config: u64) -> u64 {
 
         let config = read_ref::<Config>();

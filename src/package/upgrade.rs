@@ -1947,7 +1947,6 @@ mod tests {
             type_identity: None,
             identity_policy: Some("none".into()),
             claim_output: None,
-            shared_contention: false,
         });
         let mut new = old.clone();
         new.builder_contract_hash = "builder-new".to_string();

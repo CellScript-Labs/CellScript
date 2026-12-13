@@ -12,7 +12,7 @@ pub resource LPReceipt has store, create, consume {
     provider: Address,
 }
 
-pub resource Pool has store, create, replace contention(shared) {
+pub resource Pool has store, create, replace {
     token_a_type: Hash,
     token_b_type: Hash,
     token_a_symbol: [u8; 8],

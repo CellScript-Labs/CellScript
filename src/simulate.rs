@@ -1496,7 +1496,7 @@ pub action adjust(witness index: u64) -> i32 {
         let source = r#"
 module ref_test;
 
-pub resource Config contention(shared) {
+pub resource Config {
     threshold: u64,
 }
 

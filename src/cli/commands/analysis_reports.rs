@@ -351,7 +351,7 @@ fn protocol_graph_push_edge(
         "proof_plan_ids": proof_plan_ids,
         "ckb_runtime_accesses": &action.ckb_runtime_accesses,
         "builder_assumptions": builder_assumptions,
-        "touches_shared": &action.touches_shared,
+        "serial_required": action.serial_required,
         "source_span": source_span,
         "role": role["role"].clone(),
         "role_source": role["role_source"].clone(),

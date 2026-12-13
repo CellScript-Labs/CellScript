@@ -43,7 +43,7 @@ fn builtin_nominal_collision_rejects_unused_declarations_and_generic_template_na
     for declaration in [
         "struct EpochDuration { left: u64, right: u64, }",
         "resource BlockNumber has store { left: u64, right: u64, }",
-        "pub resource BlockNumber has store contention(shared) { left: u64, right: u64, }",
+        "pub resource BlockNumber has store { left: u64, right: u64, }",
         "pub resource BlockNumber { left: u64, right: u64, }",
         "enum ScriptHash { First, Second, }",
         "struct ExactScriptHandle { left: u64, right: u64, }",
@@ -345,7 +345,7 @@ fn relay_box(value: Box<Alias>) -> Box<First> { let retained = value; return ret
             let root = tempfile::tempdir().unwrap();
             let app = fixture(root.path(), edition, "left", body);
             let source_path = app.join("src/main.cell");
-            let source = std::fs::read_to_string(&source_path).unwrap().replace("enum Wrapped", &format!("{declarations}\nenum Wrapped"));
+            let source = std::fs::read_to_string(&source_path).unwrap().replace("pub enum Wrapped", &format!("{declarations}\npub enum Wrapped"));
             std::fs::write(source_path, source).unwrap();
             let locked = common::cellc_command().current_dir(&app).args(["lock", "--json"]).output().unwrap();
             assert!(locked.status.success(), "{}", String::from_utf8_lossy(&locked.stdout));

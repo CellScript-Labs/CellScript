@@ -141,7 +141,7 @@ pub(super) fn verify(catalog: &NominalDeclarationCatalog, record: &TypedSemantic
             (None, None) => true,
             _ => false,
         };
-        if !claim_matches || source.shared_contention != typed.shared_contention {
+        if !claim_matches {
             return Err(invalid("nominal receipt claim result differs from its checked concrete contract"));
         }
         let mut offset = Some(0u32);

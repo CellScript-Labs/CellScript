@@ -176,7 +176,6 @@ impl LspServer {
     pub(super) fn declaration_keyword_completions(&self, _uri: &str) -> Vec<CompletionItem> {
         let mut declarations = vec![
             ("resource", "resource ${1:Name} {\n    $0\n}"),
-            ("contention", "contention(shared)"),
             ("claim_to", "claim_to(${1:Token})"),
             ("struct", "struct ${1:Name} {\n    $0\n}"),
             ("flow", "flow ${1:Name} for ${2:Type}.${3:state} {\n    ${4:Created} -> ${5:Live};\n}"),
@@ -1151,7 +1150,6 @@ impl LspServer {
             ("module", "module ${1:name};"),
             ("use", "use ${1:path};"),
             ("resource", "resource ${1:Name} {\n    $0\n}"),
-            ("contention", "contention(shared)"),
             ("claim_to", "claim_to(${1:Token})"),
             ("struct", "struct ${1:Name} {\n    $0\n}"),
             ("action", "action ${1:name}(input ${2:cell}: ${3:CellType}, output ${4:output}: ${3:CellType}) {\n    $0\n}"),

@@ -146,7 +146,7 @@ now addresses these rather than copying inaccurate records as reference semantic
   part of production acceptance.
 
 The mandatory fixed-Cell table introduced in typed semantics v5 is retained in
-`cellscript-typed-semantics-v16`. The
+`cellscript-typed-semantics-v18`. The
 independent checker cross-checks typed locals, roles and provenance, including
 hash-rebound source/ordinal/identity and missing-record mutations. This does
 not establish general syscall dataflow equivalence. The source-set artifact
@@ -202,7 +202,7 @@ max_extra_witnesses, max_witness_bytes) -> SighashAllDigest`. It streams the
 current input Script-group signing message, replaces the complete first
 `WitnessArgs.lock` payload with equal-length zero bytes, and commits to later
 group witnesses and transaction-level extra witnesses. All four bounds are
-checked unsigned literals or named constant references and are enforced at runtime. Metadata schema 80 and the
+checked unsigned literals or named constant references and are enforced at runtime. Metadata schema 81 and the
 standalone checker bind the scope, transform, order, type, and limits to typed
 semantics and runtime provenance. Differential CKB-VM evidence matches the
 pinned `ckb-sdk-rust` generator for this all-zero placeholder domain.
@@ -242,7 +242,7 @@ whole WitnessArgs limit is 4,096 bytes with at most eight records. Host and CKB
 adapter codecs are independently implemented; placement preserves other fields,
 rejects occupied `input_type`, and must occur before signing.
 
-Metadata schema 80, `cellscript-typed-semantics-v16` and
+Metadata schema 81, `cellscript-typed-semantics-v18` and
 `cellscript-semantic-foundation-v8` bind the declared policy, selector provenance,
 variant payload schemas and ordered common checks. Fixed-group declarations
 also bind the resource layout and each variant's exact counts. Runtime metadata

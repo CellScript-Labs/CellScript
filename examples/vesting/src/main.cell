@@ -4,7 +4,7 @@ use cellscript::fungible_token::Token;
 
 pub const U64_MAX: u64 = 18446744073709551615;
 
-pub resource VestingConfig has store, create, read_ref contention(shared) {
+pub resource VestingConfig has store, create, read_ref {
     admin: Address,
     token_symbol: [u8; 8],
     cliff_period: u64,

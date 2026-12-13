@@ -71,7 +71,7 @@ pub action is_max(witness value: u128) -> bool {
 const U128_MUTATE_PROGRAM: &str = r#"
 module test;
 
-pub resource Ledger has store contention(shared) {
+pub resource Ledger has store {
     balance: u128,
     owner: Address,
 }
@@ -86,7 +86,7 @@ pub action credit(input ledger_before: Ledger, witness delta: u64,  output ledge
 const LARGE_PRESERVED_MUTATE_PROGRAM: &str = r#"
 module test;
 
-pub resource BigState has store contention(shared) {
+pub resource BigState has store {
     balance: u64,
     pad: [u8; 600],
 }
@@ -101,7 +101,7 @@ pub action update(input state_before: BigState, witness delta: u64,  output stat
 const SUMMARY_PROGRAM: &str = r#"
 module test;
 
-pub resource Config contention(shared) {
+pub resource Config {
     threshold: u64,
 }
 
@@ -154,7 +154,7 @@ pub lock bad() {
 const LOCK_READ_REF_PROGRAM: &str = r#"
 module test;
 
-pub resource Config contention(shared) {
+pub resource Config {
     threshold: u64,
 }
 
@@ -503,8 +503,7 @@ fn action_metadata_with_scheduler_fields(scheduler_witness_hex: &str) -> ActionM
         params: vec![],
         return_type: Some("unit".to_string()),
         effects: ir::EffectFacts::empty(),
-        parallelizable: false,
-        touches_shared: vec![],
+        serial_required: true,
         estimated_cycles: 0,
         scheduler_witness_abi: SCHEDULER_WITNESS_ABI_MOLECULE.to_string(),
         scheduler_witness_hex: scheduler_witness_hex.to_string(),

@@ -284,26 +284,19 @@ pub(super) fn cellfabric_intent_envelope_json(
 }
 
 pub(super) fn cellfabric_app_conflict_key_templates(app_namespace: &str, action: &crate::ActionMetadata) -> Vec<serde_json::Value> {
-    let mut keys = BTreeSet::<(String, String)>::new();
-    for shared in &action.touches_shared {
-        keys.insert(("cellscript-shared-resource".to_string(), shared.clone()));
-    }
-    for pattern in &action.mutate_set {
-        keys.insert(("cellscript-mutate-binding".to_string(), format!("{}:{}", pattern.ty, pattern.binding)));
-    }
-    for primitive in &action.pool_primitives {
-        if let Ok(value) = serde_json::to_value(primitive) {
-            keys.insert(("cellscript-pool-primitive".to_string(), value.to_string()));
-        }
-    }
-    keys.into_iter()
-        .map(|(key_type, key)| {
+    // Bind instance keys at the consumer after resolving the actual transaction.
+    action
+        .ckb_runtime_accesses
+        .iter()
+        .filter(|access| matches!(access.source.as_str(), "Input" | "Output" | "CellDep" | "GroupInput" | "GroupOutput"))
+        .map(|access| {
             serde_json::json!({
                 "namespace": app_namespace,
-                "key_type": key_type,
-                "key": key,
-                "key_encoding": "utf8",
-                "key_bytes_hex": crate::hex_encode(key.as_bytes()),
+                "source": access.source,
+                "selector": access.provenance.index,
+                "operation": access.operation,
+                "key": null,
+                "status": "resolution-required",
             })
         })
         .collect()

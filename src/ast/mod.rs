@@ -227,7 +227,6 @@ pub enum CellRoleCorrespondence {
 
 #[derive(Debug, Clone)]
 pub struct ResourceDef {
-    pub shared_contention: bool,
     pub name: String,
     pub type_id: Option<TypeIdentity>,
     pub identity: IdentityPolicy,
@@ -1912,7 +1911,7 @@ pub struct StdlibCallExpr {
 
 #[derive(Debug, Clone)]
 pub struct SchedulerHint {
-    pub parallelizable: bool,
+    pub sequential: bool,
     pub estimated_cycles: u64,
 }
 

@@ -1254,7 +1254,7 @@ pub(super) fn validate_typed_type(ty: &TypedSemanticType) -> Result<(), CheckerE
         || ty.layout_hash.is_empty()
         || !matches!(ty.kind.as_str(), "resource" | "struct" | "enum")
         || ty.identity_policy.is_empty()
-        || ty.kind != "resource" && (ty.claim_output.is_some() || ty.shared_contention)
+        || ty.kind != "resource" && ty.claim_output.is_some()
         || ty.claim_output.as_ref().is_some_and(|ty| ty.is_empty())
     {
         return typed_error(format!("typed type '{}' has an invalid kind or layout identity", ty.name));

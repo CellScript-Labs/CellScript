@@ -937,67 +937,7 @@ pub struct SchedulerAccess {
 impl SchedulerMetadata {
     pub fn generate(
         effects: &crate::ir::EffectFacts,
-        parallelizable: bool,
-        touches_shared: Vec<[u8; 32]>,
-        estimated_cycles: u64,
-        accesses: Vec<SchedulerAccess>,
-    ) -> Vec<u8> {
-        Self::generate_molecule(effects, parallelizable, touches_shared, estimated_cycles, accesses)
-    }
-
-    /// Only the current fact-bearing Molecule table is admitted. No category
-    /// byte, old version, alias field or format detection participates.
-    pub(crate) fn validate_current(bytes: &[u8], expected: &crate::ir::EffectFacts) -> crate::error::Result<()> {
-        use crate::error::CompileError;
-        let invalid = || CompileError::without_span("invalid current scheduler fact witness");
-        let word = |slice: &[u8]| -> crate::error::Result<usize> {
-            let value: [u8; 4] = slice.try_into().map_err(|_| invalid())?;
-            Ok(u32::from_le_bytes(value) as usize)
-        };
-        if bytes.len() < 40 || word(&bytes[..4])? != bytes.len() {
-            return Err(invalid());
-        }
-        let mut offsets = bytes[4..40].chunks_exact(4).map(word).collect::<crate::error::Result<Vec<_>>>()?;
-        if offsets.first() != Some(&40)
-            || offsets.windows(2).any(|pair| pair[0] > pair[1])
-            || offsets.last().is_none_or(|last| *last > bytes.len())
-        {
-            return Err(invalid());
-        }
-        offsets.push(bytes.len());
-        let fields = offsets.windows(2).map(|pair| &bytes[pair[0]..pair[1]]).collect::<Vec<_>>();
-        if fields[0] != 0xCE11u16.to_le_bytes() || fields[1] != [2] || fields[2].len() < 4 {
-            return Err(invalid());
-        }
-        if word(&fields[2][..4])? != fields[2].len() - 4 {
-            return Err(invalid());
-        }
-        let facts: crate::ir::EffectFacts = serde_json::from_slice(&fields[2][4..]).map_err(|_| invalid())?;
-        if &facts != expected || serde_json::to_vec(&facts).map_err(|_| invalid())? != fields[2][4..] {
-            return Err(invalid());
-        }
-        if !matches!(fields[3], [0] | [1])
-            || fields[4].len() != 4
-            || fields[5].len() < 4
-            || fields[6].len() != 8
-            || fields[7].len() != 4
-            || fields[8].len() < 4
-        {
-            return Err(invalid());
-        }
-        for (count, data, width) in [(fields[4], fields[5], 32usize), (fields[7], fields[8], 38usize)] {
-            let count = word(count)?;
-            if count != word(&data[..4])? || count.checked_mul(width).and_then(|length| length.checked_add(4)) != Some(data.len()) {
-                return Err(invalid());
-            }
-        }
-        Ok(())
-    }
-
-    pub fn generate_molecule(
-        effects: &crate::ir::EffectFacts,
-        parallelizable: bool,
-        touches_shared: Vec<[u8; 32]>,
+        serial_required: bool,
         estimated_cycles: u64,
         accesses: Vec<SchedulerAccess>,
     ) -> Vec<u8> {
@@ -1018,11 +958,9 @@ impl SchedulerMetadata {
 
         scheduler_molecule_encode_table(&[
             0xCE11u16.to_le_bytes().to_vec(),
-            vec![2],
+            vec![3],
             scheduler_molecule_encode_bytes(&effect_bytes),
-            vec![u8::from(parallelizable)],
-            (touches_shared.len() as u32).to_le_bytes().to_vec(),
-            scheduler_molecule_encode_fixvec_byte32(&touches_shared),
+            vec![u8::from(serial_required)],
             estimated_cycles.to_le_bytes().to_vec(),
             (accesses.len() as u32).to_le_bytes().to_vec(),
             scheduler_molecule_encode_fixvec_access(&accesses),
@@ -1041,6 +979,14 @@ fn scheduler_operation_id(operation: &str) -> u8 {
         "create" => 7,
         "mutate-input" => 8,
         "mutate-output" => 9,
+        "input" => 10,
+        "output" => 11,
+        "create_unique" => 12,
+        "replace_unique" => 13,
+        "create_unique-identity-lock_hash" => 14,
+        "create_unique-identity-type_hash" => 15,
+        "replace_unique-identity-lock_hash" => 16,
+        "replace_unique-identity-type_hash" => 17,
         _ => 0,
     }
 }
@@ -1071,15 +1017,6 @@ fn scheduler_molecule_encode_table(fields: &[Vec<u8>]) -> Vec<u8> {
     }
     for field in fields {
         out.extend_from_slice(field);
-    }
-    out
-}
-
-fn scheduler_molecule_encode_fixvec_byte32(values: &[[u8; 32]]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(4 + values.len() * 32);
-    out.extend_from_slice(&scheduler_molecule_pack_number(values.len()));
-    for value in values {
-        out.extend_from_slice(value);
     }
     out
 }
@@ -1157,7 +1094,6 @@ mod tests {
         let bytes = SchedulerMetadata::generate(
             &crate::ir::EffectFacts::lifecycle(cellscript_artifact_checker::effect_facts::LifecycleOperation::Create),
             false,
-            vec![[0x42; 32]],
             64,
             vec![SchedulerAccess {
                 operation: "create".to_string(),
@@ -1169,7 +1105,7 @@ mod tests {
 
         assert!(!bytes.starts_with(&[0x11, 0xCE, 1]));
         assert_eq!(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize, bytes.len());
-        assert_eq!(u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]), 40);
-        assert_eq!(&bytes[40..42], &[0x11, 0xCE]);
+        assert_eq!(u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]), 32);
+        assert_eq!(&bytes[32..35], &[0x11, 0xCE, 3]);
     }
 }

@@ -5,7 +5,7 @@ sets `edition = "2027"`; unknown or missing values are errors. Standalone native
 and language-service defaults use the same contract, and browser callers pass
 it explicitly.
 
-Source semantics are `cellscript-source-semantics-2027-0.33-authoring-v15`.
+Source semantics are `cellscript-source-semantics-2027-0.33-authoring-v16`.
 Consumers of [mapped requirements](CELLSCRIPT_AUTHORING_GRAMMAR.md#failure-abi)
 also check the language contract's `failure_abi` field for
 `cellscript-failure-abi-v1`. This field identifies the optional syntax
@@ -47,10 +47,10 @@ depth and the original domain-specific limits remain checked. See the
 
 ## Artifact and interface contract
 
-The native convergence candidate uses metadata 80, typed semantics v17 and lowering
-records v16, semantic foundation v8 and package interface v8. The native,
-editor and canonical distributed WASM consumers use the same authoring-v15
-identity. The [source grammar pairing gate](CELLSCRIPT_GATE_POLICY.md#source-grammar-pairing-for-authoring-v15)
+The native convergence candidate uses metadata 81, typed semantics v18 and lowering
+records v16, semantic foundation v8 and package interface v9. Native,
+editor and canonical distributed WASM consumers must agree on the authoring-v16
+identity. The [source grammar pairing gate](CELLSCRIPT_GATE_POLICY.md#source-grammar-pairing-for-authoring-v16)
 checks the current consumers.
 Verified Type group entry
 contracts record the selected binding and coverage policies. For fixed
@@ -59,11 +59,12 @@ against the resolved roles. Structured successor dispositions retain their
 entry and CFG bindings for path-sensitive lifecycle coverage. Lower-level
 consume, destroy and creation occurrences retain their typed block, instruction
 index, opcode and local binding; their envelope cannot acquire a complete
-replacement policy through a shared role name. Package interface v8 records resource identity, contention and
-claim result separately. A change to any of these policies changes the
+replacement policy through a shared role name. Package interface v9 records resource identity and
+claim result separately. A change to either policy changes the
 interface identity and fails upgrade compatibility. A resource without a
 `claim_to(T)` policy has no claim result. A claimable resource may only
-target a resource with no claim policy.
+target a resource with no claim policy. Contention is evaluated over
+[resolved Cell instances](CELLSCRIPT_SCHEDULER_HINTS.md) outside the interface.
 
 Typed CFG branch successors are positional. The first is the true target and
 the second is the false target, even when the true block has a larger numeric

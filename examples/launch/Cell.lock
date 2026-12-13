@@ -20,7 +20,7 @@ token = "token@0.1.0|path:../token|compiler=3e3d302e33332e302d616c7068612e32|env
 [dependencies."amm_pool@0.1.0|path:../amm_pool|compiler=3e3d302e33332e302d616c7068612e32|env=default|features=default"]
 name = "amm_pool"
 version = "0.1.0"
-source_hash = "b3104e365114faf71fbf03a4aa533b9d1bebe37fca3e7d6ab54d8975c7d73c2c"
+source_hash = "27e3bb8aea4189bef971106930716311836bbb8476bd699e1b29cf34cd94076b"
 manifest_digest = "sha256:ca64b7b9e84ef08462281e1a6d8658b5614db1d3f6d0e1cf7d88e3c409262f90"
 compiler_requirement = ">=0.33.0-alpha.2"
 resolver_compiler_version = "0.33.0-alpha.2"

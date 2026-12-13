@@ -2597,6 +2597,21 @@ pub action batch(input inputs: BoundedCellSet<DynamicToken, 2>, witness plans: B
     }
 
     #[test]
+    fn ordinary_pool_resources_can_be_consumed_in_bounded_sets() {
+        let source = r#"
+module bounded;
+pub resource Pool has store, consume { reserve: u64, }
+pub action update(input pools: BoundedCellSet<Pool, 2>) -> u64 {
+    consume_each pool in pools { require pool.reserve > 0; }
+    return 0;
+}
+"#;
+        let result = compile(source, CompileOptions::default()).unwrap();
+        assert!(result.metadata.runtime.collection_instantiations.iter().any(|c| c.ownership == "linear-cell-set"));
+        assert!(result.metadata.actions[0].serial_required);
+    }
+
+    #[test]
     fn bounded_cell_collections_reject_unbounded_or_wrong_ownership_surfaces() {
         let cases = [
             (
@@ -2697,7 +2712,8 @@ pub action run(witness plans: BoundedList<Plan, 2>) -> u64 {
             (
                 r#"
 module bad;
-pub resource Config has store contention(shared) { value: u64, }
+pub resource Value has store { value: u64, }
+pub resource Config has store, consume claim_to(Value) { value: u64, }
 pub action run(input configs: BoundedCellSet<Config, 2>) -> u64 {
 
         return 0;

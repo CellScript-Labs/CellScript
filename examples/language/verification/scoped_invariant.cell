@@ -13,7 +13,7 @@ pub resource NFT has store, create, consume, replace, burn, relock {
     owner: Address,
 }
 
-pub resource OracleConfig has store contention(shared) {
+pub resource OracleConfig has store {
     oracle_id: Hash,
     value: u64,
 }

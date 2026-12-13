@@ -451,7 +451,7 @@ impl CliParser {
             )
             .subcommand(
                 ClapCommand::new("scheduler-plan")
-                    .about("Consume scheduler hints and emit a CKB admission/conflict policy report")
+                    .about("Emit CKB scheduler templates for transaction-level conflict resolution")
                     .arg(Arg::new("input").value_name("INPUT").help("Input .cell file, package directory, or Cell.toml"))
                     .arg(Arg::new("output").long("output").short('o').value_name("FILE").help("Write JSON scheduler plan to a file"))
                     .arg(Arg::new("target").long("target").short('t').value_name("TARGET").help("Target architecture"))

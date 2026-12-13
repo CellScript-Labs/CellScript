@@ -724,7 +724,7 @@ fn fixed_cell_binding_mutations_are_rejected_after_outer_hash_rebinding() {
         r#"
 module fixed_binding_mutations;
 pub resource Token has consume { amount: u64, }
-pub resource Config contention(shared) { value: u64, }
+pub resource Config { value: u64, }
 pub action inspect(input token: Token, read config: Config, witness expected: u64) -> u64 {
 
         require token.amount == expected;

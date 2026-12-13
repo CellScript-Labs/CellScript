@@ -271,7 +271,7 @@ fn interface_callable_bindings_preserve_locks_borrows_outputs_and_generic_names(
         r#"
 module inspected_lock;
 pub resource Token { amount: u64, }
-pub resource Config contention(shared) { value: u64, }
+pub resource Config { value: u64, }
 pub lock permit(lock_args minimum: u64, protected token: Token, witness claimed: u64,
             read config: Config, lock_args maximum: u64) {
 
@@ -285,7 +285,7 @@ pub lock permit(lock_args minimum: u64, protected token: Token, witness claimed:
         r#"
 module inspected_output;
 pub resource Token has store, replace, relock { amount: u64, }
-pub resource Config contention(shared) { value: u64, }
+pub resource Config { value: u64, }
 pub action transfer(read config: Config, input token: Token, witness recipient: Address,  output next: Token) {
 
     require token.amount == config.value;

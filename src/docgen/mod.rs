@@ -962,7 +962,7 @@ fn item_doc(item: &Item) -> Option<ItemDoc> {
         Item::Resource(resource) => Some(ItemDoc {
             kind: "resource".to_string(),
             name: resource.name.clone(),
-            signature: format!("resource {}{}{}{}", resource.name, format_capability_clause(&resource.capabilities), if resource.shared_contention {" contention(shared)"}else{""}, resource.claim_output.as_ref().map(|ty|format!(" claim_to({})",format_type(ty))).unwrap_or_default()),
+            signature: format!("resource {}{}{}", resource.name, format_capability_clause(&resource.capabilities), resource.claim_output.as_ref().map(|ty|format!(" claim_to({})",format_type(ty))).unwrap_or_default()),
             summary: format!("Fields: {}", format_fields(&resource.fields)),
         }),
         Item::Struct(struct_def) => Some(ItemDoc {

@@ -16,7 +16,7 @@ pub action main() -> u64 {  return 0; }
 
 const READ_PARAMETERS: &str = r#"
 module read_parameter_bindings;
-pub resource Config contention(shared) { value: u64, }
+pub resource Config { value: u64, }
 pub action inspect(read first: Config, read second: Config) -> u64 {
 
         require (first.value == 11);
@@ -27,7 +27,7 @@ pub action inspect(read first: Config, read second: Config) -> u64 {
 
 const READ_EXPRESSIONS: &str = r#"
 module read_expression_bindings;
-pub resource Config contention(shared) { value: u64, }
+pub resource Config { value: u64, }
 pub action inspect() -> u64 {
 
         let first = read_ref::<Config>();
@@ -40,7 +40,7 @@ pub action inspect() -> u64 {
 
 const MIXED_READS: &str = r#"
 module mixed_read_bindings;
-pub resource Config contention(shared) { value: u64, }
+pub resource Config { value: u64, }
 pub action inspect(read first: Config, read second: Config) -> u64 {
 
         let third = read_ref::<Config>();
@@ -55,7 +55,7 @@ pub action inspect(read first: Config, read second: Config) -> u64 {
 
 const MIXED_READ_EQUALITY: &str = r#"
 module mixed_read_equality;
-pub resource Config contention(shared) { value: u64, }
+pub resource Config { value: u64, }
 pub action inspect(read first: Config, read second: Config) -> u64 {
 
         let third = read_ref::<Config>();
@@ -70,7 +70,7 @@ pub action inspect(read first: Config, read second: Config) -> u64 {
 
 const COLLIDING_READ_NAMES: &str = r#"
 module colliding_read_names;
-pub resource Config contention(shared) { value: u64, }
+pub resource Config { value: u64, }
 pub action inspect(read read_ref_Config: Config) -> u64 {
 
         let config = read_ref::<Config>();

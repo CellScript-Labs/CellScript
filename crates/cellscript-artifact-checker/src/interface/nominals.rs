@@ -134,7 +134,7 @@ pub(crate) fn verify_catalog(record: &TypedSemanticRecord) -> Result<(), Checker
         }
         crate::value_abilities::declared(&declaration.abilities)?;
         let ordinary = matches!(declaration.kind.as_str(), "struct" | "enum");
-        if declaration.kind != "resource" && (declaration.claim_output.is_some() || declaration.shared_contention) {
+        if declaration.kind != "resource" && declaration.claim_output.is_some() {
             return Err(invalid("nominal receipt claim result is attached to another type kind"));
         }
         let capabilities = declaration.capabilities.iter().collect::<BTreeSet<_>>();
@@ -336,7 +336,6 @@ pub(super) fn check_public(interface: &PackageInterface, record: &TypedSemanticR
         }
         if ty.identity_policy.as_deref()
             != (!matches!(declaration.kind.as_str(), "struct" | "enum")).then_some(declaration.identity_policy.as_str())
-            || declaration.shared_contention != ty.shared_contention
             || declaration.claim_output != ty.claim_output
         {
             return Err(mismatch("public Cell identity or receipt claim result differs from its retained declaration"));

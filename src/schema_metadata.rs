@@ -39,7 +39,6 @@ pub(super) fn type_metadata(
             .filter(|capability| type_def.capabilities.contains(capability))
             .map(|capability| metadata_capability_name(&capability))
             .collect(),
-        shared_contention: type_def.shared_contention,
         claim_output: type_def.claim_output.as_ref().map(ir_type_to_string),
         flow_state_field: type_def.flow_state_field.clone(),
         flow_transitions: if type_def.flow_rules.is_empty() {

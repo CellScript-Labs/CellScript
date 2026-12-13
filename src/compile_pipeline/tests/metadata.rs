@@ -1538,7 +1538,6 @@ pub action rotate(input old: Token, witness amount: u64) -> Token {
         assert!(action.elf_compatible);
         assert!(action.ckb_runtime_features.contains(&"read-cell-dep".to_string()));
         assert!(action.fail_closed_runtime_features.is_empty());
-        assert!(!action.touches_shared.is_empty());
         assert!(action.estimated_cycles > 32);
         assert_eq!(action.scheduler_witness_abi, SCHEDULER_WITNESS_ABI_MOLECULE);
         assert!(!action.scheduler_witness_hex.is_empty());
@@ -1550,10 +1549,9 @@ pub action rotate(input old: Token, witness amount: u64) -> Token {
 
         let witness = decode_molecule_scheduler_witness_hex(&action.scheduler_witness_hex);
         assert_eq!(witness.magic, 0xCE11);
-        assert_eq!(witness.version, 2);
+        assert_eq!(witness.version, 3);
         assert_eq!(witness.effects, action.effects);
-        assert!(!witness.parallelizable);
-        assert_eq!(witness.touches_shared_count as usize, witness.touches_shared.len());
+        assert_eq!(witness.serial_required, action.serial_required);
         assert_eq!(witness.estimated_cycles, action.estimated_cycles);
         assert_eq!(witness.access_count as usize, witness.accesses.len());
 
@@ -1570,6 +1568,29 @@ pub action rotate(input old: Token, witness amount: u64) -> Token {
     }
 
     #[test]
+    fn scheduler_witness_binds_version_effects_policy_estimate_and_actual_slots() {
+        let result = compile(SUMMARY_PROGRAM, CompileOptions::default()).unwrap();
+        let mut action = result.metadata.actions.into_iter().find(|action| action.name == "update").unwrap();
+        let bytes = action.scheduler_witness_bytes().unwrap();
+        for index in [4,34,40,bytes.len()-1] {
+            let mut changed = bytes.clone();
+            changed[index] ^= 1;
+            action.scheduler_witness_hex = crate::hex_bytes(&changed);
+            assert!(action.scheduler_witness_bytes().is_err());
+        }
+        action.scheduler_witness_hex = crate::hex_bytes(&bytes);
+        action.estimated_cycles += 1;
+        assert!(action.scheduler_witness_bytes().is_err());
+        action.estimated_cycles -= 1;
+        action.serial_required = !action.serial_required;
+        assert!(action.scheduler_witness_bytes().is_err());
+        action.serial_required = !action.serial_required;
+        let access = action.ckb_runtime_accesses.iter_mut().find(|row| row.operation == "create").unwrap();
+        access.provenance.index.value = Some(u64::MAX);
+        assert!(action.scheduler_witness_bytes().is_err());
+    }
+
+    #[test]
     fn scheduler_witness_hex_decode_rejects_invalid_metadata_hex() {
         let odd = decode_scheduler_witness_hex("11c").unwrap_err();
         assert!(odd.message.contains("full bytes"));
@@ -1582,21 +1603,26 @@ pub action rotate(input old: Token, witness amount: u64) -> Token {
         let action = action_metadata_with_scheduler_fields("11ce01");
         assert!(action.scheduler_witness_bytes().is_err());
         let mut value = serde_json::to_value(action).unwrap();
+        for field in ["touches_shared", "parallelizable"] {
+            let mut old = value.clone();
+            old[field] = false.into();
+            assert!(serde_json::from_value::<ActionMetadata>(old).is_err());
+        }
         value["scheduler_witness_molecule_hex"] = "11ce01".into();
         assert!(serde_json::from_value::<ActionMetadata>(value).is_err());
     }
 
     #[test]
-    fn generic_shared_mutation_does_not_emit_pool_pattern_metadata() {
+    fn unrelated_pool_mutation_does_not_emit_amm_metadata() {
         let source = r#"
 module test;
 
-pub resource Ledger has store contention(shared) {
+pub resource Pool has store {
     balance: u64,
     owner: Address,
 }
 
-pub action credit(input ledger_before: Ledger, witness delta: u64,  output ledger_after: Ledger) {
+pub action credit(input ledger_before: Pool, witness delta: u64,  output ledger_after: Pool) {
 
         require ledger_after.owner == ledger_before.owner;
         require ledger_after.balance == ledger_before.balance + delta;
@@ -1616,23 +1642,22 @@ pub action credit(input ledger_before: Ledger, witness delta: u64,  output ledge
             .lifecycle_ops()
             .iter()
             .any(|operation| *operation == cellscript_artifact_checker::effect_facts::LifecycleOperation::Create));
-        assert!(!action.parallelizable, "generic shared mutation must not default to parallel execution");
-        assert!(!action.touches_shared.is_empty(), "generic shared mutation must expose scheduler-visible shared type hash");
+        assert!(action.scheduler_witness_bytes().is_ok());
         assert!(action.consume_set.iter().any(|pattern| pattern.operation == "input" && pattern.binding == "ledger_before"));
         assert!(action.create_set.iter().any(|pattern| pattern.operation == "output" && pattern.binding == "ledger_after"));
         assert!(
             action.pool_primitives.is_empty(),
-            "generic shared mutation must not emit Pool pattern metadata: {:?}",
+            "an unrelated Pool mutation must not emit Pool pattern metadata: {:?}",
             action.pool_primitives
         );
         assert!(
             !action.verifier_obligations.iter().any(|obligation| obligation.category == "pool-pattern"),
-            "generic shared mutation must not report Pool pattern obligations: {:?}",
+            "an unrelated Pool mutation must not report Pool pattern obligations: {:?}",
             action.verifier_obligations
         );
         assert!(
             result.metadata.runtime.pool_primitives.is_empty(),
-            "runtime metadata must not aggregate Pool primitives for generic shared mutation: {:?}",
+            "runtime metadata must not aggregate Pool primitives for an unrelated Pool mutation: {:?}",
             result.metadata.runtime.pool_primitives
         );
     }

@@ -349,7 +349,6 @@ pub(super) fn transaction_runtime_input_requirements_from_obligations(
 
 fn mutable_state_obligation_binding(obligation: &VerifierObligationMetadata) -> Option<&str> {
     match obligation.category.as_str() {
-        "shared-state" => obligation.feature.strip_prefix("shared-mutation:"),
         "cell-state" => obligation.feature.strip_prefix("mutable-cell:"),
         _ => None,
     }
@@ -415,15 +414,6 @@ pub(super) fn body_mutable_cell_state_obligations(
         let mutated_fields = mutate_set_field_summary(body, type_name, &param.name, type_layouts);
         let obligation_status = mutate_set_obligation_status(body, type_name, &param.name, type_layouts);
         match resource_policies.get(type_name).copied() {
-            Some(policy) if policy.shared_contention => obligations.push(TransactionResourceObligation {
-                category: "shared-state",
-                feature: format!("shared-mutation:{}", type_name),
-                status: obligation_status,
-                detail: format!(
-                    "Runtime verifier must bind mutable shared parameter '{}' to the consumed '{}' cell and proposed output, preserve type/lock identity, and prove the allowed field transition; current lowering exposes scheduler contention and mutate_set field summary ({})",
-                    param.name, type_name, mutated_fields
-                ),
-            }),
             Some(_) => obligations.push(TransactionResourceObligation {
                 category: "cell-state",
                 feature: format!("mutable-cell:{}", type_name),

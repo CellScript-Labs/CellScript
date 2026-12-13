@@ -204,7 +204,6 @@ impl Parser<'_> {
 
         let capabilities = self.parse_capabilities()?;
         let mut claim_output = None;
-        let mut shared_contention = false;
         loop {
             self.skip_newlines();
             let span = self.current().span;
@@ -218,13 +217,8 @@ impl Parser<'_> {
                     claim_output = Some(self.parse_type()?);
                 }
                 "contention" => {
-                    if shared_contention {
-                        return Err(CompileError::new("duplicate contention policy", span));
-                    }
-                    self.advance();
-                    self.expect(TokenKind::LParen)?;
-                    self.expect(TokenKind::Shared)?;
-                    shared_contention = true;
+                    return Err(crate::error::SourceDiagnosticCode::RemovedAuthoringSpelling
+                        .error("remove contention(shared). Conflict resolution uses concrete Cell accesses", span))
                 }
                 _ => break,
             }
@@ -239,7 +233,6 @@ impl Parser<'_> {
         let end_span = self.current().span;
         Ok(ResourceDef {
             claim_output,
-            shared_contention,
             name,
             type_id,
             identity: type_policy.identity.unwrap_or_default(),

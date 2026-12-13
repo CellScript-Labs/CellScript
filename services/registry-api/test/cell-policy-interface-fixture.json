@@ -3,12 +3,12 @@
     "builder_contract_hash": "dab075520b263a7b824235aab18ea9c71c3e01a86ac44c1d32f84eb4a8ce0860",
     "callables": [],
     "constants": [],
-    "deployment_contract_hash": "d28c82c9ca1b08277e514773a9138f31aecbfdc47e7a70eddcad1e26e8b9046c",
+    "deployment_contract_hash": "ab19bcbe2670198acf4a093e77ddf0f6156e798e57a983401816945386a4a3c4",
     "edition": "2027",
     "module": "registry::cell_policy_fixture",
     "module_identity": "blake2b:1717b7eadc77394ada2497cb8b5ec0707656a31bad174f70952de861e6571fe0",
     "runtime_contract": {
-      "compatibility_profile_id": "cellscript-resolved-compatibility-profile-v1-cellscript-source-semantics-2027-0.33-authoring-v15-target-ckb-primitive-default-entry-cellscript-entry-witness-v1-placement-cellscript-witnessargs-input-type-v2-metadata-80-2-1-4",
+      "compatibility_profile_id": "cellscript-resolved-compatibility-profile-v1-cellscript-source-semantics-2027-0.33-authoring-v16-target-ckb-primitive-default-entry-cellscript-entry-witness-v1-placement-cellscript-witnessargs-input-type-v2-metadata-81-2-1-4",
       "lock_args_abi": "ckb-script-args-typed-fixed-bytes",
       "source_encoding": "ckb-source-group-high-bit",
       "spawn_ipc_abi": "ckb-vm-v2-spawn-ipc-syscalls-2601-2608",
@@ -46,7 +46,7 @@
       "vm_abi": "ckb-molecule",
       "witness_abi": "ckb-molecule-witness-args-input-type-v2+cellscript-entry-witness-v1"
     },
-    "schema": "cellscript-package-interface-v8",
+    "schema": "cellscript-package-interface-v9",
     "types": [
       {
         "cell_capabilities": [
@@ -66,7 +66,6 @@
         "kind": "resource",
         "layout_identity": "13a3012435eef67d9de9ac04ba4139acd9ad72949358b628e0988c7b8bd734b0",
         "name": "A",
-        "shared_contention": false,
         "type_identity": null,
         "type_parameters": [],
         "value_abilities": [],
@@ -91,7 +90,6 @@
         "kind": "resource",
         "layout_identity": "13a3012435eef67d9de9ac04ba4139acd9ad72949358b628e0988c7b8bd734b0",
         "name": "B",
-        "shared_contention": true,
         "type_identity": null,
         "type_parameters": [],
         "value_abilities": [],
@@ -117,7 +115,6 @@
         "kind": "resource",
         "layout_identity": "13a3012435eef67d9de9ac04ba4139acd9ad72949358b628e0988c7b8bd734b0",
         "name": "Pending",
-        "shared_contention": false,
         "type_identity": null,
         "type_parameters": [],
         "value_abilities": [],
@@ -142,7 +139,6 @@
         "kind": "resource",
         "layout_identity": "f5db825c851965f9e57fdff01d5bd388fd5b56522acc4a9a71186100ceb06828",
         "name": "Unique",
-        "shared_contention": false,
         "type_identity": null,
         "type_parameters": [],
         "value_abilities": [],
@@ -165,7 +161,6 @@
         "kind": "struct",
         "layout_identity": "a4aaeece34a2d42a250a30878d5bb44d1137ccbb2f38e3107424ab3627205dc6",
         "name": "Value",
-        "shared_contention": false,
         "type_identity": null,
         "type_parameters": [],
         "value_abilities": [],
@@ -191,7 +186,6 @@
         "kind": "resource",
         "layout_identity": "13a3012435eef67d9de9ac04ba4139acd9ad72949358b628e0988c7b8bd734b0",
         "name": "Voucher",
-        "shared_contention": false,
         "type_identity": null,
         "type_parameters": [],
         "value_abilities": [],
@@ -199,9 +193,9 @@
         "visibility": "public"
       }
     ],
-    "version": 8,
+    "version": 9,
     "visibility_default": "public"
   },
   "schema": "cellscript-registry-cell-policy-interface-fixture-v1",
-  "source": "module registry::cell_policy_fixture;\npub struct Value { value: u64, }\npub resource A has store { amount: u64, }\npub resource B has store contention(shared) { amount: u64, }\npub resource Unique has store identity(field(id)) { id: u64, }\npub resource Voucher has store, consume claim_to(A) { amount: u64, }\npub resource Pending has store, consume { amount: u64, }\n"
+  "source": "module registry::cell_policy_fixture;\npub struct Value { value: u64, }\npub resource A has store { amount: u64, }\npub resource B has store { amount: u64, }\npub resource Unique has store identity(field(id)) { id: u64, }\npub resource Voucher has store, consume claim_to(A) { amount: u64, }\npub resource Pending has store, consume { amount: u64, }\n"
 }

@@ -5,15 +5,19 @@
 [Transaction transcripts](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#authoring-ranges)
 take ordered pairs of offsets and lengths. Fixed byte arrays can supply
 message parts and personalization. Bounded byte-vector appends use a
-checked copy loop. Rebuild generated artifacts with cache generation v370.
+checked copy loop.
 
-Edition 2027 now uses [authoring-v15](docs/CELLSCRIPT_AUTHORING_GRAMMAR.md).
+Edition 2027 now uses [authoring-v16](docs/CELLSCRIPT_AUTHORING_GRAMMAR.md).
 Declarations default to private. Export with `pub` or `pub(package)`.
-Cell declarations use `resource`, with explicit `contention(shared)` and
-`claim_to(T)` where required. The [offline migration](tools/authoring-migration/README.md)
-uses the previous compiler to recover the original exports. Rebuild all
-packages, builders and sidecars for package interface v8, typed semantics
-v17 and cache generation v369.
+Cell declarations use `resource`, with `claim_to(T)` for claimable resources.
+The [offline migration](tools/authoring-migration/README.md) recovers original
+exports and removes the intermediate contention clause. Rebuild all packages,
+builders and sidecars for metadata 81, package interface v9, typed semantics
+v18 and cache generation v371.
+
+[Scheduling](docs/CELLSCRIPT_SCHEDULER_HINTS.md) uses EffectFacts and resolved
+transaction access sets. The v2 plan and v3 scheduler witness carry no
+per-type conflict keys. Unknown bindings require serial execution.
 
 Use `bytes::concat` to join fixed byte arrays up to 256 bytes without
 framing. The compiler uses the same operations as explicit array elements.
@@ -82,7 +86,7 @@ the ELF and sidecars together. Cache generation v362 separates these products.
 
 Development continues on `0.40`, renamed from `0.36`. Artifact verification
 applies bounded reads to relocated source files as well as the original paths.
-Metadata schema 80 requires `cellscript-ckb-runtime-access-provenance-v2`.
+Metadata schema 81 requires `cellscript-ckb-runtime-access-provenance-v2`.
 Every runtime selector lives at `provenance.index`. Producers omit the old
 numeric projection and both native readers reject it, including a duplicate
 literal zero. Raw cell data codec manifest v2 binds the full provenance.

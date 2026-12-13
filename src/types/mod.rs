@@ -103,12 +103,11 @@ struct ActionOutputBinding {
 
 #[derive(Debug, Clone)]
 struct ResourcePolicy {
-    shared_contention: bool,
     claim_output: Option<Type>,
 }
 impl From<&crate::ast::ResourceDef> for ResourcePolicy {
     fn from(resource: &crate::ast::ResourceDef) -> Self {
-        Self { shared_contention: resource.shared_contention, claim_output: resource.claim_output.clone() }
+        Self { claim_output: resource.claim_output.clone() }
     }
 }
 

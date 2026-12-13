@@ -7,7 +7,7 @@ pub const U64_MAX: u64 = 18446744073709551615;
 // (Draft -> Active -> Executed or Defeated). This example exercises flow-edge
 // validation, state transitions, vote tallying, and the full consume/create
 // lifecycle across a proposal business flow.
-pub resource DaoConfig has store, create, read_ref contention(shared) {
+pub resource DaoConfig has store, create, read_ref {
     admin: Address,
     voting_token_symbol: [u8; 8],
     quorum_votes: u64,

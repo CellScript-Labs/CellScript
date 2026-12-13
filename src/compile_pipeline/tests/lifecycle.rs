@@ -1862,7 +1862,7 @@ pub action transfer_token(input token: Token, witness to: Address,  output next_
         let source = r#"
 module test;
 
-pub resource Ledger has store contention(shared) {
+pub resource Ledger has store {
     balance: u128,
     owner: Address,
 }
@@ -1880,7 +1880,7 @@ pub action credit(input ledger_before: Ledger, witness delta: u64,  output ledge
         assert!(action.consume_set.iter().any(|pattern| pattern.operation == "input" && pattern.binding == "ledger_before"));
         assert!(action.create_set.iter().any(|pattern| pattern.operation == "output" && pattern.binding == "ledger_after"));
         assert!(!action.transaction_runtime_input_requirements.iter().any(|requirement| {
-            requirement.feature == "shared-mutation:Ledger" && requirement.component == "mutate-field-transition"
+            requirement.feature == "mutable-cell:Ledger" && requirement.component == "mutate-field-transition"
         }));
     }
 
@@ -1899,7 +1899,7 @@ pub resource Token has store {
     symbol: [u8; 8],
 }
 
-pub resource Pool has store contention(shared) {
+pub resource Pool has store {
     symbol: [u8; 8],
     reserve: u64,
 }

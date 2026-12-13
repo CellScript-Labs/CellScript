@@ -6,7 +6,7 @@ pub resource GovernedToken has store, replace, relock {
     amount: u64,
 }
 
-pub resource TransferPolicy contention(shared) {
+pub resource TransferPolicy {
     minimum_amount: u64,
 }
 

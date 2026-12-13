@@ -1,7 +1,7 @@
 const READ_ONLY_EFFECT_PROGRAM: &str = r#"
 module test;
 
-pub resource Config contention(shared) {
+pub resource Config {
     threshold: u64,
 }
 
@@ -31,7 +31,7 @@ pub action issue(witness amount: u64) -> Token {
 const IMPURE_FN_PROGRAM: &str = r#"
 module test;
 
-pub resource Config contention(shared) {
+pub resource Config {
     threshold: u64,
 }
 

@@ -137,13 +137,10 @@ impl TypeChecker<'_> {
                         .with_code(crate::error::DiagnosticCode::E2111));
                     };
                     match self.resolve_resource_policy(element_name) {
-                        Some(policy) if !policy.shared_contention && policy.claim_output.is_none() => {}
+                        Some(policy) if policy.claim_output.is_none() => {}
                         Some(_) => {
                             return Err(CompileError::new(
-                                format!(
-                                    "type '{}' requires a linear resource element; contention(shared) and claim_to policies are not accepted",
-                                    name
-                                ),
+                                format!("type '{}' requires a linear resource element; claim_to policies are not accepted", name),
                                 Span::default(),
                             )
                             .with_code(crate::error::DiagnosticCode::E2111));
