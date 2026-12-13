@@ -78,12 +78,15 @@ exports and removes the intermediate contention clause. Rebuild all packages,
 builders and sidecars for metadata 81, package interface v9, typed semantics
 v18 and cache generation v374.
 
-The [NovaSeal checkout](https://github.com/CellScript-Labs/NovaSeal/tree/daec24d8e5d4dc49d71834b3dc83f2bd8e796fa2)
+The [NovaSeal checkout](https://github.com/CellScript-Labs/NovaSeal/tree/acbc79ab767f62ce238b90d03425d1bc2438d48b)
 now pairs all eight authoring-v16 packages with the certification fixtures
 and business corpus. Update any existing sibling checkout to this revision.
-The frozen checks and assembly builds pass. All 19 explicitly selected
-entries passed independent verification with identical ELF bytes to their
-compiled controls. The [fixed BLAKE2b proof](docs/CELLSCRIPT_CHECKER_SCRIPT_HASH_MEMORY.md)
+The frozen checks and assembly builds pass. The
+[entry check](https://github.com/CellScript-Labs/NovaSeal/blob/acbc79ab767f62ce238b90d03425d1bc2438d48b/scripts/verify_profile_entries.sh)
+independently verified all 19 package entries, four standalone lifecycle
+actions and the standalone BTC authority Lock. All 24 ELF files matched
+their compiled controls byte for byte. The
+[fixed BLAKE2b proof](docs/CELLSCRIPT_CHECKER_SCRIPT_HASH_MEMORY.md)
 checks caller buffers, the helper and its compression dependency. Without
 entry selection seven packages still fail V2420 on retained functions
 whose borrowed input has no checked caller.
