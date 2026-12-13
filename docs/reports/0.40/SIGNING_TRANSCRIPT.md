@@ -491,6 +491,43 @@ at 4a38eb910 and f5323133c. Adding the branch to the policy increased the
 Type from 23,600 to 24,424 bytes. Fresh deployments changed the outpoints
 and keys. Their cycle counts cannot isolate the cost of the branch.
 
+### Signing resolved Lock groups in session v5
+
+At [a423151b0](https://github.com/CellScript-Labs/CellScript/commit/a423151b001d0e784f62304ff4b5f35d9afc0dd0)
+the session coordinates packed Type messages and resolved Lock requests.
+Each Lock request includes the ordered coverage computed from the actual
+input observations. The adapter checks each accepted response again when
+another writer changes the candidate.
+
+The [CPC wallet replay](https://github.com/CellScript-Labs/cellscript-cobuild/tree/f022132ce722ed130c2d92e142f06538656663e2/research/resolved-wallet)
+bound the standard wallet to its full Lock and the completed approval
+witness. Two fresh deployments committed ten transitions and refused
+44 controls. Both generated SDKs reproduced the wallet messages.
+Local replay matched twelve files byte for byte. The two rotations used
+16,704,438 and 16,743,010 cycles. Both modes preserved the guest bytes
+for each of the two fixed sources.
+
+The [ML-DSA and Falcon](https://github.com/CellScript-Labs/cellscript-mldsa-falcon/tree/2554a4eb0a5ccdd17e2bd196f27c93cf58d840d4/research/resolved-session)
+and [SLH-DSA](https://github.com/CellScript-Labs/cellscript-quantum-resistant-lock/tree/0974de977d0a36e550bc1dea2a37edf2e72c8136/research/resolved-session)
+trials built the translated transaction before collecting proofs.
+Positions 0 and 2 shared a Lock. Position 1 had an independent owner.
+Replaying the two responses in either order produced identical bytes.
+The return spent the rotated output. Across the original and translated
+routes, the node committed 16 spends and refused 56 controls. The two
+generated SDKs checked 24 requests on the eight translated spends.
+
+The six ML-DSA and Falcon spends cost 88,395 to 190,248 cycles more
+than their upstream pairs. The two SLH-DSA spends cost 2,313,723 and
+156,283 cycles less. Inputs, keys and deployment identities differ across
+the pairs. These measurements cannot isolate compiler overhead. The
+external programs remain responsible for cryptographic verification.
+
+At the same source path, the fresh and reconstructed requests matched
+byte for byte. A different absolute source path changed the metadata,
+bundle hash and session ID. Each replay required the adapter to reject
+the previous response and independently verify the proof against a new
+request. All other recorded fields matched.
+
 ## Feedback register
 
 | Observation | Reproduction and disposition |
