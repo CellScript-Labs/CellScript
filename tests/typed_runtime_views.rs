@@ -570,6 +570,112 @@ fn persistent_runtime_view_fixture() -> ckb_script_runner::CkbVmFixture {
 }
 
 #[test]
+fn mapped_required_variant_preserves_producer_failure_and_binds_once() {
+    let source = r#"
+module runtime_views::checked_variant;
+error Read { Failed = 11, Missing = -128, WrongValue = 9, }
+enum Reading { Missing, Found(u64), }
+fn read(n: u64) -> Reading {
+    require n != 0 else Read::Failed;
+    if n == 1 { return Reading::Missing; }
+    return Reading::Found(n);
+}
+pub action inspect() {
+    require let Reading::Found(value) = read(2) else Read::Missing;
+    require value == 2 else Read::WrongValue;
+}
+"#;
+    let formatted = cellscript::fmt::format_source(source, CellScriptEdition::Edition2027, Default::default()).unwrap();
+    assert!(formatted.contains("require let Reading::Found(value) = read(2) else Read::Missing;"), "{formatted}");
+    let fixture = ckb_script_runner::build_dao_fixture(Bytes::new(), 123, 1, 1);
+    for (value, expected) in [(0, 11), (1, -128), (2, 0), (3, 9)] {
+        let program = formatted.replace("read(2)", &format!("read({value})"));
+        let checked = compile(&program);
+        checked.validate().unwrap();
+        let run = execute_cellscript_script(&checked.artifact_bytes, &fixture);
+        assert_eq!(run.exit_code, expected, "{value}: {run:?}");
+    }
+    let plain = compile(&source.replace("read(2) else Read::Missing", "read(1)"));
+    assert_eq!(execute_cellscript_script(&plain.artifact_bytes, &fixture).exit_code, 5);
+    let invalid = source.replace("else Read::Missing", "else Read::Unknown");
+    let error = cellscript::compile(&invalid, CompileOptions::default()).unwrap_err();
+    assert!(error.message.contains("unknown failure") && error.span.line > 0, "{error:?}");
+}
+
+#[test]
+fn optional_dao_rate_preserves_64_bits_and_maps_only_absence() {
+    let source = r#"
+module runtime_views::option_rate;
+error History { Missing = 2, Unexpected = 21, }
+fn rate(input: u64) -> u64 {
+    require let Option::Some(value) = dao::try_input_accumulated_rate(input) else History::Missing;
+    return value;
+}
+pub action inspect() {
+    require !ckb::input_has_header(source::input(0)) else History::Unexpected;
+    require rate(source::group_input(0)) == 18364758544493064720 else History::Unexpected;
+}
+"#;
+    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        let options = CompileOptions {
+            target: Some("riscv64-elf".into()),
+            target_profile: Some("ckb".into()),
+            diagnostics,
+            ..Default::default()
+        };
+        for (input, expected) in [
+            ("source::group_input(0)", 0),
+            ("source::input(1)", 0),
+            ("source::input(2)", 44),
+            ("source::group_input(1)", 44),
+            ("source::output(0)", 44),
+        ] {
+            let program = source.replace("rate(source::group_input(0))", &format!("rate({input})"));
+            let result =
+                compile_with_executable_surface_policy(&program, options.clone(), ExecutableSurfacePolicy::DenyFailClosed).unwrap();
+            result.validate().unwrap();
+            let elf = strip_vm_abi_trailer(&result.artifact_bytes);
+            for (rate, present, want) in [(0xfedc_ba98_7654_3210, true, 0), (0, true, 21), (123, false, 2)] {
+                let mut fixture = ckb_script_runner::build_dao_fixture(Bytes::new(), rate, 2, 1);
+                fixture.header_dao_fields.insert(0, [17; 32]);
+                fixture.current_type_script_input_indices = vec![1];
+                let run = execute_cellscript_script_with_transaction_transform(elf, &fixture, |tx, _| {
+                    let deps = if present { vec![tx.header_deps().get(1).unwrap()] } else { vec![] };
+                    tx.as_advanced_builder().set_header_deps(deps).build()
+                });
+                assert_eq!(run.exit_code, if expected == 0 { want } else { expected }, "{input}: {run:?}");
+            }
+        }
+        let err = cellscript::compile(&source.replace("rate(source::group_input(0))", "rate(0)"), options).unwrap_err();
+        assert_eq!(err.code.as_deref(), Some("E1016"), "{err:?}");
+    }
+}
+
+#[test]
+fn optional_dao_rate_matches_directly_and_via_a_typed_input() {
+    let source = r#"
+module runtime_views::optional_match;
+resource State has store { value: u64, }
+pub action inspect() -> u64 {
+    let selected = ckb::input::<State>(0);
+    match dao::try_input_accumulated_rate(selected) {
+        Option::Some(rate) => { if rate == 0 { 0 } else { 19 } },
+        Option::None => { 2 },
+    }
+}
+"#;
+    let result = compile(source);
+    result.validate().unwrap();
+    for (value, exit) in [(0, 0), (123, 19)] {
+        let fixture = ckb_script_runner::build_dao_fixture(Bytes::new(), value, 1, 1);
+        assert_eq!(execute_cellscript_script(&result.artifact_bytes, &fixture).exit_code, exit);
+    }
+    assert!(
+        cellscript::compile(&source.replace("ckb::input::<State>(0)", "ckb::output::<State>(0)"), CompileOptions::default()).is_err()
+    );
+}
+
+#[test]
 fn input_header_presence_distinguishes_missing_headers_from_invalid_coordinates() {
     let source = r#"
 module runtime_views::header_presence;

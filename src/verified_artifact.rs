@@ -308,6 +308,9 @@ pub(crate) fn build_verified_artifact_boundary(
                     "ckb-cell-creation-header-hash-v1",
                     crate::ckb_abi::header::SERIALIZED_SIZE as u32,
                 )),
+                "runtime:__dao_try_input_accumulated_rate" => {
+                    Some((crate::ckb_abi::syscall::LOAD_HEADER, "dao-try-input-accumulated-rate-v1", 8))
+                }
                 // Only the eight-byte length slot is writable by LOAD_HEADER.
                 "runtime:__ckb_input_has_header" => Some((crate::ckb_abi::syscall::LOAD_HEADER, "ckb-input-has-header-v1", 8)),
                 "runtime:__ckb_header_dep_timestamp_millis" => {
@@ -322,7 +325,7 @@ pub(crate) fn build_verified_artifact_boundary(
                         contract.to_string(),
                         match contract {
                             "ckb-cell-creation-header-hash-v1" => "SourceView/source=Input|GroupInput|CellDep",
-                            "ckb-input-has-header-v1" => "SourceView/source=Input|GroupInput",
+                            "ckb-input-has-header-v1" | "dao-try-input-accumulated-rate-v1" => "SourceView/source=Input|GroupInput",
                             _ => "HeaderDepView/source=HeaderDep",
                         }
                         .to_string(),

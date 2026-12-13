@@ -1,0 +1,9 @@
+// audit:edition=2027
+// audit:phase=accept
+module cellscript::audit::headers;
+error History { Missing = 2, }
+pub action inspect() -> u64 {
+    require let Option::Some(rate) = dao::try_input_accumulated_rate(source::group_input(0)) else History::Missing;
+    if rate == 0 { return 255; }
+    return 0;
+}

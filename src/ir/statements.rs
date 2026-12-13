@@ -110,12 +110,13 @@ impl IrGenerator<'_> {
                         let tag = crate::ast::MatchPattern::Variant { path: path.clone(), fields: Vec::new() };
                         let condition =
                             self.lower_match_pattern_condition(&tag, lowered.operand.clone(), active, blocks, let_stmt.span)?;
-                        active = self.lower_requirement(
+                        active = self.lower_requirement_with_failure(
                             condition,
                             active,
                             blocks,
                             format!("let {pattern} = {}", crate::fmt::format_expression(&let_stmt.value)),
                             let_stmt.span,
+                            let_stmt.failure.as_ref(),
                         );
                     }
                     return self.bind_match_pattern(pattern, lowered.operand, active, blocks, vars, let_stmt.span).then_some(active);

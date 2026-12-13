@@ -3,9 +3,11 @@ use super::*;
 use crate::cell_selection::machine::cursor::Cursor;
 
 pub(crate) const OWNER: &str = "runtime:__ckb_input_has_header";
+pub(crate) const RATE_OWNER: &str = "runtime:__dao_try_input_accumulated_rate";
 
-pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Result<(), CheckerError> {
-    let (start, end) = streaming_hashes::extent(record, elf, OWNER)?;
+pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf, owner: &str) -> Result<(), CheckerError> {
+    let rate = owner == RATE_OWNER;
+    let (start, end) = streaming_hashes::extent(record, elf, owner)?;
     let abort = record
         .entries
         .iter()
@@ -50,10 +52,15 @@ pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Resu
     }
     c.jump(bad_source)?;
     c.bind(ready)?;
-    c.stack_store(0, 0)?;
+    if rate {
+        c.constant(5, 8)?;
+        c.stack_store(5, 0)?;
+    } else {
+        c.stack_store(0, 0)?;
+    }
     c.stack_address(10, 8)?;
     c.stack_address(11, 0)?;
-    c.constant(12, 0)?;
+    c.constant(12, if rate { 168 } else { 0 })?;
     c.addi(13, 6, 0)?;
     c.addi(14, 7, 0)?;
     c.constant(17, 2072)?;
@@ -67,12 +74,24 @@ pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Resu
     c.jump(terminal)?;
     c.bind(success)?;
     c.stack_load(5, 0)?;
-    c.constant(6, 208)?;
+    c.constant(6, if rate { 40 } else { 208 })?;
     c.branch(1, 5, 6, malformed)?;
-    c.constant(10, 1)?;
+    if rate {
+        // The low seven bytes of the rate follow Some's tag in a0.
+        // The high byte occupies a1. No payload is loaded on absence.
+        c.stack_load(5, 8)?;
+        c.immediate(0x13, 5, 11, 5, 56)?;
+        c.immediate(0x13, 1, 10, 5, 8)?;
+        c.addi(10, 10, 1)?;
+    } else {
+        c.constant(10, 1)?;
+    }
     c.jump(done)?;
     c.bind(absent)?;
     c.constant(10, 0)?;
+    if rate {
+        c.constant(11, 0)?;
+    }
     c.bind(done)?;
     c.stack_adjust(16)?;
     c.exact(0x0000_8067)?;

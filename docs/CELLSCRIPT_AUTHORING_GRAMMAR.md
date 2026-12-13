@@ -85,7 +85,7 @@ attribute     = "#[type_id(", string, ")]"
               | "#[scheduler_hint(", hint-list, ")]" ;
 body          = "{", statement*, tail-expression?, "}" ;
 statement     = "let", "mut"?, binding-pattern, (":", type)?, "=", expression, ";"
-              | "require", "let", variant-pattern, (":", type)?, "=", expression, ";"
+              | "require", "let", variant-pattern, (":", type)?, "=", expression, ("else", failure-name)?, ";"
               | "return", expression?, ";"
               | ("break" | "continue"), identifier?, ";"
               | "require", expression, ((",", message) | ("else", failure-name))?, ";"
@@ -236,6 +236,9 @@ return selected.amount >= selected.minimum;
 right-hand side once. It rejects with `assertion-failed` on a different enum
 tag and binds the payload in the enclosing scope on success. Each payload
 slot uses a name or `_`. Use `match` when cases need distinct control flow.
+An optional `else SwapError::Rejected` before the semicolon assigns a
+protocol error to a tag mismatch. A failure in `quote(...)` keeps its
+original exit code. See [input header reads](CELLSCRIPT_BYTE_ACCESS.md#reading-a-dao-rate-once).
 
 ```cell
 let expected = new PoolBalances {
@@ -819,7 +822,8 @@ lock unlock(witness amount: u64, lock_args limit: u64) {
 }
 ```
 
-An explicit mapping applies only when the condition evaluates to false.
+An explicit mapping applies when a condition evaluates to false or a
+`require let` pattern has a different tag from the evaluated value.
 A rejection in a called helper terminates the current process. Arithmetic,
 bounds and load failures during evaluation retain their own semantics.
 The first executed failure wins. Short-circuited operands do no work.

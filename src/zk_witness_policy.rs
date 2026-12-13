@@ -106,6 +106,7 @@ fn verification_body(
     context.extend(hash_bytes(&policy.action, span)?);
     let buffer = "__zk_context";
     let allocate = Stmt::Let(LetStmt {
+        failure: None,
         pattern: BindingPattern::Name(buffer.into()),
         ty: Some(Type::vector(Type::U8)),
         is_mut: true,

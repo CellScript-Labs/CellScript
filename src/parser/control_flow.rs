@@ -49,8 +49,26 @@ impl Parser<'_> {
         self.expect(TokenKind::Eq)?;
         let value = self.parse_expr()?;
 
+        let failure = if required {
+            self.skip_newlines();
+            if self.check(&TokenKind::Else) {
+                self.advance();
+                Some(self.parse_failure_reference()?)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let end_span = self.current().span;
-        Ok(LetStmt { pattern, ty, value, is_mut, span: Span::new(start_span.start, end_span.end, start_span.line, start_span.column) })
+        Ok(LetStmt {
+            pattern,
+            ty,
+            value,
+            is_mut,
+            failure,
+            span: Span::new(start_span.start, end_span.end, start_span.line, start_span.column),
+        })
     }
 
     fn record_let_ahead(&self) -> bool {

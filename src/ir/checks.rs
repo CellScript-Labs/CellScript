@@ -59,20 +59,14 @@ impl IrGenerator<'_> {
                 return LoweredExpr { operand: IrOperand::Const(IrConst::Bool(true)), current: condition.current };
             }
             let Some(active) = condition.current else { return condition };
-            let first = self.enforced_claims.len();
-            let next = self.lower_requirement(
+            let next = self.lower_requirement_with_failure(
                 condition.operand,
                 active,
                 blocks,
                 crate::fmt::format_expression(&require_expr.condition),
                 claim_span,
+                Some(failure),
             );
-            let reject = self.enforced_claims[first].failure_block;
-            let failed = self.block_mut(blocks, reject);
-            failed.failure = Some(super::IrFailure::Protocol(std::sync::Arc::new(failure.clone())));
-            if !self.lowering_lock_entry {
-                self.block_mut(blocks, reject).terminator = IrTerminator::Return(Some(IrOperand::Const(IrConst::U64(failure.code()))));
-            }
             return LoweredExpr { operand: IrOperand::Const(IrConst::Bool(true)), current: Some(next) };
         }
         self.lower_require_condition(&require_expr.condition, current, blocks, vars, claim_span)
@@ -108,11 +102,31 @@ impl IrGenerator<'_> {
         statement: String,
         span: Span,
     ) -> BlockId {
+        self.lower_requirement_with_failure(cond, active, blocks, statement, span, None)
+    }
+
+    pub(super) fn lower_requirement_with_failure(
+        &mut self,
+        cond: IrOperand,
+        active: BlockId,
+        blocks: &mut Vec<IrBlock>,
+        statement: String,
+        span: Span,
+        failure: Option<&crate::ast::ProtocolFailure>,
+    ) -> BlockId {
         let ok_block = self.push_block(blocks);
         let fail_block = self.push_block(blocks);
         self.block_mut(blocks, active).terminator = IrTerminator::Branch { cond, then_block: ok_block, else_block: fail_block };
-        self.block_mut(blocks, fail_block).terminator = IrTerminator::Return(Some(self.fail_closed_return_operand()));
-        self.block_mut(blocks, fail_block).failure = Some(CellScriptRuntimeError::AssertionFailed.into());
+        let result = match failure {
+            Some(value) if !self.lowering_lock_entry => IrOperand::Const(IrConst::U64(value.code())),
+            _ => self.fail_closed_return_operand(),
+        };
+        let rejected = self.block_mut(blocks, fail_block);
+        rejected.terminator = IrTerminator::Return(Some(result));
+        rejected.failure = Some(match failure {
+            Some(value) => super::IrFailure::Protocol(std::sync::Arc::new(value.clone())),
+            None => CellScriptRuntimeError::AssertionFailed.into(),
+        });
         self.enforced_claims.push(IrEnforcedClaim {
             statement,
             condition_block: active,

@@ -344,10 +344,11 @@ impl SimulateInterpreter {
                             });
                         }
                         let bindings = Self::match_value(pattern, &value);
-                        self.check_assertion(
+                        self.check_requirement(
                             SimValue::Bool(bindings.is_some()),
-                            "require let failed".to_string(),
+                            "require let failed",
                             &[format!("expected {pattern}, observed {value}")],
+                            let_stmt.failure.as_ref(),
                         )?;
                         self.bind_values(bindings.unwrap_or_default());
                     }
@@ -1026,6 +1027,7 @@ impl SimulateInterpreter {
                 | "ckb::cell_type_u8"
                 | "ckb::input_since_at"
                 | "ckb::input_has_header"
+                | "dao::try_input_accumulated_rate"
                 | "ckb::input_since_raw"
                 | "ckb::exec_cell_dep_u8_args"
                 | "ckb::exec_cell_dep_hex4"
@@ -1308,8 +1310,18 @@ impl SimulateInterpreter {
         let condition = self.eval_assert_condition(expression, &mut comparisons)?;
         // The only remappable failure is the false result. Evaluation
         // errors above, including failures in called functions, propagate.
-        let message = failure.map_or_else(|| "require failed".to_owned(), |value| value.qualified_name());
-        let result = self.check_assertion(condition, message, &comparisons);
+        self.check_requirement(condition, "require failed", &comparisons, failure)
+    }
+
+    fn check_requirement(
+        &mut self,
+        condition: SimValue,
+        message: &str,
+        comparisons: &[String],
+        failure: Option<&crate::ast::ProtocolFailure>,
+    ) -> Result<(), SimulateError> {
+        let message = failure.map_or_else(|| message.to_owned(), |value| value.qualified_name());
+        let result = self.check_assertion(condition, message, comparisons);
         if let (Err(_), Some(value)) = (&result, failure) {
             return Err(SimulateError::RuntimeError { code: value.code(), name: value.qualified_name() });
         }
@@ -1375,6 +1387,35 @@ mod tests {
     fn parse_module(source: &str) -> Module {
         let tokens = lexer::lex(source).expect("lex");
         parser::parse(&tokens).expect("parse")
+    }
+
+    #[test]
+    fn failure_abi_maps_required_variant_without_swallowing_inner_errors() {
+        let module = parse_module(
+            r#"
+module checked;
+error Check { Inner = 8, Missing = 7, }
+enum Sample { Empty, Present(u64), }
+fn sample(n: u64) -> Sample {
+    require n != 0 else Check::Inner;
+    if n == 1 { return Sample::Empty; }
+    return Sample::Present(n);
+}
+pub action run(witness n: u64) {
+    require let Sample::Present(value) = sample(n) else Check::Missing;
+    require value == 2;
+}
+"#,
+        );
+        for (n, code) in [(0, 8), (1, 7), (2, 0), (3, 5)] {
+            let mut interpreter = SimulateInterpreter::new(&module, 1000);
+            let result = interpreter.simulate_action("run", &[SimValue::Integer(n)]);
+            if code == 0 {
+                assert!(result.is_ok(), "{result:?}");
+            } else {
+                assert!(matches!(result, Err(SimulateError::RuntimeError {code: found, ..}) if found == code), "{result:?}");
+            }
+        }
     }
 
     #[test]

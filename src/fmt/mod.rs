@@ -595,6 +595,9 @@ impl Formatter {
                 }
                 line.push_str(" = ");
                 line.push_str(&self.format_expr(&let_stmt.value));
+                if let Some(failure) = &let_stmt.failure {
+                    line.push_str(&format!(" else {}::{}", failure.name, failure.variant));
+                }
                 line.push(';');
                 self.push_line(&line);
             }

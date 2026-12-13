@@ -240,6 +240,7 @@ impl RuntimeHelper {
             },
             H::DaoAccumulatedRate
             | H::DaoInputAccumulatedRate
+            | H::DaoTryInputAccumulatedRate
             | H::CkbInputHasHeader
             | H::CkbHeaderDepEpochNumber
             | H::CkbHeaderDepEpochStartBlockNumber

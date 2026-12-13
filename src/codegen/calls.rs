@@ -621,6 +621,7 @@ impl CodeGenerator {
             | RuntimeHelper::CkbCellCount
             | RuntimeHelper::CkbCellHasType
             | RuntimeHelper::CkbInputHasHeader
+            | RuntimeHelper::DaoTryInputAccumulatedRate
             | RuntimeHelper::CkbCellDataU32Le
             | RuntimeHelper::CkbCellDataU64Le
             | RuntimeHelper::DaoAccumulatedRate
@@ -1065,19 +1066,19 @@ impl CodeGenerator {
                         "# cellscript abi: receive payload enum {} size={} from a0/a1 register pair",
                         name, layout.encoded_size
                     ));
-                    let low_width = layout.encoded_size.min(8);
-                    for byte_index in 0..low_width {
-                        self.emit_stack_store_byte("a0", offset + byte_index);
-                        if byte_index + 1 < low_width {
-                            self.emit("srli a0, a0, 8");
+                    // The packed enum occupies exactly encoded_size bytes. Preserve
+                    // the high limb across any scratch work for large frame offsets.
+                    for (reg, dst, width) in
+                        [("a0", offset, layout.encoded_size.min(8)), ("a1", offset + 8, layout.encoded_size.saturating_sub(8))]
+                    {
+                        if width == 8 && dst.is_multiple_of(8) {
+                            self.emit_stack_store_with_avoid(reg, dst, &["a1"]);
+                            continue;
                         }
-                    }
-                    if layout.encoded_size > 8 {
-                        let high_width = layout.encoded_size - 8;
-                        for byte_index in 0..high_width {
-                            self.emit_stack_store_byte("a1", offset + 8 + byte_index);
-                            if byte_index + 1 < high_width {
-                                self.emit("srli a1, a1, 8");
+                        for index in 0..width {
+                            self.emit_stack_store_byte_with_avoid(reg, dst + index, &["a1"]);
+                            if index + 1 < width {
+                                self.emit(format!("srli {reg}, {reg}, 8"));
                             }
                         }
                     }

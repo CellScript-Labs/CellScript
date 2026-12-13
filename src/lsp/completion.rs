@@ -951,6 +951,7 @@ impl LspServer {
                 for (name, insert) in [
                     ("accumulated_rate", "dao::accumulated_rate(${1:source::header_dep(0)})"),
                     ("input_accumulated_rate", "dao::input_accumulated_rate(${1:source::group_input(0)})"),
+                    ("try_input_accumulated_rate", "dao::try_input_accumulated_rate(${1:source::group_input(0)})"),
                     ("has_dao_type", "dao::has_dao_type(${1:source::group_input(0)})"),
                     ("is_deposit_data", "dao::is_deposit_data(${1:source::group_input(0)})"),
                     ("is_withdrawal_request_data", "dao::is_withdrawal_request_data(${1:source::group_input(0)})"),
@@ -1174,6 +1175,7 @@ impl LspServer {
             ("destroy", "destroy ${1:expr};"),
             ("error", "error ${1:CheckError} { ${2:Rejected} = ${3:7}, }"),
             ("require_else", "require ${1:condition} else ${2:CheckError}::${3:Rejected};"),
+            ("require_let_else", "require let ${1:Option}::${2:Some}(${3:value}) = ${4:expression} else ${5:CheckError}::${6:Missing};"),
             ("require", "require ${1:condition};"),
             ("forall", "forall ${1:output} ${2:item} in ${3:group_outputs<CellType>} {\n    require ${2:item}.${4:field} ${5:>} ${6:0};\n}"),
             ("count", "count(${1:outputs<CellType>} where ${2:field} == ${3:value}) == ${4:1};"),

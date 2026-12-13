@@ -155,6 +155,7 @@ fn status(abi: Abi) -> Option<usize> {
 fn results(abi: Abi) -> &'static [usize] {
     match abi {
         Abi::ScalarValue | Abi::ScalarOrAbort | Abi::ScalarStatusA1 | Abi::ScalarZeroStatusOrAbort => &[10],
+        Abi::OptionU64OrAbort => &[10, 11],
         Abi::StatusA0ValueA1 => &[11],
         Abi::StatusA0ValuesA1A2 => &[11, 12],
         Abi::ValuesA0ToA3StatusA4 => &[10, 11, 12, 13],

@@ -1403,6 +1403,15 @@ impl IrGenerator<'_> {
                     blocks,
                     vars,
                 ),
+                "dao::try_input_accumulated_rate" if call.args.len() == 1 => self.lower_simple_runtime_call(
+                    "__dao_try_input_accumulated_rate",
+                    "dao_try_input_accumulated_rate",
+                    IrType::Named(crate::generics::option_u64_name()),
+                    &call.args,
+                    current,
+                    blocks,
+                    vars,
+                ),
                 "dao::input_accumulated_rate" if call.args.len() == 1 => self.lower_simple_runtime_call(
                     "__dao_input_accumulated_rate",
                     "dao_input_accumulated_rate",

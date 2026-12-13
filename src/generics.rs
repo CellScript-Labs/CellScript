@@ -1739,6 +1739,11 @@ impl<'bounds> Monomorphizer<'bounds> {
                     return Ok(Expr::Call(call));
                 };
                 let path = self.template_binding(path);
+                if path == "dao::try_input_accumulated_rate" {
+                    // A direct match may be the only mention of Option in this callable.
+                    let option = self.enqueue(TemplateKind::Enum, "Option", vec![Type::U64], call.span)?;
+                    context.record_applied_type("Option", &option);
+                }
                 if matches!(path.as_str(), "Option::unwrap" | "Option::expect" | "Option::unwrap_or") {
                     let helper = path.rsplit_once("::").map_or(path.as_str(), |(_, helper)| helper);
                     return Err(CompileError::new(
@@ -2498,6 +2503,12 @@ fn type_nesting(ty: &Type) -> usize {
         }
         _ => 1,
     }
+}
+
+/// Concrete prelude type shared by checked readers and their IR lowering.
+pub(crate) fn option_u64_name() -> String {
+    monomorph_name("Option", &[Type::U64], &BTreeMap::new(), Span::default())
+        .expect("the fixed Option<u64> specialization fits the identity budget")
 }
 
 pub(crate) fn builtin_option_template() -> EnumDef {

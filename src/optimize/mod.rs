@@ -281,6 +281,7 @@ impl Optimizer {
                 Ok(vec![Stmt::Lifecycle(value)])
             }
             Stmt::Let(let_stmt) => Ok(vec![Stmt::Let(LetStmt {
+                failure: let_stmt.failure.clone(),
                 pattern: let_stmt.pattern.clone(),
                 ty: let_stmt.ty.clone(),
                 value: {
@@ -1672,6 +1673,7 @@ mod tests {
                     state_edges: Vec::new(),
                     body: vec![
                         Stmt::Let(LetStmt {
+                            failure: None,
                             pattern: BindingPattern::Name("unused_local".to_string()),
                             ty: Some(Type::U64),
                             value: Expr::Integer(7),

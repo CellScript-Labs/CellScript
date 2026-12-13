@@ -694,6 +694,52 @@ pub action inspect(witness index: u64, witness expected: Hash) -> u64 {
 }
 
 #[test]
+fn checker_binds_optional_dao_rate_offset_status_and_tagged_result() {
+    let fixture = Fixture::from_result(compile(
+        r#"
+module optional_rate;
+error History { Missing = 2, }
+pub action inspect() {
+    require let Option::Some(rate) = dao::try_input_accumulated_rate(source::group_input(0)) else History::Missing;
+    require rate != 0;
+}
+"#,
+        CompileOptions {
+            edition: CURRENT_EDITION,
+            target: Some("riscv64-elf".to_string()),
+            target_profile: Some("ckb".to_string()),
+            ..Default::default()
+        },
+    ).unwrap());
+    fixture.check().unwrap();
+    let contract = "dao-try-input-accumulated-rate-v1";
+    let site = fixture.record.syscall_sites.iter().find(|s| s.contract == contract).unwrap();
+    let decoded = parse_elf(&fixture.artifact, CheckerBudgets::default().instructions).unwrap();
+    // Byte capacity, absolute offset, both coordinates, missing/invalid,
+    // exact suffix length, the payload split, Some tag and both None limbs.
+    for delta in [-36_i64, -20, -16, -12, 4, 12, 36, 44, 48, 52, 56, 64, 68] {
+        let address = site.address.checked_add_signed(delta).unwrap();
+        let instruction = decoded.instructions.iter().find(|i| i.address == address).unwrap();
+        let mut changed = fixture.clone();
+        changed.replace_machine_word(address, instruction.word ^ (1 << 20));
+        assert!(changed.check().is_err(), "rebound optional rate mutation at {delta}");
+    }
+    let mut changed = fixture.clone();
+    for pointer in ["/runtime/ckb_runtime_accesses", "/actions/0/ckb_runtime_accesses"] {
+        let accesses = changed.metadata.pointer_mut(pointer).and_then(Value::as_array_mut).unwrap();
+        let access = accesses.iter_mut().find(|a| a["operation"] == "dao-try-input-accumulated-rate").unwrap();
+        access["binding"] = Value::String("dao::input_accumulated_rate".into());
+    }
+    changed.rebind_sidecars();
+    assert_code(&changed, CheckerRejectionCode::V2410MetadataBindingMismatch);
+    let mut wrong = fixture.clone();
+    let site = wrong.record.syscall_sites.iter_mut().find(|s| s.contract == contract).unwrap();
+    site.contract = "ckb-input-has-header-v1".into();
+    wrong.rebind_sidecars();
+    assert_code(&wrong, CheckerRejectionCode::V2417SyscallContractInvalid);
+}
+
+#[test]
 fn checker_binds_input_header_presence_to_item_missing_and_exact_length() {
     let fixture = Fixture::from_result(
         compile(

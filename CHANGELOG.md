@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+[Optional DAO rates](docs/CELLSCRIPT_BYTE_ACCESS.md#reading-a-dao-rate-once)
+let authors distinguish missing input headers from a zero rate in one
+read. A `require let` variant check accepts an optional named error for a
+tag mismatch. The producing expression keeps its own failure behavior.
+
 [Generated TypeScript wallets](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#reviewing-cpc-transitions-in-a-generated-wallet)
 can derive unanimous CPC approvals, proof ranges, signing digests and
 rotation contexts from resolved inputs and packed transactions. Review

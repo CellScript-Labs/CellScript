@@ -1272,29 +1272,47 @@ fn validate_header_dep_runtime_accesses(
 }
 
 fn validate_input_header_queries(accesses: &[RuntimeAccess], semantics: &TypedSemanticRecord) -> Result<(), CheckerError> {
-    let mut queries = accesses.iter().filter(|a| a.operation == "input-has-header");
-    for op in semantics.entries.iter().flat_map(|e| &e.blocks).flat_map(|b| &b.operations) {
-        let Some(call) = op.call.as_ref().filter(|call| call.target == "__ckb_input_has_header") else { continue };
-        if call.contract != "versioned-runtime-helper"
-            || call.return_type != "bool"
-            || !matches!(op.operands.as_slice(), [view] if (view.ty == "u64" || view.ty.starts_with("InputView<"))
-                && call.params == [view.ty.as_str()])
-        {
-            return Err(metadata_binding_error("input header presence requires one input selector and a boolean result"));
+    // Resolve the prelude specialization through its typed declaration, never
+    // by decoding the spelling of a compiler-generated name.
+    let rate_type = semantics.instantiations.iter().find(|item|
+        item.kind == "enum" && item.template == "Option" && item.type_arguments == ["u64"]
+    ).and_then(|item| semantics.types.iter().find(|ty| ty.name == item.concrete_name))
+    .filter(|ty| {
+        let [none, some] = ty.variants.as_slice() else { return false };
+        ty.kind == "enum" && ty.tag_width_bytes == Some(1) && ty.encoded_size == Some(9)
+            && none.name == "None" && none.tag == 0 && none.payload_width_bytes == 0 && none.fields.is_empty()
+            && some.name == "Some" && some.tag == 1 && some.payload_width_bytes == 8
+            && matches!(some.fields.as_slice(), [f] if f.index == 0 && f.offset == 1 && f.width_bytes == 8 && f.ty == "u64" && !f.linear)
+    }).map(|ty| ty.name.as_str());
+
+    for (target, operation, binding, result) in [
+        ("__ckb_input_has_header", "input-has-header", "ckb::input_has_header", Some("bool")),
+        ("__dao_try_input_accumulated_rate", "dao-try-input-accumulated-rate", "dao::try_input_accumulated_rate", rate_type),
+    ] {
+        let mut queries = accesses.iter().filter(|a| a.operation == operation);
+        for op in semantics.entries.iter().flat_map(|e| &e.blocks).flat_map(|b| &b.operations) {
+            let Some(call) = op.call.as_ref().filter(|call| call.target == target) else { continue };
+            if call.contract != "versioned-runtime-helper"
+                || Some(call.return_type.as_str()) != result
+                || !matches!(op.operands.as_slice(), [view] if (view.ty == "u64" || view.ty.starts_with("InputView<"))
+                    && call.params == [view.ty.as_str()])
+            {
+                return Err(metadata_binding_error(format!("{binding} requires one input selector and its declared result")));
+            }
+            let Some(access) = queries.next() else {
+                return Err(metadata_binding_error(format!("missing {binding} access")));
+            };
+            if access.source != "Input/GroupInput"
+                || access.syscall != "LOAD_HEADER"
+                || access.binding != binding
+                || access.provenance.range.kind != "not-applicable"
+            {
+                return Err(metadata_binding_error(format!("{binding} requires the corresponding input LOAD_HEADER query")));
+            }
         }
-        let Some(access) = queries.next() else {
-            return Err(metadata_binding_error("missing input header presence access"));
-        };
-        if access.source != "Input/GroupInput"
-            || access.syscall != "LOAD_HEADER"
-            || access.binding != "ckb::input_has_header"
-            || access.provenance.range.kind != "not-applicable"
-        {
-            return Err(metadata_binding_error("input header presence requires a length-only LOAD_HEADER query"));
+        if queries.next().is_some() {
+            return Err(metadata_binding_error(format!("unexpected {binding} access")));
         }
-    }
-    if queries.next().is_some() {
-        return Err(metadata_binding_error("unexpected input header presence access"));
     }
     Ok(())
 }

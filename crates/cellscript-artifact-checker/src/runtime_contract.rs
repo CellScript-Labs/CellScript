@@ -21,6 +21,8 @@ pub enum RuntimeReturnAbi {
     ScalarValue,
     /// a0 is a scalar on success; errors terminate inside the callee.
     ScalarOrAbort,
+    /// Fixed Option<u64>, packed in a0/a1. Failures outside the sum abort.
+    OptionU64OrAbort,
     /// a0 is a value, a1 is zero on normal return; failures terminate internally.
     ScalarZeroStatusOrAbort,
     /// a0 is a scalar only when a1 == 0. Every caller must check a1.
@@ -49,6 +51,7 @@ impl RuntimeReturnAbi {
     pub const ALL: &'static [Self] = &[
         Self::ScalarValue,
         Self::ScalarOrAbort,
+        Self::OptionU64OrAbort,
         Self::ScalarZeroStatusOrAbort,
         Self::ScalarStatusA1,
         Self::StatusA0,
@@ -65,6 +68,7 @@ impl RuntimeReturnAbi {
         match self {
             Self::ScalarValue => "ScalarValue",
             Self::ScalarOrAbort => "ScalarOrAbort",
+            Self::OptionU64OrAbort => "OptionU64OrAbort",
             Self::ScalarZeroStatusOrAbort => "ScalarZeroStatusOrAbort",
             Self::ScalarStatusA1 => "ScalarStatusA1",
             Self::StatusA0 => "StatusA0",
@@ -290,6 +294,7 @@ helpers! {
         CkbCellDataU32Le => ("__ckb_cell_data_u32_le", "SourceView cell data little-endian u32 read", ScalarZeroStatusOrAbort, RuntimeAvailability::Implemented),
         CkbCellDataU64Le => ("__ckb_cell_data_u64_le", "SourceView cell data little-endian u64 read", ScalarZeroStatusOrAbort, RuntimeAvailability::Implemented),
         DaoAccumulatedRate => ("__dao_accumulated_rate", "DAO accumulated rate from HeaderDep SourceView", ScalarStatusA1, RuntimeAvailability::Implemented),
+        DaoTryInputAccumulatedRate => ("__dao_try_input_accumulated_rate", "optional DAO rate from the input creation header", OptionU64OrAbort, RuntimeAvailability::Implemented),
         DaoInputAccumulatedRate => ("__dao_input_accumulated_rate", "DAO accumulated rate from an Input/GroupInput committed header", ScalarStatusA1, RuntimeAvailability::Implemented),
         CkbInputHasHeader => ("__ckb_input_has_header", "Input/GroupInput committed header presence", ScalarOrAbort, RuntimeAvailability::Implemented),
         DaoHasDaoType => ("__dao_has_dao_type", "DAO type hash classifier", ScalarStatusA1, RuntimeAvailability::Implemented),
@@ -509,7 +514,7 @@ mod coverage_tests {
             );
             assert_eq!(document.matches(&row).count(), 1, "helper coverage index drift: {row}");
         }
-        assert_eq!(RuntimeHelper::ALL.len(), 232, "review coverage when helper inventory changes");
+        assert_eq!(RuntimeHelper::ALL.len(), 233, "review coverage when helper inventory changes");
         assert_eq!(RuntimeHelper::ALL.iter().filter(|helper| !helper.has_standalone_symbol()).count(), 8);
     }
 }

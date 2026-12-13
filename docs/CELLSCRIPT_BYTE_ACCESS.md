@@ -18,6 +18,7 @@ and interface versions.
 | `witness::lock_exact32`, `input_type_exact32`, `output_type_exact32` | The complete selected field must contain exactly 32 payload bytes; other fields may be larger |
 | `witness::bounded_raw`, `bounded_lock`, `bounded_entry`, `bounded_output_type` | A complete read-only byte view with an explicit maximum, source and full length |
 | `ckb::input_out_point_index`, `input_out_point_tx_hash_low` | An index or low hash word from an exact 36-byte OutPoint; a failed read cannot publish its scalar value |
+| `dao::try_input_accumulated_rate(input)` | One creation header read returning `Option<u64>`. Only `ITEM_MISSING` yields `None`. |
 | `ckb::input_has_header(input)` | Whether the input's creation header is available through the transaction header dependencies. Only `ITEM_MISSING` yields `false`. |
 | `ckb::cell_lock_hash_low`, `cell_type_hash_low` | The low word of a Script hash; missing Type Scripts and failed reads reject |
 
@@ -34,6 +35,30 @@ raw bytes. Exact/prefix/suffix Script requirements compare explicit bytes.
 Low-word getters omit the remaining hash bytes and cannot establish complete
 identity. Source coordinates identify where a read occurs; the application
 still checks identity and authority. HeaderDep is not a Cell-data source.
+
+### Reading a DAO rate once
+
+When the protocol needs the rate and assigns an error to a missing header,
+bind the result of one read. The payload remains in scope on success.
+
+```cellscript
+module history;
+error History { Missing = 2, }
+pub action verify() {
+    let input = source::group_input(0);
+    require let Option::Some(rate) = dao::try_input_accumulated_rate(input) else History::Missing;
+    require rate > 0;
+}
+```
+
+An absolute input, group input or immutable typed input view selects the
+creation header. One `LOAD_HEADER` requests eight bytes at offset 168.
+On success the node reports 40 remaining bytes. The result is
+`Option::Some(rate)` with all 64 bits preserved, including a zero rate.
+Only `ITEM_MISSING` yields `Option::None`. The example assigns that case
+exit 2. A bad index, wrong reported width or other syscall failure still
+terminates with 44, 4 or 1 respectively. Use `match` for a nonterminal
+absence path.
 
 ### Detecting a missing input header
 

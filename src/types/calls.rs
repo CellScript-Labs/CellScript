@@ -1063,15 +1063,19 @@ impl TypeChecker<'_> {
                             }
                             Type::U64
                         }
-                        ("dao", "input_accumulated_rate") => {
+                        ("dao", "input_accumulated_rate" | "try_input_accumulated_rate") => {
                             self.validate_builtin_arity(name, 1, arg_types, call.span)?;
                             if !Self::is_input_view_type(&arg_types[0]) {
                                 return Err(CompileError::new(
-                                    "dao::input_accumulated_rate expects an Input or GroupInput source view returned by source::input/source::group_input",
+                                    format!("{name} expects an Input or GroupInput source view returned by source::input/source::group_input"),
                                     call.span,
                                 ));
                             }
-                            Type::U64
+                            if name == "dao::try_input_accumulated_rate" {
+                                Type::Named(crate::generics::option_u64_name())
+                            } else {
+                                Type::U64
+                            }
                         }
                         ("dao", "is_deposit_data" | "is_withdrawal_request_data" | "has_dao_type") => {
                             self.validate_builtin_arity(name, 1, arg_types, call.span)?;

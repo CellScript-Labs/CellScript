@@ -1081,8 +1081,9 @@ impl SemanticEq for BindingPattern {
 
 impl SemanticEq for LetStmt {
     fn same_semantics(&self, other: &Self) -> bool {
-        let Self { pattern: _, ty: _, value: _, is_mut: _, span: _ } = self;
-        self.pattern.same_semantics(&other.pattern)
+        let Self { pattern: _, ty: _, value: _, is_mut: _, span: _, failure: _ } = self;
+        self.failure == other.failure
+            && self.pattern.same_semantics(&other.pattern)
             && self.ty.same_semantics(&other.ty)
             && self.value.same_semantics(&other.value)
             && self.is_mut.same_semantics(&other.is_mut)

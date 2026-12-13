@@ -1,9 +1,10 @@
 use super::super::{ckb_abi, CellScriptRuntimeError, CodeGenerator};
 
 impl CodeGenerator {
-    pub(super) fn emit_runtime_input_has_header(&mut self, enabled: bool) {
-        self.emit_global("__ckb_input_has_header");
-        self.emit_label("__ckb_input_has_header");
+    pub(super) fn emit_runtime_input_header(&mut self, enabled: bool, rate: bool) {
+        let symbol = if rate { "__dao_try_input_accumulated_rate" } else { "__ckb_input_has_header" };
+        self.emit_global(symbol);
+        self.emit_label(symbol);
         if !enabled {
             self.emit_process_failure(CellScriptRuntimeError::SyscallFailed);
             return;
@@ -14,12 +15,18 @@ impl CodeGenerator {
         let done = self.fresh_label("input_header_done");
         self.emit_stack_adjustment(-16);
         self.emit_decode_input_source_view_to_t1_t2(&invalid);
-        // LOAD_HEADER with capacity zero writes the available byte count.
-        // No header bytes are copied. t1/t2 hold the checked index and source.
-        self.emit_stack_store("zero", 0);
+        // A zero-capacity probe asks only for the header length. Reading
+        // the rate instead copies eight bytes and reports the entire suffix.
+        let offset = if rate { super::super::CKB_DAO_HEADER_ACCUMULATED_RATE_ABSOLUTE_OFFSET } else { 0 };
+        if rate {
+            self.emit("li t0, 8");
+            self.emit_stack_store("t0", 0);
+        } else {
+            self.emit_stack_store("zero", 0);
+        }
         self.emit_sp_addi("a0", 8);
         self.emit_sp_addi("a1", 0);
-        self.emit("li a2, 0");
+        self.emit(format!("li a2, {offset}"));
         self.emit("mv a3, t1");
         self.emit("mv a4, t2");
         self.emit(format!("li a7, {}", self.runtime_abi().load_header));
@@ -30,12 +37,23 @@ impl CodeGenerator {
         self.emit(format!("beq a0, t0, {invalid}"));
         self.emit_return_on_syscall_error(CellScriptRuntimeError::SyscallFailed);
         self.emit_stack_load("t0", 0);
-        self.emit(format!("li t1, {}", ckb_abi::header::SERIALIZED_SIZE));
+        self.emit(format!("li t1, {}", ckb_abi::header::SERIALIZED_SIZE as u64 - offset));
         self.emit(format!("bne t0, t1, {malformed}"));
-        self.emit("li a0, 1");
+        if rate {
+            // Option<u64> uses a one-byte tag followed by the LE payload.
+            self.emit_stack_load("t0", 8);
+            self.emit("srli a1, t0, 56");
+            self.emit("slli a0, t0, 8");
+            self.emit_add_immediate("a0", "a0", 1);
+        } else {
+            self.emit("li a0, 1");
+        }
         self.emit(format!("j {done}"));
         self.emit_label(&absent);
         self.emit("li a0, 0");
+        if rate {
+            self.emit("li a1, 0");
+        }
         self.emit_label(&done);
         self.emit_stack_adjustment(16);
         self.emit("ret");

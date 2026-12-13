@@ -400,6 +400,13 @@ pub(super) fn header_dep_syscall_contract(owner_entry: &str) -> Option<HeaderDep
             buffer_bytes: 208,
             result_stack_offset: None,
         }),
+        crate::nested_machine::INPUT_RATE_OWNER => Some(HeaderDepSyscallContract {
+            name: "dao-try-input-accumulated-rate-v1",
+            syscall_number: 2072,
+            field_id: None,
+            buffer_bytes: 8,
+            result_stack_offset: None,
+        }),
         crate::nested_machine::INPUT_HEADER_OWNER => Some(HeaderDepSyscallContract {
             name: "ckb-input-has-header-v1",
             syscall_number: 2072,
@@ -426,17 +433,21 @@ pub(super) fn validate_header_dep_syscall_site(
 ) -> Result<(), CheckerError> {
     let Some(expected) = header_dep_syscall_contract(&block.owner_entry) else {
         if site.contract.starts_with("ckb-header-dep-")
-            || matches!(site.contract.as_str(), "ckb-cell-creation-header-hash-v1" | "ckb-input-has-header-v1")
+            || matches!(
+                site.contract.as_str(),
+                "ckb-cell-creation-header-hash-v1" | "ckb-input-has-header-v1" | "dao-try-input-accumulated-rate-v1"
+            )
         {
             return Err(header_dep_machine_error(site, "a HeaderDep syscall contract is attached to the wrong runtime helper"));
         }
         return Ok(());
     };
     let creation = block.owner_entry == crate::nested_machine::CREATION_HEADER_HASH_OWNER;
-    let presence = block.owner_entry == crate::nested_machine::INPUT_HEADER_OWNER;
+    let input_header =
+        matches!(block.owner_entry.as_str(), crate::nested_machine::INPUT_HEADER_OWNER | crate::nested_machine::INPUT_RATE_OWNER);
     let source = match block.owner_entry.as_str() {
         crate::nested_machine::CREATION_HEADER_HASH_OWNER => "SourceView/source=Input|GroupInput|CellDep",
-        crate::nested_machine::INPUT_HEADER_OWNER => "SourceView/source=Input|GroupInput",
+        crate::nested_machine::INPUT_HEADER_OWNER | crate::nested_machine::INPUT_RATE_OWNER => "SourceView/source=Input|GroupInput",
         _ => "HeaderDepView/source=HeaderDep",
     };
     if site.syscall_number != Some(expected.syscall_number)
@@ -449,7 +460,7 @@ pub(super) fn validate_header_dep_syscall_site(
         return Err(header_dep_machine_error(site, "the declared HeaderDep syscall contract differs from its helper"));
     }
 
-    if presence || creation || block.owner_entry == crate::nested_machine::HEADER_HASH_OWNER {
+    if input_header || creation || block.owner_entry == crate::nested_machine::HEADER_HASH_OWNER {
         return Ok(());
     }
 

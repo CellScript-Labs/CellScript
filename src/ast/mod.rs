@@ -1302,6 +1302,8 @@ pub enum BindingPattern {
 
 #[derive(Debug, Clone)]
 pub struct LetStmt {
+    /// A protocol failure applies only to a required pattern mismatch.
+    pub failure: Option<ProtocolFailure>,
     pub pattern: BindingPattern,
     pub ty: Option<Type>,
     pub value: Expr,
