@@ -163,3 +163,90 @@ export function reviewPackedTranscript(index: number, packed: Uint8Array, input:
   return {site: {...site}, descriptorHash: hex(hash), digest: hex(digest), packedLength: packed.length,
           personalization: hex(personalization), prefix: hex(prefix), suffix: hex(suffix), reads: spans, excluded, summary};
 }
+
+/** Rust signing request wire data. This review grants no write or signing authority. */
+export interface ResolvedSigningTranscript {
+  readonly mode: {kind: "direct"} | {kind: "blake2b256"; personalization: readonly number[]};
+  readonly parts: readonly {
+    frame: "raw" | "u32-le" | "u64-le";
+    span: {offset: number; length: number};
+  }[];
+  readonly prefix: readonly number[];
+  readonly suffix: readonly number[];
+}
+
+export type ResolvedSigningMessage =
+  | {kind: "direct"; bytes: number[]}
+  | {kind: "blake2b256"; digest: number[]};
+
+/** Independently reconstruct a session message from the candidate and ordered
+ * reads. Check the authenticated plan and verifier separately before signing. */
+export function reviewSigningMessage(packed: Uint8Array, input: ResolvedSigningTranscript):
+    {descriptor: string; message: ResolvedSigningMessage} {
+  const fields = (value: unknown, ...expected: string[]) => {
+    if (!value || typeof value !== "object" || Array.isArray(value) ||
+        Object.keys(value).length !== expected.length ||
+        expected.some(key => !Object.prototype.hasOwnProperty.call(value, key))) {
+      throw new Error("Invalid signing transcript fields");
+    }
+  };
+  const bytes = (list: readonly number[], limit: number) => {
+    if (!Array.isArray(list) || list.length > limit) throw new Error("Invalid signing local length");
+    const result: number[] = [];
+    for (const b of list) {
+      if (!Number.isInteger(b) || b < 0 || b > 255) throw new Error("Invalid signing byte");
+      result.push(b);
+    }
+    return result;
+  };
+  fields(input, "mode", "parts", "prefix", "suffix");
+  if (!(packed instanceof Uint8Array) || packed.length > 0xffffffff ||
+      !Array.isArray(input.parts) || input.parts.length > 32) throw new Error("Invalid signing message limits");
+  const kind = input.mode.kind;
+  if (kind !== "direct" && kind !== "blake2b256") throw new Error("Unknown signing message mode");
+  if (kind === "direct") fields(input.mode, "kind");
+  else fields(input.mode, "kind", "personalization");
+  const personalization = input.mode.kind === "blake2b256" ? bytes(input.mode.personalization, 16) : [];
+  const prefix = bytes(input.prefix, 256);
+  const suffix = bytes(input.suffix, 256);
+  const chunks: Uint8Array[] = [Uint8Array.from(prefix)];
+  const parts: ResolvedSigningTranscript["parts"][number][] = [];
+  let total = prefix.length + suffix.length;
+  for (const item of input.parts) {
+    fields(item, "frame", "span");
+    fields(item.span, "length", "offset");
+    const {offset, length} = item.span;
+    if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) ||
+        offset < 0 || length < 0 || offset > packed.length || length > packed.length - offset) {
+      throw new Error("Signing span outside transaction");
+    }
+    const frame = item.frame;
+    if (frame !== "raw") {
+      if (frame !== "u32-le" && frame !== "u64-le") throw new Error("Unknown signing frame");
+      const word = new DataView(new ArrayBuffer(frame === "u32-le" ? 4 : 8));
+      word.setUint32(0, length, true);
+      chunks.push(new Uint8Array(word.buffer));
+      total += word.byteLength;
+    }
+    total += length;
+    if (kind === "direct" && total > 65536) throw new Error("Direct signing message exceeds byte limit");
+    parts.push({frame, span: {offset, length}});
+    chunks.push(packed.subarray(offset, offset + length));
+  }
+  chunks.push(Uint8Array.from(suffix));
+  const plain = kind === "blake2b256" && parts.every(p => p.frame === "raw");
+  const mode = kind === "direct" ? {kind} : {kind, personalization};
+  const profile = plain ? "cellscript-packed-transaction-blake2b-256-v1" : "cellscript-resolved-signing-message-v1";
+  const value = plain ? {personalization, prefix, spans: parts.map(p => p.span), suffix} : {mode, parts, prefix, suffix};
+  const utf8 = new TextEncoder();
+  const hash = transcriptBlake2b(utf8.encode("ckb-default-hash"), [
+    utf8.encode(profile), Uint8Array.of(0), utf8.encode(JSON.stringify(value))
+  ]);
+  const descriptor = Array.from(hash, b => b.toString(16).padStart(2, "0")).join("");
+  if (kind === "direct") {
+    const bytes: number[] = [];
+    for (const chunk of chunks) for (const b of chunk) bytes.push(b);
+    return {descriptor, message: {kind, bytes}};
+  }
+  return {descriptor, message: {kind, digest: Array.from(transcriptBlake2b(Uint8Array.from(personalization), chunks))}};
+}

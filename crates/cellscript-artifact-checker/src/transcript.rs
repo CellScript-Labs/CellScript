@@ -4,6 +4,7 @@
 use crate::{canonical_hash, CheckerError, CheckerRejectionCode, TypedSemanticRecord};
 use serde::{Deserialize, Serialize};
 
+pub mod message;
 pub mod resolved;
 
 pub const PROFILE: &str = "cellscript-packed-transaction-blake2b-256-v1";
@@ -168,13 +169,17 @@ impl PackedTranscript {
     }
 
     pub fn digest(&self, packed: &[u8]) -> Result<[u8; 32], CheckerError> {
-        let chunks = self.chunks(packed)?;
-        let mut state = blake2b_simd::Params::new().hash_length(32).personal(&self.personalization).to_state();
-        for chunk in chunks {
-            state.update(chunk);
-        }
-        let mut digest = [0; 32];
-        digest.copy_from_slice(state.finalize().as_bytes());
-        Ok(digest)
+        Ok(digest_chunks(&self.personalization, self.chunks(packed)?))
     }
+}
+
+// Callers check the profile bounds before streaming either packed or framed bytes.
+fn digest_chunks(domain: &[u8], chunks: impl IntoIterator<Item = impl AsRef<[u8]>>) -> [u8; 32] {
+    let mut state = blake2b_simd::Params::new().hash_length(32).personal(domain).to_state();
+    for chunk in chunks {
+        state.update(chunk.as_ref());
+    }
+    let mut digest = [0; 32];
+    digest.copy_from_slice(state.finalize().as_bytes());
+    digest
 }

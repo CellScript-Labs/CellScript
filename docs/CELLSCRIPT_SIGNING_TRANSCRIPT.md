@@ -191,7 +191,7 @@ use test keys and synthetic resolved Cells. Run them with
    selectors below for reads inside the witness vector. A read of the
    transaction size waits for all variable-length writers.
 4. A request identifies the exact preparation and ordered plan, writer,
-   resolved packed transcript, descriptor hash, message digest and
+   resolved transcript, descriptor hash, tagged signing message and
    predecessor seal commitments. The protocol
    determines the message actually signed. Session identifiers are host
    coordination data and confer no cryptographic replay protection by
@@ -201,7 +201,7 @@ use test keys and synthetic resolved Cells. Run them with
 5. Save responses in acceptance order. Pass them to `resume` on the same
    prepared session to replay all checks. For an extension, prepare the new
    transaction independently. `extend_from` requires matching chain identity,
-   writer position and declaration, resolved coordinates, digest, predecessor
+   writer position and declaration, resolved coordinates, message, predecessor
    commitments, explicit
    permission per response and renewed verification. The application must
    check the old and new transaction and reject unauthorized extensions.
@@ -219,27 +219,47 @@ authority provider.
 
 Each writer supplies a [Transcript](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/reads.rs).
 The ordered reads are part of the authorized plan. Each request includes
-the concrete packed transcript for independent digest and descriptor replay.
-The signing session identity uses `cellscript-packed-signing-session-v2`.
-Prepare a new session when changing plans. There is no import of v1 sessions.
+the concrete transcript for independent replay. The current session
+identity uses `cellscript-packed-signing-session-v3`. Rebuild preparations
+and signing plans for this profile. Earlier session records are rejected.
 
 | Read | Bytes and prerequisites |
 | --- | --- |
-| `Packed` | An absolute range. If a seal can resize, the range must end before or at the witness vector start. |
-| `Witness` | One complete witness payload without the Molecule Bytes count. Wait for all writers in it and earlier slots that can move its start. |
-| `FramedWitness` | As above, with the current payload size as a little-endian u64 appended to the local prefix. It must be the first read and fit the 256-byte prefix limit. |
+| `Packed` | An absolute range. When a seal can resize, the range must end before or at the witness vector start. |
+| `Witness { slot, frame }` | A complete witness payload without its Molecule Bytes count. Wait for all writers in it and earlier slots that can move its start. |
 | `Seal` | A named writer's final lock bytes. Wait for that writer and any preceding variable-width seals that can shift its position. |
 
-For a single extra witness, a standard wallet can supply the transaction
-hash, framed zero-normalized group head and any other fixed group material
-as its prefix, then read `FramedWitness { slot: 1 }`. The application
-checks the precise group, normalization and presence rules. Additional
-interleaved length words, arbitrary branches and external input resolution
-are outside this profile.
+For each witness, `Frame::Raw` emits only the payload. `Frame::U32Le`
+and `Frame::U64Le` emit the current payload size in the named width
+immediately before that payload. Every read retains its own frame,
+including repeated and present-empty witnesses. A missing witness rejects.
+A standard wallet can supply the transaction hash and the framed,
+zero-normalized group head as a prefix and select each extra witness in
+order with `Frame::U64Le`. The application verifies the exact group,
+normalization, presence rules and any other required group reads.
+
+`Mode::Blake2b256 { personalization }` returns a tagged digest.
+`Mode::Direct {}` returns the exact concatenated bytes with a 65,536-byte
+limit including frames and repetitions. The application chooses and
+authenticates a verifier for that contract. Calling `message.digest()`
+on a direct message fails even when the message has exactly 32 bytes.
+The two modes share the 32-read limit and independent 256-byte prefix
+and suffix limits. The hashing mode accepts at most 16 personalization
+bytes. The declared length remains part of its identity.
+
+`SigningTranscript::evaluate` in the standalone checker and
+`reviewSigningMessage(packed, transcript)` in generated transcript SDKs
+recompute the tagged message. Compare both the message and descriptor
+with the request from the authorized session. Plain unframed BLAKE2b
+uses the packed operation descriptor for comparison with an admitted
+hash site. All other requests use `cellscript-resolved-signing-message-v1`
+over mode, ordered frame and span pairs, prefix and suffix. These are
+host operations. They cannot establish that a guest reconstructed an
+external signing rule, authorized a writer or verified its signature.
 
 The session checks the initial layout and re-resolves reads against the
 current serialized transaction before dispatch and after each response.
-A changed coordinate invalidates an imported response even if its digest
+A changed coordinate invalidates an imported response even if its message
 is identical. Empty witness payloads occupy an explicit zero-length read.
 An absent slot rejects. A read of a resizable writer's own output or a
 cycle of structural dependencies rejects before dispatch.

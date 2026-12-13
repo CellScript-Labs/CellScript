@@ -156,8 +156,9 @@ open across the set.
 
 Verify resolution and ordered reads inside the guest for every supported
 legacy profile. Bind resolved arguments to a checked executable and signer
-policy. Exercise authorized fragment extension and interleaved witness
-framing beyond the single-extra study. Exercise direct messages, variable-size cryptographic proofs
+policy. Test authorized fragment extension, interleaved witness framing and direct
+messages on fresh signed nodes beyond the host session tests. Exercise
+variable-size cryptographic proofs
 and policy transitions beyond the single-Cell classical CPC experiment.
 Measure broader message construction and run both assurance modes on the final pins.
 Full backend acceptance and ABI approval remain open.

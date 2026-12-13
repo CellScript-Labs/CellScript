@@ -3,13 +3,10 @@
 //! The application authenticates the policy Type, live input and codec,
 //! approves the requested transition and verifies each signature and Script.
 //! All participants explicitly accept the same 32-byte prehash contract.
-use super::{
-    lock_at, validate_prepared_unsigned_transaction, PackedTranscript, ProtocolBundleReadyToSignEvidence, Seal, Writer, MAX_SEAL,
-    MAX_WRITERS,
-};
+use super::{lock_at, validate_prepared_unsigned_transaction, ProtocolBundleReadyToSignEvidence, Seal, Writer, MAX_SEAL, MAX_WRITERS};
 use crate::{protocol_bundle_live_resolution_evidence, ProtocolBundleLiveCellObservation, ProtocolBundleMaterializationEvidence};
 use anyhow::{ensure, Context, Result};
-use cellscript_artifact_checker::transcript::Span;
+use cellscript_artifact_checker::transcript::{PackedTranscript, Span};
 use ckb_hash::blake2b_256;
 use ckb_types::{
     core::{ScriptHashType, TransactionView},
@@ -217,7 +214,7 @@ impl Transition<'_> {
                 interface: self.interface,
                 executable,
                 transcript: super::Transcript {
-                    personalization: transcript.personalization.clone(),
+                    mode: super::Mode::Blake2b256 { personalization: transcript.personalization.clone() },
                     prefix: transcript.prefix.clone(),
                     reads: transcript.spans.iter().cloned().map(super::Read::Packed).collect(),
                     suffix: transcript.suffix.clone(),

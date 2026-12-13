@@ -4,7 +4,8 @@
 //! This module issues no Script-group, signature or chain evidence.
 use super::{canonical_hash, hash_hex, validate_prepared_unsigned_transaction, ProtocolBundleReadyToSignEvidence};
 use anyhow::{ensure, Context, Result};
-use cellscript_artifact_checker::transcript::{PackedTranscript, PROFILE};
+use cellscript_artifact_checker::transcript::message::PROFILE;
+pub use cellscript_artifact_checker::transcript::message::{Frame, Mode, SigningMessage, SigningTranscript};
 use ckb_types::{bytes::Bytes, core::TransactionView, packed::WitnessArgs, prelude::*};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, ops::Range};
@@ -49,9 +50,9 @@ pub struct Writer {
 pub struct Request {
     pub session: String,
     pub writer: usize,
-    pub transcript: PackedTranscript,
+    pub transcript: SigningTranscript,
     pub descriptor: String,
-    pub digest: [u8; 32],
+    pub message: SigningMessage,
     pub predecessors: Vec<(usize, String)>,
 }
 
@@ -142,7 +143,8 @@ fn dependencies(tx: &TransactionView, prep: &ProtocolBundleReadyToSignEvidence, 
         let initial = writer.transcript.resolve(&packed, writers, |i| Ok(writers[i].seal.placeholder as usize))?;
         let mut reads = writer.after.clone();
         ensure!(reads.iter().all(|&id| id < writers.len()), "unknown predecessor");
-        for (read, span) in writer.transcript.reads.iter().zip(&initial.spans) {
+        for (read, part) in writer.transcript.reads.iter().zip(&initial.parts) {
+            let span = &part.span;
             let range = span.offset as usize..span.offset as usize + span.length as usize;
             match read {
                 Read::Packed(_) if !variable.is_empty() => {
@@ -151,7 +153,7 @@ fn dependencies(tx: &TransactionView, prep: &ProtocolBundleReadyToSignEvidence, 
                         reads.extend(&variable);
                     }
                 }
-                Read::Witness { slot } | Read::FramedWitness { slot } => {
+                Read::Witness { slot, .. } => {
                     // Earlier variable slots affect this descriptor's coordinates.
                     reads.extend(variable.iter().filter(|&&i| writers[i].seal.slot < *slot));
                 }
@@ -193,7 +195,7 @@ impl<'a, A: Authority> Session<'a, A> {
         validate_prepared_unsigned_transaction(unsigned, preparation)?;
         let dependencies = dependencies(unsigned, preparation, &writers)?;
         authority.authorize(preparation, unsigned, &writers)?;
-        let id = canonical_hash("cellscript-packed-signing-session-v2", &(PROFILE, preparation, &writers))?;
+        let id = canonical_hash("cellscript-packed-signing-session-v3", &(PROFILE, preparation, &writers))?;
         Ok(Self { authority, preparation, unsigned, writers, dependencies, id, candidate: unsigned.clone(), accepted: Vec::new() })
     }
 
@@ -215,7 +217,7 @@ impl<'a, A: Authority> Session<'a, A> {
             session: self.id.clone(),
             writer: i,
             descriptor: transcript.descriptor_hash()?,
-            digest: transcript.digest(data.as_slice())?,
+            message: transcript.evaluate(data.as_slice())?,
             transcript,
             predecessors,
         })
@@ -313,7 +315,7 @@ impl<'a, A: Authority> Session<'a, A> {
 
     /// Require an explicit application decision for each proposed transfer.
     /// The new preparation and original signatures are checked independently.
-    /// Changes in authority, chain, coverage, digest or predecessor seals require
+    /// Changes in authority, chain, coverage, message or predecessor seals require
     /// a fresh response. A rejected verifier aborts the import.
     pub fn extend_from(mut self, previous: &Self, permit: impl Fn(&Self, &Self, &Response) -> Result<bool>) -> Result<Self> {
         ensure!(self.accepted.is_empty(), "extension requires a fresh preparation");
@@ -329,7 +331,7 @@ impl<'a, A: Authority> Session<'a, A> {
             }
             let Some(request) = self.ready()?.into_iter().find(|r| r.writer == i) else { continue };
             if request.transcript != response.request.transcript
-                || request.digest != response.request.digest
+                || request.message != response.request.message
                 || request.predecessors != response.request.predecessors
             {
                 continue;

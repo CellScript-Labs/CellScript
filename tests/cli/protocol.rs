@@ -2295,10 +2295,27 @@ pub action verify(witness expected: Hash) -> u64 {
         spans: vec![Span {offset:16, length:131}, Span {offset:0, length:12}, Span {offset:16, length:131}],
         suffix: vec![98,99],
     };
+    use cellscript_artifact_checker::transcript::message::{Frame, Mode, Part, SigningTranscript};
+    let mut reviews = vec![];
+    let blake = Mode::Blake2b256 { personalization: resolved.personalization.clone() };
+    for mode in [blake, Mode::Direct {}] {
+        for frames in [[Frame::Raw; 3], [Frame::U64Le, Frame::U32Le, Frame::U64Le]] {
+            let mut parts: Vec<_> =
+                resolved.spans.iter().zip(frames).map(|(span, frame)| Part { span: span.clone(), frame }).collect();
+            if frames[0] != Frame::Raw {
+                parts.insert(1, Part { frame: Frame::U32Le, span: Span { offset: 200, length: 0 } });
+            }
+            let input =
+                SigningTranscript { mode: mode.clone(), prefix: resolved.prefix.clone(), parts, suffix: resolved.suffix.clone() };
+            reviews.push(
+                serde_json::json!([input,{"descriptor":input.descriptor_hash().unwrap(),"message":input.evaluate(&payload).unwrap()}]),
+            );
+        }
+    }
     let program = r#"
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {signingTranscripts,packedTranscriptDigest,reviewPackedTranscript} from './src/index.ts'
+import {signingTranscripts,packedTranscriptDigest,reviewPackedTranscript,reviewSigningMessage} from './src/index.ts'
 const manifest = JSON.parse(readFileSync(new URL('./cellscript-builder-manifest.json',import.meta.url)))
 assert.equal(signingTranscripts.length,2)
 assert.equal(signingTranscripts[0].personalization.kind,'local')
@@ -2351,11 +2368,25 @@ for(const bad of [{personalization:new Uint8Array(17)}, {prefix:new Uint8Array(2
   {spans:[span(0,0.5)]}, {spans:Array(33).fill(span(0,0))}]) assert.throws(()=>digest({...base,...bad}))
 assert.throws(()=>digest(base,1),/fixed transcript domain/)
 assert.throws(()=>digest(base,2))
+const reviews = JSON.parse(process.argv[5])
+for (const [wire,expected] of reviews) assert.deepEqual(reviewSigningMessage(packed,wire),expected)
+assert.equal(reviews[0][1].descriptor,process.argv[4])
+const direct = reviews[3][0]
+const part = (frame,offset,length) => ({frame, span:{offset,length}})
+for (const invalid of [
+  {...direct,mode:{kind:"direct",personalization:[]}}, {...direct,mode:{kind:"unknown"}},
+  {...direct,parts:[part("u16-le",0,4)]}, {...direct,parts:[part("raw",199,2)]},
+  {...direct,parts:[part("raw",200,0.5)]}, {...direct,parts:[...direct.parts,undefined]},
+  {...direct,prefix:[-1]}, {...direct,suffix:[256]}, {...direct,parts:Array(33).fill(part("raw",0,0))}
+]) assert.throws(()=>reviewSigningMessage(packed,invalid))
+const full = {...direct,prefix:[],suffix:[],parts:[part("u64-le",0,65528)]}
+assert.equal(reviewSigningMessage(new Uint8Array(65528),full).message.bytes.length,65536)
+assert.throws(()=>reviewSigningMessage(new Uint8Array(65528),{...full,suffix:[0]}))
 "#;
     let smoke = package.join("transcript.mjs");
     std::fs::write(&smoke,program).unwrap();
     let run = Command::new("node").arg("--experimental-strip-types").arg(smoke)
-        .arg(hex::encode(expected.as_bytes())).arg(serde_json::to_string(&cases).unwrap()).arg(resolved.descriptor_hash().unwrap()).output().unwrap();
+        .arg(hex::encode(expected.as_bytes())).arg(serde_json::to_string(&cases).unwrap()).arg(resolved.descriptor_hash().unwrap()).arg(serde_json::to_string(&reviews).unwrap()).output().unwrap();
     assert!(run.status.success(),"{}",String::from_utf8_lossy(&run.stderr));
 }
 
