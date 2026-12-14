@@ -30,6 +30,10 @@ can pack a literal word at compile time while keeping the source in wire order.
 For literal offsets, [packed witness guards](docs/CELLSCRIPT_AUTHORING_GRAMMAR.md#packed-witness-fields)
 can compare the supplied length directly with the selected field's end.
 A failed size query retains its original error.
+When a decoded record is used only for its fields, the optimizer can
+reuse immutable scalar values in a [second fixed record](docs/reports/0.40/BATCH_WIRE.md)
+and in explicit unsigned widening conversions. The reads and conversions
+keep their original order. The matched execution comparison is pending.
 
 [Zero-argument EXEC](docs/CELLSCRIPT_TRUSTED_EXTERNAL_VERIFIERS.md#source-surface)
 lets a caller name just the dependency and the expected code hash.

@@ -501,10 +501,17 @@ fn check_fields(body: &mut String, row: &[u8], projected: &str) {
     body.push_str(&format!("require {projected}.price_limit == {limit};\n"));
 }
 
+#[derive(Debug, Clone, Copy)]
+enum BusinessReader {
+    Finance,
+    Projected,
+    Decoded,
+}
+
 // Compare the real business reader (including its Q64 helper and u128
-// amounts) with individual projections returning the same business type.
+// amounts) with two ways of producing the same business type.
 // Keep the separate raw wire control above to isolate abstraction cost.
-fn business_reader(row: &[u8], typed: bool, diagnostics: CompilerDiagnostics) -> CompileResult {
+fn business_reader(row: &[u8], reader: BusinessReader, diagnostics: CompilerDiagnostics) -> CompileResult {
     let root = tempfile::tempdir().unwrap();
     let finance = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/finance");
     for (module, file) in [
@@ -514,8 +521,33 @@ fn business_reader(row: &[u8], typed: bool, diagnostics: CompilerDiagnostics) ->
     ] {
         fs::copy(finance.join(file), root.path().join(format!("{module}.cell"))).unwrap();
     }
-    let (imports, helper, read, pool) = if typed {
-        (
+    let (imports, helper, read, pool) = match reader {
+        BusinessReader::Finance => {
+            ("read_batch_operation", "", "read_batch_operation", "witness::u64_le(source::input(0), base + 96)")
+        }
+        BusinessReader::Decoded => (
+            "BatchOperation",
+            r#"fn convert(proof_index: u64, offset: u64) -> BatchOperation {
+                let tape = source::input(proof_index);
+                let row = witness::decode_at::<BatchOperationWire>(tape, offset);
+                return new BatchOperation {
+                    kind: row.kind,
+                    owner: row.owner,
+                    selector: row.selector,
+                    recipient: row.recipient,
+                    amount: row.amount as u128,
+                    bound: row.bound as u128,
+                    price_limit: row.price_limit,
+                    closing_tick: row.closing_tick,
+                    steps: row.steps,
+                    gross: row.gross,
+                    payout: row.payout,
+                };
+            }"#,
+            "convert",
+            "witness::view_at::<MultiBatchOperationWire>(source::input(0), base).pool",
+        ),
+        BusinessReader::Projected => (
             "BatchOperation",
             r#"fn project(proof_index: u64, offset: u64) -> BatchOperation {
                 let tape = source::input(proof_index);
@@ -535,9 +567,7 @@ fn business_reader(row: &[u8], typed: bool, diagnostics: CompilerDiagnostics) ->
             }"#,
             "project",
             "witness::view_at::<MultiBatchOperationWire>(source::input(0), base).pool",
-        )
-    } else {
-        ("read_batch_operation", "", "read_batch_operation", "witness::u64_le(source::input(0), base + 96)")
+        ),
     };
     let mut body = format!("let operation = {read}(0, base);\n");
     if row.len() == 104 {
@@ -573,23 +603,30 @@ fn compile_linked(entry: &Path, diagnostics: CompilerDiagnostics) -> CompileResu
 
 #[test]
 fn business_conversion_matches_the_finance_reader() {
-    for row in sdk_rows() {
+    let [ordered, multi] = sdk_rows();
+    let mut high = multi.clone();
+    // Exercise zero extension independently of the SDK's business limits.
+    high[32..40].copy_from_slice(&u64::MAX.to_le_bytes());
+    high[40..48].copy_from_slice(&(1u64 << 63).to_le_bytes());
+    for row in [ordered, multi, high] {
         let offsets: Vec<_> = (3..3 + row.len() as u64).step_by(8).collect();
         for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
-            let original = business_reader(&row, false, diagnostics);
-            let projected = business_reader(&row, true, diagnostics);
+            let original = business_reader(&row, BusinessReader::Finance, diagnostics);
             let before = observe(&original, &row, &offsets);
-            let after = observe(&projected, &row, &offsets);
-            compare_business(&before, &after, diagnostics);
-            eprintln!(
-                "wire {} bytes {diagnostics}, finance vs projected (reads, cycles, instructions, stack) {before:?} {after:?}, ELF {} {}",
-                row.len(),
-                original.artifact_bytes.len(),
-                projected.artifact_bytes.len(),
-            );
-            compare_short_words(&original, &projected, &row, &offsets, |before, after| {
-                compare_business(before, after, diagnostics);
-            });
+            for reader in [BusinessReader::Projected, BusinessReader::Decoded] {
+                let typed = business_reader(&row, reader, diagnostics);
+                let after = observe(&typed, &row, &offsets);
+                compare_business(&before, &after, diagnostics);
+                eprintln!(
+                    "wire {} bytes {diagnostics}, finance vs {reader:?} (reads, cycles, instructions, stack) {before:?} {after:?}, ELF {} {}",
+                    row.len(),
+                    original.artifact_bytes.len(),
+                    typed.artifact_bytes.len(),
+                );
+                compare_short_words(&original, &typed, &row, &offsets, |before, after| {
+                    compare_business(before, after, diagnostics);
+                });
+            }
         }
     }
 }

@@ -10,6 +10,9 @@ use super::{
 };
 use crate::ast::UnaryOp;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Default)]
 pub(crate) struct FixedNominalLayouts {
     pub(crate) records: HashMap<String, Vec<IrType>>,
@@ -177,12 +180,13 @@ fn prune_dead_record_storage(
         return;
     }
     let mut positions = HashMap::new();
+    let mut forwarded_record = false;
     for block in &mut body.blocks {
         let mut proven = witnesses.clone();
         let mut packed_sources = HashSet::new();
         let mut snapshots = HashMap::new();
-        let mut binary_reads = HashMap::<usize, (usize, usize)>::new();
-        for (position, instruction) in block.instructions.iter().enumerate() {
+        let mut consumers = HashMap::<usize, (usize, usize)>::new();
+        for (position, instruction) in block.instructions.iter_mut().enumerate() {
             match instruction {
                 IrInstruction::Tuple { dest, fields } if erased.contains(&dest.id) => {
                     packed_sources.extend(fields.iter().filter_map(|field| match field {
@@ -200,14 +204,16 @@ fn prune_dead_record_storage(
                 {
                     snapshots.insert(dest.id, (position, source.clone()));
                 }
-                IrInstruction::Binary { left, right, .. } => {
-                    for operand in [left, right] {
-                        if let IrOperand::Var(var) = operand {
-                            binary_reads.entry(var.id).or_insert((position, 0)).1 += 1;
-                        }
-                    }
-                }
                 _ => {}
+            }
+            // dead_storage already subtracted uses in removed packs. Count
+            // precisely the surviving operands the rewrite can replace.
+            if storage_destination(instruction).is_none_or(|dest| !erased.contains(&dest.id)) {
+                visit_snapshot_consumers(instruction, layouts, |operand| {
+                    if let IrOperand::Var(var) = operand {
+                        consumers.entry(var.id).or_insert((position, 0)).1 += 1;
+                    }
+                });
             }
             if let Some(dest) = materialized_u128_destination(instruction)
                 && writes.get(&dest.id) == Some(&1)
@@ -218,7 +224,7 @@ fn prune_dead_record_storage(
         }
         snapshots.retain(|id, (position, source)| {
             packed_sources.contains(&source.id)
-                && binary_reads.get(id).is_some_and(|(first, count)| first > position && reads.get(id) == Some(count))
+                && consumers.get(id).is_some_and(|(first, count)| first > position && reads.get(id) == Some(count))
         });
         let mut remapped = Vec::with_capacity(block.instructions.len() + 1);
         let mut kept = 0;
@@ -233,15 +239,15 @@ fn prune_dead_record_storage(
                 erased.insert(dest.id);
                 return false;
             }
-            if let IrInstruction::Binary { left, right, .. } = instruction {
-                for operand in [left, right] {
-                    if let IrOperand::Var(var) = operand
-                        && let Some((_, source)) = snapshots.get(&var.id)
-                    {
-                        *operand = IrOperand::Var(source.clone());
-                    }
+            let conversion = !matches!(instruction, IrInstruction::Binary { .. });
+            visit_snapshot_consumers(instruction, layouts, |operand| {
+                if let IrOperand::Var(var) = operand
+                    && let Some((_, source)) = snapshots.get(&var.id)
+                {
+                    *operand = IrOperand::Var(source.clone());
+                    forwarded_record |= conversion;
                 }
-            }
+            });
             kept += 1;
             true
         });
@@ -250,8 +256,35 @@ fn prune_dead_record_storage(
     }
     body.remap_borrow_positions(&positions);
     body.source_bindings.retain(|binding| !erased.contains(&binding.value.id));
-    if !erased.is_empty() {
+    if forwarded_record {
+        compact_replayed_locals(body, params);
+    } else {
         compact_scalar_locals(body, params);
+    }
+}
+
+// Replace a field snapshot only at a value use. A second record can
+// consume the original scalar, including through an explicit widening.
+// Keep that conversion at its authored position. An equal-width Move
+// might define another snapshot, so it must remain a barrier here.
+fn visit_snapshot_consumers(instruction: &mut IrInstruction, layouts: &FixedNominalLayouts, mut visit: impl FnMut(&mut IrOperand)) {
+    match instruction {
+        IrInstruction::Binary { left, right, .. } => {
+            visit(left);
+            visit(right);
+        }
+        IrInstruction::Tuple { dest, fields }
+            if matches!(&dest.ty, IrType::Named(name) if layouts.records.contains_key(name))
+                && tuple_matches(&dest.ty, fields, &layouts.records) =>
+        {
+            fields.iter_mut().for_each(visit);
+        }
+        IrInstruction::Move { dest, src }
+            if super::unsigned_ir_bits(&src.ty()).zip(super::unsigned_ir_bits(&dest.ty)).is_some_and(|(from, to)| from < to) =>
+        {
+            visit(src);
+        }
+        _ => {}
     }
 }
 
@@ -497,6 +530,11 @@ fn renumber_locals(body: &mut IrBody, live: BTreeSet<usize>) {
     for borrow in &mut body.borrow_regions {
         renumber(&mut borrow.view_binding);
     }
+    body.runtime_source_spans.retain_mut(|(result, _, _)| {
+        let Some(&id) = mapping.get(result) else { return false };
+        *result = id;
+        true
+    });
     body.source_bindings.retain_mut(|binding| {
         if let Some(id) = mapping.get(&binding.value.id) {
             binding.value.id = *id;

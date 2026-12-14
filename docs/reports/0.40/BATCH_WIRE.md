@@ -35,6 +35,22 @@ constants. A dynamic collection or borrowed witness has no static packed
 extent. The [grammar](../../CELLSCRIPT_AUTHORING_GRAMMAR.md#packed-witness-fields)
 defines the fixed record boundary and the explicit length guard.
 
+The business conversion has two typed controls. One projects fields in
+the order of the existing reader. The other uses a complete decode and
+then constructs the same business value. Both widen only `amount` and
+`bound` to `u128`. Multi reads its pool separately after the common
+operation, just as the current caller does. Both comparisons cover the
+complete SDK row and each truncated word. A separate input replaces
+the two amounts with `u64::MAX` and `1 << 63` to expose sign extension
+without asking the SDK to approve an out-of-policy amount.
+
+The [record storage pass](../../../src/ir/aggregate_storage.rs) can
+forward immutable scalar fields from an unused record pack to a second
+fixed record or a widening conversion. All surviving uses of each
+snapshot must follow it in the same block. A second write, an escaping
+reference or an unhandled use keeps the snapshot. The pass leaves reader
+calls and arithmetic in place.
+
 ## First failure
 
 Use an invalid first word and vary only the length. The expected outcomes
