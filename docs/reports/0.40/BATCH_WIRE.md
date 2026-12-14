@@ -91,10 +91,11 @@ The amount read must stop at the selected field. A bad amount at
 native and generated readers also exercise a zero maximum, a missing
 slot and an out-of-range maximum. Execution is pending.
 
-Two protocol drivers use the same [bounded payload API](../../CELLSCRIPT_BYTE_ACCESS.md#selecting-the-payload-from-serialized-witnesses)
-at compiler `abdcfcf1`. [CPC](https://github.com/CellScript-Labs/cellscript-cobuild/tree/ddeec0d5c21c106ab572a83710f23e2a8124fad0/research/verifier-exits-v17)
-checks proof ranges in the second witness. [Force Bridge](https://github.com/CellScript-Labs/cellscript-force-bridge-eth/tree/f8d04acc8807e679bfeeb93cb4f02494d58bfa68/research/checked-bytes-v17)
-compares the first witness in the measured and instrumented runs.
+Two protocol drivers use the same [bounded payload API](../../CELLSCRIPT_BYTE_ACCESS.md#selecting-the-payload-from-serialized-witnesses).
+[CPC](https://github.com/CellScript-Labs/cellscript-cobuild/tree/123b272dd9332002ce297712c5cbcb6538a1ac3c/research/verifier-exits-v17)
+checks proof ranges in the second witness at compiler `7691ce5a`.
+[Force Bridge](https://github.com/CellScript-Labs/cellscript-force-bridge-eth/tree/f8d04acc8807e679bfeeb93cb4f02494d58bfa68/research/checked-bytes-v17)
+compares the first witness in the measured and instrumented runs at compiler `abdcfcf1`.
 Neither protocol uses the Batch operation layout.
 
 ## Returned bytes

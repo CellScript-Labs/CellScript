@@ -164,14 +164,17 @@ with the selected transaction and process trace for those observations.
 The [paired SDK cases](../tests/support/verifier_status.rs) use synthetic
 events to isolate the transport contract.
 
-Two replay drivers pin [compiler abdcfcf1](https://github.com/CellScript-Labs/CellScript/commit/abdcfcf1d2957e16a12666caa4028e13a5375bd9).
 The [Force Bridge comparison](https://github.com/CellScript-Labs/cellscript-force-bridge-eth/tree/f8d04acc8807e679bfeeb93cb4f02494d58bfa68/research/checked-bytes-v17)
+pins [compiler abdcfcf1](https://github.com/CellScript-Labs/CellScript/commit/abdcfcf1d2957e16a12666caa4028e13a5375bd9) and
 checks that the upstream witness reader gets zero arguments and keeps
 the instrumented run separate from the cost measurement. It compares
 the four bounded witness selections with the transaction from that
 measurement, including an absent field and a present empty field. The
-[CPC comparison](https://github.com/CellScript-Labs/cellscript-cobuild/tree/ddeec0d5c21c106ab572a83710f23e2a8124fad0/research/verifier-exits-v17)
+[CPC comparison](https://github.com/CellScript-Labs/cellscript-cobuild/tree/123b272dd9332002ce297712c5cbcb6538a1ac3c/research/verifier-exits-v17)
+pins [compiler 7691ce5a](https://github.com/CellScript-Labs/CellScript/commit/7691ce5a23f80e6055f4625cdee878b70ee3f629) and
 reconstructs the four arguments from policy members and packed candidates.
+For delayed approvals it retains all received proofs in the selector's
+input and compares child observations through the first missing member.
 Both require paired process and WAIT observations. Execution is pending.
 
 ## Manifest declaration
