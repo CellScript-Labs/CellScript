@@ -3,6 +3,8 @@
 use cellscript::{CellScriptEdition, CompileOptions, CompilerDiagnostics, ExecutableSurfacePolicy};
 use ckb_testtool::ckb_types::{bytes::Bytes, packed, prelude::*};
 
+#[path = "support/checked_word_reads.rs"]
+mod checked_word_reads;
 #[path = "support/ckb_script_runner.rs"]
 #[allow(dead_code)]
 mod ckb_script_runner;
@@ -1036,9 +1038,6 @@ pub action verify() -> u64 {
 }
 
 fn compile_exact32(body: &str, diagnostics: CompilerDiagnostics) -> cellscript::CompileResult {
-    let root = tempfile::tempdir().unwrap();
-    std::fs::write(root.path().join("checked.cell"), include_str!("../examples/checked-bytes/checked.cell")).unwrap();
-    let entry = root.path().join("main.cell");
     let source = format!(
         r#"module exact;
 error Field {{ Absent = 111, Empty = 112, Length = 113, Encoding = 114, Value = 115, }}
@@ -1048,6 +1047,13 @@ pub action verify() {{
     {body}
 }}"#
     );
+    compile_checked_bytes(&source, diagnostics)
+}
+
+fn compile_checked_bytes(source: &str, diagnostics: CompilerDiagnostics) -> cellscript::CompileResult {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("checked.cell"), include_str!("../examples/checked-bytes/checked.cell")).unwrap();
+    let entry = root.path().join("main.cell");
     std::fs::write(&entry, source).unwrap();
     let result = cellscript::compile_path_with_executable_surface_policy(
         entry.to_str().unwrap(),

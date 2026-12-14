@@ -300,6 +300,13 @@ pub struct Word {
     result: Number,
 }
 
+// Only Data and the four witness fields reach these exact readers.
+// Script arguments keep their Script source and payload displacement.
+fn little_word(slot: SourceView, field: ByteField, start: u64) -> u64 {
+    if field == ByteField::Data { return ckb::cell_data_u64_le(slot, start); }
+    return witness::u64_le(slot, start);
+}
+
 pub fn read_word(slot: SourceView, field: ByteField, window: Window, offset: u64, width: u64, big_endian: bool) -> Word {
     let frame = checked(slot, field, window);
     if frame.status != ByteStatus::Ready { return new Word { result: Number::Error(frame.status), }; }
@@ -307,10 +314,30 @@ pub fn read_word(slot: SourceView, field: ByteField, window: Window, offset: u64
     if offset > frame.size || width > frame.size - offset {
         return new Word { result: Number::Error(ByteStatus::OutOfBounds), };
     }
+    let start = frame.start + offset;
+    if !big_endian && field != ByteField::LockArgs && field != ByteField::TypeArgs {
+        if width == 4 {
+            let word = if field == ByteField::Data {
+                ckb::cell_data_u32_le(slot, start)
+            } else {
+                witness::u32_le(slot, start)
+            };
+            return new Word { result: Number::Value(word as u128), };
+        }
+        if width == 8 {
+            return new Word { result: Number::Value(little_word(slot, field, start) as u128), };
+        }
+        if width == 16 {
+            // The little-endian byte loop visits the high addresses first.
+            let high = little_word(slot, field, start + 8) as u128;
+            let low = little_word(slot, field, start) as u128;
+            return new Word { result: Number::Value(high * 18446744073709551616 + low), };
+        }
+    }
     let mut value: u128 = 0;
     for i in 0..width {
         let j: u64 = if big_endian { i } else { width - 1 - i };
-        value = value * 256 + (raw(slot, field, frame.start + offset + j) as u128);
+        value = value * 256 + (raw(slot, field, start + j) as u128);
     }
     return new Word { result: Number::Value(value), };
 }

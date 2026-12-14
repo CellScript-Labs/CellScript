@@ -334,6 +334,14 @@ Validation uses this order.
    preflight. Keep the bounded read and its decoded-length check unless
    the exact nonempty Lock rule below applies.
 
+After these checks, `read_word` uses one exact little-endian payload
+read for 4 or 8 bytes from Cell data, a raw witness or a WitnessArgs
+field. For 16 bytes it reads the high eight bytes first, then the low
+eight, preserving the order of the original byte loop. WitnessArgs
+framing reads are separate. The payload offset includes the selected
+field's start and the window's displacement. Script arguments,
+big-endian reads and other widths use individual bytes.
+
 The fixed record transports the complete tagged result in caller-owned
 storage. The direct enum return width limit is unchanged. Compare each
 protocol's generated code and VM costs before replacing a specialized
