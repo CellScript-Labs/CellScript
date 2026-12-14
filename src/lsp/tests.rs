@@ -3,6 +3,87 @@ use super::*;
 use tempfile::tempdir;
 
 #[test]
+fn batch_members_report_the_selected_extent_and_the_kind_of_access() {
+    let declarations = include_str!("../../tests/support/finance_batch_wire_schema.inc");
+    let source = format!(
+        "module wire_members;
+         {declarations}
+         pub action inspect() {{
+             let tape = source::input(0);
+             let amount = 9;
+             require wire::fits_at::<MultiBatchOperationWire>(witness::size(tape), 3).operation.amount;
+             require witness::view_at::<MultiBatchOperationWire>(tape, 3).operation.amount == amount;
+             require witness::decode_at::<MultiBatchOperationWire>(tape, 3).pool == 1;
+         }}"
+    );
+    let uri = "untitled:batch-members";
+    let mut server = LspServer::new();
+    server.open_document_with_edition(uri.into(), source.clone(), crate::CURRENT_EDITION);
+    for (suffix, name, ty, offset, behavior) in [
+        ("operation.amount;", "amount", "bool", 32, "40 bytes fit"),
+        ("operation.amount ==", "amount", "u64", 32, "only its encoded bytes"),
+        (".pool ==", "pool", "u64", 96, "all 104 bytes"),
+    ] {
+        let at = source.find(suffix).unwrap() + suffix.find(name).unwrap();
+        let position = offset_to_position(&source, at + 1);
+        let hover = server.hover(uri, position).unwrap();
+        assert_eq!(hover.range.unwrap().start, offset_to_position(&source, at));
+        for part in [format!("{name} → {ty}"), format!("offset {offset}"), behavior.to_owned()] {
+            assert!(hover.contents.contains(&part), "{hover:?}");
+        }
+    }
+    // The ordinary local is unrelated to the packed field of the same name.
+    let local = offset_to_position(&source, source.rfind("amount;").unwrap() + 1);
+    assert!(server.wire_members(uri, local).is_none());
+    // Change the unsaved wire width. The nested amount moves and the pool
+    // shifts by the same delta, while the expression's literal base stays 3.
+    let edited = source.replace("recipient: u64", "recipient: u32");
+    server.update_document(uri.into(), edited.clone());
+    for (name, offset) in [(".pool ==", 92), (".amount ==", 28)] {
+        let pos = offset_to_position(&edited, edited.find(name).unwrap() + 2);
+        let hover = server.hover(uri, pos).unwrap();
+        assert!(hover.contents.contains(&format!("offset {offset}")), "{hover:?}");
+    }
+}
+
+#[test]
+fn packed_size_only_members_are_available_to_guards_but_not_readers() {
+    let uri = "untitled:wire-widths";
+    let mut server = LspServer::new();
+    let seed = include_str!("../../tests/syntax_combo/seeds/wire-witness.cell");
+    for (receiver, expected) in [
+        ("wire::fits_at::<Framed>(view.size, 0)", vec!["payload", "flags"]),
+        ("witness::view_at::<Framed>(view, 0)", vec!["flags"]),
+        ("witness::decode_at::<Framed>(view, 0)", vec![]),
+    ] {
+        let source = seed.replace("require LIMIT == 18;", &format!("let selected = {receiver}.flags;"));
+        let at = source.find(".flags;").unwrap() + 1;
+        server.open_document_with_edition(uri.into(), source.clone(), crate::CURRENT_EDITION);
+        let fields = server.completion(uri, offset_to_position(&source, at));
+        assert_eq!(fields.iter().map(|item| item.label.as_str()).collect::<Vec<_>>(), expected, "{receiver}");
+        if let Some(flags) = fields.iter().find(|item| item.label == "flags") {
+            assert!(flags.documentation.as_deref().unwrap().contains("offset 16"));
+        }
+    }
+}
+
+#[test]
+fn unfinished_wire_projection_offers_only_fields_of_the_selected_record() {
+    let uri = "untitled:wire-draft";
+    let mut server = LspServer::new();
+    let seed = include_str!("../../tests/syntax_combo/seeds/wire-witness.cell");
+    for (path, expected) in [("", vec!["prefix", "pool"]), ("prefix.", vec!["selector", "amount"])] {
+        let source = seed.replace(">(view, 0).prefix.amount;", &format!(">(view, 0).{path};"));
+        let at = source.find(".;").unwrap() + 1;
+        server.open_document_with_edition(uri.into(), source.clone(), crate::CURRENT_EDITION);
+        let diagnostics = server.get_diagnostics(uri);
+        let fields = server.completion(uri, offset_to_position(&source, at));
+        assert_eq!(fields.iter().map(|item| item.label.as_str()).collect::<Vec<_>>(), expected);
+        assert_eq!(serde_json::to_value(server.get_diagnostics(uri)).unwrap(), serde_json::to_value(diagnostics).unwrap());
+    }
+}
+
+#[test]
 fn integer_patterns_editor_reports_signed_overflow_at_the_arm() {
     let source = "module signed_editor;
 pub action dispatch(witness x:i32) -> u64 {

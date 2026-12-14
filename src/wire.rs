@@ -163,6 +163,13 @@ impl<'a> Schemas<'a> {
         }
     }
 
+    fn resolved_layout<'t>(&'t self, ty: &'t Type, span: Span) -> Result<Layout<'t>> {
+        let mut remaining = MAX_NODES;
+        self.layout(ty, span, 0, &mut remaining, &mut |_, _| {
+            Err(CompileError::new("wire access requires a resolved array length", span))
+        })
+    }
+
     pub(crate) fn expand(&mut self, name: &str, call: CallExpr, path: &[String], as_u64: Option<Span>) -> Result<Expr> {
         let span = call.span;
         let [ty] = call.type_args.as_slice() else {
@@ -176,10 +183,7 @@ impl<'a> Schemas<'a> {
         }
         let binding = self.next_binding;
         self.next_binding += 1;
-        let mut remaining = MAX_NODES;
-        let root = self.layout(ty, span, 0, &mut remaining, &mut |_, _| {
-            Err(CompileError::new("wire access requires a resolved array length", span))
-        })?;
+        let root = self.resolved_layout(ty, span)?;
         if name == SIZE {
             if !call.args.is_empty() {
                 return Err(CompileError::new("encoded_size takes no value arguments", span));
@@ -364,6 +368,11 @@ impl Reader {
 /// Keep the entire projection until its root has been identified. Lowering
 /// the inner member first would eagerly read siblings of the selected leaf.
 pub(crate) fn projection(expr: &Expr) -> Option<(&'static str, &CallExpr, Vec<String>)> {
+    // A field of a decoded value must still read the entire record.
+    access_path(expr).filter(|(operation, _, _)| *operation != DECODE)
+}
+
+pub(crate) fn access_path(expr: &Expr) -> Option<(&'static str, &CallExpr, Vec<String>)> {
     let mut current = expr;
     let mut depth = 0;
     while let Expr::FieldAccess(field) = current {
@@ -378,6 +387,7 @@ pub(crate) fn projection(expr: &Expr) -> Option<(&'static str, &CallExpr, Vec<St
     let operation = match name.as_str() {
         VIEW => VIEW,
         FITS => FITS,
+        DECODE => DECODE,
         _ => return None,
     };
     let mut path = Vec::with_capacity(depth);
@@ -388,6 +398,48 @@ pub(crate) fn projection(expr: &Expr) -> Option<(&'static str, &CallExpr, Vec<St
     }
     path.reverse();
     Some((operation, call, path))
+}
+
+pub(crate) struct Member<'a> {
+    pub field: &'a crate::ast::Field,
+    pub offset: usize,
+    pub width: usize,
+    pub record_width: usize,
+}
+
+/// Resolve editor hints from exactly the same local declarations, packed
+/// offsets and reader restrictions as expansion. A fixed extent alone does
+/// not imply that an executable reader exists for the selected type.
+pub(crate) fn members<'a>(
+    records: impl Iterator<Item = &'a StructDef>,
+    operation: &str,
+    root: &Type,
+    path: &[String],
+    span: Span,
+) -> Option<Vec<Member<'a>>> {
+    let records = records.filter(|def| def.type_params.is_empty()).map(|def| (def.name.as_str(), def)).collect();
+    let schemas = Schemas { records, next_binding: 0, local_size: false };
+    let layout = schemas.resolved_layout(root, span).ok()?;
+    let (Layout::Record(name, children, _), start) = layout.project(path, span).ok()? else { return None };
+    let record = schemas.records.get(*name).copied()?;
+    let reader = Reader { source: Expr::Integer(0), offset: Expr::Integer(0), span };
+    if operation == DECODE {
+        reader.read(&layout, 0).ok()?;
+    }
+    Some(
+        record
+            .fields
+            .iter()
+            .zip(children)
+            .filter_map(|(field, (_, delta, child))| {
+                let offset = start + delta;
+                if operation == VIEW {
+                    reader.read(child, offset).ok()?;
+                }
+                Some(Member { field, offset, width: child.size(), record_width: layout.size() })
+            })
+            .collect(),
+    )
 }
 
 #[cfg(test)]

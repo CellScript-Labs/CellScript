@@ -63,6 +63,9 @@ impl LspServer {
                 return temporary.completion(uri, position);
             }
         }
+        if let Some((_, items)) = self.wire_members(uri, position) {
+            return items;
+        }
         let mut items = Vec::new();
         if let Some(label) = self.argument_label_completion(uri, position) {
             items.push(CompletionItem {

@@ -33,6 +33,7 @@ pub(super) struct ViewIndex {
     pub(super) complete_syntax: bool,
     catalogs: HashMap<String, CellRolesDef>,
     local_types: HashMap<String, crate::resolve::TypeDef>,
+    pub(super) wire_sites: HashMap<usize, super::wire_fields::Access>,
     resolver: Option<Arc<crate::ModuleResolver>>,
     owner: String,
     pub(super) modules: Arc<Vec<crate::LoadedModule>>,
@@ -64,7 +65,13 @@ impl ViewIndex {
             Err(_) => (crate::lexer::lex(source).unwrap_or_default(), Vec::new()),
         };
         let resolver = group.resolver();
-        let normalized = resolver.as_deref().and_then(|resolver| crate::source_bounds::resolve_policies(module, resolver).ok());
+        let normalized = if inputs.entry.is_none() && module.items.iter().any(|item| matches!(item, Item::Const(_))) {
+            crate::generics::standalone_bound_resolver(module)
+                .and_then(|local| crate::source_bounds::resolve_policies(module, &local))
+                .ok()
+        } else {
+            resolver.as_deref().and_then(|resolver| crate::source_bounds::resolve_policies(module, resolver).ok())
+        };
         let module = normalized.as_ref().unwrap_or(module);
         let mut index = Self {
             bindings: HashMap::new(),
@@ -90,6 +97,7 @@ impl ViewIndex {
                     _ => None,
                 })
                 .collect(),
+            wire_sites: HashMap::new(),
             local_types: module
                 .items
                 .iter()
@@ -144,6 +152,13 @@ impl ViewIndex {
 
     pub(super) fn resolve_type(&self, name: &str) -> Option<crate::resolve::TypeDef> {
         self.local_types.get(name).cloned().or_else(|| self.resolver.as_ref()?.resolve_type(&self.owner, name))
+    }
+
+    pub(super) fn local_records(&self) -> impl Iterator<Item = &StructDef> {
+        self.local_types.values().filter_map(|def| match def {
+            crate::resolve::TypeDef::Struct(record) => Some(record),
+            _ => None,
+        })
     }
 
     pub(super) fn resolve_function(&self, name: &str) -> Option<crate::resolve::FunctionDef> {
@@ -405,7 +420,12 @@ impl ViewIndex {
                     self.expression_bindings(value, scope, module);
                 }
             }
-            Expr::FieldAccess(value) => self.expression_bindings(&value.expr, scope, module),
+            Expr::FieldAccess(value) => {
+                if let Some(site) = super::wire_fields::Access::at(expr, value, &self.tokens) {
+                    self.wire_sites.insert(site.span.start, site);
+                }
+                self.expression_bindings(&value.expr, scope, module);
+            }
             Expr::Index(value) => {
                 self.expression_bindings(&value.expr, scope, module);
                 self.expression_bindings(&value.index, scope, module);

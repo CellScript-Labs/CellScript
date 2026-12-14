@@ -25,6 +25,7 @@ use uris::{file_uri_to_utf8_path, same_workspace_path, utf8_path_to_file_uri};
 mod cell_views;
 mod collection_budgets;
 mod view_index;
+mod wire_fields;
 mod workspace;
 
 #[cfg(all(feature = "lsp", not(feature = "wasm")))]

@@ -44,6 +44,14 @@ Use `witness::decode_at::<T>(view, base)` for an ordered full decode.
 The [Batch acceptance cases](reports/0.40/BATCH_WIRE.md) distinguish
 field reads, nested record reads and full decodes on short inputs.
 
+Editor completion and hover on a direct packed member show the field's
+encoded type, byte offset and width relative to the record base. For
+example, the Multi operation's `amount` starts at 32 and spans eight
+bytes. Its `fits_at` guard needs 40 bytes from the base and returns a
+boolean. Its `view_at` projection reads eight bytes. Selecting the same
+field after `decode_at` still decodes all 104 bytes. These are layout
+hints. The caller supplies the witness coordinate and base at runtime.
+
 ### Encoding fixed witness records in the SDK
 
 Use `fixedStructContracts` from the generated TypeScript package to

@@ -170,6 +170,16 @@ pub fn monomorphize(module: &Module) -> Result<Module> {
 
 /// Apply the current source contract to generic declaration admission.
 pub fn monomorphize_for_edition(module: &Module, edition: crate::CellScriptEdition) -> Result<Module> {
+    let resolver = standalone_bound_resolver(module)?;
+    let normalized = crate::source_bounds::resolve_policies(module, &resolver)?;
+    let module = &normalized;
+    let mut monomorphizer = Monomorphizer::new(module, edition, &resolver)?;
+    monomorphizer.run(module)
+}
+
+/// In-memory documents have no workspace resolver. Reuse the same constant
+/// scope in the editor even when a draft expression cannot be expanded yet.
+pub(crate) fn standalone_bound_resolver(module: &Module) -> Result<crate::resolve::ModuleResolver> {
     let mut resolver = crate::resolve::ModuleResolver::new();
     // Size constants need the defining module's record declarations. Keep
     // a local declaration shadowing the builtin visible to bound lookup.
@@ -187,10 +197,7 @@ pub fn monomorphize_for_edition(module: &Module, edition: crate::CellScriptEditi
     });
     constant_scope.interface_templates.clear();
     resolver.register_module(constant_scope)?;
-    let normalized = crate::source_bounds::resolve_policies(module, &resolver)?;
-    let module = &normalized;
-    let mut monomorphizer = Monomorphizer::new(module, edition, &resolver)?;
-    monomorphizer.run(module)
+    Ok(resolver)
 }
 
 pub(crate) fn monomorphize_with_project_context(
