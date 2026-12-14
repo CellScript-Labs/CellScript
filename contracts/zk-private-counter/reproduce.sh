@@ -20,6 +20,7 @@ cargo run --locked --release --manifest-path contracts/zk-private-counter/Cargo.
     check-repro "$root/target/counter-repro/a/riscv64imac-unknown-none-elf/release" \
     "$root/target/counter-repro/b/riscv64imac-unknown-none-elf/release" \
     "$report_dir/reproducibility.json"
+mkdir -p "$root/contracts/zk-private-counter/target"
 cp "$report_dir/reproducibility.json" "$root/contracts/zk-private-counter/target/reproducibility.json"
 
 # Two fresh compiler processes, identical source/profile/fixture deployment.

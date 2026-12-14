@@ -243,8 +243,9 @@ fn counter_node_acceptance() {
         "admission":"send_transaction with passthrough outputs validator; consensus and pool verification enabled","production_admitted":false,"network":"local integration chain","rows":rows,
         "deployments":[child_deploy,vk_deploy,parent_deploy,lifecycle_deploy]});
     std::fs::write(run.join("evidence.json"), serde_json::to_vec_pretty(&report).unwrap()).unwrap();
-    std::fs::write(root.join("contracts/zk-private-counter/target/node-evidence.json"), serde_json::to_vec_pretty(&report).unwrap())
-        .unwrap();
+    let reports = root.join("contracts/zk-private-counter/target");
+    std::fs::create_dir_all(&reports).unwrap();
+    std::fs::write(reports.join("node-evidence.json"), serde_json::to_vec_pretty(&report).unwrap()).unwrap();
 }
 fn funding_inputs(funding: &Value) -> Vec<packed::CellInput> {
     devnet::funding_cells(funding)
