@@ -25,6 +25,15 @@ describe("current inferred interface effects", () => {
     }
   });
 
+  it("requires a private visibility default on both sides of an upgrade", () => {
+    const current = publicInterface();
+    for (const value of ["public", "", undefined]) {
+      const invalid = { ...current, visibility_default: value };
+      expect(() => validateInterfaceUpgrade(current, invalid)).toThrow(/private visibility default/);
+      expect(() => validateInterfaceUpgrade(invalid, current)).toThrow(/private visibility default/);
+    }
+  });
+
   for (const { name, value } of vectors.valid) {
     it(`accepts canonical shared vector: ${name}`, () => expect(readEffectFacts(value)).toEqual(value));
   }

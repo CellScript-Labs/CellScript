@@ -1824,6 +1824,9 @@ fn validate_public_interface_metadata(metadata: &Value, module: &str, expected_h
     let current: crate::interface::PackageInterface = serde_json::from_value(Value::Object(interface.clone())).map_err(|_| {
         metadata_binding_error("invalid current public interface; retired fields and category contracts are not accepted")
     })?;
+    if current.visibility_default != "private" {
+        return Err(metadata_binding_error("Edition 2027 requires a private visibility default"));
+    }
     if current.callables.iter().any(|callable| callable.type_parameters.is_empty() != callable.effects.is_some()) {
         return Err(metadata_binding_error(
             "concrete callable effects are required; uninstantiated templates have no executable fact contract",
@@ -2294,6 +2297,7 @@ mod tests {
             version: crate::interface::PACKAGE_INTERFACE_VERSION,
             module: "api".into(),
             edition: "2027".into(),
+            visibility_default: "private".into(),
             types: vec![InterfaceType {
                 identity: "api::Pair".into(),
                 name: "Pair".into(),
@@ -2309,6 +2313,12 @@ mod tests {
         let hash = public_interface_hash(&interface);
         let metadata = serde_json::json!({ "edition": "2027", "public_interface": interface });
         validate_public_interface_metadata(&metadata, "api", &hash).unwrap();
+
+        let mut wrong_visibility = metadata.clone();
+        wrong_visibility["public_interface"]["visibility_default"] = serde_json::json!("public");
+        let changed_hash = public_interface_hash(&wrong_visibility["public_interface"]);
+        let err = validate_public_interface_metadata(&wrong_visibility, "api", &changed_hash).unwrap_err();
+        assert!(err.to_string().contains("private visibility default"));
 
         let mut compact_machine_form = metadata.clone();
         compact_machine_form["public_interface"]["types"][0]["type_parameters"][0]["constraints"] = serde_json::json!(["fixed_value"]);

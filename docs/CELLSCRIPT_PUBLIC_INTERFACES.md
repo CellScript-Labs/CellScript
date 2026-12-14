@@ -15,6 +15,11 @@ Every successful compile now constructs a canonical public package interface.
 It is stored in compile metadata as `public_interface`; its CKB BLAKE2b-256
 identity is stored as `interface_hash`.
 
+Edition 2027 records `visibility_default` as `private`. Only explicit `pub`
+declarations enter the public interface. The compiler, independent artifact
+checker and Registry reject an absent or different default even if the
+producer recomputes the interface hash.
+
 The interface contains only exported items and records the contracts that a
 consumer or Registry upgrade must preserve:
 

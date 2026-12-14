@@ -4,21 +4,21 @@
       "edition": "2027",
       "elf_sha256": "85721a34539ffde03134c89f6d8603960aafe641e8f8ea2eac56266a9d07f395",
       "exit_code": 0,
-      "interface_hash": "0158bc1c147fbe1a01204d7f7a365b405929baaa8f76b92b3ea05285677298db",
+      "interface_hash": "1d34a5c42abb719e607a25e200c875a8c3e7c1c7947710467495efc57b5982d5",
       "name": "bytes",
       "source": "module structured_nested_bytes;\npub fn payload_size(values: NestedValues<Vec<u8>, 2, 8, 64>) -> u64 { return values[0].len(); }\npub action verify(witness values: NestedValues<Vec<u8>, 2, 8, 64>) -> u64 {  require payload_size(values) == 2; return 0; }\n",
       "source_sha256": "cd21faabff45d02a56e5a8d59e6ca93954194c62d2385e7d56156d985f714953",
-      "typed_semantics_hash": "5f770552ea460fcbf50eb2ab607256d40e5b59a2fbc3e58d06a24ee1608cc632"
+      "typed_semantics_hash": "3dd794326862240c3d79ab9939a2fa5acc67eb7a4d7ed9903de8680cc3aa9a75"
     },
     {
       "edition": "2027",
       "elf_sha256": "dc76b2059952712285810437a26be9a16bf5c6587d41e0ce131238a2a1037af7",
       "exit_code": 0,
-      "interface_hash": "c6af7df6e38cea1640fcb832e2b7f9eab76b8821df2c2d9febb05bb6888db4b6",
+      "interface_hash": "1db939c746a7a95c5673b8390256a9f3c0cef2b81ff5fa39611d269a1ca63d56",
       "name": "records",
       "source": "module structured_nested_records;\npub struct Entry { key: u64, payload: Vec<u8>, }\npub fn key(entry: NestedRecordView<Entry, 8>) -> u64 { return entry.key; }\npub fn inspect(values: NestedValues<Entry, 2, 8, 128>) -> bool { let entry = values[0]; return (key(entry) == 42) && (entry.payload[0] == 7); }\npub action verify(witness values: NestedValues<Entry, 2, 8, 128>) -> u64 {  require inspect(values); return 0; }\n",
       "source_sha256": "8e7c3f4c8152a21ded4ca8bdfa8955381084f2034a110c147bff363db8804407",
-      "typed_semantics_hash": "2f60bee1256c545b451699943254e9d4d6f8439e91b6fe929641f1b283faf5ec"
+      "typed_semantics_hash": "b3722b0561752e829ccb301e98fb1b93004811b82ecf2491e80cf09c24bd1595"
     }
   ],
   "edition": "2027",

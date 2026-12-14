@@ -962,6 +962,9 @@ function validatePublicInterfaceGenerics(publicInterface: Record<string, unknown
   if (edition !== CELLSCRIPT_EDITION) {
     throw new ApiError(400, "invalid_public_interface", "unsupported public interface edition; expected 2027");
   }
+  if (publicInterface["visibility_default"] !== "private") {
+    throw new ApiError(400, "invalid_public_interface", "Edition 2027 requires a private visibility default");
+  }
   for (const item of interfaceItems(publicInterface["types"], "types").values()) {
     validateTypeParameters(item["type_parameters"], `${requireString(item, "identity")}.type_parameters`, true);
     canonicalValueAbilities(item["value_abilities"], `${requireString(item, "identity")}.value_abilities`);

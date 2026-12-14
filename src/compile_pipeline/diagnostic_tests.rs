@@ -11,6 +11,10 @@ fn visibility_defaults_to_private_without_migration_warnings() {
     let interface = report.metadata.unwrap().public_interface;
     assert_eq!(interface.callables.len(), 1);
     assert_eq!(interface.callables[0].name, "explicit");
+    assert_eq!(interface.visibility_default, "private");
+    let mut changed = interface;
+    changed.visibility_default = "public".into();
+    assert!(crate::interface::validate(&changed).unwrap_err().message.contains("private visibility default"));
 }
 
 #[test]

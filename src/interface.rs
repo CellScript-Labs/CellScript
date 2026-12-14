@@ -272,7 +272,7 @@ pub(crate) fn build_with_resolver(
         module: ast.name.clone(),
         module_identity: module_identity(&ast.name),
         edition: metadata.edition.to_string(),
-        visibility_default: "public".to_string(),
+        visibility_default: ast::Visibility::Private.as_str().to_string(),
         types,
         constants,
         callables,
@@ -301,6 +301,9 @@ pub fn validate(interface: &PackageInterface) -> Result<()> {
 
     if interface.edition != "2027" {
         return Err(invalid_interface("unsupported public interface edition"));
+    }
+    if interface.visibility_default != ast::Visibility::Private.as_str() {
+        return Err(invalid_interface("Edition 2027 requires a private visibility default"));
     }
     let strict_layout = true;
     validate_sorted_unique_identities(interface.types.iter().map(|item| item.identity.as_str()), "type")?;

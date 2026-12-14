@@ -24,7 +24,7 @@ export function publicInterface() {
     module: "cellscript::demo",
     module_identity: `blake2b:${"ab".repeat(32)}`,
     edition: "2027",
-    visibility_default: "public",
+    visibility_default: "private",
     types: [],
     constants: [],
     callables: [],

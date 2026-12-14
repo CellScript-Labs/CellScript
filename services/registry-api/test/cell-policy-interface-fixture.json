@@ -194,7 +194,7 @@
       }
     ],
     "version": 9,
-    "visibility_default": "public"
+    "visibility_default": "private"
   },
   "schema": "cellscript-registry-cell-policy-interface-fixture-v1",
   "source": "module registry::cell_policy_fixture;\npub struct Value { value: u64, }\npub resource A has store { amount: u64, }\npub resource B has store { amount: u64, }\npub resource Unique has store identity(field(id)) { id: u64, }\npub resource Voucher has store, consume claim_to(A) { amount: u64, }\npub resource Pending has store, consume { amount: u64, }\n"

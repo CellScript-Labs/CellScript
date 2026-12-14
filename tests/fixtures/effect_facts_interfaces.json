@@ -103,7 +103,7 @@
         "schema": "cellscript-package-interface-v9",
         "types": [],
         "version": 9,
-        "visibility_default": "public"
+        "visibility_default": "private"
       },
       "name": "local",
       "source": "module cellscript::effect_wire_fixture;\npub fn value() -> u64 {\nreturn 7;\n}\npub fn identity<T: fixed_value>(value: T) -> T { return value; }\n"
@@ -218,7 +218,7 @@
         "schema": "cellscript-package-interface-v9",
         "types": [],
         "version": 9,
-        "visibility_default": "public"
+        "visibility_default": "private"
       },
       "name": "input",
       "source": "module cellscript::effect_wire_fixture;\npub fn value() -> u64 {\nreturn ckb::cell_capacity(source::input(0));\n}\npub fn identity<T: fixed_value>(value: T) -> T { return value; }\n"
@@ -333,7 +333,7 @@
         "schema": "cellscript-package-interface-v9",
         "types": [],
         "version": 9,
-        "visibility_default": "public"
+        "visibility_default": "private"
       },
       "name": "output",
       "source": "module cellscript::effect_wire_fixture;\npub fn value() -> u64 {\nreturn ckb::cell_capacity(source::output(0));\n}\npub fn identity<T: fixed_value>(value: T) -> T { return value; }\n"
@@ -443,7 +443,7 @@
         "schema": "cellscript-package-interface-v9",
         "types": [],
         "version": 9,
-        "visibility_default": "public"
+        "visibility_default": "private"
       },
       "name": "process",
       "source": "module cellscript::effect_wire_fixture;\npub fn value() -> u64 {\nreturn pipe_write(0, 7);\n}\npub fn identity<T: fixed_value>(value: T) -> T { return value; }\n"
@@ -560,7 +560,7 @@
         "schema": "cellscript-package-interface-v9",
         "types": [],
         "version": 9,
-        "visibility_default": "public"
+        "visibility_default": "private"
       },
       "name": "mixed",
       "source": "module cellscript::effect_wire_fixture;\npub fn value() -> u64 {\nlet amount = ckb::cell_capacity(source::input(0));\nreturn pipe_write(0, amount);\n}\npub fn identity<T: fixed_value>(value: T) -> T { return value; }\n"
