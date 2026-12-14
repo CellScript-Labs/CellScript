@@ -24,6 +24,11 @@ record kinds. The serialized tags remain `Resource` and `Struct`. The
 [record kind checks](docs/reports/0.40/SCHEDULER_INSTANCES.md#record-kind-checks)
 reject retired tags and declarations that disagree with typed semantics.
 
+The CKB scheduler adapter now requires serial execution when a plan's
+barrier list disagrees with its action rows or a Cell access has ambiguous
+provenance. The [consumer checks](docs/reports/0.40/SCHEDULER_INSTANCES.md#myelin-reader-check)
+also cover how the pinned Myelin reader handles v17 metadata.
+
 Counted Cell scans can share stack slots across disjoint lifetimes.
 SourceView decoding for Cell reads uses one check to exclude header
 dependencies after tag validation. Exact reads share one four-way probe

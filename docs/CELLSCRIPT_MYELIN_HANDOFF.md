@@ -28,8 +28,11 @@ candidate. Before adopting a new pin, test both same-Cell and logical
 alias conflicts, read/read, distinct instances, unresolved selectors and
 the explicit barrier with authenticated CellTx inputs.
 
+The [v17 adapter comparison](reports/0.40/SCHEDULER_INSTANCES.md#myelin-reader-check)
+exercised the pinned Myelin reader with actual compiler output.
+It rejected all five actions before producing a scheduler template.
+
 A tracked-source search of Stem at
 `2b534a6eef0f34bf69a7ee92a6eabcc1d7c0f619` found no direct reader of
 the removed fields in Rust or a CellScript toolchain lock. Neither
-external repository was repinned. This review establishes the producer
-boundary only.
+external repository was repinned. External adoption remains pending.

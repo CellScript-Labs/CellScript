@@ -4460,6 +4460,42 @@ pub action read_only(witness value: u64) -> u64 {
     assert_eq!(read_only["admission"], "resolution-required");
 }
 
+fn assert_scheduler_handoff(file: &std::path::Path, plan: &serde_json::Value) {
+    let handoff: serde_json::Value =
+        serde_json::from_str(include_str!("../../integrations/myelin/cellscript-handoff-contract.json")).unwrap();
+    let boundary = &handoff["scheduler_boundary"];
+    assert_eq!(boundary["raw_transaction_identity_binding_required"], true);
+    assert_eq!(plan["policy"], boundary["scheduler_plan_policy"]);
+    let compile = Command::new(env!("CARGO_BIN_EXE_cellc"))
+        .arg(file)
+        .args(["--target", "riscv64-elf", "--target-profile", "ckb", "-o"])
+        .arg(file.with_extension("elf"))
+        .output()
+        .unwrap();
+    assert!(compile.status.success(), "{}", String::from_utf8_lossy(&compile.stderr));
+    let metadata: serde_json::Value = serde_json::from_slice(&std::fs::read(file.with_extension("elf.meta.json")).unwrap()).unwrap();
+    assert_eq!(metadata["metadata_schema_version"], handoff["compatibility_profile"]["metadata_schema_version"]);
+    let actions = metadata["actions"].as_array().unwrap();
+    let rows = plan["actions"].as_array().unwrap();
+    assert_eq!(actions.len(), rows.len());
+    for (action, row) in actions.iter().zip(rows) {
+        assert_eq!(action["name"], row["action"]);
+        assert_eq!(action["effects"], row["effects"]);
+        assert_eq!(action["ckb_runtime_accesses"], row["accesses"]);
+        assert_eq!(action["scheduler_witness_abi"], boundary["scheduler_witness_abi"]);
+        assert_eq!(row["scheduler_witness_abi"], boundary["scheduler_witness_abi"]);
+        let serial = action["serial_required"].as_bool().unwrap();
+        assert_eq!(row["admission"], if serial { "serial-required" } else { "resolution-required" });
+        for field in ["parallelizable", "touches_shared", "effect_class", "shared_contention"] {
+            assert!(action.get(field).is_none() && row.get(field).is_none(), "{field}");
+        }
+        for access in row["accesses"].as_array().unwrap() {
+            assert!(access.get("index").is_none());
+            assert_eq!(access["provenance"]["index"]["kind"], "static");
+        }
+    }
+}
+
 #[test]
 fn cellc_scheduler_plan_checks_resolved_transaction_instances() {
     use cellscript_ckb_adapter::scheduler::{resolve, Decision::*, IdentityEvidence::*, LogicalIdentity};
@@ -4471,7 +4507,9 @@ fn cellc_scheduler_plan_checks_resolved_transaction_instances() {
     };
     let root = tempfile::tempdir().unwrap();
     let file = root.path().join("schedule.cell");
-    std::fs::write(&file, r#"
+    std::fs::write(
+        &file,
+        r#"
 module schedule;
 pub resource Pool has store, read_ref, consume, create { amount: u64, }
 pub resource Token has store, consume { amount: u64, }
@@ -4482,59 +4520,91 @@ pub action pay(input token: Token) { consume token; }
 pub action hinted(input pool: Pool) { consume pool; }
 #[scheduler_hint(sequential)]
 pub action barrier() { require true; }
-"#).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_cellc")).arg("scheduler-plan").arg(file).args(["--target-profile","ckb"]).output().unwrap();
-    assert!(output.status.success(), "{}",String::from_utf8_lossy(&output.stderr));
+"#,
+    )
+    .unwrap();
+    let output =
+        Command::new(env!("CARGO_BIN_EXE_cellc")).arg("scheduler-plan").arg(&file).args(["--target-profile", "ckb"]).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let plan: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    let point = |tag: u8| OutPoint::new([tag;32].pack(),0);
+    assert_scheduler_handoff(&file, &plan);
+    let point = |tag: u8| OutPoint::new([tag; 32].pack(), 0);
     let transaction = |input: OutPoint, dep: u8, kind: DepType| {
-        TransactionBuilder::default().input(CellInput::new(input,0))
-            .output(CellOutput::default()).output_data(Bytes::new().pack())
-            .cell_dep(CellDep::new_builder().out_point(point(dep)).dep_type(kind).build()).build()
+        TransactionBuilder::default()
+            .input(CellInput::new(input, 0))
+            .output(CellOutput::default())
+            .output_data(Bytes::new().pack())
+            .cell_dep(CellDep::new_builder().out_point(point(dep)).dep_type(kind).build())
+            .build()
     };
-    let left = transaction(point(1),9,DepType::Code);
-    let right = transaction(point(2),9,DepType::Code);
-    let same = transaction(point(1),8,DepType::Code);
-    let bind = |tx: &TransactionView, name: &str| resolve(tx, &[(&plan,name)], |_| Some(OutPointOnly));
-    let debit = bind(&left,"spend");
-    assert_eq!(debit.tx_hash(), <[u8;32]>::from(left.hash()));
-    assert_eq!(debit.compare(&bind(&right,"spend")),Disjoint);
-    assert_eq!(debit.compare(&bind(&same,"hinted")),Conflict);
-    assert_eq!(bind(&left,"pay").compare(&bind(&same,"pay")),Conflict);
-    assert_eq!(bind(&left,"read_pool").compare(&bind(&right,"read_pool")),Disjoint);
-    assert_eq!(bind(&left,"read_pool").compare(&bind(&same,"read_pool")),Conflict);
-    assert_eq!(bind(&left,"read_pool").compare(&bind(&transaction(point(9),8,DepType::Code),"spend")),Conflict);
-    let successor = transaction(left.output_pts()[0].clone(),8,DepType::Code);
-    assert_eq!(debit.compare(&bind(&successor,"pay")), Conflict);
-    let logical = |tx: &TransactionView, id: u8| resolve(tx,&[(&plan,"spend")],|p| {
-        Some(if p == &point(9) { OutPointOnly } else { Logical(vec![LogicalIdentity{namespace:[7;32],id:vec![id]}]) })
-    });
-    assert_eq!(logical(&left,1).compare(&logical(&right,1)),Conflict);
-    assert_eq!(logical(&left,1).compare(&logical(&right,2)),Disjoint);
+    let left = transaction(point(1), 9, DepType::Code);
+    let right = transaction(point(2), 9, DepType::Code);
+    let same = transaction(point(1), 8, DepType::Code);
+    let bind = |tx: &TransactionView, name: &str| resolve(tx, &[(&plan, name)], |_| Some(OutPointOnly));
+    let debit = bind(&left, "spend");
+    assert_eq!(debit.tx_hash(), <[u8; 32]>::from(left.hash()));
+    assert_eq!(debit.compare(&bind(&right, "spend")), Disjoint);
+    assert_eq!(debit.compare(&bind(&same, "hinted")), Conflict);
+    assert_eq!(bind(&left, "pay").compare(&bind(&same, "pay")), Conflict);
+    assert_eq!(bind(&left, "read_pool").compare(&bind(&right, "read_pool")), Disjoint);
+    assert_eq!(bind(&left, "read_pool").compare(&bind(&same, "read_pool")), Conflict);
+    assert_eq!(bind(&left, "read_pool").compare(&bind(&transaction(point(9), 8, DepType::Code), "spend")), Conflict);
+    let successor = transaction(left.output_pts()[0].clone(), 8, DepType::Code);
+    assert_eq!(debit.compare(&bind(&successor, "pay")), Conflict);
+    let logical = |tx: &TransactionView, id: u8| {
+        resolve(tx, &[(&plan, "spend")], |p| {
+            Some(if p == &point(9) { OutPointOnly } else { Logical(vec![LogicalIdentity { namespace: [7; 32], id: vec![id] }]) })
+        })
+    };
+    assert_eq!(logical(&left, 1).compare(&logical(&right, 1)), Conflict);
+    assert_eq!(logical(&left, 1).compare(&logical(&right, 2)), Disjoint);
     for unresolved in [
-        bind(&right,"barrier"),bind(&right,"missing"),
-        bind(&transaction(point(2),9,DepType::DepGroup),"pay"),
-        resolve(&right,&[(&plan,"pay")],|_| None),
-        resolve(&right,&[(&plan,"pay")],|_| Some(Logical(vec![]))),
-        resolve(&right,&[(&plan,"pay"),(&plan,"barrier")],|_| Some(OutPointOnly)),
-        resolve(&right,&[],|_| Some(OutPointOnly)),
+        bind(&right, "barrier"),
+        bind(&right, "missing"),
+        bind(&transaction(point(2), 9, DepType::DepGroup), "pay"),
+        resolve(&right, &[(&plan, "pay")], |_| None),
+        resolve(&right, &[(&plan, "pay")], |_| Some(Logical(vec![]))),
+        resolve(&right, &[(&plan, "pay"), (&plan, "barrier")], |_| Some(OutPointOnly)),
+        resolve(&right, &[], |_| Some(OutPointOnly)),
     ] {
-        assert_eq!(debit.compare(&unresolved),SerialRequired);
-        assert_eq!(unresolved.compare(&debit),SerialRequired);
+        assert_eq!(debit.compare(&unresolved), SerialRequired);
+        assert_eq!(unresolved.compare(&debit), SerialRequired);
     }
-    for (path,value) in [
-        ("/policy",serde_json::json!("cellscript-scheduler-hints-v1")),
-        ("/actions/0/accesses/0/provenance/index/value",serde_json::json!(1)),
-        ("/actions/0/accesses/0/provenance/index/kind",serde_json::json!("dynamic")),
-        ("/actions/0/accesses",serde_json::json!([])),
-        ("/actions/0/effects/process_ops",serde_json::json!(["spawn"])),
-        ("/actions/0/scheduler_witness_abi",serde_json::json!("cellscript-scheduler-facts-molecule-v2")),
+    for (path, value) in [
+        ("/policy", serde_json::json!("cellscript-scheduler-hints-v1")),
+        ("/serial_required_actions", serde_json::json!(["spend", "barrier"])),
+        ("/serial_required_actions", serde_json::json!(["barrier", "barrier"])),
+        ("/serial_required_actions", serde_json::json!([])),
+        ("/action_count", serde_json::json!(4)),
+        ("/conflicts", serde_json::json!([])),
+        ("/actions/0/accesses/0/syscall", serde_json::json!("LOAD_HEADER")),
+        ("/actions/0/accesses/0/binding", serde_json::json!("")),
+        ("/actions/0/accesses/0/provenance/source/origin", serde_json::json!("explicit-source-view")),
+        ("/actions/0/accesses/0/provenance/range/kind", serde_json::json!("fixed-width")),
+        ("/actions/0/accesses/0/provenance/range/offset/kind", serde_json::json!("static")),
+        ("/actions/0/accesses/0/provenance/range/length/kind", serde_json::json!("dynamic")),
+        ("/actions/0/accesses/0/provenance/index/value", serde_json::json!(1)),
+        ("/actions/0/accesses/0/provenance/index/kind", serde_json::json!("dynamic")),
+        ("/actions/0/accesses", serde_json::json!([])),
+        ("/actions/0/effects/process_ops", serde_json::json!(["spawn"])),
+        ("/actions/0/scheduler_witness_abi", serde_json::json!("cellscript-scheduler-facts-molecule-v2")),
     ] {
         let mut changed = plan.clone();
-        *changed.pointer_mut(path).unwrap()=value;
-        let other=resolve(&right,&[(&changed,"spend")],|_| Some(OutPointOnly));
-        assert_eq!(debit.compare(&other),SerialRequired,"{path}");
+        *changed.pointer_mut(path).unwrap() = value;
+        let other = resolve(&right, &[(&changed, "spend")], |_| Some(OutPointOnly));
+        assert_eq!(debit.compare(&other), SerialRequired, "{path}");
     }
+    for field in ["parallelizable", "touches_shared", "shared_contention", "effect_class"] {
+        let mut changed = plan.clone();
+        changed["actions"][0][field] = serde_json::json!(false);
+        assert_eq!(debit.compare(&resolve(&right, &[(&changed, "spend")], |_| Some(OutPointOnly))), SerialRequired, "{field}");
+    }
+    let mut changed = plan.clone();
+    changed["actions"][0]["accesses"][0]["index"] = serde_json::json!(1);
+    assert_eq!(debit.compare(&resolve(&right, &[(&changed, "spend")], |_| Some(OutPointOnly))), SerialRequired);
+    let mut changed = plan.clone();
+    changed["actions"][0]["accesses"][0].as_object_mut().unwrap().remove("provenance");
+    assert_eq!(debit.compare(&resolve(&right, &[(&changed, "spend")], |_| Some(OutPointOnly))), SerialRequired);
 }
 
 #[test]

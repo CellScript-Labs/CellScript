@@ -49,8 +49,18 @@ plan against the deployed artifact, verify the selected actions and supply
 all executing actions for the transaction. The caller owns these checks.
 Use the same authenticated identity policy for both transactions.
 
+The adapter checks the reported action count and requires
+`serial_required_actions` to list exactly the serial rows in declaration
+order. A source plan must carry `conflicts: null`. An inconsistent
+summary requires a barrier, even if the selected row asks for resolution.
+A consistent summary can list serial actions that the transaction never
+calls. Those entries impose no barrier on the selected actions.
+
 1. Resolve each static role at its original source and index. The adapter
    checks lifecycle requirements against EffectFacts and the transaction.
+   It accepts implicit whole-Cell `LOAD_CELL` records with a binding and
+   a single static index in `provenance.index`. A second index at the
+   access level or an incomplete range requires serial execution.
    A group-relative index, unknown operation, dynamic selector, incomplete
    role, unexpanded dependency group or unsupported plan requires a barrier.
 2. Include every spent input and created output as a write, including

@@ -100,22 +100,45 @@ impl Schedule {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Access {
     operation: String,
+    syscall: String,
     source: String,
+    binding: String,
     provenance: Provenance,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Provenance {
     contract: String,
     source: Source,
     index: Selector,
+    range: CellRange,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Source {
     resolved_source: String,
+    origin: String,
+}
+
+// Only implicit, whole-Cell roles are resolved here. The compiler emits
+// explicit inapplicable scalars for both endpoints of a whole-Cell read.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CellRange {
+    kind: String,
+    offset: Endpoint,
+    length: Endpoint,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Endpoint {
+    kind: String,
 }
 
 #[derive(Deserialize)]
@@ -138,9 +161,41 @@ struct Template {
 }
 
 impl Template {
+    fn select(plan: &Value, name: &str) -> Option<Self> {
+        let rows = plan.get("actions")?.as_array()?;
+        if plan.get("policy")? != "cellscript-scheduler-plan-v2"
+            || plan.get("target_profile")? != "ckb"
+            || plan.get("status")? != "ok"
+            || !plan.get("conflicts")?.is_null()
+            || plan.get("action_count")?.as_u64()? != rows.len() as u64
+        {
+            return None;
+        }
+        // The producer lists barriers in action order. Check the complete
+        // summary without applying an unselected action's barrier to this one.
+        let mut barriers = plan.get("serial_required_actions")?.as_array()?.iter();
+        let mut selected = None;
+        for row in rows {
+            let action = row.get("action")?.as_str()?;
+            match row.get("admission")?.as_str()? {
+                "serial-required" if barriers.next()? == action => {}
+                "resolution-required" => {}
+                _ => return None,
+            }
+            if action == name && selected.replace(row).is_some() {
+                return None;
+            }
+        }
+        if barriers.next().is_some() {
+            return None;
+        }
+        Self::deserialize(selected?).ok()
+    }
+
     fn matches(&self, tx: &TransactionView) -> bool {
         use LifecycleOperation as L;
-        if self.admission != "resolution-required"
+        if self.action.is_empty()
+            || self.admission != "resolution-required"
             || self.scheduler_witness_abi != "cellscript-scheduler-facts-molecule-v3"
             || !self.effects.process_ops().is_empty()
         {
@@ -151,9 +206,15 @@ impl Template {
         let mut dep = false;
         for row in &self.accesses {
             let p = &row.provenance;
-            if p.contract != "cellscript-ckb-runtime-access-provenance-v2"
+            if row.syscall != "LOAD_CELL"
+                || row.binding.trim().is_empty()
+                || p.contract != "cellscript-ckb-runtime-access-provenance-v2"
                 || p.source.resolved_source != row.source
+                || p.source.origin != "implicit-lowering"
                 || p.index.kind != "static"
+                || p.range.kind != "whole-value"
+                || p.range.offset.kind != "not-applicable"
+                || p.range.length.kind != "not-applicable"
             {
                 return false;
             }
@@ -211,14 +272,7 @@ fn resolve_all(
         return None;
     }
     for (plan, name) in actions {
-        if plan.get("policy")? != "cellscript-scheduler-plan-v2" || plan.get("target_profile")? != "ckb" || plan.get("status")? != "ok"
-        {
-            return None;
-        }
-        let rows = plan.get("actions")?.as_array()?;
-        let mut matches = rows.iter().filter(|row| row.get("action").and_then(Value::as_str) == Some(*name));
-        let template: Template = serde_json::from_value(matches.next()?.clone()).ok()?;
-        if matches.next().is_some() || template.action.is_empty() || !template.matches(tx) {
+        if !Template::select(plan, name)?.matches(tx) {
             return None;
         }
     }

@@ -70,6 +70,43 @@ reads action EffectFacts and omits the retired flag. The browser summary
 does not authorize parallel execution. Consumers still need resolved
 transaction evidence and must serialize unresolved cases.
 
+## Myelin reader check
+
+The five-action fixture above exposed a disagreement in the CellScript
+CKB adapter. Adding `spend` to `serial_required_actions` while leaving
+its individual admission unchanged gave `Disjoint` for two different
+inputs. The [adapter](../../../crates/cellscript-ckb-adapter/src/scheduler.rs)
+now returns `SerialRequired` for that plan. The unmodified fixture still
+permits disjoint inputs with independent identities. Its unselected
+`barrier` action has no effect on that pair.
+
+The CLI test compares the emitted sidecar with the ELF metadata and
+the [handoff contract](../../../integrations/myelin/cellscript-handoff-contract.json).
+It checks each action's effects, accesses, witness ABI and admission.
+The negative cases include omitted and duplicate barriers, an incorrect
+action count, a retired flat index alongside the current selector and
+changed whole-Cell range descriptors.
+
+In a separate checkout of Myelin `199f8dcc16fff906977fa72744f306c5ffdda902`,
+the optional `integrations/cellscript` workspace passed its five adapter
+tests on Rust 1.92.0. Its lock still requires metadata 72. To check the
+reader separately, the experiment used the verified ELF and unmodified
+metadata 82 from [26e10420](https://github.com/CellScript-Labs/CellScript/commit/26e10420668a6bcc2bee9643d41eee0b70e41510).
+The test populated the public `CompiledArtifact` with the observed file
+paths, BLAKE3 digests, schema versions, profile and compiler identity,
+then called `scheduler_template` for each action. The combined module
+stopped on the first missing top-level access index. Recompiling each
+action separately with both resource declarations and its original hint
+isolated the following results.
+
+| Actions | Myelin decoding result |
+| --- | --- |
+| `spend`, `read_pool`, `pay`, `hinted` | Missing `index` |
+| `barrier` | Missing `effect_class` |
+
+The reader produced no plan. This check did not install a compiler,
+change the Myelin lock or exercise a Myelin scheduler with a new pin.
+
 ## Record kind checks
 
 Native and browser metadata now take their record kind from
