@@ -12,7 +12,50 @@ const extended = rows.subarray(96)
 assert.equal(rows.length, 200)
 assert.deepEqual(derived.fixedStructContracts, literal.fixedStructContracts)
 
+const expected = [
+  ['kind', 8], ['owner', 8], ['selector', 8], ['recipient', 8],
+  ['amount', 8], ['bound', 8], ['price_limit', 16], ['closing_tick', 8],
+  ['steps', 8], ['gross', 8], ['payout', 8]
+]
+
+function projectSwap (sdk, schema, tape, start) {
+  const size = schema === multi ? 104 : 96
+  const check = (path, offset, width) => {
+    const field = sdk.fixedStructProjection(schema, path)
+    assert.deepEqual([field.offset, field.width], [offset, width])
+    const value = tape.subarray(start + offset, start + offset + width)
+    for (let available = 0; available <= size; available++) {
+      const selected = field.read(tape.subarray(0, start + available), start)
+      if (available < offset + width) assert.equal(selected, null)
+      else assert.deepEqual(Buffer.from(selected), value)
+    }
+    const source = Buffer.from(tape)
+    const selected = field.read(source, start)
+    source.fill(0xff)
+    assert.deepEqual(Buffer.from(selected), value)
+    assert.equal(field.read(tape, Number.MAX_SAFE_INTEGER), null)
+    return selected
+  }
+  let offset = 0
+  const fields = {}
+  for (const [name, width] of expected) {
+    fields[name] = check(schema === multi ? ['operation', name] : [name], offset, width)
+    offset += width
+  }
+  const operation = sdk.encodeFixedStructData(base, fields)
+  if (schema === multi) {
+    assert.deepEqual(check(['operation'], 0, 96), operation)
+    const pool = check(['pool'], 96, 8)
+    assert.deepEqual(Buffer.from(sdk.encodeFixedStructData(multi, { operation, pool })), tape.subarray(start, start + size))
+  } else {
+    assert.throws(() => sdk.fixedStructProjection(schema, ['pool']))
+    assert.deepEqual(Buffer.from(operation), tape.subarray(start, start + size))
+  }
+}
+
 function roundTrip (sdk) {
+  projectSwap(sdk, base, readFileSync('ordered.bin'), 168)
+  projectSwap(sdk, multi, readFileSync('multi.bin'), 288)
   const { fixedStructContracts: schemas, decodeFixedStructData: decode, encodeFixedStructData: encode } = sdk
   assert.equal(schemas[base].encoded_bytes, 96)
   assert.equal(schemas[multi].encoded_bytes, 104)
@@ -23,11 +66,6 @@ function roundTrip (sdk) {
   assert.deepEqual(Buffer.from(operation), ordered)
   assert.equal(Buffer.from(pool).readBigUInt64LE(), 1n)
   const fields = decode(base, operation)
-  const expected = [
-    ['kind', 8], ['owner', 8], ['selector', 8], ['recipient', 8],
-    ['amount', 8], ['bound', 8], ['price_limit', 16], ['closing_tick', 8],
-    ['steps', 8], ['gross', 8], ['payout', 8]
-  ]
   assert.deepEqual(Object.keys(fields), expected.map(([name]) => name))
   let start = 0
   for (const [name, length] of expected) {

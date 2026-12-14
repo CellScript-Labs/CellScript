@@ -83,6 +83,34 @@ published for the selected artifact. The Cell data catalog is separate.
 These codecs check physical layout only. The application still selects
 the correct witness, validates its enclosing format and checks authority.
 
+### Reading a field from a longer tape in the SDK
+
+Resolve the field path once for the selected artifact. Supply the
+bounded payload and the record's starting byte on each read. A field may
+be complete in a short record. For Multi Batch, the first 40 bytes
+already contain the entire amount. A caller can check that amount
+before deciding whether to require the pool at byte 96.
+
+```typescript
+const amount = sdk.fixedStructProjection("MultiBatchOperationWire", ["operation", "amount"]);
+const pool = sdk.fixedStructProjection("MultiBatchOperationWire", ["pool"]);
+const bytes = amount.read(tape, base);
+if (bytes === null) throw new Error("short amount");
+const value = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getBigUint64(0, true);
+if (value === 0n) throw new Error("zero amount");
+if (pool.read(tape, base) === null) throw new Error("short pool");
+```
+
+Rust uses `fixed_struct_projection(metadata, "MultiBatchOperationWire",
+&["operation", "amount"])?` and `amount.read(tape, base)?`. Rust borrows
+the chosen field and returns `None` on a short prefix. TypeScript copies
+the field and returns `null` on a short prefix. A path must name at least
+one field. An unknown path, an unsupported layout or a noncanonical
+selected boolean is an error. The TypeScript base must be a nonnegative
+safe integer. A read leaves all unselected fields unchecked and permits
+trailing bytes. Bound the slice to the selected payload before reading,
+especially when another WitnessArgs field follows it.
+
 ### Reading a DAO rate once
 
 When the protocol needs the rate and assigns an error to a missing header,

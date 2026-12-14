@@ -1,11 +1,42 @@
 //! Join the finance encoders, both fixed struct SDKs and the actual reader.
 //! Keep these exact-record codecs separate from lazy witness projections.
-use super::{check_fields, compile_program, observe, sdk_rows, CompileResult, CompilerDiagnostics, WIRE};
-use cellscript::fixed_cell_builder::{decode_fixed_struct_data, encode_fixed_struct_data};
+use super::{
+    check_fields, compile_program, failures::FIELDS, observe, sdk_rows, swap_tapes, CompileResult, CompilerDiagnostics, WIRE,
+};
+use cellscript::fixed_cell_builder::{decode_fixed_struct_data, encode_fixed_struct_data, fixed_struct_projection};
 use std::{fs, path::Path, process::Command};
 
 const BASE: &str = "BatchOperationWire";
 const MULTI: &str = "MultiBatchOperationWire";
+
+fn project_swap(program: &CompileResult, tape: &[u8], base: usize, width: usize) {
+    let ty = if width == 104 { MULTI } else { BASE };
+    let check = |path: &[&str], start: usize, end: usize| {
+        let projection = fixed_struct_projection(&program.metadata, ty, path).unwrap();
+        assert_eq!((projection.offset(), projection.width()), (start, end - start));
+        let expected = &tape[base + start..base + end];
+        for available in 0..=width {
+            let prefix = &tape[..base + available];
+            assert_eq!(projection.read(prefix, base).unwrap(), (available >= end).then_some(expected), "{ty} {path:?} {available}");
+        }
+        let selected = projection.read(tape, base).unwrap().unwrap();
+        assert_eq!(selected, expected);
+        assert_eq!(selected.as_ptr(), expected.as_ptr());
+        assert_eq!(projection.read(tape, usize::MAX).unwrap(), None);
+    };
+    for (field, start, end) in FIELDS {
+        if end > width {
+            assert!(fixed_struct_projection(&program.metadata, ty, &[field]).is_err());
+        } else if ty == MULTI && field != "pool" {
+            check(&["operation", field], start, end);
+        } else {
+            check(&[field], start, end);
+        }
+    }
+    if ty == MULTI {
+        check(&["operation"], 0, 96);
+    }
+}
 
 fn generate(root: &Path, name: &str, program: &CompileResult) {
     let file = root.join(format!("{name}.meta.json"));
@@ -53,6 +84,12 @@ fn named_widths_and_literals_generate_identical_batch_codecs_and_machine_reads()
 
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
+    for ((tape, base, width), filename) in swap_tapes().into_iter().zip(["ordered.bin", "multi.bin"]) {
+        for program in [&derived, &explicit] {
+            project_swap(program, &tape, base, width);
+        }
+        fs::write(root.join(filename), tape).unwrap();
+    }
     for (name, program) in [("derived", &derived), ("literal", &explicit)] {
         let metadata = &program.metadata;
         let base = decode_fixed_struct_data(metadata, BASE, &ordered).unwrap();

@@ -69,6 +69,16 @@ reject the other row's length. The VM receives the bytes returned by
 TypeScript, starting after a three-byte prefix. The observer expects
 25 consecutive word reads. This comparison awaits execution.
 
+Both SDKs also project every field from the second swap in the original
+Ordered and Multi tapes. For each field, the test supplies every prefix
+from zero available row bytes through the complete row, then the full
+tape with its proof suffix. A projected amount needs 40 bytes. The price
+needs 64, the nested operation 96 and the pool 104. Rust must return a
+slice at the input address and TypeScript must keep the result unchanged
+when the caller overwrites the input. The TypeScript encoder rebuilds
+both swap rows from those projections. Resolving a pool on Ordered must
+fail even when the tape contains enough proof bytes to fill a word.
+
 ## Returned bytes
 
 The VM observer uses the [checked call range](../../../crates/cellscript-artifact-checker/src/fixed_results.rs)

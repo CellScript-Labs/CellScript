@@ -752,12 +752,8 @@ fn wire_rows_match_sdk_and_handwritten_machine_reads() {
     }
 }
 
-#[test]
-fn second_swap_in_full_sdk_tapes_uses_the_trailing_witness_and_stops_before_proofs() {
-    use super::{
-        concentrated_settlement::STEP_BYTES,
-        concentrated_swaps::{Amount, Direction, Request},
-    };
+fn swap_tapes() -> [(Vec<u8>, usize, usize); 2] {
+    use super::concentrated_swaps::{Amount, Direction, Request};
 
     let request = Request {
         direction: Direction::BToA,
@@ -805,8 +801,13 @@ fn second_swap_in_full_sdk_tapes_uses_the_trailing_witness_and_stops_before_proo
     assert_eq!(word(shared, 72), 1);
     assert_eq!([word(shared, 80), word(shared, 88)], single.trades[0]);
 
-    for (tape, base, width) in [(single.tape, ordered_base, ordered::OPERATION_BYTES), (multiple.tape, multi_base, multi::ROW_BYTES)] {
-        assert_eq!(tape.len(), base + width + STEP_BYTES);
+    [(single.tape, ordered_base, ordered::OPERATION_BYTES), (multiple.tape, multi_base, multi::ROW_BYTES)]
+}
+
+#[test]
+fn second_swap_in_full_sdk_tapes_uses_the_trailing_witness_and_stops_before_proofs() {
+    for (tape, base, width) in swap_tapes() {
+        assert_eq!(tape.len(), base + width + super::concentrated_settlement::STEP_BYTES);
         let row = &tape[base..base + width];
         let offsets: Vec<_> = (base as u64..(base + width) as u64).step_by(8).collect();
         // Absolute witness 2 is outside the input list. Neither ordinary

@@ -135,9 +135,12 @@ pub(crate) fn fixed_struct_contracts(metadata: &CompileMetadata) -> Result<BTree
 }
 
 fn fixed_struct_contract(metadata: &CompileMetadata, ty: &str) -> Result<FixedCellContract> {
-    let records = struct_definitions(metadata)?;
+    resolve_fixed_struct(&struct_definitions(metadata)?, ty)
+}
+
+fn resolve_fixed_struct(records: &BTreeMap<&str, &TypeMetadata>, ty: &str) -> Result<FixedCellContract> {
     let definition = records.get(ty).ok_or_else(|| invalid("fixed struct is not present in this artifact"))?;
-    fixed_contract(definition, &records)?.ok_or_else(|| invalid("fixed struct type is not supported by this artifact"))
+    fixed_contract(definition, records)?.ok_or_else(|| invalid("fixed struct type is not supported by this artifact"))
 }
 
 fn fixed_contract(definition: &TypeMetadata, records: &BTreeMap<&str, &TypeMetadata>) -> Result<Option<FixedCellContract>> {
@@ -201,6 +204,62 @@ pub fn decode_fixed_struct_data<'data>(
     let contract = fixed_struct_contract(metadata, ty)?;
     let fields = contract.decode_fields(data)?;
     Ok(fields.into_iter().map(|(name, value)| (name.to_owned(), value)).collect())
+}
+
+/// A validated field path relative to the start of an ordinary fixed struct.
+/// Resolve once per artifact and reuse across records in the same encoding.
+#[derive(Debug, Clone)]
+pub struct FixedStructProjection {
+    offset: usize,
+    field: FixedCellFieldContract,
+}
+
+impl FixedStructProjection {
+    pub fn offset(&self) -> usize {
+        self.offset
+    }
+
+    pub fn width(&self) -> usize {
+        self.field.width as usize
+    }
+
+    /// Borrow only the selected field. A short prefix returns `None`, while
+    /// an invalid selected boolean is a decoding error. Supply the bounded
+    /// payload so an adjacent witness field cannot satisfy a short read.
+    pub fn read<'data>(&self, data: &'data [u8], base: usize) -> Result<Option<&'data [u8]>> {
+        let Some(value) = data.get(base..).and_then(|row| row.get(self.offset..)).and_then(|rest| rest.get(..self.width())) else {
+            return Ok(None);
+        };
+        if !is_canonical_field(&self.field, value) {
+            return Err(invalid("fixed record field width or boolean value is not canonical"));
+        }
+        Ok(Some(value))
+    }
+}
+
+/// Resolve a nonempty path through the artifact's fixed struct catalog.
+/// Sibling fields contribute their encoded widths but are never read.
+pub fn fixed_struct_projection(metadata: &CompileMetadata, ty: &str, path: &[&str]) -> Result<FixedStructProjection> {
+    let records = struct_definitions(metadata)?;
+    let mut record = resolve_fixed_struct(&records, ty)?;
+    let mut offset = 0usize;
+    for (index, &name) in path.iter().enumerate() {
+        let position =
+            record.fields.iter().position(|field| field.name == name).ok_or_else(|| invalid("unknown fixed struct field"))?;
+        // The declaring contract checked the entire encoded sum as u32.
+        let relative = record.fields[..position].iter().map(|field| field.width as usize).sum::<usize>();
+        offset = offset.checked_add(relative).ok_or_else(|| invalid("fixed struct field offset overflow"))?;
+        let selected = &record.fields[position];
+        if index + 1 == path.len() {
+            return Ok(FixedStructProjection { offset, field: selected.clone() });
+        }
+        let nested = resolve_fixed_struct(&records, &selected.ty)?;
+        if nested.encoded_bytes != selected.width {
+            return Err(invalid("nested struct size differs from its field width"));
+        }
+        record = nested;
+    }
+    Err(invalid("fixed struct projection requires a field path"))
 }
 
 fn encode_fixed_fields(contract: &FixedCellContract, fields: &BTreeMap<String, &[u8]>) -> Result<Vec<u8>> {

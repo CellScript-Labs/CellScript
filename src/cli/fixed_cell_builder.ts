@@ -69,6 +69,46 @@ export function decodeFixedStructData(type: string, data: Uint8Array): Readonly<
   return decodeFixedFields(requireFixedContract(fixedStructContracts, type), data);
 }
 
+export interface FixedStructProjection {
+  readonly offset: number;
+  readonly width: number;
+  /** Copy just this field from the bounded payload, or return null for a short prefix. */
+  read(data: Uint8Array, base: number): Uint8Array | null;
+}
+
+/** Resolve an ordinary struct field from the generated catalog once per layout. */
+export function fixedStructProjection(type: string, path: readonly string[]): FixedStructProjection {
+  let record = requireFixedContract(fixedStructContracts, type);
+  if (!Array.isArray(path) || !path.length) throw new Error("Fixed struct projection requires a field path");
+  let offset = 0;
+  for (let i = 0; i < path.length; i++) {
+    const name = path[i];
+    const position = record.fields.findIndex(field => field.name === name);
+    if (position < 0) throw new Error("Unknown fixed struct field");
+    for (let j = 0; j < position; j++) offset += record.fields[j].width;
+    const field = record.fields[position];
+    const width = field.width;
+    if (i + 1 === path.length) {
+      return Object.freeze({
+        offset, width,
+        read(data: Uint8Array, base: number): Uint8Array | null {
+          if (!(data instanceof Uint8Array) || !Number.isSafeInteger(base) || base < 0) {
+            throw new Error("Fixed struct projection requires bytes and a nonnegative safe offset");
+          }
+          if (offset + width > data.length - base) return null;
+          const start = base + offset;
+          const value = new Uint8Array(data.subarray(start, start + width));
+          if (!isCanonicalFixedField(field, value)) throw new Error("Fixed record field width or boolean value is not canonical");
+          return value;
+        }
+      });
+    }
+    record = requireFixedContract(fixedStructContracts, field.ty);
+    if (record.encoded_bytes !== width) throw new Error("Nested struct size differs from its field width");
+  }
+  throw new Error("Fixed struct projection requires a field path");
+}
+
 function decodeFixedFields(contract: FixedWireContract, data: Uint8Array): Readonly<Record<string, Uint8Array>> {
   if (!(data instanceof Uint8Array) || data.length === 0 || data.length !== contract.encoded_bytes) {
     throw new Error("Fixed record does not match the declared size");

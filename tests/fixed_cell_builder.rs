@@ -1,6 +1,6 @@
 #![cfg(feature = "cli")]
 use cellscript::fixed_cell_builder::{
-    decode_fixed_struct_data, encode_fixed_cell_data, encode_fixed_struct_data, fixed_cell_contracts,
+    decode_fixed_struct_data, encode_fixed_cell_data, encode_fixed_struct_data, fixed_cell_contracts, fixed_struct_projection,
 };
 use std::{collections::BTreeMap, process::Command};
 
@@ -11,6 +11,7 @@ pub resource Packet has store {
     large: u64, wide: u128, asset: Hash, owner: Address, bytes: [u8; 3],
 }
 pub struct Plain { id: u64, }
+pub struct Envelope { flag: bool, tag: u16, inner: Plain, trailer: u8, }
 pub resource Aggregate has store { value: Plain, }
 pub resource Dynamic has store { value: Vec<u8>, }
 pub resource __proto__ has store { value: u8, }
@@ -48,6 +49,28 @@ pub action inspect(witness terms: Terms) -> u64 { return terms.amount; }
     terms.fields[1].offset += 1;
     assert!(encode_fixed_struct_data(&metadata, "Terms", &fields).is_err());
     assert!(decode_fixed_struct_data(&metadata, "Terms", &wire).is_err());
+    assert!(fixed_struct_projection(&metadata, "Terms", &["amount"]).is_err());
+}
+
+#[test]
+fn fixed_projection_validates_the_declared_path_and_only_reads_the_selected_bytes() {
+    let metadata = cellscript::compile_metadata(SOURCE, cellscript::CellScriptEdition::Edition2027, None).unwrap();
+    let project = |path: &[&str]| fixed_struct_projection(&metadata, "Envelope", path);
+    let id = project(&["inner", "id"]).unwrap();
+    let flag = project(&["flag"]).unwrap();
+    assert_eq!((id.offset(), id.width()), (3, 8));
+    // The nested id is complete despite the invalid flag and missing trailer.
+    let bytes = [0xaa, 2, 0, 0, 19, 0, 0, 0, 0, 0, 0, 0];
+    assert_eq!(id.read(&bytes, 1).unwrap(), Some(&bytes[4..]));
+    assert_eq!(id.read(&bytes[..11], 1).unwrap(), None);
+    assert_eq!(id.read(&bytes, usize::MAX).unwrap(), None);
+    assert!(flag.read(&bytes, 1).is_err());
+    assert_eq!(flag.read(&bytes[..1], 1).unwrap(), None);
+    assert_eq!(flag.read(&[1], 0).unwrap(), Some([1].as_slice()));
+    for path in [&[][..], &["id"], &["inner", "missing"], &["flag", "id"], &["inner", "id", "id"]] {
+        assert!(project(path).is_err());
+    }
+    assert!(fixed_struct_projection(&metadata, "Aggregate", &["value", "id"]).is_err());
 }
 
 #[test]
@@ -189,6 +212,25 @@ assert.deepEqual(sdk.fixedCellContracts, v.contracts);
 const id = Uint8Array.of(19,0,0,0,0,0,0,0);
 assert.deepEqual(sdk.encodeFixedStructData('Plain', {id}), id);
 assert.deepEqual(sdk.decodeFixedStructData('Plain', id), {id});
+const project = path => sdk.fixedStructProjection('Envelope', path);
+const path = ['inner', 'id'];
+const nested = project(path);
+path[0] = 'flag';
+assert.deepEqual([nested.offset, nested.width], [3, 8]);
+assert.throws(() => { nested.offset = 0; });
+const envelope = Buffer.from([0xaa, 2, 0, 0, ...id]);
+assert.deepEqual(nested.read(envelope, 1), id);
+assert.equal(nested.read(envelope.subarray(0, 11), 1), null);
+assert.equal(nested.read(envelope, Number.MAX_SAFE_INTEGER), null);
+for (const offset of [-1, 0.5, NaN, Number.MAX_SAFE_INTEGER + 1]) assert.throws(() => nested.read(envelope, offset));
+const flag = project(['flag']);
+assert.throws(() => flag.read(envelope, 1));
+assert.equal(flag.read(envelope.subarray(0, 1), 1), null);
+assert.deepEqual(flag.read(Uint8Array.of(1), 0), Uint8Array.of(1));
+for (const bad of [[], 'flag', ['id'], ['inner','missing'], ['flag','id'], ['inner','id','id'], ['toString']]) {
+  assert.throws(() => project(bad));
+}
+assert.throws(() => sdk.fixedStructProjection('Aggregate', ['value','id']));
 assert.throws(() => sdk.decodeFixedStructData('Aggregate', id));
 assert.throws(() => sdk.encodeFixedStructData('Aggregate', {value:id}));
 assert.throws(() => sdk.decodeFixedStructData('toString', id));

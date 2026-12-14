@@ -4,7 +4,7 @@ use super::{
     compile_program, observe_path, sdk_rows, word, CompileResult, CompilerDiagnostics, Outcome, ProtocolFailureIdentity, WIRE,
 };
 
-const FIELDS: [(&str, usize, usize); 12] = [
+pub(super) const FIELDS: [(&str, usize, usize); 12] = [
     ("kind", 0, 8),
     ("owner", 8, 16),
     ("selector", 16, 24),
