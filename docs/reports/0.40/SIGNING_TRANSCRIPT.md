@@ -21,6 +21,13 @@ final packed bytes. The fixture uses native signature verification and
 checks the exact approved triples in JavaScript. A wallet integration
 must supply its own signature verifier and policy decision.
 
+The [CPC wire comparison](https://github.com/CellScript-Labs/cellscript-cobuild/tree/fd18caa87b9c93670efad1085a6eb4f79d8f5894/research/wire-widths-v17)
+rebuilt the manual and typed readers under both assurance modes. All
+four 24,448-byte ELFs were identical. The comparison also verified the
+main Type image hash and size for five signed transitions on each of
+the two recorded deployments. The signed transactions belong to the
+control. The typed source produced the same executable.
+
 To repeat, set `CELLSCRIPT_CPC_VERIFIER_ELF` to the built child with CKB
 data hash `1f55dc1cee96cfee4022a0ce9a6808c4d6056c460625b6f009a529d3c872f1f3`
 and run `cargo test --locked -p cellscript --test frozen_interface proof_routes:: -- --include-ignored`.
@@ -41,6 +48,11 @@ client rejected a substituted body with the original raw hash in every
 case. The offline replay matched process events, exit status and packed
 layouts byte for byte. Node admission and inclusion were observed during
 the fresh runs only.
+
+The [seven-entry Co-Build driver](https://github.com/CellScript-Labs/cellscript-cobuild/tree/5d918b433816175ae47929985ff7498e3d9342e2/research/checked-v17)
+now uses this verifier replay. Both the archived and fresh runs passed.
+The fresh pair is part of the [20-project node comparison](TRANSLATION_REPLAY.md#fresh-signed-transactions).
+Only the CPC entry of these seven ran on those two nodes.
 
 ## Evidence by layer
 

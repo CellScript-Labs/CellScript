@@ -1273,6 +1273,19 @@ for Developer and
 `9642a4c25e33573c2ed9a260284ee3995290e4e5a1025100e7a6e6d2c984e636`
 for Architect.
 
+The [Authoring v17 run](https://github.com/CellScript-Labs/CellScript/commit/1cc0aca72963cfc32ae3f50d6d7341f0986e9873)
+committed deployment, creation and split on each of two fresh private
+chains. Both modes produced the same 1,564-byte signed split with
+serialized transaction hash
+`0xbab8ec657b34c282b634aa441d8674c11ad8304bc971343e15fa822aa1e3608b`.
+The VM and node estimate agreed at 1,690,386 cycles. The paired check
+replayed one frozen Developer bundle and verified three Architect ELFs.
+The node report SHA-256 digests were
+`a7951c6506a66d4587deb4584d913c8a00cd23dd47c446daeeeb794499bc7520`
+for Developer and
+`a2312623cabead4cce5d7a6215be2e1ad38edbad0cc220e89dd9de987c099169`
+for Architect.
+
 ## Acceptance sequence
 
 Start with an existing signed financial composition and the matching

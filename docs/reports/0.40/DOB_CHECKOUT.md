@@ -29,6 +29,12 @@ The expected DOB revision is `e4654d579308eabbe082e9df2b4e6c75793c0035`.
 For the original failure, check out the parent at `79fe860d` before the
 submodule command in a separate fresh clone.
 
+On 15 December 2026 a fresh shallow clone of
+[7812136c](https://github.com/CellScript-Labs/CellScript/commit/7812136cf2273b874996b27d1c7c262fe1f76c24)
+over SSH initialized all four submodules recursively without a local
+reference repository. All gitlinks matched, the working tree stayed
+clean and the DOB schema, fixture and proof comparison above passed.
+
 ## Profile evidence
 
 [Compiler a42bb6bd](https://github.com/CellScript-Labs/CellScript/commit/a42bb6bdef103400144b76f69f51b2a77e034887)

@@ -1,5 +1,7 @@
 # Grand Translation signed receipt replay
 
+## Archived receipts
+
 All 20 project drivers passed offline with the [1cc0aca7 compiler](https://github.com/CellScript-Labs/CellScript/commit/1cc0aca72963cfc32ae3f50d6d7341f0986e9873).
 Each driver built its pinned translation in compiled and independent
 assurance modes. The 69 entry pairs reproduced their expected ELF digests
@@ -56,3 +58,59 @@ Separate runs cover [fresh CPC deployments](SIGNING_TRANSCRIPT.md#authoring-v17-
 and the [Force Bridge trial](https://github.com/CellScript-Labs/cellscript-force-bridge-eth/tree/c5749299027740f39345ac10af18dd1f324dbb57/research/checked-bytes-v17).
 The Force Bridge overlay failed its cost gate and remains outside the
 default application measured here.
+
+## Fresh signed transactions
+
+The same compiler and application revisions passed the fresh node runs
+for all 20 projects. The 21 disposable chains recorded 240 distinct
+committed transaction hashes and 461 checked rejection observations.
+These counts include setup, deployment, reference programs and mixed
+transactions. A rejected candidate can have several observations.
+The 69 entries count compiled pairs. Individual drivers exercise a
+subset of those entries on a node.
+
+| Project | Committed hashes | Rejection observations |
+| --- | ---: | ---: |
+| bitcoin-spv | 16 | 52 |
+| cells-contracts | 16 | 12 |
+| cobuild | 12 | 44 |
+| combine-lock | 4 | 12 |
+| did-contracts | 6 | 14 |
+| fiber | 12 | 16 |
+| force-bridge-eth | 22 | 18 |
+| ickb | 8 | 16 |
+| mldsa-falcon | 15 | 42 |
+| nervina-dex | 28 | 30 |
+| nft-scripts | 12 | 14 |
+| nostr-binding | 13 | 20 |
+| perun | 7 | 12 |
+| proxy-locks | 7 | 15 |
+| quantum-resistant-lock | 5 | 14 |
+| rgbpp | 18 | 46 |
+| session-kit | 13 | 19 |
+| spore | 13 | 31 |
+| time-scripts | 9 | 24 |
+| unique-cell | 4 | 10 |
+| Total | 240 | 461 |
+
+Each committed step matched its archived file and record path. Each
+had a positive cycle estimate. None of the 240 fresh hashes appeared
+in the archived set. Use a fixed transaction corpus for cost comparisons.
+The rejection labels, locations and exits agreed wherever recorded.
+Six [Cells Contracts controls](https://github.com/CellScript-Labs/cellscript-cells-contracts/blob/e11be4a69903cfdb9eca25649565777d9268781a/node/src/receipts.rs#L200-L215)
+bound a different program hash. The [account Type](https://github.com/CellScript-Labs/cellscript-cells-contracts/blob/e11be4a69903cfdb9eca25649565777d9268781a/node/src/main.rs#L251-L258)
+binds the deployment's oracle. For both the translated and original
+program, each control matched the Type of the corresponding seed output.
+
+For the fresh runs use the pinned drivers in the first table with one driver change. The
+[Co-Build replay](https://github.com/CellScript-Labs/cellscript-cobuild/tree/5d918b433816175ae47929985ff7498e3d9342e2/research/checked-v17)
+uses the finalized transaction and verifier process checks at the
+candidate compiler revision. It keeps the earlier 20 files as comparison
+controls and checks the 28 verifier receipt files separately. For the
+other 19 projects set `research/checked-v17/compiler.rev` to
+`1cc0aca72963cfc32ae3f50d6d7341f0986e9873` in a disposable copy.
+Leave the application, host and reference pins unchanged. Follow the
+driver prerequisites above, set `CKB_BIN` to the integration binary
+at `f7fa4436737756f97a24e254f22c13a36316ecea` and append `--fresh`.
+The local node binary SHA-256 was
+`4920513cd602d55393c860a20502a1b20b472a8d5b81d06f63579933585c21bb`.

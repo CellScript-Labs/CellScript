@@ -777,9 +777,10 @@ They do not change the bytes signed by an existing protocol.
 
 The [host controls](../crates/cellscript-ckb-adapter/src/protocol_bundle/tests/recovery/signing_sessions/proof.rs)
 cover two proof keys, changing signer counts, changed and unchanged
-messages, rollback and replay. Their execution is pending. The current
-CPC execution review still covers its fixed unanimous policy. A guest
-that selects signers by proof requires its own execution evidence.
+messages, rollback and replay. All nine host cases passed, including
+the import controls. The [conditional Type comparison](reports/0.40/SIGNING_TRANSCRIPT.md#authoring-v17-acceptance)
+executed both proof choices on CKB-VM. The deployed CPC policy
+requires unanimous approval and has separate node evidence.
 Multiple nested decisions and discovery of unlisted writers remain
 outside this interface.
 
@@ -871,9 +872,11 @@ candidate and call `finish()` before submission.
 
 The [extension fixture](../tests/support/proof_routes/extension.rs) changes
 four bytes in the wallet's `input_type` while preserving the locations
-of all Type seals. It expects the ordinary wallet to renew its approval
-and the Type to verify the same calls. This separation depends on the
-specific coverage of both participants. Execution is pending.
+of all Type seals. For both packet layouts and both builder modes, the
+session rejected the old wallet signature, retained the eligible Type
+approvals and accepted a new wallet signature. The VM verified the
+resulting transaction on both routes. This separation depends on the
+specific coverage of both participants.
 
 #### Reviewing the common request
 
@@ -979,7 +982,7 @@ the unsigned reservation takes 96 and a signed frame can occupy up to
 length. The wallet commits to the full extra WitnessArgs. The fixture
 rebuilds each digest from packed CKB fields, restores each checkpoint
 and checks a changed length in the Type group separately from the
-wallet. Both policies are pending execution controls.
+wallet. Both policies passed the [v17 VM comparison](reports/0.40/SIGNING_TRANSCRIPT.md#authoring-v17-acceptance).
 
 The VM case uses the [pinned Co-Build child](https://github.com/CellScript-Labs/cellscript-cobuild/tree/8ddf689c29bc03e29772634fa0f367fe4e5c139d/research/framed-cpc/verifier).
 Set `CELLSCRIPT_CPC_VERIFIER_ELF` to the release `cpc-verifier` built
