@@ -39,6 +39,8 @@ mod concentrated_tick_history;
 #[path = "../examples/finance_client/concentrated_tick_index.rs"]
 #[allow(dead_code)]
 mod concentrated_tick_index;
+#[path = "support/finance_batch_wire.rs"]
+mod finance_batch_wire;
 #[path = "support/finance_ledger.rs"]
 #[allow(dead_code)]
 mod ledger;

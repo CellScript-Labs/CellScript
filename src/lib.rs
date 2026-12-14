@@ -45,6 +45,7 @@ mod source_provenance;
 mod template_metadata;
 mod transaction_requirements;
 mod verifier_obligations;
+mod wire;
 
 #[cfg(not(feature = "wasm"))]
 use capability_metadata::{capability_proof_metadata, capability_registry_metadata, payload_enum_layout_metadata};

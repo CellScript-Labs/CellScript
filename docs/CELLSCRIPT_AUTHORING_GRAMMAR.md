@@ -410,6 +410,85 @@ a string literal, either `"raw"`, `"u32-le"` or `"u64-le"`. Use the same tuple
 arity for the entire list. The last two forms put the little-endian
 byte length immediately before that read, including a zero-length read.
 
+### Packed witness fields
+
+The [joint acceptance cases](../tests/support/finance_batch_wire.rs) for
+#149, #150 and #155 use ordinary v17 calls. They target two existing
+encodings and leave the deployed readers in place. Runtime and cost
+acceptance of these cases is pending.
+
+```cellscript
+struct BatchOperationWire has fixed, serializable {
+    kind: u64,
+    owner: u64,
+    selector: u64,
+    recipient: u64,
+    amount: u64,
+    bound: u64,
+    price_limit: u128,
+    closing_tick: u64,
+    steps: u64,
+    gross: u64,
+    payout: u64,
+}
+
+struct MultiBatchOperationWire has fixed, serializable {
+    operation: BatchOperationWire,
+    pool: u64,
+}
+
+const ORDERED_BYTES: u64 = encoded_size::<BatchOperationWire>();
+const MULTI_BYTES: u64 = encoded_size::<MultiBatchOperationWire>();
+```
+
+The packed width is the checked sum of field encodings in declaration
+order. No alignment or host padding is added. Ordered Batch occupies
+96 bytes. Multi Batch appends an eight-byte pool index at offset 96.
+Amounts and bounds stay unsigned 64-bit values on the wire.
+
+```cellscript
+let tape = source::input(proof_index);
+let amount = witness::view_at::<MultiBatchOperationWire>(tape, offset).operation.amount;
+let widened = amount as u128;
+```
+
+`view_at` requires an immediate field path. It emits only the selected
+field's logical reads. The example reads eight bytes at offset + 32.
+It does not require the pool index to be present. Selecting the nested
+`operation` alone reads its 96 bytes. A view cannot be stored or passed
+as a value. The original source or bounded Witness owner determines
+the coordinate and bounds. A runtime cache may fetch additional bytes
+without requiring them to be present.
+
+`witness::decode_at::<T>(tape, offset)` materializes all fields in
+declaration order, starting at the supplied offset. It neither probes the
+whole extent first nor rejects trailing bytes. A `u128` reads the low word
+before the high word. The first failing read retains the ordinary witness
+reader's error. Each argument is evaluated once, from left to right.
+
+```cellscript
+require wire::fits_at::<BatchOperationWire>(witness::size(tape), offset)
+    else Decode::Short;
+let operation = witness::decode_at::<BatchOperationWire>(tape, offset);
+```
+
+Use this explicit guard only where protocol order calls for a complete
+length check. `fits_at` checks `size >= width && offset <= size - width`.
+It reads no bytes and cannot authenticate the supplied extent. Use the
+size of the same raw witness or the same bounded field. A failing size
+query retains its own error. A false predicate selects the caller's
+declared error. Exact-length protocols must also reject a suffix.
+
+The initial record boundary accepts concrete local plain structs with
+`fixed, serializable` and no identity or validity policy. Width calculation
+also accepts fixed scalar encodings, arrays and tuples. The reader accepts
+unsigned integers, `Hash`, `[u8; 32]` and nested records of these values.
+Unsupported field decoders, recursive layouts, dynamic collections,
+references and unresolved shapes fail at compilation. A layout has a
+maximum depth of 32 and a budget of 1,024 expanded nodes. Widths must
+fit the compiler's checked fixed extent. A named size constant used as
+an array bound must have a concrete layout at constant resolution.
+
 ### Named unsigned bounds
 
 Unsigned bounds accept integer literals, constant paths and parenthesized

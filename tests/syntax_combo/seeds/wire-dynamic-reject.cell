@@ -1,0 +1,7 @@
+// audit: phase=reject_compile
+// audit: contains=wire access requires a fixed encoding
+module cellscript::audit::dynamic_wire;
+
+pub action inspect() {
+    require encoded_size::<Vec<u8>>() == 0;
+}

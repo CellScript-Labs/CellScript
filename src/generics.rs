@@ -138,6 +138,7 @@ impl RewriteContext {
 }
 
 struct Monomorphizer<'a> {
+    wire: crate::wire::Schemas<'a>,
     bound_resolver: &'a crate::resolve::ModuleResolver,
     bound_scope: String,
     module_name: String,
@@ -173,6 +174,7 @@ pub fn monomorphize_for_edition(module: &Module, edition: crate::CellScriptEditi
     // This single-source resolver supplies constant ownership only. Existing
     // declaration/template admission retains its own diagnostics and ordering.
     let mut constant_scope = module.clone();
+    crate::wire::fold_size_constants(&mut constant_scope);
     constant_scope.items.retain(|item| matches!(item, Item::Const(_) | Item::Use(_)));
     constant_scope.interface_templates.clear();
     resolver.register_module(constant_scope)?;
@@ -390,11 +392,12 @@ impl<'bounds> Monomorphizer<'bounds> {
     }
 
     fn new(
-        module: &Module,
+        module: &'bounds Module,
         _edition: crate::CellScriptEdition,
         bound_resolver: &'bounds crate::resolve::ModuleResolver,
     ) -> Result<Self> {
         let mut this = Self {
+            wire: crate::wire::Schemas::new(module),
             bound_resolver,
             bound_scope: module.name.clone(),
             module_name: module.name.clone(),
@@ -1712,7 +1715,29 @@ impl<'bounds> Monomorphizer<'bounds> {
         }
     }
 
+    fn rewrite_call_arguments(
+        &mut self,
+        call: &mut CallExpr,
+        substitution: &HashMap<String, Type>,
+        context: &mut RewriteContext,
+    ) -> Result<()> {
+        call.args = std::mem::take(&mut call.args)
+            .into_iter()
+            .map(|arg| self.rewrite_expr(arg, substitution, context))
+            .collect::<Result<Vec<_>>>()?;
+        call.type_args =
+            call.type_args.iter().map(|ty| self.rewrite_type(ty, substitution, call.span, context)).collect::<Result<Vec<_>>>()?;
+        Ok(())
+    }
+
     fn rewrite_expr(&mut self, expr: Expr, substitution: &HashMap<String, Type>, context: &mut RewriteContext) -> Result<Expr> {
+        if matches!(expr, Expr::FieldAccess(_))
+            && let Some((call, path)) = crate::wire::projection(&expr)
+        {
+            let mut call = call.clone();
+            self.rewrite_call_arguments(&mut call, substitution, context)?;
+            return self.wire.expand(crate::wire::VIEW, call, &path);
+        }
         match expr {
             Expr::Integer(_) | Expr::Bool(_) | Expr::String(_) | Expr::ByteString(_) | Expr::Identifier(_) => Ok(expr),
             Expr::Assign(mut value) => {
@@ -1727,18 +1752,17 @@ impl<'bounds> Monomorphizer<'bounds> {
             }
             Expr::Call(mut call) => {
                 call.func = Box::new(self.rewrite_expr(*call.func, substitution, context)?);
-                call.args =
-                    call.args.into_iter().map(|arg| self.rewrite_expr(arg, substitution, context)).collect::<Result<Vec<_>>>()?;
-                call.type_args = call
-                    .type_args
-                    .iter()
-                    .map(|ty| self.rewrite_type(ty, substitution, call.span, context))
-                    .collect::<Result<Vec<_>>>()?;
+                self.rewrite_call_arguments(&mut call, substitution, context)?;
 
                 let Expr::Identifier(path) = call.func.as_ref() else {
                     return Ok(Expr::Call(call));
                 };
                 let path = self.template_binding(path);
+                if matches!(path.as_str(), crate::wire::VIEW | crate::wire::DECODE | crate::wire::FITS)
+                    || (path == crate::wire::SIZE && !self.wire.local_size && !call.type_args.is_empty())
+                {
+                    return self.wire.expand(&path, call, &[]);
+                }
                 if path == "dao::try_input_accumulated_rate" {
                     // A direct match may be the only mention of Option in this callable.
                     let option = self.enqueue(TemplateKind::Enum, "Option", vec![Type::U64], call.span)?;

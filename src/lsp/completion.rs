@@ -90,7 +90,7 @@ impl LspServer {
             CompletionContext::Namespace { type_name } => {
                 // These built-in namespaces do not require a complete AST:
                 // completion commonly runs while `witness::` is unfinished.
-                if matches!(type_name.as_str(), "witness" | "ckb") {
+                if matches!(type_name.as_str(), "witness" | "wire" | "ckb") {
                     items.extend(self.member_completions(uri, &type_name));
                 }
                 if let Some(ast) = self.ast_cache.get(uri) {
@@ -102,6 +102,13 @@ impl LspServer {
             }
             CompletionContext::Expression => {
                 items.extend(self.keyword_completions(uri));
+                items.push(CompletionItem {
+                    label: "encoded_size".into(),
+                    kind: CompletionItemKind::Function,
+                    detail: Some("encoded_size::<T>() -> u64".into()),
+                    documentation: Some("Checked packed width of a fixed wire type in bytes.".into()),
+                    insert_text: Some("encoded_size::<${1:Record}>()".into()),
+                });
                 items.extend(self.type_completions());
                 if let (Some(ast), Some(content)) = (self.ast_cache.get(uri), self.documents.get(uri)) {
                     items.extend(self.symbol_completions(ast));
@@ -569,7 +576,29 @@ impl LspServer {
                 }
                 return items;
             }
+            "wire" => {
+                items.push(CompletionItem {
+                    label: "fits_at".into(),
+                    kind: CompletionItemKind::Function,
+                    detail: Some("wire::fits_at::<T>(size, offset) -> bool".into()),
+                    documentation: Some("Check the complete extent without reading any witness bytes.".into()),
+                    insert_text: Some("wire::fits_at::<${1:Record}>(${2:size}, ${3:offset})".into()),
+                });
+                return items;
+            }
             "witness" => {
+                for (name, suffix, description) in [
+                    ("view_at", ".${4:field}", "Read just the projected field at a packed byte offset."),
+                    ("decode_at", "", "Read a complete packed record in declaration order."),
+                ] {
+                    items.push(CompletionItem {
+                        label: name.into(),
+                        kind: CompletionItemKind::Function,
+                        detail: Some(format!("witness::{name}::<T>(view, offset)")),
+                        documentation: Some(description.into()),
+                        insert_text: Some(format!("witness::{name}::<${{1:Record}}>(${{2:view}}, ${{3:offset}}){suffix}")),
+                    });
+                }
                 items.push(CompletionItem {
                     label: "args".to_string(),
                     kind: CompletionItemKind::Function,

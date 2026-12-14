@@ -1,0 +1,369 @@
+//! Packed wire schemas are elaborated before type checking. A projection is
+//! syntax for an ordered exact read, never a pointer or a storable view.
+//! Use the existing witness primitives so source checks, bounded owners,
+//! failure locations, effects and the independent checker see the same calls.
+use crate::ast::{
+    BinaryExpr, BinaryOp, BindingPattern, CallExpr, CastExpr, Expr, Item, LetStmt, Module, Stmt, StructDef, StructInitExpr, Type,
+    ValueAbility,
+};
+use crate::error::{CompileError, Result, Span};
+use std::collections::HashMap;
+
+// Bound *expanded* fields as well as nesting: a small declaration DAG can
+// describe an exponentially large decoder.
+const MAX_NODES: usize = 1024;
+const MAX_DEPTH: usize = 32;
+
+pub(crate) const SIZE: &str = "encoded_size";
+pub(crate) const VIEW: &str = "witness::view_at";
+pub(crate) const DECODE: &str = "witness::decode_at";
+pub(crate) const FITS: &str = "wire::fits_at";
+
+pub(crate) struct Schemas<'a> {
+    records: HashMap<&'a str, &'a StructDef>,
+    next_binding: usize,
+    pub(crate) local_size: bool,
+}
+
+enum Layout<'a> {
+    Scalar(&'a Type, usize),
+    Record(&'a str, Vec<(&'a str, usize, Layout<'a>)>, usize),
+    Composite(usize),
+}
+
+impl Layout<'_> {
+    fn size(&self) -> usize {
+        match self {
+            Self::Scalar(_, size) | Self::Record(_, _, size) | Self::Composite(size) => *size,
+        }
+    }
+
+    fn project(&self, path: &[String], span: Span) -> Result<(&Self, usize)> {
+        let mut offset = 0;
+        let mut layout = self;
+        for name in path {
+            let Self::Record(_, fields, _) = layout else {
+                return Err(CompileError::new("wire projection requires a record field", span));
+            };
+            let Some((_, delta, child)) = fields.iter().find(|(field, _, _)| *field == name.as_str()) else {
+                return Err(CompileError::new(format!("unknown wire field '{name}'"), span));
+            };
+            // All children lie within the already checked root extent.
+            offset += delta;
+            layout = child;
+        }
+        Ok((layout, offset))
+    }
+}
+
+impl<'a> Schemas<'a> {
+    pub(crate) fn new(module: &'a Module) -> Self {
+        let records = module
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Struct(def) if def.type_params.is_empty() => Some((def.name.as_str(), def)),
+                _ => None,
+            })
+            .collect();
+        let local_size = module.items.iter().any(|item| match item {
+            Item::Use(stmt) => stmt.imports.iter().any(|import| import.alias.as_ref().unwrap_or(&import.name) == SIZE),
+            _ => item.name() == Some(SIZE),
+        });
+        Self { records, next_binding: 0, local_size }
+    }
+
+    fn layout<'t>(&'t self, ty: &'t Type, span: Span, depth: usize, remaining: &mut usize) -> Result<Layout<'t>> {
+        if depth > MAX_DEPTH || *remaining == 0 {
+            return Err(CompileError::new("recursive or oversized fixed wire layout", span));
+        }
+        *remaining -= 1;
+        let child = |ty: &'t Type, remaining: &mut usize| self.layout(ty, span, depth + 1, remaining);
+        let extent = |value: Option<usize>| {
+            crate::ir::checked_fixed_size(value).map_err(|mut error| {
+                error.span = span;
+                error
+            })
+        };
+        match ty {
+            Type::Named(name) => {
+                let def = self.records.get(name.as_str()).ok_or_else(|| {
+                    CompileError::new(format!("'{name}' must be a local concrete fixed, serializable wire struct"), span)
+                })?;
+                if !def.abilities.contains(&ValueAbility::Fixed)
+                    || !def.abilities.contains(&ValueAbility::Serializable)
+                    || def.validity.is_some()
+                    || def.type_id.is_some()
+                    || def.capacity_floor.is_some()
+                    || def.default_hash_type.is_some()
+                    || def.fields.is_empty()
+                {
+                    return Err(CompileError::new(format!("'{name}' must be a nonempty plain struct with fixed, serializable"), span));
+                }
+                let mut size = 0usize;
+                let mut fields = Vec::new();
+                for field in &def.fields {
+                    let layout = child(&field.ty, remaining)?;
+                    let offset = size;
+                    size = extent(offset.checked_add(layout.size()))?;
+                    fields.push((field.name.as_str(), offset, layout));
+                }
+                Ok(Layout::Record(&def.name, fields, size))
+            }
+            Type::Array(element, count) => {
+                let size = extent(child(element, remaining)?.size().checked_mul(*count))?;
+                if **element == Type::U8 && *count == 32 {
+                    Ok(Layout::Scalar(ty, size))
+                } else {
+                    Ok(Layout::Composite(size))
+                }
+            }
+            Type::Tuple(items) => {
+                let mut size = 0usize;
+                for item in items {
+                    size = extent(size.checked_add(child(item, remaining)?.size()))?;
+                }
+                Ok(Layout::Composite(size))
+            }
+            Type::U8
+            | Type::U16
+            | Type::U32
+            | Type::U64
+            | Type::U128
+            | Type::Hash
+            | Type::Address
+            | Type::Bool
+            | Type::I32
+            | Type::Unit => {
+                let size = crate::ir::validate_fixed_layout(&crate::ir::ast_type_to_ir(ty))?
+                    .ok_or_else(|| CompileError::new("unknown fixed wire width", span))?;
+                Ok(Layout::Scalar(ty, size))
+            }
+            _ => Err(CompileError::new("wire access requires a fixed encoding, not a dynamic, borrowed or unresolved type", span)),
+        }
+    }
+
+    pub(crate) fn expand(&mut self, name: &str, call: CallExpr, path: &[String]) -> Result<Expr> {
+        let span = call.span;
+        let [ty] = call.type_args.as_slice() else {
+            return Err(CompileError::new(format!("{name} requires exactly one explicit wire type"), span));
+        };
+        if !call.arg_labels.is_empty() {
+            return Err(CompileError::new(format!("{name} takes positional arguments"), span));
+        }
+        if name == VIEW && path.is_empty() {
+            return Err(CompileError::new("project a field directly from witness::view_at or use witness::decode_at", span));
+        }
+        let binding = self.next_binding;
+        self.next_binding += 1;
+        let mut remaining = MAX_NODES;
+        let root = self.layout(ty, span, 0, &mut remaining)?;
+        let width = Expr::Integer(root.size() as u128);
+        if name == SIZE {
+            if !call.args.is_empty() {
+                return Err(CompileError::new("encoded_size takes no value arguments", span));
+            }
+            return Ok(width);
+        }
+        let [source, offset]: [Expr; 2] = call
+            .args
+            .try_into()
+            .map_err(|_| CompileError::new(format!("{name} expects two arguments including a u64 byte offset"), span))?;
+        // Capture each argument exactly once, in source order, before reading
+        // any byte. '$' cannot occur in a user identifier.
+        let mut prefix = Vec::new();
+        let simple = name != FITS && matches!(offset, Expr::Integer(_) | Expr::Identifier(_)) && matches!(source, Expr::Identifier(_));
+        let mut capture = |label: &str, value: Expr, ty: Option<Type>| {
+            if simple {
+                return value;
+            }
+            let name = format!("$wire{binding}_{label}");
+            prefix.push(Stmt::Let(LetStmt {
+                failure: None,
+                pattern: BindingPattern::Name(name.clone()),
+                ty,
+                value,
+                is_mut: false,
+                span,
+            }));
+            Expr::Identifier(name)
+        };
+        let source = capture("source", source, (name == FITS).then_some(Type::U64));
+        let offset = capture("offset", offset, Some(Type::U64));
+        let reader = Reader { source, offset, span };
+        let result = if name == FITS {
+            // Keep subtraction in the short-circuited arm. No wraparound
+            // for a malicious offset, and no witness access here.
+            let room = reader.binary(BinaryOp::Ge, reader.source.clone(), width.clone());
+            let end = reader.binary(BinaryOp::Sub, reader.source.clone(), width);
+            let within = reader.binary(BinaryOp::Le, reader.offset.clone(), end);
+            reader.binary(BinaryOp::And, room, within)
+        } else {
+            let (selected, start) = root.project(path, span)?;
+            reader.read(selected, start)?
+        };
+        if prefix.is_empty() {
+            return Ok(result);
+        }
+        prefix.push(Stmt::Expr(result));
+        Ok(Expr::Block(prefix))
+    }
+}
+
+/// The bound resolver runs before callable specialization. Supply it with
+/// concrete size constants for array lengths and policy bounds. Leave
+/// unresolved expressions to the ordinary scoped diagnostic path.
+pub(crate) fn fold_size_constants(module: &mut Module) {
+    fn contains_size(expr: &Expr, depth: usize) -> bool {
+        if depth > 64 {
+            return false;
+        }
+        match expr {
+            Expr::Call(call) => matches!(call.func.as_ref(), Expr::Identifier(name) if name == SIZE),
+            Expr::Binary(binary) => contains_size(&binary.left, depth + 1) || contains_size(&binary.right, depth + 1),
+            _ => false,
+        }
+    }
+
+    fn fold(expr: &mut Expr, schemas: &mut Schemas<'_>, depth: usize) {
+        if depth > 64 {
+            return;
+        }
+        match expr {
+            Expr::Call(call) if matches!(call.func.as_ref(), Expr::Identifier(name) if name == SIZE) => {
+                if let Ok(size) = schemas.expand(SIZE, call.clone(), &[]) {
+                    *expr = size;
+                }
+            }
+            Expr::Binary(binary) => {
+                fold(&mut binary.left, schemas, depth + 1);
+                fold(&mut binary.right, schemas, depth + 1);
+            }
+            _ => {}
+        }
+    }
+
+    let mut schemas = None;
+    let mut replacements = Vec::new();
+    for (index, item) in module.items.iter().enumerate() {
+        let Item::Const(def) = item else { continue };
+        if !contains_size(&def.value, 0) {
+            continue;
+        }
+        let catalog = schemas.get_or_insert_with(|| Schemas::new(module));
+        if catalog.local_size {
+            return;
+        }
+        let mut value = def.value.clone();
+        fold(&mut value, catalog, 0);
+        replacements.push((index, value));
+    }
+    for (index, value) in replacements {
+        if let Item::Const(def) = &mut module.items[index] {
+            def.value = value;
+        }
+    }
+}
+
+struct Reader {
+    source: Expr,
+    offset: Expr,
+    span: Span,
+}
+
+impl Reader {
+    fn binary(&self, op: BinaryOp, left: Expr, right: Expr) -> Expr {
+        Expr::Binary(BinaryExpr { op, left: Box::new(left), right: Box::new(right), span: self.span })
+    }
+
+    fn cast(&self, value: Expr, ty: Type) -> Expr {
+        Expr::Cast(CastExpr { expr: Box::new(value), ty, span: self.span })
+    }
+
+    fn call(&self, name: &str, args: Vec<Expr>) -> Expr {
+        Expr::Call(CallExpr {
+            func: Box::new(Expr::Identifier(name.into())),
+            type_args: Vec::new(),
+            arg_spans: vec![self.span; args.len()],
+            args,
+            arg_labels: Vec::new(),
+            span: self.span,
+        })
+    }
+
+    fn exact(&self, name: &str, start: usize) -> Expr {
+        let offset = if start == 0 {
+            self.offset.clone()
+        } else {
+            self.binary(BinaryOp::Add, self.offset.clone(), Expr::Integer(start as u128))
+        };
+        self.call(name, vec![self.source.clone(), offset])
+    }
+
+    fn read(&self, layout: &Layout<'_>, start: usize) -> Result<Expr> {
+        if let Layout::Record(name, fields, _) = layout {
+            let mut values = Vec::with_capacity(fields.len());
+            for (field, delta, child) in fields {
+                values.push(((*field).to_owned(), self.read(child, start + delta)?));
+            }
+            return Ok(Expr::StructInit(StructInitExpr {
+                ty: (*name).to_owned(),
+                type_args: Vec::new(),
+                base: None,
+                fields: values,
+                span: self.span,
+            }));
+        }
+        Ok(match layout {
+            Layout::Scalar(Type::U8, _) => self.cast(self.exact("witness::byte", start), Type::U8),
+            Layout::Scalar(Type::U16, _) => {
+                let lo = self.exact("witness::byte", start);
+                let hi = self.exact("witness::byte", start + 1);
+                let high = self.binary(BinaryOp::Mul, hi, Expr::Integer(256));
+                self.cast(self.binary(BinaryOp::Add, lo, high), Type::U16)
+            }
+            Layout::Scalar(Type::U32, _) => self.cast(self.exact("witness::u32_le", start), Type::U32),
+            Layout::Scalar(Type::U64, _) => self.exact("witness::u64_le", start),
+            Layout::Scalar(Type::U128, _) => {
+                let lo = self.cast(self.exact("witness::u64_le", start), Type::U128);
+                let hi = self.cast(self.exact("witness::u64_le", start + 8), Type::U128);
+                let high = self.binary(BinaryOp::Mul, hi, Expr::Integer(1u128 << 64));
+                self.binary(BinaryOp::Add, lo, high)
+            }
+            Layout::Scalar(Type::Array(_, 32), _) => self.exact("witness::bytes32", start),
+            Layout::Scalar(Type::Hash, _) => self.call("Hash::from_bytes", vec![self.exact("witness::bytes32", start)]),
+            _ => {
+                return Err(CompileError::new(
+                    "wire reads support unsigned integers, Hash, [u8; 32] and nested wire records",
+                    self.span,
+                ))
+            }
+        })
+    }
+}
+
+/// Keep the entire projection until its root has been identified. Lowering
+/// the inner member first would eagerly read siblings of the selected leaf.
+pub(crate) fn projection(expr: &Expr) -> Option<(&CallExpr, Vec<String>)> {
+    let mut current = expr;
+    let mut depth = 0;
+    while let Expr::FieldAccess(field) = current {
+        if depth >= MAX_DEPTH {
+            return None;
+        }
+        depth += 1;
+        current = &field.expr;
+    }
+    let Expr::Call(call) = current else { return None };
+    if !matches!(call.func.as_ref(), Expr::Identifier(name) if name == VIEW) {
+        return None;
+    }
+    let mut path = Vec::with_capacity(depth);
+    let mut current = expr;
+    while let Expr::FieldAccess(field) = current {
+        path.push(field.field.clone());
+        current = &field.expr;
+    }
+    path.reverse();
+    Some((call, path))
+}
