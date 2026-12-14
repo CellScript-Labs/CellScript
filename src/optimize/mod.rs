@@ -98,7 +98,14 @@ pub struct Optimizer {
 struct InlineFunction {
     params: Vec<String>,
     body: Expr,
-    constant_only: bool,
+    mode: InlineMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InlineMode {
+    Total,
+    ConstantU64,
+    LiteralBytes(usize),
 }
 
 impl Optimizer {
@@ -625,7 +632,7 @@ impl Optimizer {
     fn seed_inline_functions(&mut self, module: &Module) {
         self.inline_functions.clear();
         // Candidates form an acyclic, module-local closure. A partial helper
-        // may be specialized only for literal u64 arguments and only when the
+        // may be specialized only for literal arguments and only when the
         // entire result becomes a literal. Its checked operations never move
         // into a caller's possibly narrower/wider contextual numeric type.
         loop {
@@ -634,10 +641,7 @@ impl Optimizer {
                 let Item::Function(function) = item else { continue };
                 if self.inline_functions.contains_key(&function.name)
                     || !function.type_params.is_empty()
-                    || function
-                        .params
-                        .iter()
-                        .any(|param| param.is_mut || param.is_ref || param.is_read_ref || !matches!(param.ty, Type::U64 | Type::Bool))
+                    || function.params.iter().any(|param| param.is_mut || param.is_ref || param.is_read_ref)
                     || !matches!(function.return_type, Some(Type::U64 | Type::Bool))
                 {
                     continue;
@@ -646,6 +650,20 @@ impl Optimizer {
                     continue;
                 };
                 let params = function.params.iter().map(|param| param.name.clone()).collect::<Vec<_>>();
+                if let [param] = function.params.as_slice()
+                    && let Type::Array(element, len) = &param.ty
+                    && **element == Type::U8
+                    && function.return_type == Some(Type::U64)
+                    && self.diagnostics.enabled(OptimizationPass::ConstantFolding)
+                {
+                    let mode = InlineMode::LiteralBytes(*len);
+                    self.inline_functions.insert(function.name.clone(), InlineFunction { params, body, mode });
+                    changed = true;
+                    continue;
+                }
+                if function.params.iter().any(|param| !matches!(param.ty, Type::U64 | Type::Bool)) {
+                    continue;
+                }
                 let captures = self.scopes[0]
                     .iter()
                     .filter(|(name, _)| !params.contains(name))
@@ -662,7 +680,8 @@ impl Optimizer {
                 {
                     continue;
                 }
-                self.inline_functions.insert(function.name.clone(), InlineFunction { params, body, constant_only });
+                let mode = if constant_only { InlineMode::ConstantU64 } else { InlineMode::Total };
+                self.inline_functions.insert(function.name.clone(), InlineFunction { params, body, mode });
                 changed = true;
             }
             if !changed {
@@ -680,13 +699,22 @@ impl Optimizer {
         if function.params.len() != args.len() || args.iter().any(|arg| !expr_is_pure_inlineable(arg, &self.pure_functions)) {
             return Ok(None);
         }
-        if function.constant_only && args.iter().any(|arg| !matches!(self.try_eval_const(arg), Some(ConstValue::U64(_)))) {
+        if let InlineMode::LiteralBytes(len) = function.mode {
+            let [Expr::ByteString(bytes)] = args else { return Ok(None) };
+            if bytes.len() != len {
+                return Ok(None);
+            }
+            return Ok(fold_byte_reduction(&function.body, &function.params[0], bytes).map(|n| Expr::Integer(n.into())));
+        }
+        if function.mode == InlineMode::ConstantU64
+            && args.iter().any(|arg| !matches!(self.try_eval_const(arg), Some(ConstValue::U64(_))))
+        {
             return Ok(None);
         }
         let substitutions = function.params.into_iter().zip(args.iter().cloned()).collect::<HashMap<_, _>>();
         let substituted = substitute_expr(&function.body, &substitutions);
         let optimized = self.optimize_expr(&substituted)?;
-        if function.constant_only && !matches!(self.try_eval_const(&optimized), Some(ConstValue::U64(_))) {
+        if function.mode == InlineMode::ConstantU64 && !matches!(self.try_eval_const(&optimized), Some(ConstValue::U64(_))) {
             return Ok(None);
         }
         Ok(Some(optimized))
@@ -812,6 +840,30 @@ fn expr_is_closed_inline_candidate(expr: &Expr, params: &[String], functions: &H
         // Substitution does not implement alpha-renaming or local type
         // inference. Binding scopes, schema operations and casts stay calls.
         _ => false,
+    }
+}
+
+// Evaluate the entire helper in its declared width. Do not substitute an
+// untyped integer for an intermediate byte, or erase a checked failure.
+fn fold_byte_reduction(expr: &Expr, param: &str, bytes: &[u8]) -> Option<u64> {
+    match expr {
+        Expr::Integer(n) => u64::try_from(*n).ok(),
+        Expr::Cast(cast) if cast.ty == Type::U64 => {
+            let Expr::Index(read) = cast.expr.as_ref() else { return None };
+            let Expr::Identifier(name) = read.expr.as_ref() else { return None };
+            let Expr::Integer(index) = read.index.as_ref() else { return None };
+            if name != param {
+                return None;
+            }
+            bytes.get(usize::try_from(*index).ok()?).copied().map(u64::from)
+        }
+        Expr::Binary(binary) => {
+            let left = ConstValue::U64(fold_byte_reduction(&binary.left, param, bytes)?);
+            let right = ConstValue::U64(fold_byte_reduction(&binary.right, param, bytes)?);
+            let ConstValue::U64(value) = fold_binary(binary.op, &left, &right)? else { return None };
+            Some(value)
+        }
+        _ => None,
     }
 }
 

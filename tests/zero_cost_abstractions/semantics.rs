@@ -7609,3 +7609,47 @@ fn inlined_extent_guards_preserve_the_failure_path_and_the_single_read() {
         check_pair(&rejected, "invalid", 0, 1, false);
     }
 }
+
+#[test]
+fn literal_byte_words_cost_the_same_as_packed_integers_and_preserve_failure_order() {
+    let case = Case {
+        name: "literal_words",
+        declarations: "",
+        parameters: "witness tag: u64",
+        helper: r#"private fn word(bytes: [u8; 4]) -> u64 {
+            return bytes[0] as u64 + (bytes[1] as u64) * 256 +
+                   (bytes[2] as u64) * 65536 + (bytes[3] as u64) * 16777216;
+        }"#,
+        inline: "require tag == 0x6c707061;",
+        abstraction: r#"require tag == word(b"appl");"#,
+        inputs: vec![
+            Input { arguments: vec![Arg::U64(0x6c707061)], exit_code: 0 },
+            Input { arguments: vec![Arg::U64(0x6170706c)], exit_code: ASSERTION },
+        ],
+    };
+    let standard = CompilerDiagnostics::default();
+    let packed = measure(&case, false, standard);
+    let folded = measure(&case, true, standard);
+    assert_eq!(packed.text_bytes, folded.text_bytes);
+    assert_eq!(packed.success_cycles, folded.success_cycles);
+    let partial = Case {
+        helper: r#"private fn quotient(bytes: [u8; 2]) -> u64 {
+            return (bytes[0] as u64) / (bytes[1] as u64);
+        }
+        private fn advance(bytes: [u8; 1]) -> u64 {
+            return (bytes[0] as u64) + 18446744073709551615;
+        }"#,
+        abstraction: r#"require tag != 0;
+            require advance(b"\x01") == 0;
+            if tag == 1 { require quotient(b"A\x00") > 0; }"#,
+        inputs: [ASSERTION, DIVISION, 0]
+            .into_iter()
+            .enumerate()
+            .map(|(tag, exit_code)| Input { arguments: vec![Arg::U64(tag as u64)], exit_code })
+            .collect(),
+        ..case
+    };
+    for diagnostics in [standard, standard.without(OptimizationPass::ConstantFolding), CompilerDiagnostics::without_optimizations()] {
+        measure(&partial, true, diagnostics);
+    }
+}

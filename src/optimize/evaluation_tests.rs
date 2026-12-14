@@ -260,3 +260,40 @@ pub action check(witness divisor: u64, witness value: u64) {
         }
     }
 }
+
+#[test]
+fn checked_byte_reductions_require_a_complete_literal_and_both_passes() {
+    let source = r#"module packed;
+fn pair(bytes: [u8; 2]) -> u64 {
+    return (bytes[0] as u64) * 256 + bytes[1] as u64;
+}
+fn divide(bytes: [u8; 2]) -> u64 {
+    return (bytes[0] as u64) / (bytes[1] as u64);
+}
+fn overflowing(bytes: [u8; 2]) -> u64 {
+    return (bytes[0] as u64) + 18446744073709551615;
+}
+pub action run(witness value: [u8; 2]) -> u64 {
+    let a = divide(b"\x80\x00");
+    let b = overflowing(b"\xff\x00");
+    let c = pair(value);
+    return pair(b"\xff\x01");
+}"#;
+    let standard = CompilerDiagnostics::default();
+    for policy in [standard, standard.without(OptimizationPass::Inlining), standard.without(OptimizationPass::ConstantFolding)] {
+        let mut module = crate::frontend::parse(source, CellScriptEdition::Edition2027).unwrap();
+        crate::types::check(&module).unwrap();
+        optimize_module(&mut module, policy.without(OptimizationPass::DeadCode)).unwrap();
+        crate::types::check(&module).unwrap();
+        let body = &action(&module).body;
+        for stmt in &body[..3] {
+            assert!(matches!(stmt, Stmt::Let(LetStmt { value: Expr::Call(_), .. })));
+        }
+        let Stmt::Return(ReturnStmt { value: Some(value), .. }) = &body[3] else { panic!("missing return") };
+        if policy == standard {
+            assert!(matches!(value, Expr::Integer(0xff01)), "{value:?}");
+        } else {
+            assert!(matches!(value, Expr::Call(_)));
+        }
+    }
+}

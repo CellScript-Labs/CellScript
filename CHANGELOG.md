@@ -4,7 +4,8 @@
 
 Byte literals keep their fixed length through indexing and helper inlining.
 An in-range constant index selects a byte directly. A dynamic index uses
-the same bounds check as a named byte array.
+the same bounds check as a named byte array. A [fixed byte helper](docs/CELLSCRIPT_AUTHORING_GRAMMAR.md#fixed-byte-construction)
+can pack a literal word at compile time while keeping the source in wire order.
 
 [Zero-argument EXEC](docs/CELLSCRIPT_TRUSTED_EXTERNAL_VERIFIERS.md#source-surface)
 lets a caller name just the dependency and the expected code hash.

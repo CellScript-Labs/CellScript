@@ -369,6 +369,22 @@ Byte string literals support the same indexing as named fixed arrays.
 For example, `b"das"[2]` selects the byte `115`. When a helper receives
 a byte literal, a dynamic index still checks the actual array length.
 
+To compare a little-endian word against a readable tag, give the helper
+one fixed byte parameter and widen each byte before combining the terms.
+
+```cellscript
+private fn word(bytes: [u8; 4]) -> u64 {
+    return bytes[0] as u64 + (bytes[1] as u64) * 256 +
+           (bytes[2] as u64) * 65536 + (bytes[3] as u64) * 16777216;
+}
+```
+
+With inlining and constant folding enabled, `word(b"appl")` gives
+`0x6c707061` at compile time. This optimization requires a complete
+literal of the declared length and a fully evaluable `u64` expression.
+If an index is out of range, an operation exceeds that width or a divisor
+is zero, the compiler leaves the evaluation to the ordinary lowering path.
+
 Use `bytes::concat(raw, b"\x00\x00\x00\x80")` to append four bytes to a
 fixed byte array. A 32-byte `raw` gives exactly `[u8; 36]`. Convert a digest
 explicitly with `digest.0`. Each of two or more operands must have type
