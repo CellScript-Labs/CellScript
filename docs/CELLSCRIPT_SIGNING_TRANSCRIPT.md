@@ -583,6 +583,14 @@ the local value. Ordinary SDK unlockers must still leave frozen slots intact.
 
 ### Submitting an authorized transaction
 
+Preparation captures a private commitment over the admitted materialization
+and every public field of the ready-to-sign record. Session construction,
+proof route selection, CPC planning, prepared builder lookup and SDK
+unlocking check that commitment before dispatch. Editing the network,
+assurance, resolved input count or verified dependency count invalidates
+the preparation. A new preparation still has to pass the extension policy
+before reusing an approval.
+
 The [RPC stages](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/node.rs)
 retain the client, transaction, signing receipt and admitted materialization.
 Each stage compares the connected chain ID and genesis hash with the
@@ -605,6 +613,31 @@ the requested depth. It recalculates both the raw hash and the hash of the
 complete packed transaction, including witnesses. A missing body or a
 different witness cannot confirm this submission. The confirmation records
 the observed depth and any reorgs seen while polling.
+
+### Recovering an interrupted submission
+
+Use `accepted.submit_with_recovery(&mut recovery, persist)` after binding
+the same candidate to `ProtocolBundleRecovery`. The tracker compares the
+preparation and materialization to the finalized session. It retains the
+local pool response, the exact transaction and the signing receipt
+commitment. It never treats a protocol-owned raw seal as an SDK Lock edit.
+
+The persistence callback receives a `RecoverySubmissionSnapshot`. Store
+its identity and both packed transactions, protect `snapshot.commitment()?`
+separately, and return the protected commitment only after durable storage
+succeeds. This is the recovery identity commitment. It covers the signing
+receipt commitment, operation intent, attempt, policy, network and both
+transaction hashes. A receipt commitment by itself cannot acknowledge
+persistence. The library cannot prove the durability of a caller's store.
+
+Persistence failure leaves the tracker signed and the send unattempted.
+Only the original approval and admission can retry persistence. After
+dispatch starts, a transport error or a wrong reply hash leaves the
+tracker in `SubmissionUnknown`. Follow the original transaction. Restoring
+a [v2 journal](CELLSCRIPT_FINANCE_RECOVERY.md#durable-original-attempt-journal)
+creates an observer with no signing or submission methods. It checks the
+signed witness bytes both on inclusion and on the recheck after reading
+the chain tip. Losing a reply never authorizes a replacement.
 
 ### Resuming a session
 

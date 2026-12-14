@@ -768,6 +768,11 @@ pool, the submitted hash and the body of a committed transaction. The
 last case keeps the raw hash and the length of each witness unchanged.
 The Type fixtures compare
 the receipt with the signed VM observation and the actual packed ranges.
+The [recovery controls](../../../crates/cellscript-ckb-adapter/src/protocol_bundle/tests/recovery/signing_sessions/raw/recovery.rs)
+use synthetic admission and inclusion responses. They cover a changed
+preparation, failed persistence, a lost reply, a second attempted send,
+same-hash witness substitution, a changed inclusion and an unchanged raw
+SDK slot. These cases and both Finance node recovery paths await execution.
 The [Co-Build recorder and independent comparison](https://github.com/CellScript-Labs/cellscript-cobuild/tree/2f191dbecbad9f5aeebfa83c10a9620d8d8f7a81/research/verifier-exits-v17)
 pin compiler `056cebeb`. They target the original CPC Type, two assurance
 modes, compact and full placeholders, and the extended rotation. Each

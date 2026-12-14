@@ -69,6 +69,7 @@ impl ProtocolBundleReadyToSignEvidence {
     /// Supply the hash returned by trusted local admission and the matching
     /// generated builder. The two assurance modes have distinct manifests.
     pub fn signing_sites(&self, admitted_bundle_hash: &str, artifact: &str, manifest: &[u8]) -> Result<SigningSites> {
+        self.validate_identity()?;
         SigningSites::admit(&self.signing_builders, &self.bundle_hash, admitted_bundle_hash, artifact, manifest)
     }
 }
@@ -138,6 +139,7 @@ impl SigningSites {
         executable: [u8; 32],
         interface: [u8; 32],
     ) -> Result<Vec<&Site>> {
+        prep.validate_identity()?;
         let binding = &self.binding;
         ensure!(
             binding.bundle_hash == prep.bundle_hash

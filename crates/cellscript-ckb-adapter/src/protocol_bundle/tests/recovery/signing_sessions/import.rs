@@ -72,6 +72,8 @@ fn stale_review_or_changed_context_never_reaches_permission() {
             1 => changed.network_chain_id = "other".into(),
             _ => changed.network_genesis_hash = hash_hex(b"another chain"),
         }
+        assert!(Session::new(&POLICY, &changed, &next, vec![writer(0), writer(1)]).is_err());
+        separate_test_context(&mut changed);
         let other = Session::new(&POLICY, &changed, &next, vec![writer(0), writer(1)]).unwrap();
         assert!(other.preview_extension(&before).is_err());
         assert!(other.extend_from(&before, &plan, |_, _, _| panic!("context drift")).is_err());

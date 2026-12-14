@@ -170,8 +170,10 @@ fn reject_uncovered_edit_or_changed_authority_before_permission() {
     refuse(&rotated);
     let mut moved = Exchange::new(true, 3);
     moved.prep.network_chain_id = "other".into();
+    separate_test_context(&mut moved.prep);
     refuse(&moved);
     let mut changed = Exchange::new(true, 3);
     changed.prep.artifact_assurance = "different";
+    separate_test_context(&mut changed.prep);
     refuse(&changed);
 }

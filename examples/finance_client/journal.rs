@@ -22,11 +22,18 @@ static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
 pub struct JournalReference {
     schema: String,
     version: u32,
+    identity_commitment: String,
     intent_binding_hash: String,
     attempt: u32,
     raw_transaction_hash: String,
     signed_serialized_transaction_hash: String,
     payload_hash: String,
+}
+
+impl JournalReference {
+    pub fn identity_commitment(&self) -> &str {
+        &self.identity_commitment
+    }
 }
 
 #[derive(Debug)]
@@ -116,7 +123,7 @@ fn payload_digest(payload: &JournalPayload) -> Result<String> {
     Ok(format!(
         "0x{}",
         cellscript_artifact_checker::canonical_hash(
-            "cellscript-finance-submission-journal-payload-v1",
+            "cellscript-finance-submission-journal-payload-v2",
             &serde_json::to_value(payload)?,
         )?
     ))
@@ -251,8 +258,8 @@ impl FinanceJournal {
             return Ok(None);
         }
         let reference: JournalReference = serde_json::from_slice(&read_bounded(&reference)?)?;
-        if reference.schema != "cellscript-finance-journal-reference-v1"
-            || reference.version != 1
+        if reference.schema != "cellscript-finance-journal-reference-v2"
+            || reference.version != 2
             || reference.intent_binding_hash != encoded(binding.binding_hash().as_bytes())
         {
             bail!("existing operation has another immutable chain or financial intent");
@@ -271,7 +278,9 @@ impl FinanceJournal {
             bail!("journal financial intent differs from the original adapter intent");
         }
         intent.verify_candidate(snapshot.signed_transaction(), inputs)?;
+        let identity_commitment = snapshot.commitment()?;
         snapshot.identity().restore_observation_only(
+            &identity_commitment,
             binding,
             snapshot.identity().policy(),
             snapshot.identity().attempt(),
@@ -294,15 +303,16 @@ impl FinanceJournal {
         };
         let payload_hash = payload_digest(&payload)?;
         let reference = JournalReference {
-            schema: "cellscript-finance-journal-reference-v1".into(),
-            version: 1,
+            schema: "cellscript-finance-journal-reference-v2".into(),
+            version: 2,
+            identity_commitment,
             intent_binding_hash: encoded(binding.binding_hash().as_bytes()),
             attempt: snapshot.identity().attempt(),
             raw_transaction_hash: snapshot.identity().raw_transaction_hash().into(),
             signed_serialized_transaction_hash: snapshot.identity().signed_serialized_transaction_hash().into(),
             payload_hash: payload_hash.clone(),
         };
-        let record = JournalWire { schema: "cellscript-finance-submission-journal-v1".into(), version: 1, payload_hash, payload };
+        let record = JournalWire { schema: "cellscript-finance-submission-journal-v2".into(), version: 2, payload_hash, payload };
         let (record_path, reference_path) = self.paths(intent);
         self.install_once(&record_path, &serde_json::to_vec(&record)?)?;
         self.install_once(&reference_path, &serde_json::to_vec(&reference)?)?;
@@ -320,16 +330,16 @@ impl FinanceJournal {
         let binding = expected_intent.recovery_intent(chain_id.into(), genesis_hash)?;
         let (record_path, reference_path) = self.paths(expected_intent);
         let reference: JournalReference = serde_json::from_slice(&read_bounded(&reference_path)?)?;
-        if reference.schema != "cellscript-finance-journal-reference-v1"
-            || reference.version != 1
+        if reference.schema != "cellscript-finance-journal-reference-v2"
+            || reference.version != 2
             || reference.intent_binding_hash != encoded(binding.binding_hash().as_bytes())
             || reference.attempt != expected_attempt
         {
             bail!("journal reference has the wrong schema, chain, intent or attempt");
         }
         let wire: JournalWire = serde_json::from_slice(&read_bounded(&record_path)?)?;
-        if wire.schema != "cellscript-finance-submission-journal-v1"
-            || wire.version != 1
+        if wire.schema != "cellscript-finance-submission-journal-v2"
+            || wire.version != 2
             || wire.payload_hash != reference.payload_hash
             || payload_digest(&wire.payload)? != reference.payload_hash
             || wire.payload.identity.raw_transaction_hash() != reference.raw_transaction_hash
@@ -362,7 +372,14 @@ impl FinanceJournal {
             })
             .collect::<Result<Vec<_>>>()?;
         stored_intent.verify_candidate(&signed, &inputs)?;
-        wire.payload.identity.restore_observation_only(&binding, policy, expected_attempt, &unsigned, &signed)
+        wire.payload.identity.restore_observation_only(
+            &reference.identity_commitment,
+            &binding,
+            policy,
+            expected_attempt,
+            &unsigned,
+            &signed,
+        )
     }
 
     fn install_once(&self, target: &Path, bytes: &[u8]) -> Result<()> {

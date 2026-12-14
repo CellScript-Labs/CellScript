@@ -95,6 +95,11 @@ necessary caller decision separately.
 
 ## Durable original-attempt journal
 
+The identity, reference, payload hash domain and submission journal use
+version 2. Version 1 records are rejected. The operation ID still selects
+the same storage location. An old or incomplete record must stop restart
+before any new signing attempt.
+
 Applications start with `FinanceRecovery::start_or_resume`, passing the persistent
 journal and the expected original intent/network/policy. A new operation returns
 `FinanceRecoverySession::Fresh`; an already recorded operation returns
@@ -110,6 +115,17 @@ original unsigned/signed Molecule transactions, exact byte hashes, attempt
 number, network and fixed recovery policy. The caller may invoke the existing
 adapter RPC submission method only after this method succeeds. Persistence
 failure leaves the client in `Signed`; no submission phase is granted.
+
+For a [finalized signing session](CELLSCRIPT_SIGNING_TRANSCRIPT.md#recovering-an-interrupted-submission),
+call `client.submit_signing_session(accepted, &journal)` instead of the
+SDK unlocker sequence. It repeats the economic checks on the final
+transaction, writes the same durable record, then sends the transaction
+through the client that performed pool admission. The journal reference
+binds the recovery identity commitment. SDK records retain the frozen
+witness indexes and compare those slots byte for byte. Other SDK slots
+must preserve the two Type fields in canonical WitnessArgs. Session
+records bind the application's signing receipt commitment and both exact
+serializations, including protocol-owned raw witnesses.
 
 The journal writes a same-directory temporary, synchronizes its file, installs
 it atomically without replacement, then synchronizes the directory. A separate
@@ -145,6 +161,14 @@ method. Its initial state is `SubmissionUnknown`, including when the former
 process died between persistence and the network call. Unknown, unavailable or
 rejected observations never restore economic execution authority. An inclusion
 change remains observable after depth was previously observed.
+
+Pass the complete `get_transaction` response to `observe_transaction`.
+An inclusion supplied as a bare status or position is insufficient.
+After reading the tip, query the original hash again and pass the new
+response to `observe_confirmation`. Both observations must match the raw
+transaction and the signed byte commitment. A changed inclusion is
+recorded before the observer asks for another check. The caller supplies
+the node responses and is responsible for their provenance and freshness.
 
 The journal contains public transaction/Cell data and signatures, never private
 keys. It assumes the application-controlled local journal directory is trusted;

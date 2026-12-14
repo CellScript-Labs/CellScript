@@ -604,6 +604,18 @@ fn recovery_policy() -> RecoveryPolicy {
     RecoveryPolicy { maximum_rebuilds: 1, maximum_observations: 8, required_confirmations: 2 }
 }
 
+fn committed_body(tx: &TransactionView, block: u8) -> ckb_jsonrpc_types::TransactionWithStatusResponse {
+    use ckb_jsonrpc_types::{ResponseFormat, TransactionWithStatusResponse, TxStatus};
+    TransactionWithStatusResponse {
+        transaction: Some(ResponseFormat::json(ckb_jsonrpc_types::TransactionView::from(tx.clone()))),
+        tx_status: TxStatus::committed(10u64.into(), H256::from([block; 32]), 0u32.into()),
+        cycles: None,
+        time_added_to_pool: None,
+        fee: None,
+        min_replace_fee: None,
+    }
+}
+
 #[test]
 fn durable_original_submission_survives_a_separate_process_restart() {
     let fixture = Fixture::new(1, 900, 100, 1_000_000_000, false);
@@ -613,6 +625,7 @@ fn durable_original_submission_survives_a_separate_process_restart() {
     let (signed, signing, pool, _) = fixture.signed();
     client.bind_signed(&signed, &signing).unwrap();
     client.begin_submission(&pool, &journal.journal).unwrap();
+    fs::write(journal.directory.join("synthetic-committed.json"), serde_json::to_vec(&committed_body(&signed, 3)).unwrap()).unwrap();
     // Simulate process loss while the original send could be in flight. The
     // next process never receives this tracker or any checked receipt object.
     drop(client);
@@ -673,29 +686,11 @@ fn journal_restart_child() {
     observer.observe("ckb-testnet", &H256::from([0; 32]), &original_hash, RecoveryObservation::Unknown).unwrap();
     assert_eq!(observer.state(), RecoveryState::SubmissionUnknown, "NotFound does not permit a new economic attempt");
     observer.observe("ckb-testnet", &H256::from([0; 32]), &original_hash, RecoveryObservation::Pending).unwrap();
-    observer
-        .observe(
-            "ckb-testnet",
-            &H256::from([0; 32]),
-            &original_hash,
-            RecoveryObservation::Included(RecoveryInclusion {
-                block_hash: H256::from([3; 32]),
-                block_number: 10,
-                transaction_index: 0,
-            }),
-        )
-        .unwrap();
+    let reply = || serde_json::from_slice(&fs::read(directory.join("synthetic-committed.json")).unwrap()).unwrap();
+    observer.observe_transaction("ckb-testnet", &H256::from([0; 32]), &original_hash, reply()).unwrap();
     assert_eq!(observer.state(), RecoveryState::Included);
-    let confirmed = observer
-        .observe_confirmation(
-            "ckb-testnet",
-            &H256::from([0; 32]),
-            &original_hash,
-            RecoveryInclusion { block_hash: H256::from([3; 32]), block_number: 10, transaction_index: 0 },
-            H256::from([4; 32]),
-            11,
-        )
-        .unwrap();
+    let confirmed =
+        observer.observe_confirmation("ckb-testnet", &H256::from([0; 32]), &original_hash, reply(), H256::from([4; 32]), 11).unwrap();
     assert!(confirmed.required_depth_observed);
     assert_eq!(confirmed.required_confirmation_count, 2);
     assert_eq!(observer.state(), RecoveryState::Confirmed);
@@ -842,7 +837,7 @@ fn journal_schema_intent_chain_attempt_policy_and_actual_bytes_must_match() {
             // checks rather than merely testing a stale payload checksum.
             let payload_hash =
                 format!("0x{}", cellscript_artifact_checker::canonical_hash(
-                "cellscript-finance-submission-journal-payload-v1", &value["payload"],
+                "cellscript-finance-submission-journal-payload-v2", &value["payload"],
             ).unwrap());
             value["payload_hash"] = Value::String(payload_hash.clone());
             let mut reference: Value = serde_json::from_slice(&original_reference).unwrap();

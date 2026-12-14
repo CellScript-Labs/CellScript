@@ -1,7 +1,7 @@
 //! Bounded real-node recovery experiments, separate from the frozen v2 lane.
 use super::{
     backend::{cell, prefixed, Backend, Program, CELL_CAPACITY, FEE},
-    bundle, history_observation, order, order_recipe, original_observation,
+    bundle, history_observation, order, order_recipe,
     pool_history::PoolSource,
     pool_operation_recipe::{compose as pool_candidate, increase_requote_fee, Operation as PoolOperation},
     protocol,
@@ -916,7 +916,7 @@ fn rpc_fault_and_reorg(
     let hash = observer.original_transaction_hash().clone();
     let hash_string = prefixed(hash.as_bytes());
     let pending = node.node.rpc("get_transaction", vec![json!(hash_string)])?;
-    observer.observe(&node.chain, &H256::from(node.network_domain), &hash, original_observation(&pending)?)?;
+    observer.observe_transaction(&node.chain, &H256::from(node.network_domain), &hash, serde_json::from_value(pending.clone())?)?;
     node.complete_submitted(&signed,"operations-original-commits-after-real-transport-error",json!({"formal_bundle":prepared.report,"signing":signing,"journal":durable,"actual_node_forwarded_response":actual_response,"sdk_error":format!("{fault_error:?}"),"signed_node_execution":dry,"tx_pool":pool_evidence}))?;
     candidate.record(node, &prepared)?;
     let first = node.node.rpc("get_transaction", vec![json!(hash_string)])?;
@@ -926,7 +926,7 @@ fn rpc_fault_and_reorg(
     }
     let first_history =
         history_source.as_ref().map(|source| history_observation::Observation::read(node, source, &successor)).transpose()?;
-    observer.observe(&node.chain, &H256::from(node.network_domain), &hash, original_observation(&first)?)?;
+    observer.observe_transaction(&node.chain, &H256::from(node.network_domain), &hash, serde_json::from_value(first.clone())?)?;
     node.node.rpc("truncate", vec![pre_tip["hash"].clone()])?;
     if let Some(observation) = &mut index_observation {
         observation.rolled_back(node)?;
@@ -940,7 +940,7 @@ fn rpc_fault_and_reorg(
         })
         .transpose()?;
     let absent = node.node.rpc("get_transaction", vec![json!(hash_string)])?;
-    observer.observe(&node.chain, &H256::from(node.network_domain), &hash, original_observation(&absent)?)?;
+    observer.observe_transaction(&node.chain, &H256::from(node.network_domain), &hash, serde_json::from_value(absent.clone())?)?;
     if observer.state() != RecoveryState::Reorged {
         bail!("real truncate did not remove the observed inclusion: {absent}");
     }
@@ -966,22 +966,23 @@ fn rpc_fault_and_reorg(
     } else {
         None
     };
-    observer.observe(&node.chain, &H256::from(node.network_domain), &hash, original_observation(&second)?)?;
+    observer.observe_transaction(&node.chain, &H256::from(node.network_domain), &hash, serde_json::from_value(second.clone())?)?;
     if first["tx_status"]["block_hash"] == second["tx_status"]["block_hash"] {
         bail!("inclusion did not change");
     }
     let tip = node.node.rpc("get_tip_header", vec![])?;
-    let cellscript_ckb_adapter::recovery::RecoveryObservation::Included(inclusion) = original_observation(&second)? else {
-        bail!("original not included");
-    };
-    observer.observe_confirmation(
+    let refreshed = node.node.rpc("get_transaction", vec![json!(hash_string)])?;
+    let confirmed = observer.observe_confirmation(
         &node.chain,
         &H256::from(node.network_domain),
         &hash,
-        inclusion,
+        serde_json::from_value(refreshed)?,
         H256::from_slice(&hex::decode(tip["hash"].as_str().context("tip hash")?.trim_start_matches("0x"))?)?,
         u64::from_str_radix(tip["number"].as_str().context("tip number")?.trim_start_matches("0x"), 16)?,
     )?;
+    if !confirmed.required_depth_observed {
+        bail!("re-included original has not reached the required depth");
+    }
     node.records.push(json!({"case":"operations-actual-rpc-transport-fault-and-changed-inclusion","status":"original-reincluded-depth-observed",
         "fault":"controlled-forward-accepted-request-hold-300ms-beyond-SDK-100ms-deadline-then-drop-TCP-response; not-organic-outage","sdk_error":format!("{fault_error:?}"),"sdk_timeout_verified":true,
         "before_mining":pending,"first_inclusion":first,"after_actual_truncate":absent,"second_inclusion":second,

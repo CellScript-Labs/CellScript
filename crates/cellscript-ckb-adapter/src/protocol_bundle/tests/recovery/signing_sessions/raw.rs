@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::*;
+
+mod recovery;
 use crate::signing::{
     coverage::{Field, Profile, WitnessRange},
     SealField,
@@ -100,6 +102,7 @@ enum Refusal {
     Fee,
     Pool,
     Hash,
+    NoReply,
 }
 
 struct Node<'a> {
@@ -140,6 +143,7 @@ impl crate::signing::SigningNode for Node<'_> {
     fn send(&self, tx: &TransactionView) -> Result<H256> {
         self.calls.borrow_mut().push("send");
         assert_eq!(hash_hex(tx.data().as_slice()), self.expected);
+        ensure!(self.refusal.get() != Refusal::NoReply, "missing send acknowledgement");
         if self.refusal.get() == Refusal::Hash {
             return Ok(H256::from([0xff; 32]));
         }

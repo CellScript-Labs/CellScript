@@ -16,6 +16,14 @@ mod raw;
 mod resolved;
 mod segments;
 
+// The public constructor must reject an edit to an admitted context.
+// Only in these unit controls, model a second, internally consistent
+// context as well, so the later extension and recovery checks still run.
+fn separate_test_context(preparation: &mut ProtocolBundleReadyToSignEvidence) {
+    assert!(preparation.validate_identity().is_err());
+    preparation.signing_identity = preparation.preparation_commitment().unwrap();
+}
+
 fn prepared(extra: Option<&[u8]>) -> (TransactionView, ProtocolBundleReadyToSignEvidence) {
     prepared_with_width(extra, 192)
 }

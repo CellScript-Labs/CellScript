@@ -369,6 +369,20 @@ impl FinanceRecovery {
     ) -> Result<()> {
         self.recovery.bind_signed(transaction, evidence)
     }
+
+    /// Verify the original financial intent again, install the complete
+    /// write-once record and only then dispatch the admitted session.
+    pub fn submit_signing_session(
+        &mut self,
+        accepted: cellscript_ckb_adapter::signing::PoolAccepted<'_>,
+        journal: &FinanceJournal,
+    ) -> Result<cellscript_ckb_adapter::ProtocolBundleSubmissionEvidence> {
+        accepted.submit_with_recovery(&mut self.recovery, |snapshot| {
+            let reference = journal.persist(&self.intent, &self.binding, &self.inputs, snapshot)?;
+            Ok(reference.identity_commitment().to_owned())
+        })
+    }
+
     pub fn begin_submission(
         &mut self,
         evidence: &cellscript_ckb_adapter::ProtocolBundleTxPoolEvidence,

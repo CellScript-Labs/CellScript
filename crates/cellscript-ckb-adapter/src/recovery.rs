@@ -5,14 +5,19 @@
 //! that intent against resolved candidate Cells before binding an attempt.
 
 use anyhow::{bail, Result};
+use ckb_jsonrpc_types::{Status, TransactionWithStatusResponse};
 use ckb_types::{
     bytes::Bytes,
     core::{Capacity, TransactionView},
-    packed::{CellOutput, Script, WitnessArgs},
+    packed::{CellOutput, Script},
     prelude::*,
     H256,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+mod signing;
+use signing::SignedAttempt;
 
 use crate::{
     protocol_bundle_confirmation_evidence, protocol_bundle_live_resolution_evidence, protocol_bundle_ready_to_sign_evidence,
@@ -156,6 +161,15 @@ pub struct RecoveryCandidate<'a> {
     pub dependency_resolution: &'a ProtocolBundleDependencyResolutionEvidence,
 }
 
+const JOURNAL_PROFILE: &str = "cellscript-recovery-journal-identity-v2";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+enum JournalSigning {
+    Sdk { frozen: BTreeSet<usize> },
+    SigningSession { receipt: String },
+}
+
 /// Untrusted journal identity data. Deserializing this value grants no checked
 /// receipt, signing, submission or replacement authority.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -171,6 +185,7 @@ pub struct RecoveryJournalIdentity {
     raw_transaction_hash: String,
     unsigned_serialized_transaction_hash: String,
     signed_serialized_transaction_hash: String,
+    signing: JournalSigning,
 }
 
 #[derive(Debug)]
@@ -181,6 +196,12 @@ pub struct RecoverySubmissionSnapshot {
 }
 
 impl RecoverySubmissionSnapshot {
+    /// Protect this value independently of the journal before submission.
+    /// It binds the signing method and the application's original intent.
+    pub fn commitment(&self) -> Result<String> {
+        self.identity.commitment()
+    }
+
     pub fn identity(&self) -> &RecoveryJournalIdentity {
         &self.identity
     }
@@ -200,6 +221,17 @@ fn transaction_bytes_hash(transaction: &TransactionView) -> String {
 }
 
 impl RecoveryJournalIdentity {
+    fn commitment(&self) -> Result<String> {
+        Ok(cellscript_artifact_checker::canonical_hash(JOURNAL_PROFILE, self)?)
+    }
+
+    pub fn signing_receipt_commitment(&self) -> Option<&str> {
+        match &self.signing {
+            JournalSigning::Sdk { .. } => None,
+            JournalSigning::SigningSession { receipt } => Some(receipt),
+        }
+    }
+
     pub fn attempt(&self) -> u32 {
         self.attempt
     }
@@ -218,14 +250,16 @@ impl RecoveryJournalIdentity {
 
     pub fn restore_observation_only(
         &self,
+        expected_commitment: &str,
         expected_intent: &RecoveryIntent,
         expected_policy: RecoveryPolicy,
         expected_attempt: u32,
         unsigned: &TransactionView,
         signed: &TransactionView,
     ) -> Result<ObservationOnlyRecovery> {
-        if self.schema != "cellscript-recovery-journal-identity-v1"
-            || self.version != 1
+        if self.schema != JOURNAL_PROFILE
+            || self.version != 2
+            || self.commitment()? != expected_commitment
             || self.chain_id != expected_intent.chain_id
             || self.genesis_hash != hash_string(&expected_intent.genesis_hash)
             || self.intent_binding_hash != hash_string(&expected_intent.binding_hash())
@@ -235,10 +269,12 @@ impl RecoveryJournalIdentity {
             || expected_policy.maximum_observations == 0
             || expected_policy.required_confirmations == 0
         {
-            bail!("recovery journal has the wrong schema, chain, intent, attempt or policy");
+            bail!("recovery journal has the wrong schema, commitment, chain, intent, attempt or policy");
         }
         let raw_hash = format!("0x{}", hex::encode(signed.hash().as_slice()));
-        if unsigned.hash() != signed.hash()
+        if unsigned.data().raw().as_slice() != signed.data().raw().as_slice()
+            || signed.data().calc_tx_hash() != signed.hash()
+            || unsigned.hash() != signed.hash()
             || self.raw_transaction_hash != raw_hash
             || self.unsigned_serialized_transaction_hash != transaction_bytes_hash(unsigned)
             || self.signed_serialized_transaction_hash != transaction_bytes_hash(signed)
@@ -248,14 +284,11 @@ impl RecoveryJournalIdentity {
         if unsigned.witnesses().len() != signed.witnesses().len() {
             bail!("recovery journal changed witness count");
         }
-        for (before, after) in unsigned.witnesses().into_iter().zip(signed.witnesses()) {
-            let before = WitnessArgs::from_slice(&before.raw_data())?;
-            let after = WitnessArgs::from_slice(&after.raw_data())?;
-            if before.input_type().as_slice() != after.input_type().as_slice()
-                || before.output_type().as_slice() != after.output_type().as_slice()
-            {
-                bail!("recovery journal changed compiler-owned witness fields");
-            }
+        // The protected commitment identifies both packed transactions
+        // and the path that approved them. Never try an alternate decoder
+        // if the SDK comparison fails. Session slots can contain raw seals.
+        if let JournalSigning::Sdk { frozen } = &self.signing {
+            crate::protocol_bundle::sdk_witness_changes(unsigned, signed, frozen)?;
         }
         Ok(ObservationOnlyRecovery {
             identity: self.clone(),
@@ -287,6 +320,7 @@ pub struct ObservationOnlyRecovery {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObservationOnlyConfirmation {
     pub original_transaction_hash: H256,
+    pub signed_serialized_transaction_hash: String,
     pub inclusion: RecoveryInclusion,
     pub observed_tip_hash: H256,
     pub observed_tip_number: u64,
@@ -322,6 +356,19 @@ impl ObservationOnlyRecovery {
         transaction_hash: &H256,
         observation: RecoveryObservation,
     ) -> Result<()> {
+        if matches!(observation, RecoveryObservation::Included(_)) {
+            bail!("recovered inclusion requires the original signed transaction body");
+        }
+        self.record(chain_id, genesis_hash, transaction_hash, observation)
+    }
+
+    fn record(
+        &mut self,
+        chain_id: &str,
+        genesis_hash: &H256,
+        transaction_hash: &H256,
+        observation: RecoveryObservation,
+    ) -> Result<()> {
         if chain_id != self.identity.chain_id
             || hash_string(genesis_hash) != self.identity.genesis_hash
             || transaction_hash != &self.raw_hash
@@ -343,26 +390,75 @@ impl ObservationOnlyRecovery {
         Ok(())
     }
 
+    /// Observe a get_transaction response for the original raw hash.
+    /// Inclusion requires the packed witness commitment from the journal.
+    pub fn observe_transaction(
+        &mut self,
+        chain_id: &str,
+        genesis_hash: &H256,
+        transaction_hash: &H256,
+        response: Option<TransactionWithStatusResponse>,
+    ) -> Result<()> {
+        let observation = match response {
+            None => RecoveryObservation::Unknown,
+            Some(reply) => match reply.tx_status.status {
+                Status::Pending | Status::Proposed => RecoveryObservation::Pending,
+                Status::Unknown => RecoveryObservation::Unknown,
+                Status::Rejected => RecoveryObservation::Rejected {
+                    stage: RecoveryRejectionStage::TransactionStatus,
+                    reason: reply.tx_status.reason.unwrap_or_else(|| "node rejected without a reason".into()),
+                },
+                Status::Committed => {
+                    let signed = crate::parse_protocol_bundle_h256(
+                        "signed transaction bytes",
+                        &self.identity.signed_serialized_transaction_hash,
+                    )?;
+                    let Some((block_hash, block_number, transaction_index)) =
+                        crate::protocol_bundle_committed_location(Some(reply), &self.raw_hash, &signed)?
+                    else {
+                        bail!("recovered transaction has no committed location");
+                    };
+                    RecoveryObservation::Included(RecoveryInclusion { block_hash, block_number, transaction_index })
+                }
+            },
+        };
+        self.record(chain_id, genesis_hash, transaction_hash, observation)
+    }
+
+    /// After reading the tip, requery the transaction. An inclusion change
+    /// is recorded, but needs another tip and body observation before depth
+    /// can be credited to the new block.
     pub fn observe_confirmation(
         &mut self,
         chain_id: &str,
         genesis_hash: &H256,
         transaction_hash: &H256,
-        inclusion: RecoveryInclusion,
+        refreshed: Option<TransactionWithStatusResponse>,
         observed_tip_hash: H256,
         observed_tip_number: u64,
     ) -> Result<ObservationOnlyConfirmation> {
+        let previous = self.inclusion.clone();
+        self.observe_transaction(chain_id, genesis_hash, transaction_hash, refreshed)?;
+        let Some(inclusion) = self.inclusion.clone() else {
+            bail!("recovered transaction is no longer committed");
+        };
+        if previous.as_ref() != Some(&inclusion) {
+            bail!("recovered confirmation needs a stable inclusion across the tip observation");
+        }
+        if observed_tip_number == inclusion.block_number && observed_tip_hash != inclusion.block_hash {
+            bail!("recovered confirmation tip differs from its inclusion at the same height");
+        }
         let confirmation_count = observed_tip_number
             .checked_sub(inclusion.block_number)
             .and_then(|distance| distance.checked_add(1))
             .ok_or_else(|| anyhow::anyhow!("recovered confirmation tip precedes the inclusion block"))?;
-        self.observe(chain_id, genesis_hash, transaction_hash, RecoveryObservation::Included(inclusion.clone()))?;
         let required_depth_observed = confirmation_count >= self.identity.policy.required_confirmations;
         if required_depth_observed {
             self.state = RecoveryState::Confirmed;
         }
         Ok(ObservationOnlyConfirmation {
             original_transaction_hash: self.raw_hash.clone(),
+            signed_serialized_transaction_hash: self.identity.signed_serialized_transaction_hash.clone(),
             inclusion,
             observed_tip_hash,
             observed_tip_number,
@@ -403,7 +499,7 @@ struct Attempt {
     unsigned: TransactionView,
     materialization: ProtocolBundleMaterializationEvidence,
     preparation: ProtocolBundleReadyToSignEvidence,
-    signed: Option<(TransactionView, ProtocolBundleSignedTransactionEvidence)>,
+    signed: Option<SignedAttempt>,
     submission: Option<ProtocolBundleSubmissionEvidence>,
 }
 
@@ -598,7 +694,7 @@ impl ProtocolBundleRecovery {
         if &actual != evidence {
             bail!("recovery signing evidence differs from the actual signed bytes");
         }
-        attempt.signed = Some((transaction.clone(), evidence.clone()));
+        attempt.signed = Some(SignedAttempt::sdk(transaction, evidence));
         self.state = RecoveryState::Signed;
         Ok(())
     }
@@ -610,9 +706,8 @@ impl ProtocolBundleRecovery {
             bail!("recovery submission requires the original signed attempt");
         }
         let attempt = self.attempt.as_mut().expect("signed attempt");
-        let (transaction, signing) = attempt.signed.as_ref().expect("signed bytes");
-        let hash = H256::from_slice(transaction.hash().as_slice())?;
-        attempt.submission = Some(protocol_bundle_submission_evidence(transaction, signing, tx_pool, &hash)?);
+        let signed = attempt.signed.as_ref().expect("signed bytes");
+        attempt.submission = Some(signed.expected_submission(tx_pool)?);
         self.state = RecoveryState::Submitting;
         Ok(())
     }
@@ -625,24 +720,24 @@ impl ProtocolBundleRecovery {
             bail!("submission journal requires the original signed attempt");
         }
         let attempt = self.attempt.as_ref().expect("signed attempt");
-        let (signed, signing) = attempt.signed.as_ref().expect("signed bytes");
-        let raw_hash = H256::from_slice(signed.hash().as_slice())?;
-        protocol_bundle_submission_evidence(signed, signing, tx_pool, &raw_hash)?;
+        let signed = attempt.signed.as_ref().expect("signed bytes");
+        let expected = signed.expected_submission(tx_pool)?;
         Ok(RecoverySubmissionSnapshot {
             identity: RecoveryJournalIdentity {
-                schema: "cellscript-recovery-journal-identity-v1".into(),
-                version: 1,
+                schema: JOURNAL_PROFILE.into(),
+                version: 2,
                 chain_id: self.intent.chain_id.clone(),
                 genesis_hash: hash_string(&self.intent.genesis_hash),
                 intent_binding_hash: hash_string(&self.intent.binding_hash()),
                 attempt: self.rebuilds,
                 policy: self.policy,
-                raw_transaction_hash: hash_string(&raw_hash),
+                raw_transaction_hash: expected.raw_transaction_hash,
                 unsigned_serialized_transaction_hash: transaction_bytes_hash(&attempt.unsigned),
-                signed_serialized_transaction_hash: transaction_bytes_hash(signed),
+                signed_serialized_transaction_hash: expected.signed_serialized_transaction_hash,
+                signing: signed.journal_signing(&attempt.materialization),
             },
             unsigned: attempt.unsigned.clone(),
-            signed: signed.clone(),
+            signed: signed.transaction.clone(),
         })
     }
 
@@ -667,9 +762,8 @@ impl ProtocolBundleRecovery {
 
     pub fn observe(&mut self, transaction_hash: &H256, observation: RecoveryObservation) -> Result<()> {
         let attempt = self.attempt.as_ref().ok_or_else(|| anyhow::anyhow!("recovery has no original transaction to observe"))?;
-        let (transaction, _) =
-            attempt.signed.as_ref().ok_or_else(|| anyhow::anyhow!("recovery has no signed transaction to observe"))?;
-        if transaction.hash().as_slice() != transaction_hash.as_bytes() {
+        let signed = attempt.signed.as_ref().ok_or_else(|| anyhow::anyhow!("recovery has no signed transaction to observe"))?;
+        if signed.transaction.hash().as_slice() != transaction_hash.as_bytes() {
             bail!("recovery observation belongs to another transaction");
         }
         if self.observations >= self.policy.maximum_observations {

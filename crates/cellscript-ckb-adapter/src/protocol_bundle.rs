@@ -118,7 +118,7 @@ pub struct ProtocolBundleMaterializationEvidence {
     signing_builders: Vec<signing::BuilderBinding>,
     /// Whole-slot protocol bytes must survive SDK signing unchanged.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
-    frozen_witness_indexes: BTreeSet<usize>,
+    pub(super) frozen_witness_indexes: BTreeSet<usize>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub exact_role_selections:
         std::collections::BTreeMap<String, Vec<cellscript_artifact_checker::cell_selection::transaction::Selection>>,
@@ -265,6 +265,9 @@ pub struct ProtocolBundleDependencyResolutionEvidence {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProtocolBundleReadyToSignEvidence {
+    /// Private comparison against the state admitted before wallet dispatch.
+    #[serde(skip)]
+    signing_identity: String,
     /// Freeze the admitted groups, exact roles and chain alongside the
     /// unsigned bytes for transcript signing and subsequent node execution.
     #[serde(skip)]
@@ -1213,6 +1216,19 @@ fn signing_materialization_hash(materialization: &ProtocolBundleMaterializationE
     Ok(canonical_hash("cellscript-signing-materialization-v1", materialization)?)
 }
 
+impl ProtocolBundleReadyToSignEvidence {
+    fn preparation_commitment(&self) -> Result<String> {
+        Ok(canonical_hash("cellscript-signing-preparation-v1", &(self, &self.signing_materialization))?)
+    }
+
+    fn validate_identity(&self) -> Result<()> {
+        if self.preparation_commitment()? != self.signing_identity {
+            bail!("ProtocolBundle signing preparation changed after admission");
+        }
+        Ok(())
+    }
+}
+
 /// Advance an exact transaction to the adapter-owned signing boundary only
 /// after live inputs and artifact code dependencies have both been verified.
 pub fn protocol_bundle_ready_to_sign_evidence(
@@ -1227,7 +1243,8 @@ pub fn protocol_bundle_ready_to_sign_evidence(
     if signing_materialization_hash(materialization)? != materialization.signing_materialization {
         bail!("ProtocolBundle signing materialization changed after admission");
     }
-    Ok(ProtocolBundleReadyToSignEvidence {
+    let mut preparation = ProtocolBundleReadyToSignEvidence {
+        signing_identity: String::new(),
         signing_materialization: materialization.signing_materialization.clone(),
         signing_inputs: materialization.live_input_expectations.clone(),
         signing_builders: materialization.signing_builders.clone(),
@@ -1246,7 +1263,9 @@ pub fn protocol_bundle_ready_to_sign_evidence(
         verified_deployment_line_cell_count: dependency_resolution.deployment_line_cells.len(),
         signing_authority: "adapter-supplied-sdk-unlockers",
         chain_evidence: "live-input-code-and-deployment-line-cell-resolution-uncommitted",
-    })
+    };
+    preparation.signing_identity = preparation.preparation_commitment()?;
+    Ok(preparation)
 }
 
 /// Bind the result of SDK unlockers to the prepared raw transaction while
@@ -1261,8 +1280,40 @@ pub(crate) fn protocol_bundle_signed_transaction_evidence(
 ) -> Result<ProtocolBundleSignedTransactionEvidence> {
     validate_prepared_unsigned_transaction(unsigned_tx, preparation)?;
     let signed_raw_hash = format!("0x{}", hex::encode(signed_tx.hash().as_slice()));
-    if signed_raw_hash != preparation.raw_transaction_hash {
+    if signed_raw_hash != preparation.raw_transaction_hash || signed_tx.data().raw().as_slice() != unsigned_tx.data().raw().as_slice()
+    {
         bail!("ProtocolBundle signing changed the raw transaction");
+    }
+    let changed_lock_witness_indexes = sdk_witness_changes(unsigned_tx, signed_tx, &preparation.frozen_witness_indexes)?;
+    let signed_serialized = signed_tx.data();
+    Ok(ProtocolBundleSignedTransactionEvidence {
+        schema: "cellscript-protocol-bundle-signed-transaction-v1",
+        state: "SignedProtocolBundleTx",
+        artifact_assurance: preparation.artifact_assurance,
+        bundle_hash: preparation.bundle_hash.clone(),
+        raw_transaction_hash: preparation.raw_transaction_hash.clone(),
+        unsigned_serialized_transaction_hash: preparation.unsigned_serialized_transaction_hash.clone(),
+        signed_serialized_transaction_hash: hash_hex(signed_serialized.as_slice()),
+        signed_serialized_transaction_size_bytes: signed_serialized.as_slice().len(),
+        witness_count: signed_tx.witnesses().len(),
+        changed_lock_witness_indexes,
+        entry_witness_fields_preserved: true,
+        sdk_unlocker_count,
+        all_lock_groups_processed: true,
+        signature_verification: "pending-node-execution",
+        chain_evidence: "signed-uncommitted",
+    })
+}
+
+// At restart the exact same frozen slots must remain byte-identical.
+// They may contain arbitrary protocol bytes, including a valid WitnessArgs.
+pub(super) fn sdk_witness_changes(
+    unsigned_tx: &TransactionView,
+    signed_tx: &TransactionView,
+    frozen: &BTreeSet<usize>,
+) -> Result<Vec<u32>> {
+    if frozen.last().is_some_and(|index| *index >= unsigned_tx.witnesses().len()) {
+        bail!("frozen witness index exceeds transaction witness count");
     }
     let unsigned_witnesses = unsigned_tx.witnesses();
     let signed_witnesses = signed_tx.witnesses();
@@ -1271,7 +1322,7 @@ pub(crate) fn protocol_bundle_signed_transaction_evidence(
     }
     let mut changed_lock_witness_indexes = Vec::new();
     for index in 0..unsigned_witnesses.len() {
-        if preparation.frozen_witness_indexes.contains(&index) {
+        if frozen.contains(&index) {
             if unsigned_witnesses.get(index) != signed_witnesses.get(index) {
                 bail!("ProtocolBundle signing changed frozen raw witness at index {index}");
             }
@@ -1291,24 +1342,7 @@ pub(crate) fn protocol_bundle_signed_transaction_evidence(
                 .push(u32::try_from(index).context("changed ProtocolBundle witness index does not fit in u32")?);
         }
     }
-    let signed_serialized = signed_tx.data();
-    Ok(ProtocolBundleSignedTransactionEvidence {
-        schema: "cellscript-protocol-bundle-signed-transaction-v1",
-        state: "SignedProtocolBundleTx",
-        artifact_assurance: preparation.artifact_assurance,
-        bundle_hash: preparation.bundle_hash.clone(),
-        raw_transaction_hash: preparation.raw_transaction_hash.clone(),
-        unsigned_serialized_transaction_hash: preparation.unsigned_serialized_transaction_hash.clone(),
-        signed_serialized_transaction_hash: hash_hex(signed_serialized.as_slice()),
-        signed_serialized_transaction_size_bytes: signed_serialized.as_slice().len(),
-        witness_count: signed_witnesses.len(),
-        changed_lock_witness_indexes,
-        entry_witness_fields_preserved: true,
-        sdk_unlocker_count,
-        all_lock_groups_processed: true,
-        signature_verification: "pending-node-execution",
-        chain_evidence: "signed-uncommitted",
-    })
+    Ok(changed_lock_witness_indexes)
 }
 
 /// Bind successful node execution of the signed transaction to all direct
@@ -1752,6 +1786,7 @@ pub(super) fn validate_prepared_unsigned_transaction(
     tx: &TransactionView,
     preparation: &ProtocolBundleReadyToSignEvidence,
 ) -> Result<()> {
+    preparation.validate_identity()?;
     let serialized = tx.data();
     if preparation.schema != "cellscript-protocol-bundle-ready-to-sign-v1"
         || preparation.state != "ReadyToSignProtocolBundleTx"

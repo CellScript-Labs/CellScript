@@ -3,6 +3,7 @@
 //! A serialized observation cannot advance an RPC stage.
 use super::Finalized;
 use crate::protocol_bundle::{pool_execution, signed_group_execution, submission_for_bytes};
+use crate::recovery::{ProtocolBundleRecovery, RecoverySubmissionSnapshot};
 use crate::{
     CkbSdkAcceptance, ProtocolBundleMaterializationEvidence, ProtocolBundleSignedDryRunEvidence, ProtocolBundleSubmissionEvidence,
     ProtocolBundleTxPoolEvidence,
@@ -116,6 +117,31 @@ impl<'a> PoolAccepted<'a> {
 
     pub fn execution(&self) -> &Executed<'a> {
         &self.execution
+    }
+
+    /// Persist the original attempt before sending. The callback must
+    /// durably install the snapshot and return the independently protected
+    /// snapshot commitment. An error before dispatch leaves the signed
+    /// attempt available for an exact persistence retry. Once dispatch
+    /// begins any uncertain result requires observation of this transaction.
+    pub fn submit_with_recovery(
+        self,
+        recovery: &mut ProtocolBundleRecovery,
+        persist: impl FnOnce(&RecoverySubmissionSnapshot) -> Result<String>,
+    ) -> Result<ProtocolBundleSubmissionEvidence> {
+        recovery.bind_signing_admission(&self)?;
+        let snapshot = recovery.submission_snapshot(self.evidence())?;
+        let expected = snapshot.commitment()?;
+        ensure!(persist(&snapshot)? == expected, "persistence acknowledged another signing attempt");
+        recovery.begin_submission(self.evidence())?;
+        let result = self.submit().and_then(|ack| {
+            recovery.submitted(&ack)?;
+            Ok(ack)
+        });
+        if result.is_err() {
+            recovery.submission_unknown()?;
+        }
+        result
     }
 
     /// Persist the transaction and receipt before this call. A transport

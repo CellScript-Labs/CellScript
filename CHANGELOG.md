@@ -79,6 +79,12 @@ Pool admission and submission retain the same transaction and node client.
 Confirmation polling checks committed witness bytes at both observations.
 Rebuild sessions and checkpoints together.
 
+[Recovery journals](docs/CELLSCRIPT_FINANCE_RECOVERY.md#durable-original-attempt-journal)
+use v2 for both SDK unlockers and signing sessions. Reopen an original
+submission for observation only. The two node observations require the
+original signed bytes. Old records block restart. The updated recovery
+and Finance node cases await execution.
+
 [Signing extension reviews](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#reviewing-an-extension)
 show the approvals that can be reused and the reasons other writers must
 sign again. The Rust adapter requires a fresh review and an explicit

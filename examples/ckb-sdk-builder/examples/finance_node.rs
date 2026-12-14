@@ -1138,21 +1138,19 @@ fn unknown_original(
     };
     let hash = observer.original_transaction_hash().clone();
     let before = node.node.rpc("get_transaction", vec![json!(backend::prefixed(hash.as_bytes()))])?;
-    observer.observe(&node.chain, &genesis, &hash, original_observation(&before)?)?;
+    observer.observe_transaction(&node.chain, &genesis, &hash, serde_json::from_value(before.clone())?)?;
     let points=node.complete_submitted(&signed,"builder-a-swap-after-discarded-send-ack",json!({"formal_bundle":prepared.report,"signing":signing,"signed_node_execution":dry,"tx_pool":tx_pool,"actual_successful_send_ack":actual_ack,"send_ms":send_ms}))?;
     candidate.record(node, &prepared)?;
     let after = node.node.rpc("get_transaction", vec![json!(backend::prefixed(hash.as_bytes()))])?;
-    let included = original_observation(&after)?;
-    observer.observe(&node.chain, &genesis, &hash, included.clone())?;
+    observer.observe_transaction(&node.chain, &genesis, &hash, serde_json::from_value(after.clone())?)?;
     node.node.rpc("generate_block", vec![])?;
     let tip = node.node.rpc("get_tip_header", vec![])?;
     let tip_number = u64::from_str_radix(tip["number"].as_str().context("tip number missing")?.trim_start_matches("0x"), 16)?;
     let tip_hash =
         ckb_types::H256::from_slice(&hex::decode(tip["hash"].as_str().context("tip hash missing")?.trim_start_matches("0x"))?)?;
-    let cellscript_ckb_adapter::recovery::RecoveryObservation::Included(inclusion) = included else {
-        bail!("original transaction is not actually committed");
-    };
-    let observed = observer.observe_confirmation(&node.chain, &genesis, &hash, inclusion, tip_hash, tip_number)?;
+    let refreshed = node.node.rpc("get_transaction", vec![json!(backend::prefixed(hash.as_bytes()))])?;
+    let observed =
+        observer.observe_confirmation(&node.chain, &genesis, &hash, serde_json::from_value(refreshed)?, tip_hash, tip_number)?;
     if observer.state() != RecoveryState::Confirmed {
         bail!("original transaction required depth not observed");
     }

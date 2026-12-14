@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Reconcile the original reservations with the final packed transaction.
 //! Application verification and successful node execution are separate steps.
-use super::{canonical_hash, hash_hex, Authority, Seal, SealField, Session};
+use super::{canonical_hash, hash_hex, Authority, ProtocolBundleReadyToSignEvidence, Seal, SealField, Session};
 use crate::protocol_bundle::{signing_materialization_hash, ProtocolBundleMaterializationEvidence};
 use anyhow::{ensure, Context, Result};
 use ckb_types::{core::TransactionView, packed::WitnessArgsReader, prelude::*};
@@ -63,6 +63,7 @@ impl SigningReceipt {
 pub struct Finalized {
     transaction: TransactionView,
     receipt: SigningReceipt,
+    preparation: String,
 }
 
 impl Finalized {
@@ -76,6 +77,12 @@ impl Finalized {
 
     pub fn into_transaction(self) -> TransactionView {
         self.transaction
+    }
+
+    pub(crate) fn check_preparation(&self, preparation: &ProtocolBundleReadyToSignEvidence) -> Result<()> {
+        preparation.validate_identity()?;
+        ensure!(preparation.signing_identity == self.preparation, "recovery preparation differs from signing session");
+        Ok(())
     }
 
     pub(crate) fn check_materialization(&self, materialization: &ProtocolBundleMaterializationEvidence) -> Result<()> {
@@ -131,7 +138,7 @@ impl<A: Authority> Session<'_, A> {
             signed_serialized_transaction_size_bytes: signed.as_slice().len(),
             approvals,
         };
-        Ok(Finalized { transaction: self.candidate, receipt })
+        Ok(Finalized { transaction: self.candidate, receipt, preparation: p.signing_identity.clone() })
     }
 
     // Rebuild applies edits back to front. Independently walk both payloads

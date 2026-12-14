@@ -165,6 +165,8 @@ fn changes_to_policy_selection_or_preparation_cannot_redirect_an_import() {
             1 => context.network_chain_id = "other".into(),
             _ => context.network_genesis_hash = hash_hex(b"another chain"),
         }
+        assert!(ProofSession::new(&new, &context, &next, &[]).is_err());
+        separate_test_context(&mut context);
         let changed = ProofSession::new(&new, &context, &next, &[]).unwrap();
         assert!(changed.extend_from(&before, &plan, |_, _, _| panic!("context drift")).is_err());
     }
