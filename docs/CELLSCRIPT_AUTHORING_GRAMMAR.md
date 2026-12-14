@@ -417,6 +417,15 @@ The [joint acceptance cases](../tests/support/finance_batch_wire.rs) for
 encodings and leave the deployed readers in place. Runtime and cost
 acceptance of these cases is pending.
 
+The controls use the Ordered and Multi SDK encoders, the existing
+[`read_batch_operation`](../examples/finance/concentrated-batch/src/lib.cell)
+and a field-by-field wire reader. The first comparison includes the
+business conversion. The second isolates the cost of decoding. The VM
+observer records the logical word offsets separately from the physical
+witness windows. Additional cases put a short Lock field before a long
+sibling and use different absolute and group inputs to check the owner
+and coordinate across helper calls.
+
 ```cellscript
 struct BatchOperationWire has fixed, serializable {
     kind: u64,

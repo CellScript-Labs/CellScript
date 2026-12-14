@@ -135,8 +135,14 @@ impl<'a> Schemas<'a> {
             | Type::Bool
             | Type::I32
             | Type::Unit => {
-                let size = crate::ir::validate_fixed_layout(&crate::ir::ast_type_to_ir(ty))?
-                    .ok_or_else(|| CompileError::new("unknown fixed wire width", span))?;
+                // The schema codec owns scalar widths. Never derive a wire
+                // offset from the size of a frame slot or a native value.
+                let size = crate::schema_metadata::ir_type_encoded_size(
+                    &crate::ir::ast_type_to_ir(ty),
+                    &Default::default(),
+                    &mut Default::default(),
+                )
+                .ok_or_else(|| CompileError::new("unknown fixed wire width", span))?;
                 Ok(Layout::Scalar(ty, size))
             }
             _ => Err(CompileError::new("wire access requires a fixed encoding, not a dynamic, borrowed or unresolved type", span)),

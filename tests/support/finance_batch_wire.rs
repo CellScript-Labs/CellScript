@@ -5,10 +5,13 @@ use super::{
     RangeLiquidityChange, TickIndex, TickRange,
 };
 use cellscript::{CompileOptions, CompileResult, CompilerDiagnostics, ExecutableSurfacePolicy};
-use ckb_testtool::{ckb_script::ScriptGroupType, ckb_types::bytes::Bytes};
+use ckb_testtool::{
+    ckb_script::ScriptGroupType,
+    ckb_types::{bytes::Bytes, packed, prelude::*},
+};
 use ckb_vm::{CoreMachine, Memory};
 use sha2::{Digest, Sha256};
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, fs, path::Path, rc::Rc};
 
 #[allow(dead_code)]
 #[path = "ckb_script_runner.rs"]
@@ -21,8 +24,7 @@ mod cost_measurement;
 mod cost_trace;
 
 const WIRE: &str = r#"
-module witness_wire;
-error Decode { Short = 43, First = 44, }
+error Decode { Short = 111, First = 112, }
 struct BatchOperationWire has fixed, serializable {
     kind: u64, owner: u64, selector: u64, recipient: u64,
     amount: u64, bound: u64, price_limit: u128, closing_tick: u64,
@@ -114,8 +116,14 @@ fn sdk_rows() -> [Vec<u8>; 2] {
 }
 
 fn compile(body: &str, diagnostics: CompilerDiagnostics) -> CompileResult {
+    compile_with_declarations("", body, diagnostics)
+}
+
+fn compile_with_declarations(declarations: &str, body: &str, diagnostics: CompilerDiagnostics) -> CompileResult {
     let source = format!(
-        "{WIRE}
+        "module witness_wire;
+{WIRE}
+{declarations}
 pub action verify() {{
     let tape = source::input(0);
     let base: u64 = 3;
@@ -128,6 +136,11 @@ pub action verify() {{
         ExecutableSurfacePolicy::DenyFailClosed,
     )
     .unwrap_or_else(|e| panic!("{e:?}\n{source}"));
+    inspect(&result);
+    result
+}
+
+fn inspect(result: &CompileResult) {
     result.validate().unwrap();
     cellscript_artifact_checker::interface::inspect_bundle(
         &result.artifact_bytes,
@@ -137,7 +150,6 @@ pub action verify() {{
         &cellscript_artifact_checker::CheckerBudgets::default(),
     )
     .unwrap();
-    result
 }
 
 fn fixture(row: &[u8]) -> ckb_script_runner::CkbVmFixture {
@@ -227,6 +239,14 @@ fn check_row(row: &[u8], manual: bool) -> String {
         body.push_str(&format!("let decoded = {base};\n"));
         "decoded"
     };
+    check_fields(&mut body, row, projected);
+    for (name, offset) in [("amount", 32), ("bound", 40)] {
+        body.push_str(&format!("require ({projected}.{name} as u128) == {};\n", word(row, offset)));
+    }
+    body
+}
+
+fn check_fields(body: &mut String, row: &[u8], projected: &str) {
     for (name, start) in [
         ("kind", 0),
         ("owner", 8),
@@ -243,8 +263,97 @@ fn check_row(row: &[u8], manual: bool) -> String {
     }
     let limit = u128::from_le_bytes(row[48..64].try_into().unwrap());
     body.push_str(&format!("require {projected}.price_limit == {limit};\n"));
-    body.push_str(&format!("require ({projected}.amount as u128) == {};\n", word(row, 32)));
-    body
+}
+
+// Compare the real business reader (including its Q64 helper and u128
+// amounts) with individual projections returning the same business type.
+// Keep the separate raw wire control above to isolate abstraction cost.
+fn business_reader(row: &[u8], typed: bool, diagnostics: CompilerDiagnostics) -> CompileResult {
+    let root = tempfile::tempdir().unwrap();
+    let finance = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/finance");
+    for (module, file) in [
+        ("finance_concentrated_batch", "concentrated-batch/src/lib.cell"),
+        ("finance_layouts", "layouts/src/lib.cell"),
+        ("finance_concentrated_fee_policy", "concentrated-fee-policy/src/main.cell"),
+    ] {
+        fs::copy(finance.join(file), root.path().join(format!("{module}.cell"))).unwrap();
+    }
+    let (imports, helper, read, pool) = if typed {
+        (
+            "BatchOperation",
+            r#"fn project(proof_index: u64, offset: u64) -> BatchOperation {
+                let tape = source::input(proof_index);
+                return new BatchOperation {
+                    kind: witness::view_at::<BatchOperationWire>(tape, offset).kind,
+                    owner: witness::view_at::<BatchOperationWire>(tape, offset).owner,
+                    selector: witness::view_at::<BatchOperationWire>(tape, offset).selector,
+                    recipient: witness::view_at::<BatchOperationWire>(tape, offset).recipient,
+                    amount: witness::view_at::<BatchOperationWire>(tape, offset).amount as u128,
+                    bound: witness::view_at::<BatchOperationWire>(tape, offset).bound as u128,
+                    price_limit: witness::view_at::<BatchOperationWire>(tape, offset).price_limit,
+                    closing_tick: witness::view_at::<BatchOperationWire>(tape, offset).closing_tick,
+                    steps: witness::view_at::<BatchOperationWire>(tape, offset).steps,
+                    gross: witness::view_at::<BatchOperationWire>(tape, offset).gross,
+                    payout: witness::view_at::<BatchOperationWire>(tape, offset).payout,
+                };
+            }"#,
+            "project",
+            "witness::view_at::<MultiBatchOperationWire>(source::input(0), base).pool",
+        )
+    } else {
+        ("read_batch_operation", "", "read_batch_operation", "witness::u64_le(source::input(0), base + 96)")
+    };
+    let mut body = format!("let operation = {read}(0, base);\n");
+    if row.len() == 104 {
+        body.push_str(&format!("let selected = {pool}; require selected == {};\n", word(row, 96)));
+    }
+    check_fields(&mut body, row, "operation");
+    let entry = root.path().join("main.cell");
+    fs::write(
+        &entry,
+        format!(
+            "module wire_business;
+             use finance_concentrated_batch::{imports};
+             {WIRE}
+             {helper}
+             pub action verify() {{ let base: u64 = 3; {body} }}"
+        ),
+    )
+    .unwrap();
+    let result = cellscript::compile_path_with_executable_surface_policy(
+        entry.to_str().unwrap(),
+        CompileOptions { diagnostics, target: Some("riscv64-elf".into()), target_profile: Some("ckb".into()), ..Default::default() },
+        None,
+        ExecutableSurfacePolicy::DenyFailClosed,
+    )
+    .unwrap();
+    inspect(&result);
+    result
+}
+
+#[test]
+fn business_conversion_matches_the_finance_reader() {
+    for row in sdk_rows() {
+        let offsets: Vec<_> = (3..3 + row.len() as u64).step_by(8).collect();
+        for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+            let original = business_reader(&row, false, diagnostics);
+            let projected = business_reader(&row, true, diagnostics);
+            let before = observe(&original, &row, &offsets);
+            let after = observe(&projected, &row, &offsets);
+            assert_eq!(before.0, after.0);
+            eprintln!(
+                "wire {} bytes {diagnostics}, finance vs projected (reads, cycles, instructions, stack) {before:?} {after:?}, ELF {} {}",
+                row.len(),
+                original.artifact_bytes.len(),
+                projected.artifact_bytes.len(),
+            );
+            for end in (7..row.len()).step_by(8) {
+                let first = exit(&original, &row[..end]);
+                assert_ne!(first, 0);
+                assert_eq!(first, exit(&projected, &row[..end]), "length {end}");
+            }
+        }
+    }
 }
 
 fn word(row: &[u8], start: usize) -> u64 {
@@ -293,10 +402,80 @@ fn wire_projection_skips_unrequested_fields_and_preserves_first_failure() {
             diagnostics,
         );
         assert_eq!(exit(&guarded, &row), 0);
-        assert_eq!(exit(&guarded, &row[..96]), 43);
-        assert_eq!(exit(&guarded, &[1; 8]), 44);
+        assert_eq!(exit(&guarded, &row[..96]), 111);
+        assert_eq!(exit(&guarded, &[1; 8]), 112);
         let raw = compile("require witness::u64_le(tape, base) == 0 else Decode::First;", diagnostics);
         assert_eq!(exit(&guarded, &[1; 7]), exit(&raw, &[1; 7]));
+    }
+}
+
+#[test]
+fn bounded_projections_keep_the_lock_owner_and_the_first_failure() {
+    // A short lock is followed by a valid, large input_type field. An
+    // absolute witness load could accidentally satisfy every bounds check.
+    let witness = |lock: Option<Bytes>| {
+        packed::WitnessArgs::new_builder().lock(lock.pack()).input_type(Some(Bytes::from(vec![0; 112])).pack()).build().as_bytes()
+    };
+    let run = |result: &CompileResult, bytes: Bytes| {
+        let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+        fixture.witnesses = vec![bytes];
+        ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, &fixture).exit_code
+    };
+    for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+        let reader = |expression: &str| {
+            compile_with_declarations(
+                &format!("fn amount(field: WitnessBytesView<lock, EXTENDED>) -> u64 {{ return {expression}; }}"),
+                "let field = witness::bounded_lock(tape, EXTENDED);
+                 require amount(field) == 23 else Decode::First;
+                 require wire::fits_at::<BatchOperationWire>(field.size, 0) else Decode::Short;",
+                diagnostics,
+            )
+        };
+        let manual = reader("witness::u64_le(field, 32)");
+        let typed = reader("witness::view_at::<MultiBatchOperationWire>(field, 0).operation.amount");
+        let payload = |size, amount| {
+            let mut bytes = vec![0u8; size];
+            bytes[32] = amount;
+            witness(Some(Bytes::from(bytes)))
+        };
+        for (bytes, expected) in [(payload(96, 23), 0), (payload(104, 23), 0), (payload(40, 23), 111), (payload(40, 99), 112)] {
+            assert_eq!(run(&manual, bytes.clone()), expected);
+            assert_eq!(run(&typed, bytes), expected);
+        }
+        for bytes in [payload(39, 23), payload(105, 23), witness(None), witness(Some(Bytes::new())), Bytes::from(vec![0; 16])] {
+            let error = run(&manual, bytes.clone());
+            assert!(!matches!(error, 0 | 111 | 112));
+            assert_eq!(run(&typed, bytes), error);
+        }
+    }
+}
+
+#[test]
+fn packed_widths_and_projections_follow_the_selected_input() {
+    // Place a u64 at an unaligned offset and use the computed width as
+    // another declaration's bound. The group starts at input one.
+    let schema = "
+        struct Header has fixed, serializable { tag: u8, value: u64, }
+        const WIDTH: u64 = encoded_size::<Header>();
+        struct Frame has fixed, serializable { header: [u8; WIDTH], tail: u16, }
+        fn value(field: WitnessBytesView<raw, WIDTH>) -> u64 {
+            return witness::view_at::<Header>(field, 0).value;
+        }";
+    let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 2, 1);
+    fixture.current_type_script_input_indices = vec![1];
+    fixture.witnesses = [42u64, 91].map(|value| Bytes::from([&[0xff][..], &value.to_le_bytes()].concat())).to_vec();
+    for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+        let result = compile_with_declarations(
+            schema,
+            "require WIDTH == 9;
+             require encoded_size::<Frame>() == 11;
+             let absolute = witness::bounded_raw(tape, WIDTH);
+             let grouped = witness::bounded_raw(source::group_input(0), WIDTH);
+             require value(absolute) == 42;
+             require value(grouped) == 91;",
+            diagnostics,
+        );
+        assert_eq!(ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, &fixture).exit_code, 0);
     }
 }
 
@@ -309,7 +488,7 @@ fn fixed_wire_width_rejects_dynamic_or_escaping_values() {
         "let n = witness::view_at::<BatchOperationWire>(source::input(0), 0).pool;",
         "let n = witness::decode_at::<BatchOperationWire>(source::input(0));",
     ] {
-        let source = format!("{WIRE}\npub action verify() {{ {statement} }}");
+        let source = format!("module witness_wire;\n{WIRE}\npub action verify() {{ {statement} }}");
         assert!(cellscript::compile(&source, CompileOptions::default()).is_err(), "{statement}");
     }
 }
