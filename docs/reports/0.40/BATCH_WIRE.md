@@ -41,8 +41,29 @@ then constructs the same business value. Both widen only `amount` and
 `bound` to `u128`. Multi reads its pool separately after the common
 operation, just as the current caller does. Both comparisons cover the
 complete SDK row and each truncated word. A separate input replaces
-the two amounts with `u64::MAX` and `1 << 63` to expose sign extension
-without asking the SDK to approve an out-of-policy amount.
+the two amounts with `u64::MAX` and `1 << 63` and sets distinct price
+limbs to expose sign extension and word swaps without asking the SDK
+to approve an out-of-policy amount.
+
+## Returned bytes
+
+The VM observer uses the [checked call range](../../../crates/cellscript-artifact-checker/src/fixed_results.rs)
+to locate the first instruction after the helper restores the caller's
+stack. Before the caller reads a field, the observer copies the result
+from the caller's buffer. The expected bytes come from the input row.
+
+The dedicated wire helpers keep the call boundary by disabling inlining.
+A second build disables all optimizations. The caller checks only `kind`.
+Each ELF must return the original 96 or 104 bytes both for the SDK row
+and when every byte following `kind` changes. A missing final byte or
+word must prevent the helper from returning.
+
+For the three business readers, a retained call must return 112 bytes
+after twelve successful word reads. The expected value inserts eight
+zero bytes after each of the two amounts. The price and remaining bytes
+keep their order. A missing Multi pool word must fail after this return.
+If normal compilation inlines the helper, only the logical word, field,
+exit and cost checks apply. Disabling optimizations must retain the call.
 
 The [record storage pass](../../../src/ir/aggregate_storage.rs) can
 forward immutable scalar fields from an unused record pack to a second

@@ -424,7 +424,10 @@ business conversion. The second isolates the cost of decoding. The VM
 observer checks each syscall result, reported remaining length, and
 copied bytes against the transaction witness. It checks the offset,
 status and returned value of every logical word, including cache hits,
-against the bytes already loaded. Additional cases put a short Lock
+against the bytes already loaded. At retained helper boundaries it also
+compares the returned record in VM memory with the SDK row or its
+[explicitly widened business value](reports/0.40/BATCH_WIRE.md#returned-bytes).
+Additional cases put a short Lock
 field before a long sibling and use different absolute and group inputs
 to check the owner and coordinate across helper calls.
 

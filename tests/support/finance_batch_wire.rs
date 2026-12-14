@@ -174,6 +174,8 @@ fn exit(result: &CompileResult, row: &[u8]) -> i64 {
 struct Reads {
     offsets: Vec<u64>,
     words: Vec<u64>,
+    // Successful word count at the return boundary and the caller's bytes.
+    records: Vec<(usize, Vec<u8>)>,
     requests: usize,
     windows: Vec<WitnessWindow>,
     // Bounded readers return the status before the caller propagates it.
@@ -293,16 +295,17 @@ fn observe_witness(
         Outcome::ShortWord(offset) => (i8::try_from(CellScriptRuntimeError::SyscallFailed.code()).unwrap(), Some(offset), None),
         Outcome::RejectedWord(offset, error) => (i8::try_from(error.code()).unwrap(), None, Some((offset, error.code()))),
     };
-    let entry = result
-        .verified_lowering_record
-        .as_ref()
-        .unwrap()
-        .blocks
+    let record = result.verified_lowering_record.as_ref().unwrap();
+    let entry = record.blocks.iter().filter(|block| block.owner_entry == reader.entry()).map(|block| block.range.start).min().unwrap();
+    // The independent artifact checker has verified the call, restored sp
+    // and buffer extent. Observe the result before the caller projects it.
+    let returns = record
+        .entries
         .iter()
-        .filter(|block| block.owner_entry == reader.entry())
-        .map(|block| block.range.start)
-        .min()
-        .unwrap();
+        .filter(|entry| entry.id == "action:verify")
+        .flat_map(|entry| &entry.fixed_result_calls)
+        .map(|call| (call.receive_range.start, u64::from(call.buffer_offset), u64::from(call.width_bytes)))
+        .collect::<Vec<_>>();
     let reads = Rc::new(RefCell::new(Reads::default()));
     let log = reads.clone();
     let (index, expected) = coordinate.resolve(fixture);
@@ -326,6 +329,17 @@ fn observe_witness(
             cost_trace::with_root_observer(
                 Box::new(move |vm, pc| {
                     let regs: [u64; 32] = vm.registers().try_into().unwrap();
+                    for &(receive, offset, width) in &returns {
+                        if pc == receive {
+                            assert_eq!(regs[10], 0, "fixed record return status");
+                            assert!(pending_load.is_none() && pending_word.is_none());
+                            let address = regs[2].checked_add(offset).unwrap();
+                            let bytes = vm.memory_mut().load_bytes(address, width).unwrap();
+                            let mut reads = log.borrow_mut();
+                            let completed = reads.words.len();
+                            reads.records.push((completed, bytes.to_vec()));
+                        }
+                    }
                     // The instruction after LOAD_WITNESS sees the status,
                     // remaining length and the bytes actually copied.
                     if let Some((dest, length, start, requested)) = pending_load.take() {
@@ -601,6 +615,32 @@ fn compile_linked(entry: &Path, diagnostics: CompilerDiagnostics) -> CompileResu
     result
 }
 
+// Derive the business layout independently from the SDK row. Only two
+// fields widen. The price already occupies two words. Pool is a later read.
+fn check_business_return(result: &CompileResult, path: &PathObservation, row: &[u8], diagnostics: CompilerDiagnostics) {
+    let reads = &path.reads;
+    let caller = result.verified_lowering_record.as_ref().unwrap().entries.iter().find(|e| e.id == "action:verify").unwrap();
+    if caller.fixed_result_calls.is_empty() {
+        // Inlining can remove the call and the materialized result.
+        assert_eq!(diagnostics, CompilerDiagnostics::default());
+        assert!(reads.records.is_empty());
+        return;
+    }
+    assert_eq!(caller.fixed_result_calls.len(), 1);
+    assert_eq!(caller.fixed_result_calls[0].width_bytes, 112);
+    if reads.words.len() < 12 {
+        assert!(reads.records.is_empty(), "partial operation escaped its helper");
+        return;
+    }
+    let mut expected = row[..32].to_vec();
+    for offset in [32, 40] {
+        expected.extend_from_slice(&u128::from(word(row, offset)).to_le_bytes());
+    }
+    expected.extend_from_slice(&row[48..96]);
+    assert_eq!(expected.len(), 112);
+    assert_eq!(reads.records, [(12, expected)]);
+}
+
 #[test]
 fn business_conversion_matches_the_finance_reader() {
     let [ordered, multi] = sdk_rows();
@@ -608,14 +648,17 @@ fn business_conversion_matches_the_finance_reader() {
     // Exercise zero extension independently of the SDK's business limits.
     high[32..40].copy_from_slice(&u64::MAX.to_le_bytes());
     high[40..48].copy_from_slice(&(1u64 << 63).to_le_bytes());
+    high[48..64].copy_from_slice(&0xfedc_ba98_7654_3210_0123_4567_89ab_cdef_u128.to_le_bytes());
     for row in [ordered, multi, high] {
         let offsets: Vec<_> = (3..3 + row.len() as u64).step_by(8).collect();
         for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
             let original = business_reader(&row, BusinessReader::Finance, diagnostics);
             let before = observe(&original, &row, &offsets);
+            check_business_return(&original, &before, &row, diagnostics);
             for reader in [BusinessReader::Projected, BusinessReader::Decoded] {
                 let typed = business_reader(&row, reader, diagnostics);
                 let after = observe(&typed, &row, &offsets);
+                check_business_return(&typed, &after, &row, diagnostics);
                 compare_business(&before, &after, diagnostics);
                 eprintln!(
                     "wire {} bytes {diagnostics}, finance vs {reader:?} (reads, cycles, instructions, stack) {before:?} {after:?}, ELF {} {}",
@@ -624,6 +667,8 @@ fn business_conversion_matches_the_finance_reader() {
                     typed.artifact_bytes.len(),
                 );
                 compare_short_words(&original, &typed, &row, &offsets, |before, after| {
+                    check_business_return(&original, before, &row, diagnostics);
+                    check_business_return(&typed, after, &row, diagnostics);
                     compare_business(before, after, diagnostics);
                 });
             }
@@ -633,6 +678,42 @@ fn business_conversion_matches_the_finance_reader() {
 
 fn word(row: &[u8], start: usize) -> u64 {
     u64::from_le_bytes(row[start..start + 8].try_into().unwrap())
+}
+
+#[test]
+fn returned_wire_records_match_the_sdk_bytes_before_any_field_comparison() {
+    let [ordered, multi] = sdk_rows();
+    for diagnostics in
+        [CompilerDiagnostics::default().without(cellscript::OptimizationPass::Inlining), CompilerDiagnostics::without_optimizations()]
+    {
+        for (ty, row, kind) in
+            [("BatchOperationWire", &ordered, "decoded.kind"), ("MultiBatchOperationWire", &multi, "decoded.operation.kind")]
+        {
+            let declaration = format!(
+                "fn read_row(offset: u64) -> {ty} {{
+                    return witness::decode_at::<{ty}>(source::input(0), offset);
+                }}"
+            );
+            let body = format!("let decoded = read_row(base); require {kind} == {};", word(row, 0));
+            let program = compile_with_declarations(&declaration, &body, diagnostics);
+            let offsets: Vec<_> = (3..3 + row.len() as u64).step_by(8).collect();
+            // Run the very same ELF again with a distinct pattern in every
+            // word after kind. No source expression inspects those fields.
+            let mut varied = row.to_vec();
+            for (index, byte) in varied.iter_mut().enumerate().skip(8) {
+                *byte = 0x80 | index as u8;
+            }
+            for input in [row, &varied] {
+                let completed = observe(&program, input, &offsets);
+                assert_eq!(completed.reads.records, [(offsets.len(), input.to_vec())]);
+            }
+            let (&last, prior) = offsets.split_last().unwrap();
+            for missing in [1, 8] {
+                let short = observe_path(&program, &row[..row.len() - missing], prior, Outcome::ShortWord(last));
+                assert!(short.reads.records.is_empty(), "incomplete {ty} returned a record");
+            }
+        }
+    }
 }
 
 #[test]
