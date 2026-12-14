@@ -290,12 +290,35 @@ Validation uses this order.
    still terminates evaluation with its own runtime outcome. A mapped
    `require` only translates a false condition. To preserve a historical
    preflight followed by a fatal decoder, use `lock_end_matches` for the
-   preflight and keep the bounded read and its decoded-length check.
+   preflight. Keep the bounded read and its decoded-length check unless
+   the exact nonempty Lock rule below applies.
 
 The fixed record transports the complete tagged result in caller-owned
 storage. The direct enum return width limit is unchanged. Compare each
 protocol's generated code and VM costs before replacing a specialized
 reader. The general range and status checks can add work.
+
+### Reading a nonempty Lock after a declared extent check
+
+For a fixed nonzero width `n`, `lock_end_matches(slot, n)` checks the
+minimum header size and the declared end at `20 + n`. It does not validate
+the table. A subsequent **unconditional** bounded read on the same slot
+checks the table size, first offset 16, interval order and the selected
+Bytes count. On success the decoded length must equal
+`(20 + n) - 16 - 4 = n`. A separate `.size` call would repeat the decode.
+
+The [signed flag comparison](../tests/structured_witness_views.rs) uses
+`encoded_size::<SignedWire>()` as both the expected width and the bound.
+It projects the flag at byte zero before any further condition. Only the
+declared extent mismatch returns a typed failure. Invalid framing, a bad
+Bytes count and transport failures still terminate in the reader. The
+comparison changes the policy length exit from 43 to 111 in a second
+build because runtime truncation can also return 43.
+
+This rule requires a real read. Constructing a view is lazy. Keep the
+explicit length check when no read is guaranteed, when the field can be
+empty, or when the preflight permits more than one extent. Validating a
+flag leaves key binding and signature verification to the protocol.
 
 ### Binding a complete 32-byte field
 

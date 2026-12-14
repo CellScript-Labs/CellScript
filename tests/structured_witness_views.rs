@@ -611,6 +611,158 @@ pub action verify() {{
         }
     }
 }
+
+#[test]
+fn projected_lock_flag_preserves_declared_extent_and_terminal_decoder_failures() {
+    use cellscript::{ckb_abi::syscall, runtime_errors::CellScriptRuntimeError as Runtime};
+    use ckb_testtool::ckb_script::ScriptGroupType;
+
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("checked.cell"), include_str!("../examples/checked-bytes/checked.cell")).unwrap();
+    let entry = root.path().join("main.cell");
+    let compile = |projected: bool, length: i8, diagnostics| {
+        let (reader, read) = if projected {
+            (
+                r#"
+const KEY_BYTES: u64 = 1952;
+const SIGNATURE_BYTES: u64 = 3309;
+struct SignedWire has fixed, serializable {
+    flag: u8,
+    public_key: [u8; KEY_BYTES],
+    signature: [u8; SIGNATURE_BYTES],
+}
+
+const SIGNED_BYTES: u64 = encoded_size::<SignedWire>();
+enum FlagRead { WrongLength, Value(u64), }
+
+fn read_flag(input: SourceView) -> FlagRead {
+    if !lock_end_matches(input, SIGNED_BYTES) { return FlagRead::WrongLength; }
+    let bytes = witness::bounded_lock(input, SIGNED_BYTES);
+    let flag = witness::view_at::<SignedWire>(bytes, 0).flag as u64;
+    return FlagRead::Value(flag);
+}
+"#,
+                "require let FlagRead::Value(flag) = read_flag(input) else Policy::Length;",
+            )
+        } else {
+            (
+                "",
+                r#"
+    require witness::size(input) >= 16 else Policy::Length;
+    require witness::u32_le(input, 8) == 5282 else Policy::Length;
+    let bytes = witness::bounded_lock(input, 5262);
+    require bytes.size == 5262 else Policy::Length;
+    let flag = witness::byte(bytes, 0);
+"#,
+            )
+        };
+        let source = format!(
+            r#"module signed_wire;
+error Policy {{ Length = {length}, Parameter = 40, }}
+use cellscript::checked_bytes::{{lock_end_matches}};
+{reader}
+pub action verify() {{
+    let input = source::group_input_view(0);
+    {read}
+    require (flag & 1) == 1 else Policy::Length;
+    require flag == 123 else Policy::Parameter;
+}}"#
+        );
+        std::fs::write(&entry, source).unwrap();
+        let result = cellscript::compile_path_with_executable_surface_policy(
+            entry.to_str().unwrap(),
+            CompileOptions {
+                diagnostics,
+                target: Some("riscv64-elf".into()),
+                target_profile: Some("ckb".into()),
+                ..Default::default()
+            },
+            None,
+            ExecutableSurfacePolicy::DenyFailClosed,
+        )
+        .unwrap();
+        result.validate().unwrap();
+        cellscript_artifact_checker::interface::inspect_bundle(
+            &result.artifact_bytes,
+            &serde_json::to_vec(&result.metadata).unwrap(),
+            &serde_json::to_vec(result.verified_lowering_record.as_ref().unwrap()).unwrap(),
+            &serde_json::to_vec(result.source_artifact_map.as_ref().unwrap()).unwrap(),
+            &cellscript_artifact_checker::CheckerBudgets::default(),
+        )
+        .unwrap();
+        result.artifact_bytes
+    };
+
+    let lock = |size, flag| {
+        let mut bytes = vec![0; size];
+        if size > 0 {
+            bytes[0] = flag;
+        }
+        packed::WitnessArgs::new_builder()
+            .lock(Some(Bytes::from(bytes)).pack())
+            .input_type(Some(Bytes::from_static(b"following bytes")).pack())
+            .build()
+            .as_bytes()
+    };
+    let change = |at: usize, value: u32| {
+        let mut row = lock(5262, 123).to_vec();
+        row[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        Bytes::from(row)
+    };
+    let run = |elf: &[u8], raw: Option<Bytes>, expected: i8| {
+        let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 2, 1);
+        fixture.current_type_script_input_indices = vec![1];
+        // An accidental absolute read at coordinate zero would always accept.
+        fixture.witnesses = vec![lock(5262, 123)];
+        fixture.witnesses.extend(raw);
+        let (execution, trace) = ckb_script_runner::execute_cellscript_script_with_observer(
+            elf,
+            &fixture,
+            |tx, _| tx,
+            |ctx, tx, script| cost_trace::measure(ctx, tx, script, ScriptGroupType::Type, 100_000_000),
+        );
+        assert_eq!(execution.exit_code, i64::from(expected));
+        assert_eq!(trace.status, "measured", "{:?}", trace.unavailable_reason);
+        assert_eq!(trace.exit_code, Some(expected));
+        assert_eq!(trace.authoritative_cycles, trace.stepped_cycles);
+        let [vm] = trace.vms.as_slice() else { panic!("expected one Type VM") };
+        vm.syscalls.get(&syscall::LOAD_WITNESS).copied().unwrap_or_default()
+    };
+    for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+        // 43 is also the runtime exit for truncation. Changing only the policy
+        // assignment distinguishes identical numeric exits from equal origins.
+        for length in [43, 111] {
+            let manual = compile(false, length, diagnostics);
+            let projected = compile(true, length, diagnostics);
+            let malformed = Runtime::WitnessMalformed.code() as i8;
+            let truncated = Runtime::WitnessFieldTruncated.code() as i8;
+            for (raw, expected) in [
+                (None, Runtime::SyscallFailed.code() as i8),
+                (Some(Bytes::new()), length),
+                (Some(packed::WitnessArgs::default().as_bytes()), length),
+                (Some(lock(0, 0)), length),
+                (Some(lock(5261, 123)), length),
+                (Some(lock(5263, 123)), length),
+                (Some(change(0, 16)), malformed),
+                (Some(change(4, 17)), malformed),
+                (Some(change(12, 5281)), malformed),
+                (Some(change(12, u32::MAX)), truncated),
+                (Some(change(16, 5261)), malformed),
+                (Some(lock(5262, 122)), length),
+                (Some(lock(5262, 125)), 40),
+                (Some(lock(5262, 123)), 0),
+            ] {
+                let before = run(&manual, raw.clone(), expected);
+                let after = run(&projected, raw, expected);
+                assert!(after <= before, "{diagnostics} {expected}: {after} vs {before}");
+                if expected == 0 {
+                    assert!(after < before, "repeated WitnessArgs decode: {diagnostics}");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn checked_script_extents_preserve_absence_and_validate_dynamic_widths() {
     use cellscript::runtime_errors::CellScriptRuntimeError;
