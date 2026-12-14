@@ -18,6 +18,18 @@ export type CpcSigningProgress = {
   writers: ("waiting" | "ready" | "accepted")[];
 };
 
+/** Compare with the native signing schedule at the same candidate hash.
+ * The reservation belongs to the proposal. The length and current offsets
+ * include any u32 framing. Only an accepted response has a seal hash. */
+export type CpcSealPlacement = {
+  writer: number;
+  reservation: {
+    slot: number; field: {kind: "lock"}; offset: number; placeholder: number; minimum: number; maximum: number;
+  };
+  unsigned_packed_offset: number; payload_offset: number; packed_offset: number; length: number;
+  seal_hash: string | null;
+};
+
 function cpcCommitment(bytes: Uint8Array) {
   const domain = new TextEncoder().encode("ckb-default-hash");
   return "0x" + lockReviewHex(transcriptBlake2b(domain, [bytes]));
@@ -62,6 +74,16 @@ function cpcWithApprovals(raw: Uint8Array, head: Uint8Array, payload: Uint8Array
 
 function cpcEncodedProof(encoding: CpcEncoding, proof: Uint8Array) {
   return encoding.kind === "fixed" ? proof : cpcBytes(proof);
+}
+
+// Keep the slice origins in the actual transaction. A CPC payload can
+// contain several individually bounded proofs and exceed a single view.
+function cpcLockPayloads(tx: Uint8Array) {
+  const [, slots] = lockReviewTable(tx, 2);
+  return lockReviewTable(slots, 2).map(slot => {
+    const [lock] = lockReviewTable(lockReviewFixed(slot, 1, tx.length), 3);
+    return lockReviewFixed(lock, 1, tx.length);
+  });
 }
 
 function cpcResponseBytes(hex: string, encoding: CpcEncoding) {
@@ -165,10 +187,37 @@ export function prepareCpcSigning(
     const proof = check({stage: "policy", id, writer, member, digest, descriptor, context}, member.encoding);
     seals.push(proof ? cpcEncodedProof(member.encoding, proof) : new Uint8Array(widths[writer]));
   }
-  if (!received.size) return {stage: "policy" as const, review, pending, steps, progress: progress(tx)};
+  function schedule(bytes: Uint8Array, walletSeal: Uint8Array = zero) {
+    const status = progress(bytes);
+    const original = cpcLockPayloads(tx);
+    const current = bytes === tx ? original : cpcLockPayloads(bytes);
+    const cursor = [0, 0];
+    const placements: CpcSealPlacement[] = [];
+    const ranges = [...review.ranges, {writer: widths.length, offset: 0, length: 65, minimum: 65, maximum: 65}];
+    for (const {writer, offset, length: placeholder, minimum, maximum} of ranges) {
+      const slot = writer === widths.length ? 0 : 1;
+      const expected = slot === 0 ? walletSeal : seals[writer];
+      const start = cursor[slot];
+      const value = current[slot].subarray(start, start + expected.length);
+      const accepted = status.writers[writer] === "accepted";
+      cpcCheck(value.length === expected.length && value.every((v, i) => v === expected[i]), "changed seal for writer " + writer);
+      cpcCheck(accepted ? value.length >= minimum && value.length <= maximum : value.length === placeholder,
+        "invalid placed length for writer " + writer);
+      placements.push({
+        writer, reservation: {field: {kind: "lock"}, slot, offset, placeholder, minimum, maximum},
+        unsigned_packed_offset: original[slot].byteOffset - tx.byteOffset + offset,
+        payload_offset: start, packed_offset: value.byteOffset - bytes.byteOffset, length: value.length,
+        seal_hash: accepted ? cpcCommitment(value) : null
+      });
+      cursor[slot] += value.length;
+    }
+    cpcCheck(current.every((field, i) => cursor[i] === field.length), "unassigned CPC seal bytes");
+    return {steps, progress: status, placements};
+  }
+  if (!received.size) return {stage: "policy" as const, review, pending, ...schedule(tx)};
   const payload = cpcJoin(seals);
   const candidate = cpcWithApprovals(raw, head, payload);
-  if (pending.length) return {stage: "policy" as const, review, pending, steps, progress: progress(candidate)};
+  if (pending.length) return {stage: "policy" as const, review, pending, ...schedule(candidate)};
   const resolved = reviewCpcTransition(candidate, cell, trust, decode, {kind: "assembled"});
   cpcCheck(resolved.context === context && resolved.digest === digest, "policy changed during assembly");
   const message = reviewResolvedLockMessage(candidate, [cell], lockHash, {kind: "secp-sighash"});
@@ -177,10 +226,10 @@ export function prepareCpcSigning(
   const id = requestId(writer, walletDigest, message.descriptor);
   const seal = check({stage: "wallet", id, writer, digest: walletDigest, descriptor: message.descriptor,
     context, walletLockHash}, {kind: "fixed", bytes: 65});
-  if (!seal) return {stage: "wallet" as const, review: resolved, pending, steps, progress: progress(candidate)};
+  if (!seal) return {stage: "wallet" as const, review: resolved, pending, ...schedule(candidate)};
   const signedHead = cpcBytes(cpcTable(cpcBytes(seal), inputType, outputType));
   const signed = cpcWithApprovals(raw, signedHead, payload);
   const final = reviewResolvedLockMessage(signed, [cell], lockHash, {kind: "secp-sighash"});
   cpcCheck(final.digest.every((byte, index) => byte === message.digest[index]), "wallet message changed during assembly");
-  return {stage: "assembled" as const, review: resolved, pending, packed: signed, steps, progress: progress(signed)};
+  return {stage: "assembled" as const, review: resolved, pending, packed: signed, ...schedule(signed, seal)};
 }

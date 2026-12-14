@@ -137,7 +137,7 @@ impl<'a, A: ProofAuthority> ProofSession<'a, A> {
 
     /// Before proof acceptance only the common writer and its bounds are visible.
     pub fn schedule(&self) -> Result<super::SigningSchedule<'_>> {
-        Ok(self.active().schedule_for(self.progress()?))
+        self.active().schedule_for(self.progress()?)
     }
 
     pub fn preparation(&self) -> &ProtocolBundleReadyToSignEvidence {

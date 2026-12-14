@@ -959,6 +959,34 @@ alternatives must pass admission before the wallet sees that writer.
 After selection the review exposes only the chosen route. Recompute this
 review locally after each edit. A serialized schedule grants no authority.
 
+The [schedule](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/schedule.rs)
+includes `placements` in writer order. Each placement describes a seal
+in the exact transaction identified by `progress.candidate`. Compare
+positions only alongside that hash and the current writer states.
+
+| Field | Coordinate or value |
+| --- | --- |
+| `reservation` | Original witness slot, field, payload offset, placeholder width and final width bounds |
+| `unsigned_packed_offset` | First byte of the original placeholder in the packed unsigned transaction |
+| `payload_offset` | First byte in the current Lock payload or raw witness |
+| `packed_offset` | First byte in the current packed transaction |
+| `length` | Current encoded width, including any proof framing |
+| `seal_hash` | CKB hash of the encoded approval, or `null` while the reservation is unfilled |
+
+All offsets start at zero. If a one-byte placeholder in witness zero grows
+to 64 bytes, an unchanged approval in witness one moves forward 63 bytes
+in the packed transaction. Its payload offset and seal hash stay fixed.
+An application can accept a seal with the same bytes as the placeholder.
+The candidate hash alone then cannot show whether the writer responded.
+
+The [reconciliation pass](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/finalization.rs)
+walks original and current witnesses in physical order. It checks each
+gap, unfilled reservation, accepted seal, unowned field and suffix.
+Before a proof selects a route the pass permits only the common writer.
+Finalization uses the same positions and requires all responses plus
+the application's final verification. Reviewing a schedule never runs
+that final verification or submits a transaction.
+
 `input_bytes` measures the complete input before hashing. Count prefix,
 suffix, each length word and each occurrence of a read. Personalization is
 a hash parameter. A whole witness retains its header widths and replaces
@@ -1280,6 +1308,16 @@ are ready, waiting or accepted. The assembled state still reports
 `awaiting-final-verification`. The generated wallet can compare these
 fields with the native schedule. The native session identifier depends
 on the admitted preparation and is separate from wallet request IDs.
+
+At every stage `placements` follows the native
+[seal positions](#reviewing-a-signing-schedule), with the wallet last
+even though its Lock comes first on the wire. A framed member's
+`packed_offset` identifies the four-byte length word. Its raw proof
+begins four bytes later. The seal hash covers both. The wallet's
+reservation is always 65 bytes. A reservation review compares the two
+original placeholder ranges even when all submitted proofs have already
+changed the candidate lengths. Compare the candidate, writer states
+and placements from the same review before displaying ranges to sign.
 
 - `policy` exposes the missing independent member requests. Responses
   may arrive in either order, including for two different variable widths.

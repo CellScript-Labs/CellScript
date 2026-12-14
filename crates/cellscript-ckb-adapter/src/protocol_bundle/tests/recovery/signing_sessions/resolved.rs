@@ -30,6 +30,37 @@ fn group(f: &Fixture, i: usize, profile: Profile) -> Writer {
 }
 
 #[test]
+fn a_growing_head_moves_an_accepted_seal_in_another_slot_without_changing_its_message() {
+    let f = fixture(1, Some(64));
+    let prep = prepare(&f);
+    let mut writers = vec![writer(0), writer(1)];
+    // The first writer is physically last. Both sign only the raw transaction.
+    writers[0].seal.slot = 1;
+    writers[1].seal.offset = 0;
+    writers[1].seal.placeholder = 1;
+    let mut session = Session::with_inputs(&POLICY, &prep, &f.transaction, &f.cells, writers).unwrap();
+    let [tail, head]: [Request; 2] = session.ready().unwrap().try_into().unwrap();
+    let tail = sign(tail);
+    session.submit(tail.clone()).unwrap();
+    let partial = session.schedule().unwrap().placements;
+    let end = f.transaction.data().as_slice().len() as u32;
+    assert_eq!(partial[0].unsigned_packed_offset, end - 64);
+    assert_eq!(partial[0].packed_offset, end - 64);
+    assert_eq!(partial[0].seal_hash, Some(hash_hex(&tail.seal)));
+    assert_eq!(partial[1].seal_hash, None);
+    session.submit(sign(head)).unwrap();
+    let complete = session.schedule().unwrap().placements;
+    assert_eq!(complete[0].unsigned_packed_offset, end - 64);
+    assert_eq!(complete[0].packed_offset, end - 1);
+    assert_eq!(complete[0].payload_offset, 0);
+    assert_eq!(complete[0].seal_hash, partial[0].seal_hash);
+    assert_eq!(complete[1].packed_offset, partial[1].packed_offset);
+    let signed = session.finish().unwrap();
+    assert_eq!(signed.receipt().approvals[0].packed_offset, end - 1);
+    assert_eq!(&signed.transaction().data().as_slice()[end as usize - 1..], tail.seal.as_slice());
+}
+
+#[test]
 fn two_resolved_approvals_survive_resizing_and_resume_in_either_order() {
     let f = fixture(96, None);
     let prep = prepare(&f);

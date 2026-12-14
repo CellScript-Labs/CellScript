@@ -120,6 +120,23 @@ const expectedSteps = [
 function progress(state, bytes, stage, writers) {
   assert.deepEqual(state.steps, expectedSteps)
   assert.deepEqual(state.progress, {candidate:packedHash(bytes), stage, writers})
+  const head = 12 + raw.length + 12 + 4 + 20
+  const extra = head + walletHead(walletSeal).length + 4
+  const expected = [[1,0,1,2,2],[1,1,1,5,7],[0,0,65,65,65]]
+  assert.equal(state.placements.length, 3)
+  for (const [writer, [slot, offset, placeholder, minimum, maximum]] of expected.entries()) {
+    const origin = slot ? extra : head
+    const start = writer === 1 && writers[0] === 'accepted' ? 2 : offset
+    const sealed = writer === 1 ? vec(rawProofs[1]) : rawProofs[writer]
+    const accepted = writers[writer] === 'accepted'
+    const value = accepted ? sealed : Buffer.alloc(placeholder)
+    assert.deepEqual(bytes.subarray(origin + start, origin + start + value.length), value)
+    assert.deepEqual(state.placements[writer], {
+      writer, reservation:{field:{kind:'lock'},slot,offset,placeholder,minimum,maximum},
+      unsigned_packed_offset:origin + offset, payload_offset:start, packed_offset:origin + start,
+      length:value.length, seal_hash:accepted ? packedHash(value) : null
+    })
+  }
 }
 const initial = stage()
 progress(initial,proposalTx,'unsigned',['ready','ready','waiting'])
@@ -148,6 +165,17 @@ assert.deepEqual(complete.pending, [])
 assert.deepEqual(Buffer.from(complete.packed), candidate(proofs, walletSeal))
 assert.deepEqual(proposalTx, original)
 assert.deepEqual(complete, stage(JSON.parse(JSON.stringify([first, second, last]))))
+// An accepted all-zero value still occupies its own range. Only the
+// supplied test verifier accepts this synthetic fixed-width response.
+{
+  const proposal = candidate(Buffer.alloc(3))
+  const settings = {walletLockHash, widths:[2,1]}
+  const start = stage([],verify,proposal,settings)
+  const zero = stage([{writer:0,request:start.pending[0].id,proof:'0x0000'}],()=>true,proposal,settings)
+  assert.equal(start.progress.candidate, zero.progress.candidate)
+  assert.equal(start.placements[0].seal_hash, null)
+  assert.equal(zero.placements[0].seal_hash, packedHash(Buffer.alloc(2)))
+}
 assert.throws(() => stage([last]), /before all/)
 assert.throws(() => stage([first, last, second]), /before all/)
 assert.throws(() => stage([first, first]), /repeated/)
@@ -209,6 +237,7 @@ assert.deepEqual(preview.writers.map(w => w.after), [{offset:0,length:1},{offset
 assert.notEqual(preview.original,preview.proposed)
 assert.equal(preview.digest,initial.review.digest)
 assert.equal(preview.priorCandidate,wallet.progress.candidate)
+assert.deepEqual(preview.writers.map(w => w.proof), wallet.placements.slice(0,2).map(p => p.seal_hash))
 assert.throws(() => previewCpcResize({...source,verify:req=>req.writer!==1},wider),/proof rejected for writer 1/)
 assert.throws(() => previewCpcResize({...source,responses:[first,{...second,request:first.request}]},wider),/stale request/)
 for (const widths of [[1,1], [1], [1,2,3], [1,0], [1,65537], [2,NaN], [2,1.5]]) {

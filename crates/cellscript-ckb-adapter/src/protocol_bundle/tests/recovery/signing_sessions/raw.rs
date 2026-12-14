@@ -77,6 +77,12 @@ fn explicit_raw_ranges_preserve_neighbors_and_resume_in_either_order() {
     restored.submit(b.clone()).unwrap();
     let mut reverse = start();
     reverse.submit(b.clone()).unwrap();
+    let positions = reverse.schedule().unwrap().placements;
+    assert_eq!((positions[0].payload_offset, positions[1].payload_offset), (2, 67));
+    assert_eq!(positions[0].seal_hash, None);
+    assert_eq!(positions[1].seal_hash, Some(hash_hex(&b.seal)));
+    assert_eq!(positions[1].packed_offset, positions[0].packed_offset + 65);
+    assert!(positions.iter().all(|p| p.unsigned_packed_offset == p.packed_offset));
     reverse.submit(a.clone()).unwrap();
     let complete = restored.finish().unwrap();
     let reverse = reverse.finish().unwrap();

@@ -25,7 +25,7 @@ mod extension;
 mod finalization;
 mod import;
 pub use extension::{RetainedSegment, SegmentExtensionPlan};
-pub use finalization::{Finalized, RouteSelection, SealReceipt, SigningReceipt, RECEIPT_PROFILE};
+pub use finalization::{Finalized, RouteSelection, SealPlacement, SealReceipt, SigningReceipt, RECEIPT_PROFILE};
 pub use import::{ApprovalStatus, ExtensionPlan, WriterReview};
 mod lock;
 mod node;

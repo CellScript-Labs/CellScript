@@ -744,6 +744,15 @@ extend beyond the shortest allowed witness. The [proof cases](../../../crates/ce
 check which writers become visible after selection. Earlier execution
 records do not establish these results.
 
+The [parallel cases](../../../crates/cellscript-ckb-adapter/src/protocol_bundle/tests/recovery/signing_sessions/parallel.rs)
+compare partial and complete seal positions when one writer shrinks by
+16 bytes and another grows by 48. A later placeholder must move by 32.
+The resolved cases include a signed tail moving across a resized head.
+The [raw cases](../../../crates/cellscript-ckb-adapter/src/protocol_bundle/tests/recovery/signing_sessions/raw.rs)
+preserve gaps and neighboring bytes. The [generated wallet controls](../../../tests/cli/cpc_review.mjs)
+exercise a framed proof, both arrival orders and an all-zero test response
+with an unchanged candidate hash. These comparisons await execution.
+
 ## Remaining acceptance work
 
 Verify resolution and ordered reads inside the guest for every supported

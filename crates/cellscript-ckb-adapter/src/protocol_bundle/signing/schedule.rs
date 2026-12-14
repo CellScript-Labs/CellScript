@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Admission and wallet review of a complete writer graph. Bounds refer to
 //! ordered message bytes, including length words, before any digest.
-use super::{coverage, Authority, Progress, Read, Session, SigningTranscript, Transcript, Writer, SESSION_PROFILE};
+use super::{coverage, Authority, Progress, Read, SealPlacement, Session, SigningTranscript, Transcript, Writer, SESSION_PROFILE};
 use anyhow::{ensure, Context, Result};
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -20,7 +20,7 @@ pub struct SigningStep {
     pub input_bytes: MessageBounds,
 }
 
-/// The same writer index applies to all three lists. This is a review of
+/// The same writer index applies to all lists. This is a review of
 /// local authority state, never an input for importing approvals.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct SigningSchedule<'a> {
@@ -28,6 +28,8 @@ pub struct SigningSchedule<'a> {
     pub progress: Progress,
     pub writers: &'a [Writer],
     pub steps: &'a [SigningStep],
+    /// Positions in the exact packed candidate committed by progress.
+    pub placements: Vec<SealPlacement>,
 }
 
 impl MessageBounds {
@@ -113,11 +115,18 @@ pub(super) fn order(mut steps: Vec<SigningStep>) -> Result<Vec<SigningStep>> {
 
 impl<A: Authority> Session<'_, A> {
     pub fn schedule(&self) -> Result<SigningSchedule<'_>> {
-        Ok(self.schedule_for(self.progress()?))
+        self.schedule_for(self.progress()?)
     }
 
-    pub(super) fn schedule_for(&self, progress: Progress) -> SigningSchedule<'_> {
+    pub(super) fn schedule_for(&self, progress: Progress) -> Result<SigningSchedule<'_>> {
         let visible = progress.writers.len();
-        SigningSchedule { profile: SESSION_PROFILE, progress, writers: &self.writers[..visible], steps: &self.steps[..visible] }
+        let placements = self.reconcile(visible)?;
+        Ok(SigningSchedule {
+            profile: SESSION_PROFILE,
+            progress,
+            writers: &self.writers[..visible],
+            steps: &self.steps[..visible],
+            placements,
+        })
     }
 }

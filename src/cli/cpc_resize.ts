@@ -20,13 +20,10 @@ function cpcResizeTrial(source: CpcResizeSource, requested: readonly number[]) {
   cpcCheck(next.some((n, i) => n !== widths[i]), "unchanged reservations");
 
   // Check every old response, even those which cannot be transferred.
-  const proofs = new Map<number, string>();
   const seals = new Map<number, Uint8Array>();
   const prior = prepareCpcSigning(tx, cell, deployment, decode, {walletLockHash, widths},
     Array.from(received.values()), (request, proof) => {
-      const seal = request.stage === "policy" ? cpcEncodedProof(request.member.encoding, proof.slice()) : proof;
-      proofs.set(request.writer, cpcCommitment(seal));
-      if (request.stage === "policy") seals.set(request.writer, seal);
+      if (request.stage === "policy") seals.set(request.writer, cpcEncodedProof(request.member.encoding, proof.slice()));
       return verify(request, proof);
     });
   const [raw, slots] = lockReviewTable(tx, 2);
@@ -44,16 +41,15 @@ function cpcResizeTrial(source: CpcResizeSource, requested: readonly number[]) {
   const {mode, context, digest, descriptor, policy} = target.review;
   // A replay with all members may report assembled proof sizes. The sealed
   // coordinates to compare are those of the two original unsigned proposals.
-  let offset = 0;
   const writers = target.review.ranges.map(({writer, offset: start, length}) => {
-    const before = {offset, length: widths[writer]};
-    offset += before.length;
+    const {reservation, seal_hash} = prior.placements[writer];
+    const before = {offset: reservation.offset, length: reservation.placeholder};
     const status = !received.has(writer) ? "unsigned" as const :
       before.offset === start && before.length === length ? "eligible" as const : "seal-changed" as const;
     return {writer, member: target.review.members[writer], before, after: {offset: start, length},
-      status, proof: proofs.get(writer) ?? null};
+      status, proof: seal_hash};
   });
-  const wallet = {writer: widths.length, walletLockHash, proof: proofs.get(widths.length) ?? null,
+  const wallet = {writer: widths.length, walletLockHash, proof: prior.placements[widths.length].seal_hash,
     status: "waiting-for-predecessors" as const};
   // Rust commits to the entire packed candidate including all Molecule
   // offsets. Keep the incomplete candidate private and expose only its hash.

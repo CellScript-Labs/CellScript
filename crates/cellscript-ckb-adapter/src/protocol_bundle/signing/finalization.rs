@@ -15,6 +15,20 @@ pub struct RouteSelection {
     pub route: usize,
 }
 
+/// A writer's original reservation and its current location. A missing
+/// hash denotes an unfilled reservation, including when a signature could
+/// itself consist entirely of zero bytes. Offsets count from byte zero.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct SealPlacement {
+    pub writer: usize,
+    pub reservation: Seal,
+    pub unsigned_packed_offset: u32,
+    pub payload_offset: u32,
+    pub packed_offset: u32,
+    pub length: u32,
+    pub seal_hash: Option<String>,
+}
+
 /// A writer's original reservation and the actual interval occupied by its
 /// approval. The request commitment includes its message and predecessors.
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -114,7 +128,25 @@ impl<A: Authority> Session<'_, A> {
         for response in &self.accepted {
             self.recheck(&self.candidate, response)?;
         }
-        let approvals = self.reconcile()?;
+        let mut approvals = Vec::with_capacity(self.writers.len());
+        for position in self.reconcile(self.writers.len())? {
+            let writer = &self.writers[position.writer];
+            let response = self.response(position.writer).context("missing writer response")?;
+            approvals.push(SealReceipt {
+                writer: position.writer,
+                owner: writer.owner,
+                verifier: writer.verifier,
+                executable: writer.executable,
+                request: response.request.commitment()?,
+                descriptor: response.request.descriptor.clone(),
+                predecessors: response.request.predecessors.clone(),
+                reservation: position.reservation,
+                payload_offset: position.payload_offset,
+                packed_offset: position.packed_offset,
+                length: position.length,
+                seal_hash: position.seal_hash.context("unfilled signing reservation")?,
+            });
+        }
         self.authority.verify_final(self.preparation, &self.candidate)?;
         let p = self.preparation;
         let signed = self.candidate.data();
@@ -143,20 +175,24 @@ impl<A: Authority> Session<'_, A> {
 
     // Rebuild applies edits back to front. Independently walk both payloads
     // forwards so the actual displacement follows from the preserved gaps.
-    fn reconcile(&self) -> Result<Vec<SealReceipt>> {
+    pub(super) fn reconcile(&self, visible: usize) -> Result<Vec<SealPlacement>> {
+        // Before route selection only the common writer has authority.
+        // Everything else must still match the original transaction.
+        let visible_writers = self.writers.get(..visible).context("unknown signing writer")?;
+        ensure!(self.accepted.iter().all(|r| r.request.writer < visible), "approval outside the selected route");
         let unsigned = self.unsigned.data();
         let signed = self.candidate.data();
         ensure!(unsigned.raw().as_slice() == signed.raw().as_slice(), "changed raw transaction");
         let before = unsigned.as_reader().witnesses();
         let after = signed.as_reader().witnesses();
         ensure!(before.len() == after.len(), "changed witness count");
-        let mut writers: Vec<_> = self.writers.iter().enumerate().collect();
+        let mut writers: Vec<_> = visible_writers.iter().enumerate().collect();
         writers.sort_by_key(|(_, w)| (w.seal.slot, w.seal.offset));
         let mut pending = writers.into_iter().peekable();
-        let mut approvals = Vec::with_capacity(self.writers.len());
+        let mut placements = Vec::with_capacity(visible);
         for slot in 0..before.len() {
             let original = before.get(slot).context("missing original witness")?.raw_data();
-            let current = after.get(slot).context("missing final witness")?.raw_data();
+            let current = after.get(slot).context("missing candidate witness")?.raw_data();
             let Some(&(_, first)) = pending.peek().filter(|(_, w)| w.seal.slot as usize == slot) else {
                 ensure!(original == current, "changed unowned witness {slot}");
                 continue;
@@ -176,36 +212,39 @@ impl<A: Authority> Session<'_, A> {
             let mut dst = 0usize;
             while let Some((i, writer)) = pending.next_if(|(_, w)| w.seal.slot as usize == slot) {
                 let seal = &writer.seal;
-                let response = self.response(i).context("missing writer response")?;
+                ensure!(&seal.field == field, "inconsistent signing field at witness {slot}");
+                let reserved_end = seal.offset.checked_add(seal.placeholder).context("reservation overflow")? as usize;
+                let placeholder = source.get(seal.offset as usize..reserved_end).context("short signing reservation")?;
+                let response = self.response(i);
+                let expected = response.map_or(placeholder, |r| r.seal.as_slice());
                 let gap = source.get(src..seal.offset as usize).context("invalid reservation order")?;
                 let start = dst.checked_add(gap.len()).context("seal offset overflow")?;
-                let end = start.checked_add(response.seal.len()).context("seal length overflow")?;
+                let end = start.checked_add(expected.len()).context("seal length overflow")?;
                 ensure!(target.get(dst..start) == Some(gap), "changed prefix before writer {i}");
-                let bytes = target.get(start..end).context("short final seal")?;
-                ensure!(bytes == response.seal.as_slice(), "changed seal for writer {i}");
-                let packed =
-                    (bytes.as_ptr() as usize).checked_sub(signed.as_slice().as_ptr() as usize).context("seal outside transaction")?;
-                approvals.push(SealReceipt {
+                let bytes = target.get(start..end).context("short candidate seal")?;
+                ensure!(bytes == expected, "changed seal for writer {i}");
+                placements.push(SealPlacement {
                     writer: i,
-                    owner: writer.owner,
-                    verifier: writer.verifier,
-                    executable: writer.executable,
-                    request: response.request.commitment()?,
-                    descriptor: response.request.descriptor.clone(),
-                    predecessors: response.request.predecessors.clone(),
                     reservation: seal.clone(),
+                    unsigned_packed_offset: packed_offset(unsigned.as_slice(), placeholder)?,
                     payload_offset: start.try_into()?,
-                    packed_offset: packed.try_into()?,
+                    packed_offset: packed_offset(signed.as_slice(), bytes)?,
                     length: bytes.len().try_into()?,
-                    seal_hash: hash_hex(bytes),
+                    seal_hash: response.map(|_| hash_hex(bytes)),
                 });
-                src = seal.offset.checked_add(seal.placeholder).context("reservation overflow")? as usize;
+                src = reserved_end;
                 dst = end;
             }
             ensure!(source.get(src..) == Some(&target[dst..]), "changed suffix at witness {slot}");
         }
         ensure!(pending.next().is_none(), "unplaced signing reservation");
-        approvals.sort_by_key(|row| row.writer);
-        Ok(approvals)
+        placements.sort_by_key(|row| row.writer);
+        Ok(placements)
     }
+}
+
+fn packed_offset(transaction: &[u8], bytes: &[u8]) -> Result<u32> {
+    let offset = (bytes.as_ptr() as usize).checked_sub(transaction.as_ptr() as usize).context("seal before transaction")?;
+    ensure!(transaction.get(offset..).is_some_and(|tail| bytes.len() <= tail.len()), "seal outside transaction");
+    Ok(offset.try_into()?)
 }

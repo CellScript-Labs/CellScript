@@ -179,6 +179,9 @@ fn actual_proof_selects_signer_count_and_changes_each_downstream_message() {
     assert_eq!(short.writers().len(), 1);
     let common = short.schedule().unwrap();
     assert_eq!(common.steps.len(), 1);
+    assert_eq!(common.placements.len(), 1);
+    assert_eq!(common.placements[0].reservation, short.writers()[0].seal);
+    assert_eq!(common.placements[0].seal_hash, None);
     assert_eq!(common.writers, short.writers());
     assert_eq!(common.progress, short.progress().unwrap());
     assert!(short.checkpoint().is_err());
@@ -189,8 +192,12 @@ fn actual_proof_selects_signer_count_and_changes_each_downstream_message() {
     let [first, second]: [Request; 2] = long.ready().unwrap().try_into().unwrap();
     assert_eq!((short.writers().len(), long.writers().len()), (2, 3));
     assert_eq!(short.schedule().unwrap().steps.len(), 2);
+    assert_eq!(short.schedule().unwrap().placements.len(), 2);
     let selected = long.schedule().unwrap();
     assert_eq!(selected.steps.len(), 3);
+    assert_eq!(selected.placements.len(), 3);
+    assert_eq!(selected.placements[0].seal_hash, Some(hash_hex(&long.responses()[0].seal)));
+    assert!(selected.placements[1..].iter().all(|p| p.seal_hash.is_none()));
     assert_eq!(selected.progress.session, first.session);
     assert_eq!(selected.steps[2].predecessors, BTreeSet::from([0]));
     assert_eq!(selected.steps[2].wave, 1);
