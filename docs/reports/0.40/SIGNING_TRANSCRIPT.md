@@ -783,19 +783,22 @@ use synthetic admission and inclusion responses. They cover a changed
 preparation, failed persistence, a lost reply, a second attempted send,
 same-hash witness substitution, a changed inclusion and an unchanged raw
 SDK slot. These cases and both Finance node recovery paths await execution.
-The [Co-Build recorder and independent comparison](https://github.com/CellScript-Labs/cellscript-cobuild/tree/28a5414a2c07a86c65b86a8468085a1d21e75384/research/verifier-exits-v17)
-pin compiler `a2192400`. They target the original CPC Type, two assurance
+The [Co-Build recorder and independent comparison](https://github.com/CellScript-Labs/cellscript-cobuild/tree/ad5ff7c9b10dc88416f085f19df2f7cd4789b232/research/verifier-exits-v17)
+pin compiler `98d13e79`. They target the original CPC Type, two assurance
 modes, compact and full placeholders, and the extended rotation. Each
 deployment must account for 22 signed layouts. The comparison separates
 the ECDSA length prefix from the bytes delivered to its verifier.
-The [fresh local driver](https://github.com/CellScript-Labs/cellscript-cobuild/blob/28a5414a2c07a86c65b86a8468085a1d21e75384/research/verifier-exits-v17/node.rs)
+The wallet comparison reconstructs every partial candidate in checkpoint
+order and compares the ready set, message sizes and writer dependencies
+against the v9 schedule. Execution of this comparison is pending.
+The [fresh local driver](https://github.com/CellScript-Labs/cellscript-cobuild/blob/ad5ff7c9b10dc88416f085f19df2f7cd4789b232/research/verifier-exits-v17/node.rs)
 requires an aggregate estimate and a pool response for every layout.
 Only the independent full reservation advances to submission for each
 of the five operations. The adapter must observe the same inclusion and
 transaction index as the original driver, which also checks the witnesses,
 live outputs and consumed inputs.
 
-The [CPC recovery driver](https://github.com/CellScript-Labs/cellscript-cobuild/blob/28a5414a2c07a86c65b86a8468085a1d21e75384/research/verifier-exits-v17/restart.rs)
+The [CPC recovery driver](https://github.com/CellScript-Labs/cellscript-cobuild/blob/ad5ff7c9b10dc88416f085f19df2f7cd4789b232/research/verifier-exits-v17/restart.rs)
 persists both packed transactions and the v2 signing identity before
 submission. After confirmation it reopens the files in the same process.
 The observer must reject the original placeholders under the same raw
