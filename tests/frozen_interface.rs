@@ -285,11 +285,11 @@ impl WalletBundles {
     }
 }
 
-fn wallet_bundles(root: &Path, app: &str, child: Option<&[u8]>) -> WalletBundles {
+fn wallet_bundles(root: &Path, app: &str, child: Option<&[u8]>, bindings: &str) -> WalletBundles {
     use ckb_sdk::SECP256K1;
     use ckb_types::{bytes::Bytes, core::ScriptHashType, packed, prelude::*};
 
-    package(&root.join("app"), "app", app, "");
+    package(&root.join("app"), "app", app, bindings);
     lock(&root.join("app"));
     let source = compile_ordinary_module(
         Utf8Path::from_path(&root.join("app")).unwrap(),
@@ -451,7 +451,7 @@ fn compiled_and_independent_bundles_produce_the_same_signed_transaction() {
 
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
-    let bundle = wallet_bundles(root, "module app; pub action verify() { require true; }", None);
+    let bundle = wallet_bundles(root, "module app; pub action verify() { require true; }", None, "");
     let path = root.join("bundle.json");
     let hex = |bytes: &[u8]| format!("0x{}", cellscript_artifact_checker::hex_encode(bytes));
     let metadata = serde_json::to_vec(bundle.source.metadata()).unwrap();

@@ -19,6 +19,33 @@ pub(crate) const VIEW: &str = "witness::view_at";
 pub(crate) const DECODE: &str = "witness::decode_at";
 pub(crate) const FITS: &str = "wire::fits_at";
 
+// Expansion introduces immutable argument bindings before the resulting
+// expression. Only the compiler can spell these names. Expose every operand
+// to purity checking, including the offset even when the guard is false.
+pub(crate) fn captured_expressions(block: &[Stmt]) -> Option<(&Expr, Option<&Expr>, &Expr)> {
+    let (source, offset, result) = match block {
+        [Stmt::Let(source), Stmt::Expr(result)] => (source, None, result),
+        [Stmt::Let(source), Stmt::Let(offset), Stmt::Expr(result)] => (source, Some(offset), result),
+        _ => return None,
+    };
+    let binding = |stmt: &LetStmt, suffix: &str| -> Option<usize> {
+        let BindingPattern::Name(name) = &stmt.pattern else { return None };
+        if stmt.is_mut || stmt.failure.is_some() {
+            return None;
+        }
+        name.strip_prefix("$wire")?.strip_suffix(suffix)?.parse().ok()
+    };
+    if let Some(offset) = offset {
+        if binding(source, "_source")? != binding(offset, "_offset")? {
+            return None;
+        }
+    } else {
+        // Constant propagation can remove either of the two bindings.
+        binding(source, "_source").or_else(|| binding(source, "_offset"))?;
+    }
+    Some((&source.value, offset.map(|o| &o.value), result))
+}
+
 pub(crate) struct Schemas<'a> {
     records: HashMap<&'a str, &'a StructDef>,
     next_binding: usize,

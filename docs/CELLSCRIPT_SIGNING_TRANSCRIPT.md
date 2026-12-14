@@ -783,6 +783,56 @@ that selects signers by proof requires its own execution evidence.
 Multiple nested decisions and discovery of unlisted writers remain
 outside this interface.
 
+#### Reviewing a proof-selected policy in the generated wallet
+
+For a single Data2 Type input with a standard secp wallet, the generated
+TypeScript builder can replay the ordered policy in the
+[conditional Type comparison](../tests/support/proof_routes.rs).
+The first message covers the raw transaction. Each subsequent Type
+message additionally covers every previous encoded proof in order,
+including any four-byte length words. Each call has its own
+personalization, prefix and suffix. The proofs occupy consecutive
+reservations from the start of a dedicated extra Lock in slot one.
+A shorter route retains the unused zero suffix. The wallet covers
+the whole extra witness and the normalized group head.
+
+1. Run `review_first` locally. Before accepting a reply, call
+   `session.wallet_binding(&preflight)`. Authenticate the entire
+   serialized `cellscript-proof-wallet-v1` binding to the wallet.
+   It commits to the unsigned proposal, input output and data, Type,
+   wallet, common request and ordered session and layout hashes.
+   The binding cannot replace a locally admitted preflight.
+2. Supply the wallet's own ordered `ProofSigningCall` lists. The
+   generated builder recomputes each layout under
+   `cellscript-proof-wallet-layout-v1`. The committed array contains
+   one tuple per call with its site index, native CPC member, original
+   placeholder width, personalization, prefix and suffix. The wallet
+   converts canonical key and verifier hex strings to byte arrays.
+   Reordering or substituting any of these inputs invalidates the review.
+3. Call `reviewProofSigning({packed, spent, binding, routes}, replies, verify, select)`.
+   Begin with an empty list. Every subsequent reply supplies the
+   previous pending request's `id` in `request` and the complete encoded
+   `seal`. Keep replies in signing order. The wallet reconstructs the
+   original and selected session IDs and the native request commitment,
+   including the descriptors and hashes of predecessor seals.
+4. The trusted synchronous `verify(signer, digest, proof)` checks the
+   algorithm, key and signature against the intended verifier. It
+   receives the unframed proof. Exactly one distinct first member must
+   verify. The trusted `select(candidate, firstSeal)` determines the
+   route from the actual packed candidate and full encoded proof.
+   The route must name the verified member and stay unchanged after
+   every later edit, including the wallet seal. Both callbacks receive
+   copies. Keep their policy inputs independent of the replies.
+5. Only `assembled` exposes the packed transaction. Use the retained
+   preflight for native execution reviews and run final group verification
+   before submission. The wallet alone cannot prove which calls ran.
+
+The [wallet control](../tests/support/proof_routes/wallet.mjs) compares
+the generated requests, candidates and signed bytes with native replay.
+It uses signature triples already checked by the native fixture. It
+does not implement an independent signature algorithm. The comparison
+includes the changed group head during extension.
+
 #### Extending a proof-dependent session
 
 Use `progress()` to follow the current transaction. Before proof

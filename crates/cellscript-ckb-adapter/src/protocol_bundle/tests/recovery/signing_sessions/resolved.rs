@@ -38,7 +38,8 @@ fn a_growing_head_moves_an_accepted_seal_in_another_slot_without_changing_its_me
     writers[0].seal.slot = 1;
     writers[1].seal.offset = 0;
     writers[1].seal.placeholder = 1;
-    let mut session = Session::with_inputs(&POLICY, &prep, &f.transaction, &f.cells, writers).unwrap();
+    assert!(Session::with_inputs(&POLICY, &prep, &f.transaction, &f.cells, writers.clone()).is_err());
+    let mut session = Session::new(&POLICY, &prep, &f.transaction, writers).unwrap();
     let [tail, head]: [Request; 2] = session.ready().unwrap().try_into().unwrap();
     let tail = sign(tail);
     session.submit(tail.clone()).unwrap();

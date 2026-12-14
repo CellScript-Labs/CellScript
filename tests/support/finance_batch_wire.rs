@@ -964,6 +964,7 @@ fn projected_guards_map_only_the_selected_end_before_reading() {
              require wire::fits_at::<MultiBatchOperationWire>(size, base).operation.price_limit else Decode::Short;
              require !wire::fits_at::<MultiBatchOperationWire>(size, 18446744073709551615).operation.amount;
              require wire::fits_at::<MultiBatchOperationWire>(size, base).operation == (size >= 99);
+             require wire::fits_at::<MultiBatchOperationWire>(203, size).pool == (size <= 99);
              require wire::fits_at::<MultiBatchOperationWire>(size, base).pool == (size >= 107);",
             diagnostics,
         );
@@ -1154,8 +1155,8 @@ fn linked_amount(selector: &str, expression: &str, diagnostics: CompilerDiagnost
         &entry,
         format!(
             "module consumer;
-        use batch_wire::projected_amount;
         error Decode {{ First = 112, }}
+        use batch_wire::projected_amount;
         pub action verify() {{
             require projected_amount(source::{selector}(1)) == 23 else Decode::First;
         }}"
@@ -1230,6 +1231,20 @@ fn packed_widths_and_projections_follow_the_selected_input() {
             diagnostics,
         );
         assert_eq!(ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, &fixture).exit_code, 0);
+    }
+}
+
+#[test]
+fn wire_captures_preserve_require_purity() {
+    for condition in [
+        "({ let n = 96; n == 96 })",
+        "({ true })",
+        "wire::fits_at::<BatchOperationWire>({ let n = 96; n }, 0)",
+        "wire::fits_at::<BatchOperationWire>(96, { let n = 0; n })",
+    ] {
+        let source = format!("module witness_wire;\n{WIRE}\npub action verify() {{ require {condition}; }}");
+        let error = cellscript::compile(&source, CompileOptions::default()).unwrap_err();
+        assert!(error.to_string().contains("require condition contains control flow"), "{condition}: {error}");
     }
 }
 

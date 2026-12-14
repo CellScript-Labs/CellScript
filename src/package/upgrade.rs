@@ -1914,47 +1914,17 @@ mod tests {
 
     #[test]
     fn interface_dimensions_keep_layout_builder_and_profile_breaks_separate() {
-        let mut old = crate::interface::PackageInterface {
-            schema: crate::interface::INTERFACE_SCHEMA.into(),
-            version: crate::interface::INTERFACE_SCHEMA_VERSION,
-            edition: "2027".into(),
-            module: "demo".to_string(),
-            module_identity: "demo".to_string(),
-            builder_contract_hash: "builder-old".to_string(),
-            deployment_contract_hash: "deploy-old".to_string(),
-            runtime_contract: crate::interface::InterfaceRuntimeContract {
-                target_profile: "ckb".to_string(),
-                ..crate::interface::InterfaceRuntimeContract::default()
-            },
-            ..crate::interface::PackageInterface::default()
+        let state = |width: &str| {
+            let source = format!("module demo; pub resource State has store {{ value: {width}, }}");
+            let interface = crate::compile_metadata(&source, crate::CellScriptEdition::Edition2027, None).unwrap().public_interface;
+            crate::interface::validate(&interface).unwrap();
+            interface
         };
-        old.types.push(crate::interface::InterfaceType {
-            identity: "demo::State".to_string(),
-            name: "State".to_string(),
-            kind: "resource".to_string(),
-            visibility: "public".to_string(),
-            type_parameters: Vec::new(),
-            value_abilities: Vec::new(),
-            cell_capabilities: Vec::new(),
-            fields: vec![crate::interface::InterfaceField {
-                name: "value".to_string(),
-                r#type: "u64".to_string(),
-                offset: Some(0),
-                encoded_size: Some(8),
-            }],
-            variants: Vec::new(),
-            layout_identity: "layout-old".to_string(),
-            type_identity: None,
-            identity_policy: Some("none".into()),
-            claim_output: None,
-        });
-        let mut new = old.clone();
+        let old = state("u64");
+        let mut new = state("u128");
         new.builder_contract_hash = "builder-new".to_string();
         new.deployment_contract_hash = "deploy-new".to_string();
         new.runtime_contract.target_profile = "ckb-vm2".to_string();
-        new.types[0].fields[0].r#type = "u128".to_string();
-        new.types[0].fields[0].encoded_size = Some(16);
-        new.types[0].layout_identity = "layout-new".to_string();
         let report = crate::interface::compare(&old, &new);
         let dimensions = interface_dimensions(Some(&report));
         assert_eq!(dimensions.iter().find(|item| item.dimension == "runtime_abi").unwrap().classification, "breaking");

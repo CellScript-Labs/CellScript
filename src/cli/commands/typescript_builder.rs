@@ -432,12 +432,17 @@ pub(super) fn typescript_builder_index(
         let sites = json_string_pretty("signing transcripts", &metadata.runtime.signing_transcripts)?;
         ts.push_str(&format!("export const signingTranscripts = {sites} as const;\n"));
         ts.push_str(include_str!("../transcript_builder.ts"));
-        // Only a selected Type action with the unanimous CPC domain can
-        // offer this review. The SDK checks the exact shape of every site.
-        if actions.len() == 1
+        let policy_type = actions.len() == 1
             && metadata.locks.is_empty()
             && metadata.artifact_hash.is_some()
             && metadata.verified_artifact.state != crate::VerifiedArtifactState::NotEmittedNonElf
+            && metadata.runtime.signing_transcripts.iter().all(|op| op.packed().is_some());
+        if policy_type {
+            ts.push_str(include_str!("../proof_codec.ts"));
+            ts.push_str(include_str!("../proof_signing.ts"));
+        }
+        // The unanimous CPC transition additionally requires its fixed domain.
+        if policy_type
             && metadata.runtime.signing_transcripts.iter().all(|op| {
                 use cellscript_artifact_checker::transcript::ByteConstraint;
                 op.packed().is_some_and(|site| {

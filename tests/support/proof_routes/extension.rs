@@ -92,6 +92,8 @@ pub(super) fn both_routes(dir: &Path, bundle: &WalletBundles, sdk: &str, base: &
         .unwrap();
     assert_eq!(prior_preflight.request().message, next_preflight.request().message);
     assert_ne!(prior_preflight.request().session, next_preflight.request().session);
+    assert!(blank.wallet_binding(&prior_preflight).is_err());
+    assert!(original.wallet_binding(&next_preflight).is_err());
     [SINGLE, JOINT].map(|root| {
         let mut prior = ProofSession::new(&source, &before.prep, &before.tx, cells).unwrap();
         let count = members(root).len();
@@ -163,6 +165,7 @@ pub(super) fn both_routes(dir: &Path, bundle: &WalletBundles, sdk: &str, base: &
             .unwrap();
         assert_eq!(final_review.calls, policy.calls);
         assert_ne!(final_review.packed_hash, policy.packed_hash);
+        wallet::compare(&dir.join(sdk), &dest, input, &next_preflight, &resumed);
         let signed = resumed.finish().unwrap();
         assert_eq!(signed.receipt().signed_serialized_transaction_hash, format!("0x{}", hex::encode(final_review.packed_hash)));
         assert_eq!(signed.receipt().approvals[0].request, next_preflight.request().commitment().unwrap());

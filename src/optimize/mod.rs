@@ -516,7 +516,18 @@ impl Optimizer {
             }
             Expr::Preserve(preserve) => Ok(Expr::Preserve(preserve.clone())),
             Expr::ReplaceRelation(relation) => Ok(Expr::ReplaceRelation(relation.clone())),
-            Expr::Block(stmts) => Ok(Expr::Block(self.with_child_scope(|this| this.optimize_stmts(stmts))?)),
+            Expr::Block(stmts) => {
+                let mut optimized = self.with_child_scope(|this| this.optimize_stmts(stmts))?;
+                // Once all compiler captures fold away, retain the expression
+                // itself for the second purity check. Source blocks keep their scope.
+                if matches!(optimized.as_slice(), [Stmt::Expr(_)])
+                    && crate::wire::captured_expressions(stmts).is_some()
+                    && let Some(Stmt::Expr(value)) = optimized.pop()
+                {
+                    return Ok(value);
+                }
+                Ok(Expr::Block(optimized))
+            }
             Expr::Tuple(items) => {
                 let mut optimized = Vec::with_capacity(items.len());
                 for item in items {

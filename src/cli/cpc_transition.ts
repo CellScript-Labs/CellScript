@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Native unanimous CPC review. The application authenticates the network,
 // policy Type, live input, state decoder and approved verifier interfaces.
-export type CpcEncoding =
-  | {kind: "fixed"; bytes: number}
-  | {kind: "u32-le"; minimum: number; maximum: number};
-export type CpcMember = {algorithm: number; key: string; verifier: string; encoding: CpcEncoding};
 export type CpcPolicy = {revision: bigint; members: readonly CpcMember[]};
 export type CpcDeployment = {
   chainId: string; genesisHash: string; typeHash: string;
@@ -13,39 +9,6 @@ export type CpcDeployment = {
 export type CpcProofLayout =
   | {kind: "reservations"; widths: readonly number[]}
   | {kind: "assembled"};
-
-function cpcCheck(ok: unknown, reason: string): asserts ok {
-  if (!ok) throw new Error("CPC review: " + reason);
-}
-
-function cpcShape(value: object, ...keys: string[]) {
-  cpcCheck(value && typeof value === "object" && !Array.isArray(value) &&
-    Object.keys(value).length === keys.length && keys.every(key =>
-      Object.prototype.hasOwnProperty.call(value, key)), "unexpected fields");
-}
-
-function cpcHashBytes(value: string): number[] {
-  cpcCheck(typeof value === "string" && /^0x[0-9a-f]{64}$/.test(value), "expected a canonical hash");
-  return Array.from({length: 32}, (_, i) => parseInt(value.slice(2 + i * 2, 4 + i * 2), 16));
-}
-
-function cpcMember(member: CpcMember): CpcMember {
-  cpcShape(member, "algorithm", "key", "verifier", "encoding");
-  const {algorithm, key, verifier, encoding} = member;
-  lockReviewWord(algorithm);
-  cpcCheck(cpcHashBytes(key).some(Boolean) && cpcHashBytes(verifier).some(Boolean), "empty key or verifier");
-  if (encoding.kind === "fixed") {
-    cpcShape(encoding, "kind", "bytes");
-    const bytes = lockReviewWord(encoding.bytes);
-    cpcCheck(bytes > 0 && bytes <= 65536, "invalid fixed proof width");
-    return {algorithm, key, verifier, encoding: {kind: "fixed", bytes}};
-  }
-  cpcCheck(encoding.kind === "u32-le", "unsupported proof encoding");
-  cpcShape(encoding, "kind", "minimum", "maximum");
-  const minimum = lockReviewWord(encoding.minimum), maximum = lockReviewWord(encoding.maximum);
-  cpcCheck(minimum > 0 && minimum <= maximum && maximum <= 65532, "invalid framed proof bounds");
-  return {algorithm, key, verifier, encoding: {kind: "u32-le", minimum, maximum}};
-}
 
 function cpcPolicy(input: CpcPolicy): CpcPolicy {
   cpcShape(input, "revision", "members");
@@ -141,17 +104,6 @@ function cpcMessage(tx: Uint8Array, raw: Uint8Array, identity: Uint8Array) {
     checkTranscriptArguments(i, tx, input);
   }
   return reviewPackedTranscript(0, tx, input);
-}
-
-const cpcByteLimit = 16 * 1024 * 1024;
-
-function cpcSnapshot(packed: Uint8Array, spent: ResolvedLockCell) {
-  cpcCheck(packed instanceof Uint8Array && spent.out_point instanceof Uint8Array && spent.out_point.length === 36 &&
-    spent.output instanceof Uint8Array && spent.data instanceof Uint8Array &&
-    packed.length + spent.output.length + spent.data.length <= cpcByteLimit, "invalid or oversized input");
-  const tx = new Uint8Array(packed);
-  const cell = {out_point: new Uint8Array(spent.out_point), output: new Uint8Array(spent.output), data: new Uint8Array(spent.data)};
-  return {tx, cell};
 }
 
 /** Review the unanimous CPC policy against an independently pinned deployment.

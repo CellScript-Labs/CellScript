@@ -10,6 +10,9 @@ use ckb_hash::blake2b_256;
 use ckb_types::{core::TransactionView, packed::Script, prelude::*};
 use std::sync::Arc;
 
+mod wallet;
+pub use wallet::ProofWalletBinding;
+
 /// The application authenticates the program, its deployment and the
 /// policy decision independently of the observer's execution report.
 #[derive(Clone, Copy)]

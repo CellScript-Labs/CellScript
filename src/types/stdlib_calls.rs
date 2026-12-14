@@ -34,6 +34,15 @@ impl TypeChecker<'_> {
                 .with_code(crate::error::DiagnosticCode::E1005));
             }
             Expr::If(_) | Expr::Match(_) | Expr::Block(_) => {
+                if let Expr::Block(block) = expr
+                    && let Some((source, offset, result)) = crate::wire::captured_expressions(block)
+                {
+                    Self::validate_require_condition_is_pure(source, context)?;
+                    if let Some(offset) = offset {
+                        Self::validate_require_condition_is_pure(offset, context)?;
+                    }
+                    return Self::validate_require_condition_is_pure(result, context);
+                }
                 return Err(CompileError::new(
                     format!("{} contains control flow; require expressions must be pure boolean constraints", context),
                     expr_span(expr),

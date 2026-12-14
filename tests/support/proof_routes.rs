@@ -39,6 +39,8 @@ mod cost_trace;
 
 #[path = "proof_routes/extension.rs"]
 mod extension;
+#[path = "proof_routes/wallet.rs"]
+mod wallet;
 
 const MAX_CYCLES: u64 = 100_000_000;
 const CHILD: &str = "1f55dc1cee96cfee4022a0ce9a6808c4d6056c460625b6f009a529d3c872f1f3";
@@ -101,6 +103,34 @@ impl Packet {
             [x(id).as_slice(), &[0u8; 64]].concat()
         }
     }
+}
+
+fn verifier_bindings(packet: Packet) -> String {
+    let helpers: &[&str] = match packet {
+        Packet::Fixed => &["authenticate"],
+        Packet::Framed => &["authenticate", "approve"],
+    };
+    helpers
+        .iter()
+        .map(|helper| {
+            format!(
+                r#"
+[[deploy.ckb.trusted_external_verifiers]]
+schema = "cellscript-trusted-external-verifier-v1"
+name = "cpc-{helper}"
+scope = "helper:{helper}"
+operation = "spawn-wait"
+adapter = "hex4-v1"
+code_hash = "{CHILD}"
+hash_type = "data"
+source_identity = "Co-Build research/framed-cpc/verifier, pinned by CHILD"
+applicability = "Conditional policy fixture with a direct verifier at CellDep index 1"
+trust_basis = "Pinned child ELF and independent native verification of the test signatures"
+guarantees = ["Verifies the selected CPC proof against the supplied digest and identity"]
+"#
+            )
+        })
+        .collect()
 }
 
 fn policy_source(verifier: [u8; 32], packet: Packet) -> String {
@@ -430,7 +460,14 @@ fn wallet_digest(tx: &TransactionView) -> [u8; 32] {
     reference.finalize().as_bytes().try_into().unwrap()
 }
 
-fn exercise(policy: &Policy<'_>, prep: &Preparation, tx: &TransactionView, input: &Cell, root: u8) -> TransactionView {
+fn exercise(
+    policy: &Policy<'_>,
+    prep: &Preparation,
+    tx: &TransactionView,
+    input: &Cell,
+    root: u8,
+    sdk: &std::path::Path,
+) -> TransactionView {
     let sign = |request, id| sign(policy.packet, request, id);
     let start = || ProofSession::new(policy, prep, tx, std::slice::from_ref(input)).unwrap();
     let mut session = start();
@@ -668,6 +705,7 @@ fn exercise(policy: &Policy<'_>, prep: &Preparation, tx: &TransactionView, input
             assert!(review(changed).is_err());
         }
     }
+    wallet::compare(sdk, policy, input, &preflight, &session);
     let signed = session.finish().unwrap();
     let receipt = signed.receipt();
     let selected = receipt.selection.as_ref().unwrap();
@@ -702,7 +740,7 @@ fn conditional_policy_has_one_checked_site_for_each_declared_message() {
 fn check_sites(packet: Packet) {
     let dir = tempfile::tempdir().unwrap();
     let child = hex::decode(CHILD).unwrap().try_into().unwrap();
-    package(dir.path(), "app", &policy_source(child, packet), "");
+    package(dir.path(), "app", &policy_source(child, packet), &verifier_bindings(packet));
     lock(dir.path());
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         let source = compile(dir.path(), diagnostics);
@@ -735,7 +773,7 @@ fn check_both_routes(packet: Packet) {
     let verifier = hash(&child);
     assert_eq!(hex::encode(verifier), CHILD);
     let dir = tempfile::tempdir().unwrap();
-    let bundle = wallet_bundles(dir.path(), &policy_source(verifier, packet), Some(&child));
+    let bundle = wallet_bundles(dir.path(), &policy_source(verifier, packet), Some(&child), &verifier_bindings(packet));
     let program = admit(bundle.checked.bundle());
     let input = Cell { out_point: bundle.input.clone(), output: bundle.input_cell.clone(), data: Bytes::new() };
     let script = input.output.type_().to_opt().unwrap();
@@ -753,8 +791,8 @@ fn check_both_routes(packet: Packet) {
             child: verifier,
             lock: input.output.lock(),
         };
-        let short = exercise(&policy, &prep, tx, &input, SINGLE);
-        let joint = exercise(&policy, &prep, tx, &input, JOINT);
+        let short = exercise(&policy, &prep, tx, &input, SINGLE, &dir.path().join(sdk));
+        let joint = exercise(&policy, &prep, tx, &input, JOINT, &dir.path().join(sdk));
         if packet == Packet::Framed {
             // Preserve the proof and final approval bytes. Alter only
             // the length preceding the middle ECDSA proof.

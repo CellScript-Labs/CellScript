@@ -37,7 +37,7 @@ mod proof;
 mod verifier;
 pub use proof::{
     ProofAuthority, ProofCall, ProofDeployment, ProofExecution, ProofExtensionPlan, ProofPreflight, ProofProbe, ProofSession,
-    ProofStage,
+    ProofStage, ProofWalletBinding,
 };
 pub use verifier::{ProofRejection, VerifierTrace};
 mod raw;

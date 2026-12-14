@@ -880,6 +880,15 @@ pub(super) fn metadata_prelude_availability(
                     }
                 }
                 ir::IrInstruction::LoadConst { dest, value } => {
+                    // The fixed-byte emitter reads these nominal values from
+                    // rodata. Their .0 field projects the same 32 bytes as a
+                    // parameter, including when the projection is indexed.
+                    if matches!(
+                        (value, &dest.ty),
+                        (ir::IrConst::Hash(_), ir::IrType::Hash) | (ir::IrConst::Address(_), ir::IrType::Address)
+                    ) {
+                        availability.aggregate_pointer_vars.insert(dest.id, MetadataAggregatePointerSource { ty: dest.ty.clone() });
+                    }
                     if metadata_fixed_scalar_const_value(value).is_some() {
                         availability.scalar_vars.insert(dest.id);
                         availability.fixed_value_vars.insert(dest.id);

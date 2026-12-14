@@ -892,8 +892,8 @@ fn known_type_prefix_and_exact_extent_keep_distinct_suffix_rules() {
     std::fs::write(
         &entry,
         r#"module prefix;
-use cellscript::checked_bytes::{present_type_args_prefix32, present_type_args_equal};
 error Layout { Prefix = 11, Exact = 12, }
+use cellscript::checked_bytes::{present_type_args_prefix32, present_type_args_equal};
 fn matches(cell: SourceView, expected: [u8; 32]) -> bool {
     return present_type_args_prefix32(cell, expected);
 }

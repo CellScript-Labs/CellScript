@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 
 mod execution;
 mod import;
-pub use execution::{ProofCall, ProofDeployment, ProofExecution, ProofPreflight, ProofProbe, ProofStage};
+pub use execution::{ProofCall, ProofDeployment, ProofExecution, ProofPreflight, ProofProbe, ProofStage, ProofWalletBinding};
 pub use import::ProofExtensionPlan;
 
 const PROOF_DOMAIN: &str = "cellscript-signing-proof-routes-v1";
@@ -35,6 +35,8 @@ pub trait ProofAuthority: Authority {
 /// route and have an explicit predecessor commitment to the proof.
 pub struct ProofSession<'a, A: ProofAuthority> {
     routes: Vec<Session<'a, A>>,
+    // Ordered commitments before binding each route to the common proof.
+    route_ids: Vec<String>,
     selected: Option<usize>,
 }
 
@@ -60,8 +62,8 @@ impl<'a, A: ProofAuthority> ProofSession<'a, A> {
             ensure!(identities.insert(route.id.clone()), "duplicate proof route");
             routes.push(route);
         }
-        let ids = routes.iter().map(|route| &route.id).collect::<Vec<_>>();
-        let common = canonical_hash(PROOF_DOMAIN, &ids)?;
+        let route_ids = routes.iter().map(|route| route.id.clone()).collect::<Vec<_>>();
+        let common = canonical_hash(PROOF_DOMAIN, &route_ids)?;
         for route in &mut routes {
             route.proof_session = Some(common.clone());
             route.id = canonical_hash(ROUTE_DOMAIN, &(&common, &route.id))?;
@@ -77,7 +79,7 @@ impl<'a, A: ProofAuthority> ProofSession<'a, A> {
                 "proof identity or resolved coverage differs across routes"
             );
         }
-        Ok(Self { routes, selected: None })
+        Ok(Self { routes, route_ids, selected: None })
     }
 
     fn active(&self) -> &Session<'a, A> {

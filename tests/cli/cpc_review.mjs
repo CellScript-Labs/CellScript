@@ -117,12 +117,12 @@ const expectedSteps = [
   ...[0,1].map(() => ({predecessors:[], wave:0, input_bytes:{minimum:policyLength, maximum:policyLength}})),
   {predecessors:[0,1], wave:1, input_bytes:{minimum:walletBase+7, maximum:walletBase+9}}
 ]
-function progress(state, bytes, stage, writers) {
+function progress(state, bytes, stage, writers, [firstWidth, secondWidth] = [1,1]) {
   assert.deepEqual(state.steps, expectedSteps)
   assert.deepEqual(state.progress, {candidate:packedHash(bytes), stage, writers})
   const head = 12 + raw.length + 12 + 4 + 20
   const extra = head + walletHead(walletSeal).length + 4
-  const expected = [[1,0,1,2,2],[1,1,1,5,7],[0,0,65,65,65]]
+  const expected = [[1,0,firstWidth,2,2],[1,firstWidth,secondWidth,5,7],[0,0,65,65,65]]
   assert.equal(state.placements.length, 3)
   for (const [writer, [slot, offset, placeholder, minimum, maximum]] of expected.entries()) {
     const origin = slot ? extra : head
@@ -292,14 +292,17 @@ const again = responses => stage(responses,verify,resumed.packed,resumed.layout)
 assert.deepEqual(again(resumed.responses),resumed.state)
 assert.equal(resumed.importedCandidate,resumed.state.progress.candidate)
 progress(resumed.state,candidate(Buffer.concat([rawProofs[0],Buffer.alloc(7)])),
-  'partially-authorized',['accepted','ready','waiting'])
+  'partially-authorized',['accepted','ready','waiting'],wider)
 assert.throws(()=>again([first]),/stale request/)
 assert.throws(()=>again([...resumed.responses,second]),/stale request/)
 const refreshed = [...resumed.responses,response(resumed.state.pending[0])]
 assert.equal(again(refreshed).pending[0].digest,wallet.pending[0].digest)
 assert.throws(()=>again([...refreshed,last]),/stale request/)
 const done = again([...refreshed,response(again(refreshed).pending[0])])
-assert.deepEqual(done,complete)
+// Final bytes converge. The receipt still describes the resized proposal.
+const resizedComplete = structuredClone(complete)
+resizedComplete.placements[1].reservation.placeholder = wider[1]
+assert.deepEqual(done,resizedComplete)
 assert.deepEqual(apply(()=>[]).responses,[])
 for (const invalid of [[1],[2],[0,0],[0,1],[-1],['0'],true,Promise.resolve([0])]) {
   assert.throws(()=>apply(()=>invalid))
