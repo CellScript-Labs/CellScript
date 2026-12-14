@@ -1792,12 +1792,15 @@ impl<'a> CkbSdkAcceptance<'a> {
 
     /// Estimate only the application-verified transcript bytes. No SDK
     /// unlocker is inferred for a protocol-owned witness reservation.
-    pub fn dry_run_signing_session(
+    pub fn dry_run_signing_session<'tx>(
         &self,
-        signed: &signing::Finalized,
-        materialization: &ProtocolBundleMaterializationEvidence,
-    ) -> Result<ProtocolBundleSignedDryRunEvidence> {
-        signed.dry_run(materialization, |tx| Ok(self.estimate_cycles(tx)?))
+        signed: &'tx signing::Finalized,
+        materialization: &'tx ProtocolBundleMaterializationEvidence,
+    ) -> Result<signing::Executed<'tx>>
+    where
+        'a: 'tx,
+    {
+        signed.dry_run(materialization, self.client)
     }
 
     pub fn estimate_cycles(&self, tx: &TransactionView) -> std::result::Result<EstimateCycles, ckb_sdk::RpcError> {
@@ -2244,12 +2247,12 @@ impl CellScriptAdapter {
     }
 
     /// Run the transaction retained by a finalized transcript signing session.
-    pub fn dry_run_signing_session(
-        &self,
-        signed: &signing::Finalized,
-        materialization: &ProtocolBundleMaterializationEvidence,
-    ) -> Result<ProtocolBundleSignedDryRunEvidence> {
-        CkbSdkAcceptance::new(&self.client).dry_run_signing_session(signed, materialization)
+    pub fn dry_run_signing_session<'tx>(
+        &'tx self,
+        signed: &'tx signing::Finalized,
+        materialization: &'tx ProtocolBundleMaterializationEvidence,
+    ) -> Result<signing::Executed<'tx>> {
+        signed.dry_run(materialization, &self.client)
     }
 
     /// Execute an SDK-unlocked ProtocolBundle transaction and bind node-level
@@ -2449,12 +2452,13 @@ fn wait_for_protocol_bundle_confirmation_with_client(
         bail!("ProtocolBundle confirmation polling requires at least one attempt");
     }
     let tx_hash = parse_protocol_bundle_h256("submitted transaction hash", &submission.submitted_transaction_hash)?;
+    let signed_hash = parse_protocol_bundle_h256("signed transaction bytes", &submission.signed_serialized_transaction_hash)?;
     let mut last_inclusion: Option<(H256, u64)> = None;
     let mut reorgs_observed = 0u32;
 
     for attempt in 0..max_attempts {
         let Some((block_hash, block_number, transaction_index)) =
-            protocol_bundle_committed_location(client.get_transaction(tx_hash.clone())?, &tx_hash)?
+            protocol_bundle_committed_location(client.get_transaction(tx_hash.clone())?, &tx_hash, &signed_hash)?
         else {
             observe_protocol_bundle_inclusion(&mut last_inclusion, None, &mut reorgs_observed);
             if attempt + 1 < max_attempts {
@@ -2478,7 +2482,7 @@ fn wait_for_protocol_bundle_confirmation_with_client(
             continue;
         }
 
-        let refreshed = protocol_bundle_committed_location(client.get_transaction(tx_hash.clone())?, &tx_hash)?;
+        let refreshed = protocol_bundle_committed_location(client.get_transaction(tx_hash.clone())?, &tx_hash, &signed_hash)?;
         let Some((refreshed_block_hash, refreshed_block_number, refreshed_transaction_index)) = refreshed else {
             observe_protocol_bundle_inclusion(&mut last_inclusion, None, &mut reorgs_observed);
             continue;
@@ -2532,17 +2536,40 @@ fn observe_protocol_bundle_inclusion(previous: &mut Option<(H256, u64)>, current
 fn protocol_bundle_committed_location(
     response: Option<TransactionWithStatusResponse>,
     tx_hash: &H256,
+    signed_hash: &H256,
 ) -> Result<Option<(H256, u64, u32)>> {
     let Some(response) = response else {
         return Ok(None);
     };
     let status = response.tx_status;
     match status.status {
-        Status::Committed => Ok(Some((
-            status.block_hash.ok_or_else(|| anyhow::anyhow!("committed ProtocolBundle transaction omitted block_hash"))?,
-            status.block_number.ok_or_else(|| anyhow::anyhow!("committed ProtocolBundle transaction omitted block_number"))?.value(),
-            status.tx_index.ok_or_else(|| anyhow::anyhow!("committed ProtocolBundle transaction omitted tx_index"))?.value(),
-        ))),
+        Status::Committed => {
+            // CKB identifies transactions by raw bytes. A transaction with a
+            // different witness can have the same hash and inclusion depth.
+            let body = response.transaction.ok_or_else(|| anyhow::anyhow!("committed ProtocolBundle transaction omitted body"))?;
+            let packed: packed::Transaction = match body.inner {
+                ckb_jsonrpc_types::Either::Left(view) => {
+                    if &view.hash != tx_hash {
+                        bail!("node returned a different ProtocolBundle transaction hash");
+                    }
+                    view.inner.into()
+                }
+                ckb_jsonrpc_types::Either::Right(bytes) => packed::Transaction::from_slice(bytes.as_bytes())?,
+            };
+            if packed.calc_tx_hash().as_slice() != tx_hash.as_bytes()
+                || blake2b_256(packed.as_slice()).as_slice() != signed_hash.as_bytes()
+            {
+                bail!("committed ProtocolBundle transaction differs from the signed bytes");
+            }
+            Ok(Some((
+                status.block_hash.ok_or_else(|| anyhow::anyhow!("committed ProtocolBundle transaction omitted block_hash"))?,
+                status
+                    .block_number
+                    .ok_or_else(|| anyhow::anyhow!("committed ProtocolBundle transaction omitted block_number"))?
+                    .value(),
+                status.tx_index.ok_or_else(|| anyhow::anyhow!("committed ProtocolBundle transaction omitted tx_index"))?.value(),
+            )))
+        }
         Status::Rejected => bail!(
             "ProtocolBundle transaction {:?} was rejected by the node: {}",
             tx_hash,
@@ -2711,6 +2738,45 @@ pub fn sample_action_plan() -> ActionPlan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn protocol_bundle_inclusion_requires_the_original_signed_body() {
+        use ckb_jsonrpc_types::{ResponseFormat, TxStatus};
+        let tx = |byte| ckb_types::core::TransactionBuilder::default().witness(Bytes::from(vec![byte; 65]).pack()).build();
+        let original = tx(1u8);
+        let other = tx(2u8);
+        assert_eq!(original.hash(), other.hash());
+        let hash = H256::from_slice(original.hash().as_slice()).unwrap();
+        let signed = H256::from(blake2b_256(original.data().as_slice()));
+        let inclusion = H256::from([11u8; 32]);
+        let committed = TxStatus::committed(12u64.into(), inclusion.clone(), 3u32.into());
+        let observe = |transaction, tx_status| {
+            let response = TransactionWithStatusResponse {
+                transaction,
+                tx_status,
+                cycles: None,
+                time_added_to_pool: None,
+                fee: None,
+                min_replace_fee: None,
+            };
+            protocol_bundle_committed_location(Some(response), &hash, &signed)
+        };
+        let formats = |tx: &TransactionView| {
+            [ResponseFormat::json(ckb_jsonrpc_types::TransactionView::from(tx.clone())), ResponseFormat::hex(tx.data().as_bytes())]
+        };
+        for body in formats(&original) {
+            assert_eq!(observe(Some(body), committed.clone()).unwrap(), Some((inclusion.clone(), 12, 3)));
+        }
+        for body in formats(&other) {
+            assert!(observe(Some(body), committed.clone()).is_err());
+        }
+        let mut wrong = ckb_jsonrpc_types::TransactionView::from(original);
+        wrong.hash = H256::from([0xff; 32]);
+        assert!(observe(Some(ResponseFormat::json(wrong)), committed.clone()).is_err());
+        assert!(observe(Some(ResponseFormat::hex(Bytes::from_static(b"short"))), committed.clone()).is_err());
+        assert!(observe(None, committed).is_err());
+        assert!(observe(None, TxStatus::pending()).unwrap().is_none());
+    }
 
     #[test]
     fn protocol_bundle_confirmation_tracker_counts_inclusion_reorgs_once() {

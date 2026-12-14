@@ -1392,6 +1392,14 @@ pub fn protocol_bundle_tx_pool_evidence(
     {
         bail!("ProtocolBundle signed dry-run evidence is not bound to the signed transaction");
     }
+    pool_execution(materialization, dry_run, accepted)
+}
+
+fn pool_execution(
+    materialization: &ProtocolBundleMaterializationEvidence,
+    dry_run: &ProtocolBundleSignedDryRunEvidence,
+    accepted: &EntryCompleted,
+) -> Result<ProtocolBundleTxPoolEvidence> {
     let fee_shannons = accepted.fee.value();
     if fee_shannons != materialization.fee_shannons {
         bail!("ProtocolBundle tx-pool fee differs from the live-resolved transaction fee");
@@ -1399,9 +1407,9 @@ pub fn protocol_bundle_tx_pool_evidence(
     Ok(ProtocolBundleTxPoolEvidence {
         schema: "cellscript-protocol-bundle-tx-pool-v1",
         state: "TxPoolAcceptedProtocolBundleTx",
-        bundle_hash: signing.bundle_hash.clone(),
-        raw_transaction_hash: signing.raw_transaction_hash.clone(),
-        signed_serialized_transaction_hash: signing.signed_serialized_transaction_hash.clone(),
+        bundle_hash: dry_run.bundle_hash.clone(),
+        raw_transaction_hash: dry_run.raw_transaction_hash.clone(),
+        signed_serialized_transaction_hash: dry_run.signed_serialized_transaction_hash.clone(),
         aggregate_dry_run_cycles: dry_run.aggregate_cycles,
         tx_pool_cycles: accepted.cycles.value(),
         fee_shannons,
@@ -1418,15 +1426,35 @@ pub fn protocol_bundle_submission_evidence(
     tx_pool: &ProtocolBundleTxPoolEvidence,
     submitted_hash: &H256,
 ) -> Result<ProtocolBundleSubmissionEvidence> {
-    let raw_transaction_hash = format!("0x{}", hex::encode(signed_tx.hash().as_slice()));
+    if signing.schema != "cellscript-protocol-bundle-signed-transaction-v1"
+        || signing.state != "SignedProtocolBundleTx"
+        || !signing.entry_witness_fields_preserved
+        || !signing.all_lock_groups_processed
+        || signing.raw_transaction_hash != tx_pool.raw_transaction_hash
+        || signing.signed_serialized_transaction_hash != tx_pool.signed_serialized_transaction_hash
+        || signing.signed_serialized_transaction_size_bytes != signed_tx.data().as_slice().len()
+        || signing.witness_count != signed_tx.witnesses().len()
+    {
+        bail!("ProtocolBundle submission differs from SDK signing evidence");
+    }
+    submission_for_bytes(signed_tx, &signing.bundle_hash, tx_pool, submitted_hash)
+}
+
+// Both signing paths may submit only the exact serialization that entered
+// the pool check. Keep this check independent of the witness writer model.
+pub(crate) fn submission_for_bytes(
+    signed_tx: &TransactionView,
+    bundle_hash: &str,
+    tx_pool: &ProtocolBundleTxPoolEvidence,
+    submitted_hash: &H256,
+) -> Result<ProtocolBundleSubmissionEvidence> {
+    let raw_transaction_hash = format!("0x{}", hex::encode(signed_tx.data().calc_tx_hash().as_slice()));
     let submitted_transaction_hash = format!("0x{}", hex::encode(submitted_hash.as_bytes()));
-    if signing.state != "SignedProtocolBundleTx"
-        || signing.raw_transaction_hash != raw_transaction_hash
-        || tx_pool.schema != "cellscript-protocol-bundle-tx-pool-v1"
+    if tx_pool.schema != "cellscript-protocol-bundle-tx-pool-v1"
         || tx_pool.state != "TxPoolAcceptedProtocolBundleTx"
-        || tx_pool.bundle_hash != signing.bundle_hash
+        || tx_pool.bundle_hash != bundle_hash
         || tx_pool.raw_transaction_hash != raw_transaction_hash
-        || tx_pool.signed_serialized_transaction_hash != signing.signed_serialized_transaction_hash
+        || tx_pool.signed_serialized_transaction_hash != hash_hex(signed_tx.data().as_slice())
         || !tx_pool.tx_pool_accepted
         || submitted_transaction_hash != raw_transaction_hash
     {
@@ -1435,9 +1463,9 @@ pub fn protocol_bundle_submission_evidence(
     Ok(ProtocolBundleSubmissionEvidence {
         schema: "cellscript-protocol-bundle-submission-v1",
         state: "SubmittedProtocolBundleTx",
-        bundle_hash: signing.bundle_hash.clone(),
+        bundle_hash: bundle_hash.to_owned(),
         raw_transaction_hash: raw_transaction_hash.clone(),
-        signed_serialized_transaction_hash: signing.signed_serialized_transaction_hash.clone(),
+        signed_serialized_transaction_hash: tx_pool.signed_serialized_transaction_hash.clone(),
         submitted_transaction_hash: raw_transaction_hash,
         tx_pool_accepted: true,
         committed: false,
@@ -1483,6 +1511,7 @@ pub fn protocol_bundle_confirmation_evidence(
         bail!("connected CKB network identity does not match the submitted ProtocolBundle");
     }
     require_hash32("ProtocolBundle submitted transaction hash", &submission.submitted_transaction_hash)?;
+    require_hash32("ProtocolBundle signed transaction bytes", &submission.signed_serialized_transaction_hash)?;
     require_hash32("ProtocolBundle confirmation block hash", block_hash)?;
     require_hash32("ProtocolBundle confirmation tip hash", observed_tip_hash)?;
     if required_confirmation_count == 0 {
@@ -1726,6 +1755,7 @@ pub(super) fn validate_prepared_unsigned_transaction(
     let serialized = tx.data();
     if preparation.schema != "cellscript-protocol-bundle-ready-to-sign-v1"
         || preparation.state != "ReadyToSignProtocolBundleTx"
+        || serialized.calc_tx_hash() != tx.hash()
         || format!("0x{}", hex::encode(tx.hash().as_slice())) != preparation.raw_transaction_hash
         || hash_hex(serialized.as_slice()) != preparation.unsigned_serialized_transaction_hash
         || serialized.as_slice().len() != preparation.unsigned_serialized_transaction_size_bytes
@@ -2916,6 +2946,11 @@ mod tests {
             protocol_bundle_submission_evidence(&signed_transaction, &signing, &tx_pool, &H256::from(submitted_hash)).unwrap();
         assert_eq!(submission.state, "SubmittedProtocolBundleTx");
         assert!(!submission.committed);
+        let changed_lock = unsigned_witness.clone().as_builder().lock(Some(Bytes::from(vec![0xcdu8; 65])).pack()).build();
+        let changed = transaction.as_advanced_builder().set_witnesses(vec![changed_lock.as_bytes().pack()]).build();
+        assert_eq!(changed.hash(), signed_transaction.hash());
+        assert_eq!(changed.data().as_slice().len(), signed_transaction.data().as_slice().len());
+        assert!(protocol_bundle_submission_evidence(&changed, &signing, &tx_pool, &H256::from(submitted_hash)).is_err());
         let confirmation = protocol_bundle_confirmation_evidence(
             &submission,
             &materialization,

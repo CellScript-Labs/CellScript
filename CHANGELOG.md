@@ -71,6 +71,8 @@ while retaining earlier reads and the original failure exits.
 binds the admitted materialization. Both Rust session types return
 `Finalized` from `finish`. The receipt records actual seal offsets and
 request commitments. The node dry-run accepts this local value directly.
+Pool admission and submission retain the same transaction and node client.
+Confirmation polling checks committed witness bytes at both observations.
 Rebuild sessions and checkpoints together.
 
 [Signing extension reviews](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#reviewing-an-extension)

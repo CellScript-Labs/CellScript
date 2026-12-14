@@ -567,8 +567,10 @@ Protect this commitment separately if using it for later comparison.
 let signed = session.finish()?;
 let receipt = signed.receipt();
 let commitment = receipt.commitment()?;
-let dry_run = adapter.dry_run_signing_session(&signed, &materialization)?;
-assert_eq!(dry_run.signed_serialized_transaction_hash, receipt.signed_serialized_transaction_hash);
+let executed = adapter.dry_run_signing_session(&signed, &materialization)?;
+assert_eq!(executed.evidence().signed_serialized_transaction_hash, receipt.signed_serialized_transaction_hash);
+let accepted = executed.test_tx_pool_accept()?;
+assert_eq!(accepted.evidence().fee_shannons, materialization.fee_shannons);
 ```
 
 Both RPC adapters take the original materialization and the opaque
@@ -578,6 +580,31 @@ cycles for the node's execution. It grants no pool acceptance or commitment.
 Consuming the value with `into_transaction()` extracts the CKB transaction
 for an application-owned handoff. A serialized receipt cannot recreate
 the local value. Ordinary SDK unlockers must still leave frozen slots intact.
+
+### Submitting an authorized transaction
+
+The [RPC stages](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/node.rs)
+retain the client, transaction, signing receipt and admitted materialization.
+Each stage compares the connected chain ID and genesis hash with the
+preparation before sending transaction bytes. `Executed::test_tx_pool_accept`
+consumes the dry-run result and compares the node's fee with the resolved
+transaction fee. Read the separate cycle counts through
+`accepted.execution().evidence()` and `accepted.evidence()`.
+
+Persist the exact signed bytes, receipt commitment and transaction identity
+before invoking `accepted.submit()?`. This consumes the local pool acceptance
+and sends the retained transaction. A successful reply must identify the
+original raw transaction hash. It still requires confirmation. If the reply
+is lost, follow the original hash before deciding whether to retry.
+
+Pass the returned submission and original materialization to
+`adapter.wait_for_protocol_bundle_confirmation` with the required depth,
+attempt limit and polling delay. The RPC adapter checks the committed
+transaction body at the first observed inclusion and again after reaching
+the requested depth. It recalculates both the raw hash and the hash of the
+complete packed transaction, including witnesses. A missing body or a
+different witness cannot confirm this submission. The confirmation records
+the observed depth and any reorgs seen while polling.
 
 ### Resuming a session
 

@@ -91,6 +91,62 @@ fn explicit_raw_ranges_preserve_neighbors_and_resume_in_either_order() {
     assert_eq!(complete.hash(), f.transaction.hash());
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Refusal {
+    None,
+    Chain,
+    Genesis,
+    Execution,
+    Fee,
+    Pool,
+    Hash,
+}
+
+struct Node<'a> {
+    materialization: &'a ProtocolBundleMaterializationEvidence,
+    expected: &'a str,
+    refusal: std::cell::Cell<Refusal>,
+    calls: std::cell::RefCell<Vec<&'static str>>,
+}
+
+impl crate::signing::SigningNode for Node<'_> {
+    fn network(&self) -> Result<(String, String)> {
+        self.calls.borrow_mut().push("network");
+        let mut chain = self.materialization.network_chain_id.clone();
+        let mut genesis = self.materialization.network_genesis_hash.clone();
+        match self.refusal.get() {
+            Refusal::Chain => chain.push('x'),
+            Refusal::Genesis => genesis.push('x'),
+            _ => {}
+        }
+        Ok((chain, genesis))
+    }
+
+    fn estimate(&self, tx: &TransactionView) -> Result<EstimateCycles> {
+        self.calls.borrow_mut().push("estimate");
+        assert_eq!(hash_hex(tx.data().as_slice()), self.expected);
+        ensure!(self.refusal.get() != Refusal::Execution, "node refused");
+        Ok(EstimateCycles { cycles: 1234u64.into() })
+    }
+
+    fn pool(&self, tx: &TransactionView) -> Result<EntryCompleted> {
+        self.calls.borrow_mut().push("pool");
+        assert_eq!(hash_hex(tx.data().as_slice()), self.expected);
+        ensure!(self.refusal.get() != Refusal::Pool, "pool refused");
+        let fee = self.materialization.fee_shannons + u64::from(self.refusal.get() == Refusal::Fee);
+        Ok(EntryCompleted { cycles: 1245u64.into(), fee: fee.into() })
+    }
+
+    fn send(&self, tx: &TransactionView) -> Result<H256> {
+        self.calls.borrow_mut().push("send");
+        assert_eq!(hash_hex(tx.data().as_slice()), self.expected);
+        if self.refusal.get() == Refusal::Hash {
+            return Ok(H256::from([0xff; 32]));
+        }
+        Ok(H256::from_slice(tx.hash().as_slice())?)
+    }
+}
+
 #[test]
 fn raw_approval_dry_run_uses_only_the_admitted_roles_and_signed_bytes() {
     let bytes = [&[0x81, 0x82][..], &[0; 64], &[0xfe]].concat();
@@ -104,6 +160,12 @@ fn raw_approval_dry_run_uses_only_the_admitted_roles_and_signed_bytes() {
     assert_ne!(r.unsigned_serialized_transaction_hash, r.signed_serialized_transaction_hash);
     // An authorized raw edit must still fail the ordinary SDK path.
     assert!(protocol_bundle_signed_transaction_evidence(&f.transaction, signed.transaction(), &prep, 1).is_err());
+    let node = Node {
+        materialization: &f.materialization,
+        expected: &r.signed_serialized_transaction_hash,
+        refusal: std::cell::Cell::new(Refusal::None),
+        calls: Default::default(),
+    };
     for case in 0..5 {
         let mut changed = f.materialization.clone();
         match case {
@@ -114,19 +176,48 @@ fn raw_approval_dry_run_uses_only_the_admitted_roles_and_signed_bytes() {
             _ => changed.fee_shannons += 1,
         }
         assert!(protocol_bundle_ready_to_sign_evidence(&f.transaction, &changed, &f.live, &f.dependencies).is_err());
-        assert!(signed.dry_run(&changed, |_| panic!("unexpected RPC")).is_err());
+        assert!(signed.dry_run(&changed, &node).is_err());
     }
-    assert!(signed.dry_run(&f.materialization, |_| anyhow::bail!("node refused")).is_err());
-    let dry = signed
-        .dry_run(&f.materialization, |tx| {
-            assert_eq!(hash_hex(tx.data().as_slice()), r.signed_serialized_transaction_hash);
-            Ok(EstimateCycles { cycles: 1234u64.into() })
-        })
-        .unwrap();
+    assert!(node.calls.borrow().is_empty());
+    let start = || signed.dry_run(&f.materialization, &node);
+    node.refusal.set(Refusal::Chain);
+    assert!(start().is_err());
+    assert_eq!(node.calls.take(), ["network"]);
+    node.refusal.set(Refusal::Execution);
+    assert!(start().is_err());
+    assert_eq!(node.calls.take(), ["network", "estimate"]);
+    for failure in [Refusal::Chain, Refusal::Genesis, Refusal::Fee, Refusal::Pool] {
+        node.refusal.set(Refusal::None);
+        let executed = start().unwrap();
+        node.refusal.set(failure);
+        assert!(executed.test_tx_pool_accept().is_err());
+        let mut expected = vec!["network", "estimate", "network"];
+        if matches!(failure, Refusal::Fee | Refusal::Pool) {
+            expected.push("pool");
+        }
+        assert_eq!(node.calls.take(), expected);
+    }
+    for failure in [Refusal::Genesis, Refusal::Hash] {
+        node.refusal.set(Refusal::None);
+        let accepted = start().unwrap().test_tx_pool_accept().unwrap();
+        node.refusal.set(failure);
+        assert!(accepted.submit().is_err());
+        assert_eq!(node.calls.take().contains(&"send"), failure == Refusal::Hash);
+    }
+    node.refusal.set(Refusal::None);
+    let accepted = start().unwrap().test_tx_pool_accept().unwrap();
+    let dry = accepted.execution().evidence();
     assert_eq!(dry.aggregate_cycles, 1234);
     assert_eq!(dry.groups.len(), f.materialization.script_groups.len());
     assert!(dry.groups.iter().all(|g| g.transaction_bytes_hash == r.signed_serialized_transaction_hash));
     assert!(!dry.tx_pool_acceptance);
+    assert_eq!(accepted.execution().signed().receipt(), r);
+    assert_eq!(accepted.evidence().tx_pool_cycles, 1245);
+    assert_eq!(accepted.evidence().aggregate_dry_run_cycles, 1234);
+    let submitted = accepted.submit().unwrap();
+    assert_eq!(submitted.signed_serialized_transaction_hash, r.signed_serialized_transaction_hash);
+    assert!(!submitted.committed);
+    assert_eq!(node.calls.take(), ["network", "estimate", "network", "pool", "network", "send"]);
 }
 
 #[test]

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! Coordination for a prepared ProtocolBundle and explicit bounded witness writers.
 //! Only the application can authenticate a signer or authorize a transition.
-//! This module issues no Script-group, signature or chain evidence.
+//! Application verification, aggregate execution and pool admission have
+//! separate owners. Only an explicit submission sends the transaction.
 use super::{
     canonical_hash, hash_hex, validate_prepared_unsigned_transaction, ProtocolBundleLiveCellObservation,
     ProtocolBundleReadyToSignEvidence,
@@ -27,6 +28,10 @@ pub use extension::{RetainedSegment, SegmentExtensionPlan};
 pub use finalization::{Finalized, RouteSelection, SealReceipt, SigningReceipt, RECEIPT_PROFILE};
 pub use import::{ApprovalStatus, ExtensionPlan, WriterReview};
 mod lock;
+mod node;
+#[cfg(test)]
+pub(crate) use node::SigningNode;
+pub use node::{Executed, PoolAccepted};
 mod proof;
 mod verifier;
 pub use proof::{

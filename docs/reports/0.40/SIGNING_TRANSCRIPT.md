@@ -762,7 +762,11 @@ The [finalization cases](../../CELLSCRIPT_SIGNING_TRANSCRIPT.md#final-transactio
 compare application receipts across checkpoint recovery, import, both
 arrival orders and bounded length changes. The host dry-run fixture uses
 a synthetic response. It requires rejection of an altered group, chain,
-fee or assurance before contacting the node. The Type fixtures compare
+fee or assurance before contacting the node. Further synthetic controls
+change the connected network between stages, the fee returned by the
+pool, the submitted hash and the body of a committed transaction. The
+last case keeps the raw hash and the length of each witness unchanged.
+The Type fixtures compare
 the receipt with the signed VM observation and the actual packed ranges.
 The [Co-Build recorder and independent comparison](https://github.com/CellScript-Labs/cellscript-cobuild/tree/ebdf2b055485586759735a1007bd07e388ab6f18/research/verifier-exits-v17)
 pin compiler `1780e462`. They target the original CPC Type, two assurance

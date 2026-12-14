@@ -2,11 +2,8 @@
 //! Reconcile the original reservations with the final packed transaction.
 //! Application verification and successful node execution are separate steps.
 use super::{canonical_hash, hash_hex, Authority, Seal, SealField, Session};
-use crate::protocol_bundle::{
-    signed_group_execution, signing_materialization_hash, ProtocolBundleMaterializationEvidence, ProtocolBundleSignedDryRunEvidence,
-};
+use crate::protocol_bundle::{signing_materialization_hash, ProtocolBundleMaterializationEvidence};
 use anyhow::{ensure, Context, Result};
-use ckb_jsonrpc_types::EstimateCycles;
 use ckb_types::{core::TransactionView, packed::WitnessArgsReader, prelude::*};
 use serde::Serialize;
 
@@ -81,11 +78,7 @@ impl Finalized {
         self.transaction
     }
 
-    pub(crate) fn dry_run(
-        &self,
-        materialization: &ProtocolBundleMaterializationEvidence,
-        estimate: impl FnOnce(&TransactionView) -> Result<EstimateCycles>,
-    ) -> Result<ProtocolBundleSignedDryRunEvidence> {
+    pub(crate) fn check_materialization(&self, materialization: &ProtocolBundleMaterializationEvidence) -> Result<()> {
         let r = &self.receipt;
         ensure!(
             materialization.signing_materialization == r.materialization
@@ -96,16 +89,9 @@ impl Finalized {
                 && materialization.network_genesis_hash == r.network_genesis_hash
                 && materialization.raw_transaction_hash == r.raw_transaction_hash
                 && materialization.serialized_transaction_hash == r.unsigned_serialized_transaction_hash,
-            "signing materialization changed before dry-run"
+            "signing materialization changed after admission"
         );
-        ensure!(materialization.script_groups.iter().any(|g| g.direct_script_group), "no direct Script Group for signed dry-run");
-        let cycles = estimate(&self.transaction)?;
-        signed_group_execution(
-            materialization,
-            &r.signed_serialized_transaction_hash,
-            r.signed_serialized_transaction_size_bytes,
-            &cycles,
-        )
+        Ok(())
     }
 }
 
@@ -125,6 +111,10 @@ impl<A: Authority> Session<'_, A> {
         self.authority.verify_final(self.preparation, &self.candidate)?;
         let p = self.preparation;
         let signed = self.candidate.data();
+        ensure!(
+            format!("0x{}", hex::encode(signed.calc_tx_hash().as_slice())) == p.raw_transaction_hash,
+            "signed transaction differs from the prepared raw hash"
+        );
         let receipt = SigningReceipt {
             schema: RECEIPT_PROFILE,
             state: "application-verified",
