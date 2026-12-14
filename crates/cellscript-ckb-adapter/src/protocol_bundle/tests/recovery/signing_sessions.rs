@@ -11,6 +11,7 @@ use secp256k1::{ecdsa::Signature, Message, PublicKey, Secp256k1, SecretKey};
 
 mod checkpoint;
 mod import;
+mod proof;
 mod raw;
 mod resolved;
 mod segments;

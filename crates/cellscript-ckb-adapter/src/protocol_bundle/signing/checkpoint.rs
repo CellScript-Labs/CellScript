@@ -21,19 +21,42 @@ pub struct Checkpoint {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Record {
-    approvals: Vec<Approval>,
-    candidate: String,
+pub(super) struct Record {
+    pub(super) approvals: Vec<Approval>,
+    pub(super) candidate: String,
     profile: String,
-    session: String,
+    pub(super) session: String,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Approval {
+pub(super) struct Approval {
     request: String,
     seal: String,
     writer: usize,
+}
+
+impl Record {
+    pub(super) fn admit(bytes: &[u8], expected: &str) -> Result<Self> {
+        ensure!(bytes.len() <= MAX_BYTES, "signing checkpoint exceeds budget");
+        ensure!(domain_hash_bytes(CHECKPOINT_PROFILE, bytes) == expected, "stale signing checkpoint");
+        let record: Self = serde_json::from_slice(bytes)?;
+        ensure!(record.profile == CHECKPOINT_PROFILE, "wrong signing checkpoint context");
+        ensure!(record.approvals.len() <= MAX_WRITERS, "too many checkpoint approvals");
+        ensure!(canonical_bytes(&record)? == bytes, "noncanonical signing checkpoint");
+        Ok(record)
+    }
+}
+
+impl Approval {
+    pub(super) fn reconstruct<A: Authority>(self, session: &Session<'_, A>) -> Result<Response> {
+        ensure!(self.seal.len() <= 2 * MAX_SEAL as usize, "checkpoint seal exceeds budget");
+        let request = session.request(self.writer, &session.candidate)?;
+        ensure!(canonical_hash(REQUEST_DOMAIN, &request)? == self.request, "changed checkpoint request");
+        let seal = hex::decode(&self.seal)?;
+        ensure!(hex::encode(&seal) == self.seal, "noncanonical checkpoint seal");
+        Ok(Response { request, seal })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -107,20 +130,12 @@ impl<A: Authority> Session<'_, A> {
     /// Rebuild every request on a fresh preparation and replay in order.
     pub fn resume(mut self, bytes: &[u8], expected: &str) -> Result<Self> {
         ensure!(self.accepted.is_empty(), "resume requires a fresh signing session");
-        ensure!(bytes.len() <= MAX_BYTES, "signing checkpoint exceeds budget");
-        ensure!(domain_hash_bytes(CHECKPOINT_PROFILE, bytes) == expected, "stale signing checkpoint");
-        let record: Record = serde_json::from_slice(bytes)?;
-        ensure!(record.profile == CHECKPOINT_PROFILE && record.session == self.id, "wrong signing checkpoint context");
+        let record = Record::admit(bytes, expected)?;
+        ensure!(record.session == self.id, "wrong signing checkpoint context");
         ensure!(record.approvals.len() <= self.writers.len(), "too many checkpoint approvals");
-        ensure!(canonical_bytes(&record)? == bytes, "noncanonical signing checkpoint");
         self.authority.authorize(self.preparation, self.unsigned, &self.writers)?;
         for approval in record.approvals {
-            ensure!(approval.seal.len() <= 2 * MAX_SEAL as usize, "checkpoint seal exceeds budget");
-            let request = self.request(approval.writer, &self.candidate)?;
-            ensure!(canonical_hash(REQUEST_DOMAIN, &request)? == approval.request, "changed checkpoint request");
-            let seal = hex::decode(&approval.seal)?;
-            ensure!(hex::encode(&seal) == approval.seal, "noncanonical checkpoint seal");
-            self.submit(Response { request, seal })?;
+            self.submit(approval.reconstruct(&self)?)?;
         }
         ensure!(hash_hex(self.candidate.data().as_slice()) == record.candidate, "changed checkpoint candidate");
         Ok(self)

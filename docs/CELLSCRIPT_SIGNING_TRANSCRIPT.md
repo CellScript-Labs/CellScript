@@ -607,6 +607,53 @@ from the maximal proposal. Inspect the resulting `candidate()`, call
 `ready()` for outstanding signatures and use `finish()` for final checks.
 The serialized proposal alone conveys no permission or chain evidence.
 
+### Proof-dependent signing
+
+[`ProofSession`](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/proof.rs)
+coordinates a single proof decision for a prepared transaction. The
+application implements `ProofAuthority` and the ordinary `Authority`
+checks. A wallet must authenticate the policy, its route order, the
+deployment, and the proof verifier. Session hashes identify requests.
+They do not change the bytes signed by an existing protocol.
+
+1. Call `ProofSession::new(authority, preparation, unsigned, cells)`.
+   The application derives two to 32 distinct, ordered plans. Each
+   plan includes the same proof writer at position zero and one or
+   more subsequent writers. All plans undergo the ordinary writer,
+   layout, dependency and authority checks. Every subsequent writer
+   must depend directly on the proof. Use a transcript read when the
+   message includes the proof bytes. Use an explicit `after` edge
+   when the protocol only requires ordering.
+2. Call `ready()`. Only the common request is available. Its identity
+   commits to the ordered list of admitted session identities under
+   `cellscript-signing-proof-routes-v1`. The proof writer and its
+   resolved request must agree across all plans.
+3. Call `submit(response)`. After verifying the proof on the candidate,
+   the application selects the unique applicable plan. Requests on
+   that route bind the common identity and the selected plan identity
+   under `cellscript-signing-selected-route-v1`. Each carries the proof
+   seal hash in its predecessors. The ordinary message resolver sees
+   the actual candidate. A later edit that changes the decision fails
+   before the adapter stores the edit.
+4. After proof acceptance, `checkpoint()` records the selected session.
+   Authenticate its latest commitment externally. On a fresh session,
+   `resume(bytes, commitment)` verifies the proof again and replays
+   every approval against the derived route. Saved route identifiers
+   can only constrain this decision.
+5. At `finish()`, the application must verify the complete policy on
+   the candidate, including any unused slots. It must enforce the same
+   rule wherever a transaction can be submitted outside the coordinator.
+   A policy with no transaction-level enforcement cannot rely on a host
+   session identifier to enforce authority.
+
+The [host controls](../crates/cellscript-ckb-adapter/src/protocol_bundle/tests/recovery/signing_sessions/proof.rs)
+cover two proof keys, changing signer counts, changed and unchanged
+messages, rollback and replay. Their execution is pending. The current
+CPC execution review still covers its fixed unanimous policy. A guest
+that selects signers by proof requires its own execution evidence.
+Multiple nested decisions, discovery of unlisted writers and imports
+between conditional sessions are outside this interface.
+
 ### Resolved Lock writers
 
 Session identity uses `cellscript-signing-session-v7`. Rebuild preparations

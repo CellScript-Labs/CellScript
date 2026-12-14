@@ -25,6 +25,8 @@ mod import;
 pub use extension::{RetainedSegment, SegmentExtensionPlan};
 pub use import::{ApprovalStatus, ExtensionPlan, WriterReview};
 mod lock;
+mod proof;
+pub use proof::{ProofAuthority, ProofSession};
 mod raw;
 pub use raw::raw_seal_schema;
 mod reads;
@@ -146,6 +148,8 @@ pub struct Session<'a, A: Authority> {
     writers: Vec<Writer>,
     dependencies: Vec<BTreeSet<usize>>,
     id: String,
+    // Only a ProofSession can install the common initial request identity.
+    proof_session: Option<String>,
     candidate: TransactionView,
     accepted: Vec<Response>,
 }
@@ -326,6 +330,7 @@ impl<'a, A: Authority> Session<'a, A> {
             writers,
             dependencies,
             id,
+            proof_session: None,
             candidate: unsigned.clone(),
             accepted: Vec::new(),
         })
@@ -360,7 +365,8 @@ impl<'a, A: Authority> Session<'a, A> {
                 )
             }
         };
-        Ok(Request { session: self.id.clone(), writer: i, descriptor, message, transcript, predecessors })
+        let session = if i == 0 { self.proof_session.as_ref().unwrap_or(&self.id) } else { &self.id };
+        Ok(Request { session: session.clone(), writer: i, descriptor, message, transcript, predecessors })
     }
 
     /// Requests in a wave may be fulfilled in any order.
@@ -433,18 +439,23 @@ impl<'a, A: Authority> Session<'a, A> {
         self.authority.verify(&self.writers[i], response, candidate)
     }
 
-    /// An unsuccessful stage leaves all accepted bytes and requests intact.
-    pub fn submit(&mut self, response: Response) -> Result<()> {
+    fn proposed(&self, response: &Response) -> Result<TransactionView> {
         self.authority.authorize(self.preparation, self.unsigned, &self.writers)?;
         let i = response.request.writer;
         ensure!(self.response(i).is_none(), "writer already filled");
         ensure!(self.request(i, &self.candidate)? == response.request, "stale signing request");
         let seal = &self.writers[i].seal;
         ensure!((seal.minimum as usize..=seal.maximum as usize).contains(&response.seal.len()), "seal length outside bounds");
-        let next = self.rebuild(&response)?;
-        for r in self.accepted.iter().chain([&response]) {
+        let next = self.rebuild(response)?;
+        for r in self.accepted.iter().chain([response]) {
             self.recheck(&next, r)?;
         }
+        Ok(next)
+    }
+
+    /// An unsuccessful stage leaves all accepted bytes and requests intact.
+    pub fn submit(&mut self, response: Response) -> Result<()> {
+        let next = self.proposed(&response)?;
         self.candidate = next;
         self.accepted.push(response);
         Ok(())

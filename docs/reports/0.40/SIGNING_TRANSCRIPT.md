@@ -736,6 +736,9 @@ to the remaining production candidates. Extend the checked builder binding to th
 signer policies. Extend the execution checks beyond the single-Cell
 unanimous CPC policy and its standard wallet. Policies that change the
 message or the required authorities based on proof bytes still need
-separate review. The two-caller trial held both fixed.
+separate execution review. The two-caller trial held both fixed.
+The [proof-dependent host coordinator](../../CELLSCRIPT_SIGNING_TRANSCRIPT.md#proof-dependent-signing)
+adds a single decision over preauthorized plans. Its ECDSA controls
+await execution and do not expand the CPC deployment evidence.
 Repeat the assurance checks whenever a deployment's executable changes.
 Full backend acceptance and ABI approval remain open.
