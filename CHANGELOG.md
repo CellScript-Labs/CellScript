@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+[Zero-argument EXEC](docs/CELLSCRIPT_TRUSTED_EXTERNAL_VERIFIERS.md#source-surface)
+lets a caller name just the dependency and the expected code hash.
+It selects the zero-count case of the existing byte transport and keeps
+process replacement distinct from a child returning a status.
+
 [Type argument comparisons](docs/CELLSCRIPT_BYTE_ACCESS.md#checking-script-arguments)
 can match two complete payloads or one packed OutPoint. Helpers that take
 a `SourceView` can also read the full Lock and Type Script hashes without

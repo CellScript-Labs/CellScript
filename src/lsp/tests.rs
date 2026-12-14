@@ -886,6 +886,7 @@ fn test_ckb_namespace_completions() {
     assert!(ckb.iter().any(|item| item.label == "require_sha256d_merkle_root"));
     assert!(ckb.iter().any(|item| item.label == "raw_transaction_hash_without_cell_deps"));
     assert!(ckb.iter().any(|item| item.label == "transaction_hash"));
+    assert!(ckb.iter().any(|item| item.label == "trusted_exec_cell_dep_no_args"));
     assert!(ckb.iter().any(|item| item.label == "trusted_exec_cell_dep_u8_args"));
     assert!(ckb.iter().any(|item| item.label == "trusted_spawn_wait_cell_dep_hex4"));
 

@@ -268,7 +268,7 @@ impl TypeChecker<'_> {
                             }
                             Type::Unit
                         }
-                        ("ckb", "trusted_spawn_wait_cell_dep_no_args") => {
+                        ("ckb", "trusted_exec_cell_dep_no_args" | "trusted_spawn_wait_cell_dep_no_args") => {
                             self.validate_builtin_arity(name, 2, arg_types, call.span)?;
                             if arg_types[0] != Type::U64 || arg_types[1] != Type::Hash {
                                 return Err(CompileError::new(format!("{name} expects (dep: u64, code_hash: Hash)"), call.span));

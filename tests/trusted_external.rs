@@ -340,6 +340,56 @@ fn trusted_exec_proof_keeps_the_selected_index_separate_from_policy() {
 }
 
 #[test]
+fn empty_exec_is_the_zero_count_byte_transport_and_replaces_the_process() {
+    let child = compile_with_executable_surface_policy(
+        "module rejected; pub action verify() -> u64 { return 17; }",
+        options(CellScriptEdition::Edition2027),
+        ExecutableSurfacePolicy::DenyFailClosed,
+    )
+    .unwrap();
+    let rejected = Bytes::copy_from_slice(strip_vm_abi_trailer(&child.artifact_bytes));
+    for (data, expected) in [(ALWAYS_SUCCESS.clone(), 0), (rejected, 17)] {
+        let hash = cellscript_artifact_checker::ckb_blake2b256(&data);
+        let full = source(&hash, true);
+        let short = full.replace("trusted_exec_cell_dep_u8_args", "trusted_exec_cell_dep_no_args").replace(", 0, 0, 0, 0, 0);", ");");
+        let compile = |text: &str| compile_custom_package(text, vec![declaration(&hash)]).unwrap();
+        let explicit = compile(&full);
+        let result = compile(&short);
+        result.validate().unwrap();
+        let elf = strip_vm_abi_trailer(&result.artifact_bytes);
+        let reference = strip_vm_abi_trailer(&explicit.artifact_bytes);
+        assert_eq!(elf, reference);
+        let runtime = &result.metadata.runtime;
+        assert_eq!(runtime.trusted_external_verifiers, explicit.metadata.runtime.trusted_external_verifiers);
+        assert!(runtime.ckb_runtime_accesses.iter().any(|a| a.operation == "exec-process-replacement"));
+        assert!(runtime
+            .proof_plan
+            .iter()
+            .any(|p| { p.category == "exec-delegation" && p.evidence_tier == cellscript::EvidenceTier::TrustedExternal }));
+        let formatted = cellscript::fmt::format_default(&result.ast).unwrap();
+        assert!(formatted.contains("ckb::trusted_exec_cell_dep_no_args("));
+        assert_eq!(strip_vm_abi_trailer(&compile(&formatted).artifact_bytes), elf);
+
+        let mut fixture = build_simple_fixture(Bytes::new(), 1, 1);
+        fixture.current_type_script_input_indices = vec![0];
+        fixture.cell_deps = vec![FixtureCell { capacity: 100_000_000_000, type_script: None, data }];
+        let observed = execute_cellscript_script(elf, &fixture);
+        assert_eq!(observed.exit_code, expected);
+        assert_eq!(observed.cycles, execute_cellscript_script(reference, &fixture).cycles);
+        fixture.cell_deps[0].data = Bytes::from_static(b"different executable");
+        assert!(!matches!(execute_cellscript_script(elf, &fixture).exit_code, 0 | 17));
+        fixture.cell_deps.clear();
+        assert!(!matches!(execute_cellscript_script(elf, &fixture).exit_code, 0 | 17));
+
+        let mut spawn = declaration(&hash);
+        spawn.operation = "spawn-wait".into();
+        spawn.adapter = "no-args-v1".into();
+        assert!(compile_custom_package(&short, vec![spawn]).is_err());
+        assert!(compile_custom_package(&short.replace("));", "), 1);"), vec![declaration(&hash)]).is_err());
+    }
+}
+
+#[test]
 fn trusted_external_is_explicit_hash_bound_and_executes_in_ckb_vm() {
     let hash = cellscript_artifact_checker::ckb_blake2b256(ALWAYS_SUCCESS.as_ref());
     let result = compile_package(&hash, &hash).unwrap();

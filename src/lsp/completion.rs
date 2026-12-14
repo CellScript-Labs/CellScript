@@ -876,6 +876,7 @@ impl LspServer {
                     ("input_since_at", "ckb::input_since_at(${1:source::input(0)})"),
                     ("input_has_header", "ckb::input_has_header(${1:source::input(0)})"),
                     ("exec_cell_dep_u8_args", "ckb::exec_cell_dep_u8_args(${1:0}, ${2:0}, ${3:0}, ${4:0}, ${5:0}, ${6:0})"),
+                    ("trusted_exec_cell_dep_no_args", "ckb::trusted_exec_cell_dep_no_args(${1:0}, ${2:code_hash})"),
                     ("trusted_exec_cell_dep_u8_args", "ckb::trusted_exec_cell_dep_u8_args(${1:0}, ${2:code_hash}, ${3:0}, ${4:0}, ${5:0}, ${6:0}, ${7:0})"),
                     ("exec_cell_dep_hex4", "ckb::exec_cell_dep_hex4(${1:0}, ${2:bytes}, ${3:0}, ${4:0}, ${5:0}, ${6:0})"),
                     ("trusted_exec_cell_dep_hex4", "ckb::trusted_exec_cell_dep_hex4(${1:0}, ${2:code_hash}, ${3:bytes}, ${4:0}, ${5:0}, ${6:0}, ${7:0})"),

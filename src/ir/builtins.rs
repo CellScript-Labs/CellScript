@@ -1098,6 +1098,9 @@ impl IrGenerator<'_> {
                 "ckb::exec_cell_dep_u8_args" if call.args.len() == 6 => {
                     self.lower_void_runtime_call("__ckb_exec_cell_dep_u8_args", &call.args, current, blocks, vars)
                 }
+                "ckb::trusted_exec_cell_dep_no_args" if call.args.len() == 2 => {
+                    self.lower_trusted_external_call("exec", "__ckb_exec_cell_dep_u8_args", call, current, blocks, vars)
+                }
                 "ckb::trusted_exec_cell_dep_u8_args" if call.args.len() == 7 => {
                     self.lower_trusted_external_call("exec", "__ckb_exec_cell_dep_u8_args", call, current, blocks, vars)
                 }

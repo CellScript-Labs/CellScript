@@ -1032,6 +1032,7 @@ impl SimulateInterpreter {
                 | "ckb::exec_cell_dep_u8_args"
                 | "ckb::exec_cell_dep_hex4"
                 | "ckb::spawn_wait_cell_dep_hex4"
+                | "ckb::trusted_exec_cell_dep_no_args"
                 | "ckb::trusted_exec_cell_dep_u8_args"
                 | "ckb::trusted_exec_cell_dep_hex4"
                 | "ckb::trusted_spawn_wait_cell_dep_hex4"

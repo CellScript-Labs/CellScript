@@ -28,6 +28,8 @@ delegation cannot be mixed in the same scope.
 The bounded source intrinsics are:
 
 ```cellscript
+ckb::trusted_exec_cell_dep_no_args(dep, code_hash);
+
 ckb::trusted_exec_cell_dep_u8_args(
     dep,
     code_hash,
@@ -70,6 +72,16 @@ data hash, compares all 32 bytes with `code_hash`, and only then invokes the
 bounded argument adapter. The four lengths partition the local byte vector into
 at most four hexadecimal arguments. The non-hex form passes up to four bounded
 single-byte arguments.
+
+Use `trusted_exec_cell_dep_no_args` for a verifier that replaces the
+current process and consumes its inputs from the transaction. Declare
+`operation = "exec"` and `adapter = "u8-args-v1"`. The compiler selects
+the zero-count case of that adapter. The executed program receives zero
+arguments. Its exit determines the result of the script group. A successful
+EXEC never resumes the caller. A failed identity check or EXEC retains its
+own error. Use `trusted_spawn_wait_cell_dep_no_args` with the
+`spawn-wait` operation and `no-args-v1` adapter when the caller must resume
+after the child exits.
 
 `trusted_spawn_read_cell_dep_u64` passes no arguments and gives the child a
 single inherited file descriptor for writing. It reads exactly eight bytes

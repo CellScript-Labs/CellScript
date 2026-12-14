@@ -48,7 +48,14 @@ impl IrGenerator<'_> {
         };
         let helper = crate::ir::IrCallTarget::runtime_symbol(runtime_helper);
         let (adapter, result) = match runtime_helper {
-            "__ckb_exec_cell_dep_u8_args" => ("u8-args-v1".into(), None),
+            "__ckb_exec_cell_dep_u8_args" => {
+                // The two-operand form selects argc=0 in the existing EXEC
+                // transport. The four unused byte slots never enter argv.
+                if lowered.len() == 2 {
+                    lowered.resize(7, IrOperand::Const(IrConst::U64(0)));
+                }
+                ("u8-args-v1".into(), None)
+            }
             "__ckb_spawn_wait_cell_dep_no_args" => ("no-args-v1".into(), None),
             "__ckb_exec_cell_dep_hex4" | "__ckb_spawn_wait_cell_dep_hex4" => ("hex4-v1".into(), None),
             "__ckb_spawn_read_cell_dep_u64" => ("u64-output-v1".into(), Some(self.new_var("trusted_external_result", IrType::U64))),
