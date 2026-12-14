@@ -1416,7 +1416,7 @@ fn publish_declared_artifact(args: PublishArgs, manifest_path: &Path) -> Result<
             crate::package::registry::validate_ls_idl_document(&abi).map_err(crate::error::CompileError::without_span)?;
             let digest = sha2::Sha256::digest(&abi);
             abi_sha256 = Some(hex::encode(digest));
-            executable_ls_idl_bound = Some(executable.ends_with(digest.as_slice()));
+            executable_ls_idl_bound = Some(executable.ends_with(&digest));
         }
         if manifest_json.pointer("/build/reproducible").and_then(serde_json::Value::as_bool) == Some(true) {
             build_recipe_hash = Some(hex::encode(crate::ckb_blake2b256(&declared_bundle_object(&bundle, "build_recipe")?)));
