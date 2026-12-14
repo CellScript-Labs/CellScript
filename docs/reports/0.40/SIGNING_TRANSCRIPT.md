@@ -768,11 +768,18 @@ pool, the submitted hash and the body of a committed transaction. The
 last case keeps the raw hash and the length of each witness unchanged.
 The Type fixtures compare
 the receipt with the signed VM observation and the actual packed ranges.
-The [Co-Build recorder and independent comparison](https://github.com/CellScript-Labs/cellscript-cobuild/tree/ebdf2b055485586759735a1007bd07e388ab6f18/research/verifier-exits-v17)
-pin compiler `1780e462`. They target the original CPC Type, two assurance
+The [Co-Build recorder and independent comparison](https://github.com/CellScript-Labs/cellscript-cobuild/tree/2f191dbecbad9f5aeebfa83c10a9620d8d8f7a81/research/verifier-exits-v17)
+pin compiler `056cebeb`. They target the original CPC Type, two assurance
 modes, compact and full placeholders, and the extended rotation. Each
 deployment must account for 22 signed layouts. The comparison separates
 the ECDSA length prefix from the bytes delivered to its verifier.
+The [fresh local driver](https://github.com/CellScript-Labs/cellscript-cobuild/blob/2f191dbecbad9f5aeebfa83c10a9620d8d8f7a81/research/verifier-exits-v17/node.rs)
+requires an aggregate estimate and a pool response for every layout.
+Only the independent full reservation advances to submission for each
+of the five operations. The adapter must observe the same inclusion and
+transaction index as the original driver, which also checks the witnesses,
+live outputs and consumed inputs. Offline replay compares saved node
+observations with independently reconstructed transaction commitments.
 Execution and pinned-node comparisons remain pending.
 Repeat the assurance checks whenever a deployment's executable changes.
 Full backend acceptance and ABI approval remain open.
