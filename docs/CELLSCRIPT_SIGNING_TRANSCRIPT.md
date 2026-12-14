@@ -914,14 +914,38 @@ for `riscv64imac-unknown-none-elf` with the locked manifest and Rust
 The focused case is selected by
 `cargo test --locked -p cellscript --test frozen_interface proof_routes:: -- --include-ignored`.
 
-### Resolved Lock writers
+### Reviewing a signing schedule
 
-Session identity uses `cellscript-signing-session-v8`. It includes the
+Session identity uses `cellscript-signing-session-v9`. It includes the
+ordered writer plans, their derived dependencies and size bounds, and the
 canonical hash of the admitted materialization under
 `cellscript-signing-materialization-v1`. Rebuild preparations and plans
 together. Both the writer's `SigningPlan` and the request's
 `RequestTranscript` carry a required `kind` and `value`. The two kinds
 are `packed` and `lock`. Responses from earlier sessions cannot be imported.
+
+Call `Session::schedule()` or `ProofSession::schedule()` for a fresh wallet
+review. The same index selects a writer, its step and its status in
+`progress.writers`. Each step lists direct predecessors and the earliest
+zero-based wave in which it can run. Only the current ready set determines
+dispatch. A pending approval on an independent path never blocks another
+wave. Before proof selection only the common writer is visible. All
+alternatives must pass admission before the wallet sees that writer.
+After selection the review exposes only the chosen route. Recompute this
+review locally after each edit. A serialized schedule grants no authority.
+
+`input_bytes` measures the complete input before hashing. Count prefix,
+suffix, each length word and each occurrence of a read. Personalization is
+a hash parameter. A whole witness retains its header widths and replaces
+each placeholder by its declared final minimum or maximum. A direct
+message must fit 65,536 bytes throughout that interval. A mandatory shrink
+can admit a plan whose placeholder stream would exceed the limit.
+For a resolved Lock the packed transaction and observed input Cells must
+fit the checker's 16 MiB budget even if all growing seals expand before
+any shrinking seal is filled. This conservative bound also applies when
+the dependency order would force a shrink first.
+
+### Resolved Lock writers
 
 Use `SigningPlan::Lock { lock_hash, profile }` and call
 `Session::with_inputs(authority, preparation, unsigned, cells, writers)`.
@@ -935,7 +959,9 @@ source, deployment, profile, keys, algorithm and allowed edits.
 The [dependency rules](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/lock.rs)
 follow the checker's ordered updates. A group continuation or an extra
 witness waits for all writers in that slot. A range waits for overlapping
-edits and for any writer that can resize the selected witness. A resize can
+edits and for any writer that can resize the selected witness. Overlap
+includes all positions a fixed seal can occupy after earlier edits. The
+range must fit even the shortest admitted witness. A resize can
 change the table header as well as later fields. Selecting a different
 witness by slot survives movement of the entire witness. Self-dependencies
 and cycles reject before the first request.

@@ -54,7 +54,7 @@ impl<'a, A: ProofAuthority> ProofSession<'a, A> {
             ensure!((2..=MAX_WRITERS).contains(&plan.len()), "proof route requires a subsequent signer");
             let route = Session::with_inputs(authority, preparation, unsigned, cells, plan)?;
             ensure!(
-                route.dependencies[0].is_empty() && route.dependencies.iter().skip(1).all(|deps| deps.contains(&0)),
+                route.steps[0].predecessors.is_empty() && route.steps.iter().skip(1).all(|step| step.predecessors.contains(&0)),
                 "every later signer must depend directly on the common proof"
             );
             ensure!(identities.insert(route.id.clone()), "duplicate proof route");
@@ -71,7 +71,9 @@ impl<'a, A: ProofAuthority> ProofSession<'a, A> {
         let proof = routes[0].request(0, unsigned)?;
         for route in &routes[1..] {
             ensure!(
-                route.writers[0] == routes[0].writers[0] && route.request(0, unsigned)? == proof,
+                route.writers[0] == routes[0].writers[0]
+                    && route.steps[0] == routes[0].steps[0]
+                    && route.request(0, unsigned)? == proof,
                 "proof identity or resolved coverage differs across routes"
             );
         }
@@ -131,6 +133,11 @@ impl<'a, A: ProofAuthority> ProofSession<'a, A> {
             stage: Stage::Unsigned,
             writers: vec![WriterStage::Ready],
         })
+    }
+
+    /// Before proof acceptance only the common writer and its bounds are visible.
+    pub fn schedule(&self) -> Result<super::SigningSchedule<'_>> {
+        Ok(self.active().schedule_for(self.progress()?))
     }
 
     pub fn preparation(&self) -> &ProtocolBundleReadyToSignEvidence {

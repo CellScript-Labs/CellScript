@@ -113,6 +113,10 @@ fn standard_lock_waits_for_a_resizing_extra_then_matches_the_sdk() {
     extra.seal = Seal { field: crate::signing::SealField::Lock {}, slot: 1, offset: 0, placeholder: 1, minimum: 64, maximum: 64 };
     let start = |a, b| Session::with_inputs(&POLICY, &prep, &f.transaction, &f.cells, vec![a, b]);
     let mut session = start(wallet.clone(), extra.clone()).unwrap();
+    // Transaction hash, normalized group head, resized extra, two u64 frames.
+    let length = 32 + 8 + (20 + 65) + 8 + (20 + 64);
+    let bounds = session.schedule().unwrap().steps[0].input_bytes;
+    assert_eq!((bounds.minimum, bounds.maximum), (length, length));
     let pending = session.ready().unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].writer, 1);
@@ -135,6 +139,81 @@ fn standard_lock_waits_for_a_resizing_extra_then_matches_the_sdk() {
     wallet.seal.maximum = 64;
     wallet.seal.placeholder = 64;
     assert!(start(wallet, extra).is_err());
+}
+
+#[test]
+fn whole_witness_width_accounts_for_every_writer_and_repeated_frame() {
+    let f = fixture(64, Some(96));
+    let prep = prepare(&f);
+    let mut reader = writer(0);
+    let plan = packed_plan(&mut reader);
+    plan.mode = Mode::Direct {};
+    plan.reads = vec![Read::Witness { slot: 1, frame: Frame::Raw }, Read::Witness { slot: 1, frame: Frame::U32Le }];
+    let mut a = writer(1);
+    a.seal.slot = 1;
+    a.seal.offset = 0;
+    a.seal.placeholder = 16;
+    a.seal.maximum = 66;
+    let mut b = writer(2);
+    b.seal.slot = 1;
+    b.seal.offset = 16;
+    b.seal.placeholder = 80;
+    b.seal.minimum = 60;
+    let mut session = Session::new(&POLICY, &prep, &f.transaction, vec![reader, a, b]).unwrap();
+    let review = session.schedule().unwrap();
+    assert_eq!(review.steps[0].predecessors, BTreeSet::from([1, 2]));
+    assert_eq!(review.steps[0].input_bytes.minimum, 1 + 4 + 2 * (20 + 64 + 60));
+    assert_eq!(review.steps[0].input_bytes.maximum, 1 + 4 + 2 * (20 + 66 + 64));
+    for request in session.ready().unwrap().into_iter().rev() {
+        session.submit(sign(request)).unwrap();
+    }
+    let request = session.ready().unwrap().remove(0);
+    assert!(matches!(&request.message, SigningMessage::Direct { bytes } if bytes.len() == 301));
+    session.submit(sign(request)).unwrap();
+    session.finish().unwrap();
+}
+
+#[test]
+fn ranges_follow_fixed_writers_moved_by_an_earlier_seal() {
+    let f = fixture(64, Some(160));
+    let prep = prepare(&f);
+    let start = |minimum, length| {
+        let wallet = group(
+            &f,
+            0,
+            Profile::ResolvedFields {
+                personalization: [5; 16],
+                fields: vec![Field::WitnessRange { range: WitnessRange { slot: 1, offset: 84, length } }],
+            },
+        );
+        let mut first = writer(1);
+        first.seal.slot = 1;
+        first.seal.offset = 0;
+        first.seal.placeholder = 96;
+        first.seal.minimum = minimum;
+        let mut second = writer(2);
+        second.seal.slot = 1;
+        second.seal.offset = 96;
+        Session::with_inputs(&POLICY, &prep, &f.transaction, &f.cells, vec![wallet, first, second])
+    };
+    assert!(start(63, 64).is_err());
+    assert!(start(64, 64).is_ok());
+    // The second seal starts at byte 116 in the template and byte 84
+    // after the first writer shrinks. [84,116) must wait for both.
+    let mut session = start(64, 32).unwrap();
+    assert_eq!(session.schedule().unwrap().steps[0].predecessors, BTreeSet::from([1, 2]));
+    session.submit(sign(session.ready().unwrap().remove(0))).unwrap();
+    let pending = session.ready().unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].writer, 2);
+    let signed = sign(pending[0].clone());
+    let expected = hex::encode(blake2b_256(&signed.seal[..32]));
+    session.submit(signed).unwrap();
+    let request = session.ready().unwrap().remove(0);
+    let RequestTranscript::Lock(coverage) = &request.transcript else { panic!() };
+    assert_eq!(coverage.updates[0].payload_hash, expected);
+    session.submit(sign(request)).unwrap();
+    session.finish().unwrap();
 }
 
 #[test]

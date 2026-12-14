@@ -63,7 +63,7 @@ impl<A: Authority> Session<'_, A> {
             owner: descriptor.owner,
             verifier: descriptor.verifier,
             seal: descriptor.seal.clone(),
-            predecessors: self.dependencies[writer].clone(),
+            predecessors: self.steps[writer].predecessors.clone(),
             status,
         }
     }
@@ -122,10 +122,10 @@ impl<A: Authority> Session<'_, A> {
         if writer != &previous.writers[i] {
             return Ok(Transfer::Renew(ApprovalStatus::WriterChanged));
         }
-        if self.dependencies[i] != previous.dependencies[i] {
+        if self.steps[i].predecessors != previous.steps[i].predecessors {
             return Ok(Transfer::Renew(ApprovalStatus::PredecessorsChanged));
         }
-        if self.dependencies[i].iter().any(|&j| self.response(j).is_none()) {
+        if self.steps[i].predecessors.iter().any(|&j| self.response(j).is_none()) {
             return Ok(Transfer::Renew(ApprovalStatus::WaitingForPredecessors));
         }
         let request = self.request(i, self.candidate())?;

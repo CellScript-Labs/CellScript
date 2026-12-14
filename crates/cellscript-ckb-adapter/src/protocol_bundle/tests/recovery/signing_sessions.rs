@@ -14,6 +14,7 @@ mod import;
 mod proof;
 mod raw;
 mod resolved;
+mod schedule;
 mod segments;
 
 // The public constructor must reject an edit to an admitted context.

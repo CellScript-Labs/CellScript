@@ -133,7 +133,7 @@ impl Site {
     /// The span coordinates can still move. This check neither authenticates
     /// their values nor constructs a digest for an unsigned placeholder.
     pub fn check_signing_shape(&self, input: &message::SigningTranscript) -> Result<(), CheckerError> {
-        input.validate()?;
+        input.input_bytes()?;
         let message::Mode::Blake2b256 { personalization } = &input.mode else {
             return Err(invalid("direct message cannot match a hash operation"));
         };

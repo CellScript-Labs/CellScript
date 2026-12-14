@@ -43,8 +43,10 @@ mod raw;
 pub use raw::raw_seal_schema;
 mod reads;
 pub use reads::{Read, Transcript};
+mod schedule;
+pub use schedule::{MessageBounds, SigningSchedule, SigningStep};
 
-pub const SESSION_PROFILE: &str = "cellscript-signing-session-v8";
+pub const SESSION_PROFILE: &str = "cellscript-signing-session-v9";
 
 /// A packed byte program or a checker-defined projection of the resolved transaction.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,7 +165,7 @@ pub struct Session<'a, A: Authority> {
     unsigned: &'a TransactionView,
     cells: &'a [ProtocolBundleLiveCellObservation],
     writers: Vec<Writer>,
-    dependencies: Vec<BTreeSet<usize>>,
+    steps: Vec<SigningStep>,
     id: String,
     // Only a ProofSession can install the common initial request identity.
     proof_session: Option<String>,
@@ -205,7 +207,7 @@ fn dependencies(
     prep: &ProtocolBundleReadyToSignEvidence,
     cells: &[ProtocolBundleLiveCellObservation],
     writers: &[Writer],
-) -> Result<Vec<BTreeSet<usize>>> {
+) -> Result<Vec<SigningStep>> {
     ensure!((1..=MAX_WRITERS).contains(&writers.len()), "invalid writer count");
     let packed = tx.data();
     let bytes = packed.as_slice();
@@ -253,15 +255,28 @@ fn dependencies(
             variable.insert(index);
         }
     }
-    let mut graph = Vec::new();
-    for writer in writers {
+    // A partial transaction can contain expanded seals while others still
+    // occupy their full placeholder widths. Reserve that intermediate size.
+    if writers.iter().any(|w| matches!(w.transcript, SigningPlan::Lock { .. })) {
+        let budget = cellscript_artifact_checker::transcript::resolved::MAX_BYTES;
+        let mut remaining = budget.checked_sub(maximum_size).context("transaction exceeds resolved signing budget")?;
+        for cell in cells {
+            remaining = remaining
+                .checked_sub(cell.output.as_slice().len())
+                .and_then(|n| n.checked_sub(cell.data.len()))
+                .context("resolved Cells exceed signing budget")?;
+        }
+    }
+    let mut steps = Vec::with_capacity(writers.len());
+    for (index, writer) in writers.iter().enumerate() {
         let mut reads = writer.after.clone();
         ensure!(reads.iter().all(|&id| id < writers.len()), "unknown predecessor");
         let transcript = match &writer.transcript {
             SigningPlan::Lock { lock_hash, profile } => {
                 let review = lock::resolve(tx, prep, cells, *lock_hash, profile)?;
                 lock::dependencies(tx, writer, writers, &positions, &review.coverage, &mut reads)?;
-                graph.push(reads);
+                let input_bytes = MessageBounds::lock(&review.coverage, writers)?;
+                steps.push(SigningStep { predecessors: reads, wave: 0, input_bytes });
                 continue;
             }
             SigningPlan::Packed(transcript) => transcript,
@@ -299,14 +314,11 @@ fn dependencies(
                 }
             }
         }
-        graph.push(reads);
+        let input_bytes =
+            MessageBounds::packed(transcript, &initial, writers).with_context(|| format!("signing input for writer {index}"))?;
+        steps.push(SigningStep { predecessors: reads, wave: 0, input_bytes });
     }
-    let mut done = BTreeSet::new();
-    while done.len() < graph.len() {
-        let next = (0..graph.len()).find(|i| !done.contains(i) && graph[*i].is_subset(&done));
-        done.insert(next.context("cyclic signing dependency or self-coverage")?);
-    }
-    Ok(graph)
+    schedule::order(steps)
 }
 
 impl<'a, A: Authority> Session<'a, A> {
@@ -333,7 +345,7 @@ impl<'a, A: Authority> Session<'a, A> {
             cells.is_empty() || writers.iter().any(|w| matches!(w.transcript, SigningPlan::Lock { .. })),
             "unused signing observations"
         );
-        let dependencies = dependencies(unsigned, preparation, cells, &writers)?;
+        let steps = dependencies(unsigned, preparation, cells, &writers)?;
         authority.authorize(preparation, unsigned, &writers)?;
         let id = canonical_hash(
             SESSION_PROFILE,
@@ -343,6 +355,7 @@ impl<'a, A: Authority> Session<'a, A> {
                 preparation,
                 &preparation.signing_materialization,
                 &writers,
+                &steps,
             ),
         )?;
         Ok(Self {
@@ -351,7 +364,7 @@ impl<'a, A: Authority> Session<'a, A> {
             unsigned,
             cells,
             writers,
-            dependencies,
+            steps,
             id,
             proof_session: None,
             candidate: unsigned.clone(),
@@ -366,7 +379,8 @@ impl<'a, A: Authority> Session<'a, A> {
     fn request(&self, i: usize, tx: &TransactionView) -> Result<Request> {
         let writer = self.writers.get(i).context("unknown writer")?;
         let mut predecessors = Vec::new();
-        for &j in &self.dependencies[i] {
+        let step = &self.steps[i];
+        for &j in &step.predecessors {
             let predecessor = self.response(j).context("predecessor missing")?;
             predecessors.push((j, hash_hex(&predecessor.seal)));
         }
@@ -375,12 +389,14 @@ impl<'a, A: Authority> Session<'a, A> {
                 let data = tx.data();
                 let transcript =
                     plan.resolve(&data, &self.writers, |j| Ok(self.response(j).context("unresolved seal width")?.seal.len()))?;
+                step.input_bytes.check(transcript.input_bytes()?)?;
                 let descriptor = transcript.descriptor_hash()?;
                 let message = transcript.evaluate(data.as_slice())?;
                 (RequestTranscript::Packed(transcript), descriptor, message)
             }
             SigningPlan::Lock { lock_hash, profile } => {
                 let review = lock::resolve(tx, self.preparation, self.cells, *lock_hash, profile)?;
+                step.input_bytes.check(MessageBounds::lock(&review.coverage, &[])?.minimum)?;
                 (
                     RequestTranscript::Lock(Box::new(review.coverage)),
                     review.descriptor,
@@ -398,10 +414,10 @@ impl<'a, A: Authority> Session<'a, A> {
         for response in &self.accepted {
             self.recheck(&self.candidate, response)?;
         }
-        self.dependencies
+        self.steps
             .iter()
             .enumerate()
-            .filter(|(i, deps)| self.response(*i).is_none() && deps.iter().all(|&j| self.response(j).is_some()))
+            .filter(|(i, step)| self.response(*i).is_none() && step.predecessors.iter().all(|&j| self.response(j).is_some()))
             .map(|(i, _)| self.request(i, &self.candidate))
             .collect()
     }

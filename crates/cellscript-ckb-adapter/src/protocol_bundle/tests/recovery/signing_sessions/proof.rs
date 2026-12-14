@@ -114,7 +114,7 @@ impl ProofAuthority for Policy {
 #[test]
 fn reject_ambiguous_proofs_and_unordered_signers_before_dispatch() {
     let (tx, prep) = prepared(None);
-    for case in 0..6 {
+    for case in 0..7 {
         let mut routes = plans();
         match case {
             0 => routes.truncate(1),
@@ -122,6 +122,13 @@ fn reject_ambiguous_proofs_and_unordered_signers_before_dispatch() {
             2 => routes[1][0].owner = [9; 32],
             3 => routes[1][1] = writer(1),
             4 => routes[0].truncate(1),
+            5 => {
+                // Only the longer route can exceed the direct message budget.
+                routes[1][1].seal.maximum = 65536;
+                let last = packed_plan(&mut routes[1][2]);
+                last.mode = Mode::Direct {};
+                last.reads.push(Read::Seal { writer: 1, frame: Frame::Raw });
+            }
             _ => {
                 routes[1][0].after.insert(2);
             }
@@ -162,6 +169,10 @@ fn actual_proof_selects_signer_count_and_changes_each_downstream_message() {
     let mut short = start();
     let mut long = start();
     assert_eq!(short.writers().len(), 1);
+    let common = short.schedule().unwrap();
+    assert_eq!(common.steps.len(), 1);
+    assert_eq!(common.writers, short.writers());
+    assert_eq!(common.progress, short.progress().unwrap());
     assert!(short.checkpoint().is_err());
     let [request]: [Request; 1] = short.ready().unwrap().try_into().unwrap();
     short.submit(proof(request.clone(), 0)).unwrap();
@@ -169,6 +180,12 @@ fn actual_proof_selects_signer_count_and_changes_each_downstream_message() {
     let [one]: [Request; 1] = short.ready().unwrap().try_into().unwrap();
     let [first, second]: [Request; 2] = long.ready().unwrap().try_into().unwrap();
     assert_eq!((short.writers().len(), long.writers().len()), (2, 3));
+    assert_eq!(short.schedule().unwrap().steps.len(), 2);
+    let selected = long.schedule().unwrap();
+    assert_eq!(selected.steps.len(), 3);
+    assert_eq!(selected.progress.session, first.session);
+    assert_eq!(selected.steps[2].predecessors, BTreeSet::from([0]));
+    assert_eq!(selected.steps[2].wave, 1);
     assert_ne!(one.message, first.message);
     assert_ne!(one.session, first.session);
     assert_ne!(one.predecessors, first.predecessors);

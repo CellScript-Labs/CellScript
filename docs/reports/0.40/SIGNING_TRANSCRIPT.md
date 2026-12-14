@@ -734,6 +734,16 @@ Fresh node evidence is reported separately for each deployment.
 | [Time Scripts](https://github.com/CellScript-Labs/cellscript-time-scripts/blob/daf3d0c35473ddfdff2e986f44f8e4dd81f754f3/docs/SIGNED.md) | Wallet coverage includes the extra and, on update, an empty group continuation. Time and successor checks remain with the Types. | [59c7207bc](https://github.com/CellScript-Labs/cellscript-time-scripts/tree/59c7207bc7032139351f36c67851e484c585686c/research/dual-sdk) Creation and update with both native scripts and both individual substitutions. | [39168095f](https://github.com/CellScript-Labs/cellscript-time-scripts/tree/39168095fd4b5a352493a819e43b7875d91efd6a/research/operation-review) |
 | [Unique Cell](https://github.com/CellScript-Labs/cellscript-unique-cell/blob/afde0a14d901460d745f4a1d554b1aac26eb00b1/docs/SIGNED.md) | A standard secp wallet signs creation. The Type enforces its first-input identity separately. | [7f71e7218](https://github.com/CellScript-Labs/cellscript-unique-cell/tree/7f71e7218b39ac37b60f23dc8ff2abd45e173a1f/research/dual-sdk) Native and mixed identity checks with the checked byte module in the frozen package. | [4f360af39](https://github.com/CellScript-Labs/cellscript-unique-cell/tree/4f360af39341cd1a60f0db8aab28a12f2823feab/research/operation-review) |
 
+## Signing schedule controls awaiting execution
+
+The [session v9 cases](../../../crates/cellscript-ckb-adapter/src/protocol_bundle/tests/recovery/signing_sessions/schedule.rs)
+cover the direct message limit, repeated framed reads, mandatory shrink,
+checkpoint replay and explicit ordering. The [Lock cases](../../../crates/cellscript-ckb-adapter/src/protocol_bundle/tests/recovery/signing_sessions/resolved.rs)
+cover a fixed seal displaced into a selected range and a range that would
+extend beyond the shortest allowed witness. The [proof cases](../../../crates/cellscript-ckb-adapter/src/protocol_bundle/tests/recovery/signing_sessions/proof.rs)
+check which writers become visible after selection. Earlier execution
+records do not establish these results.
+
 ## Remaining acceptance work
 
 Verify resolution and ordered reads inside the guest for every supported

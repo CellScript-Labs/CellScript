@@ -10,6 +10,21 @@ fn direct(parts: Vec<Part>) -> SigningTranscript {
 }
 
 #[test]
+fn projected_widths_keep_each_frame_and_do_not_admit_the_placeholder() {
+    let mut input = direct(vec![part(Frame::U64Le, 0, 32768), part(Frame::U32Le, 0, 32768)]);
+    input.prefix.push(1);
+    input.suffix.push(2);
+    assert_eq!(input.projected_input_bytes(&[32761, 32761]).unwrap(), MAX_DIRECT_BYTES);
+    assert!(input.projected_input_bytes(&[32762, 32761]).is_err());
+    assert!(input.projected_input_bytes(&[1]).is_err());
+    assert!(input.projected_input_bytes(&[1, 2, 3]).is_err());
+    assert!(input.input_bytes().is_err());
+    assert!(input.evaluate(&vec![0; 32768]).is_err());
+    input.parts[0].span.offset = u32::MAX;
+    assert!(input.projected_input_bytes(&[0, 0]).is_err());
+}
+
+#[test]
 fn frame_and_domain_identity_survive_equal_bytes() {
     let framed = direct(vec![part(Frame::U32Le, 4, 1)]);
     let raw = direct(vec![part(Frame::Raw, 0, 5)]);

@@ -52,7 +52,11 @@ impl Transcript {
         let witnesses = tx.as_reader().witnesses();
         for read in &self.reads {
             let (span, frame) = match read {
-                Read::Packed { span, frame } => (span.clone(), *frame),
+                Read::Packed { span, frame } => {
+                    let end = span.offset.checked_add(span.length).context("signing message span overflow")?;
+                    ensure!(end as usize <= tx.as_slice().len(), "signing span outside transaction");
+                    (span.clone(), *frame)
+                }
                 Read::Witness { slot, frame } => {
                     let raw = witnesses.get(*slot as usize).context("missing transcript witness")?.raw_data();
                     (span(tx, raw)?, *frame)
@@ -78,8 +82,9 @@ impl Transcript {
             };
             parts.push(Part { span, frame });
         }
-        let resolved = SigningTranscript { mode: self.mode.clone(), prefix: self.prefix.clone(), parts, suffix: self.suffix.clone() };
-        resolved.chunks(tx.as_slice())?;
-        Ok(resolved)
+        // The initial placeholders can be wider than any final signature.
+        // Admission measures the declared range. Evaluation checks the
+        // concrete spans and message size on the actual candidate.
+        Ok(SigningTranscript { mode: self.mode.clone(), prefix: self.prefix.clone(), parts, suffix: self.suffix.clone() })
     }
 }

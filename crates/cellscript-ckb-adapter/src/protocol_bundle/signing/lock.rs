@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Resolve a Lock writer from the exact input observations and derive the
 //! dependencies of its ordered updates. A review never authenticates a signer.
-use super::{coverage, overlaps, Writer};
+use super::{coverage, overlaps, MessageBounds, Writer};
 use crate::protocol_bundle::{ProtocolBundleLiveCellObservation, ProtocolBundleReadyToSignEvidence};
 use anyhow::{ensure, Context, Result};
 use cellscript_artifact_checker::transcript::resolved::{self, Coverage, Profile, Review, Source};
@@ -45,11 +45,19 @@ pub(super) fn dependencies(
                 // can change its table header, its extent and later fields.
                 // A size change in an earlier slot cannot move this selector.
                 let raw = witnesses.get(range.slot as usize).context("missing selected witness")?.raw_data();
+                let extent = MessageBounds::witness(range.slot as usize, raw.len(), writers)?;
+                let limit = range.offset.checked_add(range.length).context("witness range overflow")?;
+                ensure!(limit as usize <= extent.minimum, "selected range exceeds minimum final witness size");
                 let base = raw.as_ptr() as usize - packed.as_slice().as_ptr() as usize;
                 let start = base.checked_add(range.offset as usize).context("witness range overflow")?;
                 let end = start.checked_add(range.length as usize).context("witness range overflow")?;
                 for (i, w) in writers.iter().enumerate() {
-                    if w.seal.slot == range.slot && (w.seal.can_resize() || overlaps(&(start..end), &positions[i])) {
+                    if w.seal.slot != range.slot {
+                        continue;
+                    }
+                    // All resizers in this slot must finish first. A fixed
+                    // seal can move into the range after earlier replacements.
+                    if w.seal.can_resize() || overlaps(&(start..end), &fixed_positions(&positions[i], w, writers)?) {
                         reads.insert(i);
                     }
                 }
@@ -73,4 +81,21 @@ pub(super) fn dependencies(
         }
     }
     Ok(())
+}
+
+fn fixed_positions(original: &Range<usize>, writer: &Writer, writers: &[Writer]) -> Result<Range<usize>> {
+    let mut start = original.start;
+    let mut end = original.end;
+    for seal in writers.iter().map(|w| &w.seal) {
+        if seal.slot == writer.seal.slot && seal.offset < writer.seal.offset && seal.can_resize() {
+            let shifted = |n: usize, width: u32| {
+                n.checked_sub(seal.placeholder as usize)
+                    .and_then(|v| v.checked_add(width as usize))
+                    .context("witness range displacement overflow")
+            };
+            start = shifted(start, seal.minimum)?;
+            end = shifted(end, seal.maximum)?;
+        }
+    }
+    Ok(start..end)
 }

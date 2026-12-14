@@ -82,8 +82,10 @@ read, or compare a digest prefix after proving Type Script presence.
 The compiler folds literal width guards across short-circuit comparisons
 while retaining earlier reads and the original failure exits.
 
-[Signing session v8](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#final-transaction-and-receipt)
-binds the admitted materialization. Both Rust session types return
+[Signing session v9](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#reviewing-a-signing-schedule)
+binds the admitted materialization, writer dependencies and ordered
+message sizes. Wallets can inspect signer readiness, proof selection
+and length bounds before dispatch. Both Rust session types return
 `Finalized` from `finish`. The receipt records actual seal offsets and
 request commitments. The node dry-run accepts this local value directly.
 Pool admission and submission retain the same transaction and node client.

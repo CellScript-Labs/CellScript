@@ -58,7 +58,21 @@ impl SigningMessage {
 }
 
 impl SigningTranscript {
-    pub(super) fn validate(&self) -> Result<(), CheckerError> {
+    /// Length of the complete ordered input, before any digest operation.
+    pub fn input_bytes(&self) -> Result<usize, CheckerError> {
+        self.measure(None)
+    }
+
+    /// Size an authorized resize before signature dispatch. Each occurrence
+    /// has its own width and frame. This grants no access to projected bytes.
+    pub fn projected_input_bytes(&self, widths: &[u32]) -> Result<usize, CheckerError> {
+        if widths.len() != self.parts.len() {
+            return Err(invalid("missing or extra signing width"));
+        }
+        self.measure(Some(widths))
+    }
+
+    fn measure(&self, widths: Option<&[u32]>) -> Result<usize, CheckerError> {
         if self.parts.len() > MAX_SPANS || self.prefix.len() > MAX_LOCAL_BYTES || self.suffix.len() > MAX_LOCAL_BYTES {
             return Err(invalid("signing message exceeds part or local byte limits"));
         }
@@ -68,9 +82,9 @@ impl SigningTranscript {
             return Err(invalid("signing message domain too long"));
         }
         let mut length = self.prefix.len() + self.suffix.len();
-        for part in &self.parts {
-            let size = part.span.length;
-            part.span.offset.checked_add(size).ok_or_else(|| invalid("signing message span overflow"))?;
+        for (index, part) in self.parts.iter().enumerate() {
+            part.span.offset.checked_add(part.span.length).ok_or_else(|| invalid("signing message span overflow"))?;
+            let size = widths.map_or(part.span.length, |values| values[index]);
             let frame = match part.frame {
                 Frame::Raw => 0,
                 Frame::U32Le => 4,
@@ -84,13 +98,13 @@ impl SigningTranscript {
         if matches!(self.mode, Mode::Direct {}) && length > MAX_DIRECT_BYTES {
             return Err(invalid("direct signing message exceeds byte limit"));
         }
-        Ok(())
+        Ok(length)
     }
 
     /// Only a plain packed BLAKE2b operation may be compared with a guest
     /// hash site. Framed host reads have their own descriptor.
     pub fn packed(&self) -> Result<Option<PackedTranscript>, CheckerError> {
-        self.validate()?;
+        self.input_bytes()?;
         let Mode::Blake2b256 { personalization } = &self.mode else { return Ok(None) };
         if self.parts.iter().any(|p| p.frame != Frame::Raw) {
             return Ok(None);
@@ -113,7 +127,7 @@ impl SigningTranscript {
     /// Each declared length comes from the very span that contributes
     /// the next bytes. Repeated and present-empty reads retain their frames.
     pub fn chunks<'a>(&'a self, packed: &'a [u8]) -> Result<Vec<Cow<'a, [u8]>>, CheckerError> {
-        self.validate()?;
+        self.input_bytes()?;
         let mut result = Vec::with_capacity(2 * self.parts.len() + 2);
         result.push(Cow::Borrowed(self.prefix.as_slice()));
         for Part { frame, span } in &self.parts {

@@ -97,7 +97,7 @@ impl ProofDeployment<'_> {
             ensure!(
                 writers[count].policy == *lock_hash
                     && writers[..count].iter().all(|w| w.seal.slot as usize >= session.candidate().inputs().len())
-                    && session.dependencies[count].len() == count,
+                    && session.steps[count].predecessors.len() == count,
                 "wallet must cover every policy proof in extra witnesses"
             );
         }
