@@ -24,7 +24,6 @@ mod cost_measurement;
 mod cost_trace;
 
 const WIRE: &str = r#"
-error Decode { Short = 111, First = 112, }
 struct BatchOperationWire has fixed, serializable {
     kind: u64, owner: u64, selector: u64, recipient: u64,
     amount: u64, bound: u64, price_limit: u128, closing_tick: u64,
@@ -122,6 +121,7 @@ fn compile(body: &str, diagnostics: CompilerDiagnostics) -> CompileResult {
 fn compile_with_declarations(declarations: &str, body: &str, diagnostics: CompilerDiagnostics) -> CompileResult {
     let source = format!(
         "module witness_wire;
+error Decode {{ Short = 111, First = 112, }}
 {WIRE}
 {declarations}
 pub action verify() {{

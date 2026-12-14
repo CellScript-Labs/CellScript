@@ -98,8 +98,8 @@ errors, read the size once and keep the checks in protocol order.
 
 ```cellscript
 module key;
-use cellscript::checked_bytes::{script_args_nonempty, script_args_exact};
 error Layout { Empty = 11, WrongWidth = 12, }
+use cellscript::checked_bytes::{script_args_nonempty, script_args_exact};
 pub lock verify() {
     let cell = source::group_input(0);
     let size = ckb::cell_lock_size(cell);
@@ -238,6 +238,7 @@ String and digest conversions remain explicit.
 | --- | --- |
 | `inspect(slot, field, window)` | Return the field and range status. |
 | `compare(slot, field, window, expected)` | Compare 1 to 32 bytes against the leading bytes of a raw `[u8; 32]`. A differing byte returns `Mismatch`. |
+| `read_exact32(slot, field)` | Read one complete 32-byte field. The returned `Read32.result` holds `FixedBytes32::Value([u8; 32])` or `FixedBytes32::Error(ByteStatus)`. |
 | `read_word(slot, field, window, offset, width, big_endian)` | Read 1 to 16 bytes inside the checked window. The result record contains either `Number::Value(u128)` or `Number::Error(ByteStatus)`. |
 | `lock_at(index, width)` | Check an absolute witness index and the complete lock field. |
 | `lock_present(index)` | Validate the entire three-field table and accept a present lock, including a present empty lock. |
@@ -277,6 +278,52 @@ The fixed record transports the complete tagged result in caller-owned
 storage. The direct enum return width limit is unchanged. Compare each
 protocol's generated code and VM costs before replacing a specialized
 reader. The general range and status checks can add work.
+
+### Binding a complete 32-byte field
+
+Use `read_exact32` when the protocol assigns errors to field shape
+and then consumes all 32 bytes. The caller can match specific failures
+before binding the successful payload. This example follows the two
+Perun Funds length decisions on a canonical Lock Script.
+
+```cellscript
+module funds;
+error FundsError { NoArgs = 19, TotalSizeNotMatch = 13, PctsNotFound = 77, }
+use cellscript::checked_bytes::{ByteField, ByteStatus, FixedBytes32, read_exact32};
+pub lock verify() {
+    let field = read_exact32(source::group_input_view(0), ByteField::LockArgs);
+    require field.result != FixedBytes32::Error(ByteStatus::Empty)
+        else FundsError::NoArgs;
+    require let FixedBytes32::Value(raw) = field.result
+        else FundsError::TotalSizeNotMatch;
+    let channel = Hash::from_bytes(raw);
+    let count = ckb::cell_count(source::input(0));
+    for i in 0..count {
+        let cell = source::input(i);
+        if ckb::cell_has_type(cell) && ckb::cell_type_hash(cell) == channel {
+            return true;
+        }
+    }
+    require false else FundsError::PctsNotFound;
+    true
+}
+```
+
+The field selector and source remain together until the payload read.
+The successful variant carries raw bytes. `Hash::from_bytes` is an
+explicit interpretation by the caller. An absent Type Script or absent
+optional WitnessArgs field returns `Absent`. Present empty fields
+return `Empty`. Other lengths, including 33 bytes, give `WrongLength`.
+The structured WitnessArgs cases validate all intervals before returning
+any field, so malformed neighboring fields return `Malformed` first.
+A missing source coordinate or failed transport keeps its runtime exit.
+Use an absolute index presence check first if the protocol maps a missing
+witness slot. A protocol that checks only a declared offset before a
+terminal decoder should retain that order.
+
+The [comparison cases](../tests/structured_witness_views.rs) cover the
+seven field selectors, tagged payloads, the two Perun length exits and a
+separate last-byte comparison. Execution and cost comparison are pending.
 
 ## Checked boundaries
 

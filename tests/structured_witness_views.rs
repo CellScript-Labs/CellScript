@@ -6,6 +6,12 @@ use ckb_testtool::ckb_types::{bytes::Bytes, packed, prelude::*};
 #[path = "support/ckb_script_runner.rs"]
 #[allow(dead_code)]
 mod ckb_script_runner;
+#[path = "support/cost_measurement.rs"]
+#[allow(dead_code)]
+mod cost_measurement;
+#[path = "support/cost_trace.rs"]
+#[allow(dead_code)]
+mod cost_trace;
 
 #[test]
 fn structured_witness_owners_preserve_inferred_bytes_and_execute_explicit_annotations() {
@@ -739,6 +745,163 @@ pub action verify() -> u64 {
             let changed = Bytes::from(changed);
             run(packed.clone(), changed.clone(), 11);
             run(changed.clone(), changed, 12);
+        }
+    }
+}
+
+fn compile_exact32(body: &str, diagnostics: CompilerDiagnostics) -> cellscript::CompileResult {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("checked.cell"), include_str!("../examples/checked-bytes/checked.cell")).unwrap();
+    let entry = root.path().join("main.cell");
+    let source = format!(
+        r#"module exact;
+error Field {{ Absent = 111, Empty = 112, Length = 113, Encoding = 114, Value = 115, }}
+error FundsError {{ NoArgs = 19, TotalSizeNotMatch = 13, }}
+use cellscript::checked_bytes::{{ByteField, ByteStatus, FixedBytes32, read_exact32}};
+pub action verify() {{
+    {body}
+}}"#
+    );
+    std::fs::write(&entry, source).unwrap();
+    let result = cellscript::compile_path_with_executable_surface_policy(
+        entry.to_str().unwrap(),
+        CompileOptions { diagnostics, target: Some("riscv64-elf".into()), target_profile: Some("ckb".into()), ..Default::default() },
+        None,
+        ExecutableSurfacePolicy::DenyFailClosed,
+    )
+    .unwrap();
+    result.validate().unwrap();
+    cellscript_artifact_checker::interface::inspect_bundle(
+        &result.artifact_bytes,
+        &serde_json::to_vec(&result.metadata).unwrap(),
+        &serde_json::to_vec(result.verified_lowering_record.as_ref().unwrap()).unwrap(),
+        &serde_json::to_vec(result.source_artifact_map.as_ref().unwrap()).unwrap(),
+        &cellscript_artifact_checker::CheckerBudgets::default(),
+    )
+    .unwrap();
+    result
+}
+
+#[test]
+fn checked_exact32_returns_only_complete_values_and_preserves_first_failure() {
+    let payload = Bytes::from_static(b"abcdefghijklmnopqrstuvwx12345678");
+    let witness = |value: Option<Bytes>| {
+        packed::WitnessArgs::new_builder()
+            .lock(value.pack())
+            .input_type(Some(payload.clone()).pack())
+            .output_type(Some(payload.clone()).pack())
+            .build()
+            .as_bytes()
+    };
+    let mut malformed = witness(None).to_vec();
+    malformed[16] = 31; // malformed input_type takes priority over absent lock
+    let mut changed = payload.to_vec();
+    changed[31] ^= 1;
+    for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+        let result = compile_exact32(
+            r#"
+            let absolute = source::input_view(0);
+            let group = source::group_input_view(0);
+            let expected = b"abcdefghijklmnopqrstuvwx12345678";
+            let item = read_exact32(group, ByteField::Lock);
+            require item.result != FixedBytes32::Error(ByteStatus::Absent) else Field::Absent;
+            require item.result != FixedBytes32::Error(ByteStatus::Empty) else Field::Empty;
+            require item.result != FixedBytes32::Error(ByteStatus::WrongLength) else Field::Length;
+            require let FixedBytes32::Value(bytes) = item.result else Field::Encoding;
+            require bytes == expected else Field::Value;
+            let a = read_exact32(group, ByteField::InputType);
+            let b = read_exact32(group, ByteField::OutputType);
+            let c = read_exact32(absolute, ByteField::RawWitness);
+            let d = read_exact32(group, ByteField::Data);
+            let e = read_exact32(group, ByteField::TypeArgs);
+            let missing = read_exact32(absolute, ByteField::TypeArgs);
+            require a.result == FixedBytes32::Value(expected);
+            require b.result == FixedBytes32::Value(expected);
+            require c.result == FixedBytes32::Value(expected);
+            require d.result == FixedBytes32::Value(expected);
+            require e.result == FixedBytes32::Value(expected);
+            require missing.result == FixedBytes32::Error(ByteStatus::Absent);
+        "#,
+            diagnostics,
+        );
+        let mut fixture = ckb_script_runner::build_simple_fixture(payload.clone(), 2, 1);
+        fixture.current_type_script_input_indices = vec![1];
+        fixture.inputs[1].data = payload.clone();
+        for (raw, expected) in [
+            (witness(None), 111),
+            (witness(Some(Bytes::new())), 112),
+            (witness(Some(payload.slice(..31))), 113),
+            (witness(Some(Bytes::from(vec![1; 33]))), 113),
+            (Bytes::from(malformed.clone()), 114),
+            (witness(Some(Bytes::from(changed.clone()))), 115),
+            (witness(Some(payload.clone())), 0),
+        ] {
+            fixture.witnesses = vec![payload.clone(), raw];
+            let observed = ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, &fixture);
+            assert_eq!(observed.exit_code, expected, "{diagnostics}: {observed:?}");
+        }
+    }
+}
+
+#[test]
+fn exact_lock_args_keep_the_two_perun_guards_and_full_payload() {
+    use ckb_testtool::{
+        builtin::ALWAYS_SUCCESS,
+        ckb_types::core::{ScriptHashType, TransactionBuilder},
+        context::Context,
+    };
+    let bytes = b"abcdefghijklmnopqrstuvwx12345678!";
+    for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+        let manual = compile_exact32(
+            r#"
+            let cell = source::input_view(0);
+            let size = ckb::cell_lock_size(cell);
+            require size > 53 else FundsError::NoArgs;
+            require size == 85 else FundsError::TotalSizeNotMatch;
+            let raw = ckb::cell_lock_args32(cell);
+            require raw == b"abcdefghijklmnopqrstuvwx12345678" else Field::Value;
+        "#,
+            diagnostics,
+        );
+        let typed = compile_exact32(
+            r#"
+            let field = read_exact32(source::input_view(0), ByteField::LockArgs);
+            require field.result != FixedBytes32::Error(ByteStatus::Empty) else FundsError::NoArgs;
+            require let FixedBytes32::Value(raw) = field.result else FundsError::TotalSizeNotMatch;
+            require raw == b"abcdefghijklmnopqrstuvwx12345678" else Field::Value;
+        "#,
+            diagnostics,
+        );
+        for (args, expected) in [(&bytes[..0], 19), (&bytes[..31], 13), (&bytes[..32], 0), (&bytes[1..], 115), (&bytes[..], 13)] {
+            for (reader, result) in [("manual", &manual), ("typed", &typed)] {
+                let mut context = Context::new_with_deterministic_rng();
+                let code = context.deploy_cell(Bytes::copy_from_slice(&result.artifact_bytes));
+                let success = context.deploy_cell(ALWAYS_SUCCESS.clone());
+                let lock = context.build_script(&success, Bytes::copy_from_slice(args)).unwrap();
+                let script = context.build_script_with_hash_type(&code, ScriptHashType::Data2, Bytes::new()).unwrap();
+                let cell = packed::CellOutput::new_builder().capacity(100_000_000_000u64).lock(lock).build();
+                let point = context.create_cell(cell.clone(), Bytes::new());
+                let tx = TransactionBuilder::default()
+                    .input(packed::CellInput::new_builder().previous_output(point).build())
+                    .output(cell.as_builder().type_(Some(script.clone()).pack()).build())
+                    .output_data(Bytes::new().pack())
+                    .build();
+                let tx = context.complete_tx(tx);
+                let trace = cost_trace::measure(&context, &tx, &script, ckb_testtool::ckb_script::ScriptGroupType::Type, 10_000_000);
+                assert_eq!(trace.status, "measured", "{:?}", trace.unavailable_reason);
+                assert_eq!(trace.exit_code, Some(expected));
+                assert_eq!(trace.authoritative_cycles, trace.stepped_cycles);
+                let [vm] = trace.vms.as_slice() else { panic!("unexpected extra VMs") };
+                eprintln!(
+                    "lock args {reader} {diagnostics} width {} exit {expected} cycles {} instructions {} syscalls {} ELF {} stack {}",
+                    args.len(),
+                    trace.authoritative_cycles.unwrap(),
+                    vm.instructions.values().sum::<u64>(),
+                    vm.syscalls.values().sum::<u64>(),
+                    result.artifact_bytes.len(),
+                    vm.observed_stack_bytes,
+                );
+            }
         }
     }
 }

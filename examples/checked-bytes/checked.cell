@@ -197,6 +197,35 @@ pub fn inspect(slot: SourceView, field: ByteField, window: Window) -> ByteStatus
     return frame.status;
 }
 
+pub enum FixedBytes32 {
+    Error(ByteStatus),
+    Value([u8; 32]),
+}
+
+pub struct Read32 {
+    result: FixedBytes32,
+}
+
+// The caller owns the tagged result. Only the success variant carries
+// data. Keep the source and field together through the exact payload read.
+pub fn read_exact32(slot: SourceView, field: ByteField) -> Read32 {
+    let whole = new Window { region: Region::Complete, length: 32, };
+    let frame = checked(slot, field, whole);
+    if frame.status != ByteStatus::Ready {
+        return new Read32 { result: FixedBytes32::Error(frame.status), };
+    }
+    if field == ByteField::LockArgs {
+        return new Read32 { result: FixedBytes32::Value(ckb::cell_lock_args32(slot)), };
+    }
+    if field == ByteField::TypeArgs {
+        return new Read32 { result: FixedBytes32::Value(ckb::cell_type_args32(slot)), };
+    }
+    if field == ByteField::Data {
+        return new Read32 { result: FixedBytes32::Value(ckb::cell_data_bytes32(slot, 0)), };
+    }
+    return new Read32 { result: FixedBytes32::Value(witness::bytes32(slot, frame.start)), };
+}
+
 fn raw(slot: SourceView, field: ByteField, pos: u64) -> u64 {
     if field == ByteField::Data { return ckb::cell_data_u8(slot, pos); }
     if field == ByteField::LockArgs { return ckb::cell_lock_u8(slot, pos); }
