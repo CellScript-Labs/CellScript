@@ -165,6 +165,7 @@ pub(super) fn typescript_builder_manifest(
     let selection_profile = !role_contracts.is_empty();
     let (bundle_schema, report_schema) = crate::protocol_bundle::builder_bundle_schemas(metadata, selection_profile);
     let runtime_abi_hash = metadata_abi_hash(metadata)?;
+    let status_verifiers = crate::verifier_status::status_verifier_bindings(metadata)?;
     let target_profile_hash = cellscript_artifact_checker::canonical_hash("cellscript-target-profile", &metadata.target_profile)
         .map_err(|error| CompileError::without_span(format!("failed to hash generated builder target profile: {error}")))?;
     let mut manifest = serde_json::json!({
@@ -229,6 +230,7 @@ pub(super) fn typescript_builder_manifest(
         },
         "runtime_error_catalog": runtime_error_catalog_json(metadata),
         "failure_abi": metadata.typed_semantics.failure_abi,
+        "status_verifiers": status_verifiers,
         "runtime_contract": {
             "requires_live_cell_resolution": true,
             "requires_deployment_resolution": true,
@@ -422,6 +424,7 @@ pub(super) fn typescript_builder_index(
     ts.push_str(include_str!("../failure_abi.ts"));
     ts.push_str(&typescript_protocol_bundle_api());
     ts.push_str(include_str!("../signing_message.ts"));
+    ts.push_str(include_str!("../verifier_status.ts"));
     ts.push_str(include_str!("../resolved_lock_message.ts"));
     if !metadata.runtime.signing_transcripts.is_empty() {
         let sites = json_string_pretty("signing transcripts", &metadata.runtime.signing_transcripts)?;

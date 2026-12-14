@@ -15,6 +15,10 @@ mod ckb_script_runner;
 
 use ckb_script_runner::{build_simple_fixture, execute_cellscript_script, FixtureCell};
 
+#[cfg(feature = "cli")]
+#[path = "support/verifier_status.rs"]
+mod verifier_status;
+
 fn hash_literal(hash: &[u8; 32]) -> String {
     hash.iter().map(|byte| format!("\\x{byte:02x}")).collect()
 }
@@ -512,6 +516,7 @@ fn trusted_child_u64_requires_the_exact_hash_result_length_and_exit() {
     ] {
         let compiled = parent(&bytes, true, true).unwrap_or_else(|error| panic!("{label}: {error}"));
         compiled.validate().unwrap();
+        assert!(cellscript::verifier_status::status_verifier_bindings(&compiled.metadata).unwrap().is_empty());
         if expected == 0 {
             assert_eq!(compiled.artifact_bytes, parent(&bytes, true, false).unwrap().artifact_bytes);
             let mut artifact = compiled.artifact_bytes.clone();

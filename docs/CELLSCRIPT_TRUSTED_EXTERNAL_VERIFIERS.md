@@ -1,6 +1,7 @@
 # Trusted External Verifiers
 
-**Status:** bounded experimental implementation on `0.26b`.
+**Status on 0.40.** The bounded verifier adapters delegate to external
+programs. The SDK comparisons below await execution.
 
 CellScript can delegate to an existing CKB verifier through `EXEC` or
 `SPAWN`/`WAIT` without claiming that the compiler has proved the delegated
@@ -69,9 +70,9 @@ let payload = ckb::trusted_spawn_read_cell_dep_bytes(dep, code_hash, 81);
 `code_hash` must be a compile-time `Hash` literal. `dep` selects a transaction
 CellDep. The generated verifier resolves that exact CellDep, loads its complete
 data hash, compares all 32 bytes with `code_hash`, and only then invokes the
-bounded argument adapter. The four lengths partition the local byte vector into
-at most four hexadecimal arguments. The non-hex form passes up to four bounded
-single-byte arguments.
+bounded argument adapter. The four lengths partition at most 256 bytes into
+exactly four lowercase hexadecimal arguments. A zero-length segment produces
+an empty argument. The byte adapter passes up to four single-byte arguments.
 
 Use `trusted_exec_cell_dep_no_args` for a verifier that replaces the
 current process and consumes its inputs from the transaction. Declare
@@ -124,6 +125,44 @@ translate a nonzero child exit after a successful WAIT. Hash, SPAWN and WAIT
 failures remain terminal. The caller receives no typed payload. The
 independent checker verifies the call shape, adapter body, private frame,
 status path and failure branches. External business behavior remains trusted.
+
+## Reviewing status calls in the SDK
+
+Rust exposes [`verifier_status::review_status_verifier`](../src/verifier_status.rs).
+Generated TypeScript packages expose [`reviewStatusVerifier`](../src/cli/verifier_status.ts)
+and the immutable `statusVerifierBindings` catalog. Both select a binding
+by its unique declaration name, recompute the data hash of the supplied
+program and encode one input byte slice per argument. The result includes
+the binding, the expected argument bytes without C terminators and the
+outcome corresponding to the supplied process event.
+
+```typescript
+const review = sdk.reviewStatusVerifier("eth-proof", loadedProgram, [], {
+  kind: "waited",
+  child_exit: observedChildExit,
+});
+```
+
+For `no-args-v1` the argument list must be empty. With `u8-args-v1`, one
+zero byte encodes an empty string and still counts as one argument.
+For `hex4-v1` supply all four binary parts in their original order.
+Pipe results and typed proof policies need their own review and are
+excluded from this catalog.
+
+| Operation | Observed event | Adapter outcome |
+| --- | --- | --- |
+| EXEC | `replaced` | The caller does not resume. |
+| EXEC | `exec-failed` | Transport failure with parent exit 1. |
+| SPAWN/WAIT | `spawn-failed` or `wait-failed` | Transport failure with parent exit 1. No child status is available. |
+| SPAWN/WAIT | `waited` with signed exit zero | The parent resumes and may still reject. |
+| SPAWN/WAIT | `waited` with nonzero signed exit | Preserve the child status. Report the declared rejection and its parent exit, or exit 1 without a mapping. |
+
+The host supplies the resolved bytes, argument inputs and event. A
+review cannot establish the transaction's dependency index, the actual
+dispatch, a successful WAIT or the verifier's business behavior. Compare
+with the selected transaction and process trace for those observations.
+The [paired SDK cases](../tests/support/verifier_status.rs) use synthetic
+events to isolate the transport contract.
 
 ## Manifest declaration
 

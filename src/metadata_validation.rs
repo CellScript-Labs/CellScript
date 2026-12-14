@@ -288,7 +288,7 @@ pub fn validate_compile_metadata(metadata: &CompileMetadata, artifact_format: Ar
     }
 }
 
-fn validate_trusted_external_verifier_metadata(metadata: &CompileMetadata) -> Result<()> {
+pub(crate) fn validate_trusted_external_verifier_metadata(metadata: &CompileMetadata) -> Result<()> {
     if metadata.typed_semantics.trusted_external_verifiers != metadata.runtime.trusted_external_verifiers {
         return Err(CompileError::without_span("typed semantics and runtime metadata disagree on trusted external verifier bindings"));
     }
@@ -297,9 +297,20 @@ fn validate_trusted_external_verifier_metadata(metadata: &CompileMetadata) -> Re
     {
         return Err(CompileError::without_span("CKB constraints and runtime metadata disagree on trusted external verifier bindings"));
     }
+    let mut names = std::collections::BTreeSet::new();
     for verifier in &metadata.runtime.trusted_external_verifiers {
         if verifier.schema != TRUSTED_EXTERNAL_VERIFIER_SCHEMA
             || verifier.version != 1
+            || verifier.name.trim().is_empty()
+            || !names.insert(verifier.name.as_str())
+            || verifier.hash_type != "data"
+            || !crate::hex_decode(&verifier.code_hash).is_some_and(|bytes| crate::hex_encode(&bytes) == verifier.code_hash)
+            || verifier.child_rejection.as_ref().is_some_and(|identity| {
+                verifier.operation != "spawn-wait"
+                    || !matches!(verifier.adapter.as_str(), "no-args-v1" | "hex4-v1")
+                    || matches!(identity.exit, 0 | 1)
+                    || !metadata.typed_semantics.failure_abi.as_ref().is_some_and(|abi| abi.assignments.contains(identity))
+            })
             || verifier.evidence_tier != EvidenceTier::TrustedExternal.as_str()
             || verifier.compiler_proves_internal_semantics
             || verifier.identity_binding != "runtime-load-cell-data-hash-before-delegation-v1"

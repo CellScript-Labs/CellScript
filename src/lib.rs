@@ -189,6 +189,8 @@ pub mod syntax;
 mod typed_semantics;
 pub mod types;
 mod verified_artifact;
+#[cfg(not(feature = "wasm"))]
+pub mod verifier_status;
 pub mod wasm;
 #[cfg(not(feature = "wasm"))]
 pub mod zk_client;
