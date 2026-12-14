@@ -16,6 +16,7 @@ use crate::ast::UnaryOp;
 use crate::effects::{self, InferredEffects};
 use crate::runtime_errors::CellScriptRuntimeError;
 
+mod guarded_results;
 mod products;
 mod shared;
 use products::{Calls, FreshIds, ProductRewrite};
@@ -241,10 +242,18 @@ fn fuse_body(body: &mut IrBody, context: &FusionContext<'_>, allow_unselected: b
         let Some(plan) = plan(&analysis, head, context.layouts, &mut ids, allow_unselected) else { continue };
         rewrite.merge(plan, &mut changed);
     }
+    // Forwarded guards already produce the direct check sequence. Enabling
+    // arm cleanup on their account would also rewrite unrelated loop copies.
+    let cleanup_arms = allow_unselected && !changed.is_empty();
+    let relocations =
+        if allow_unselected { guarded_results::plan(body, &analysis, context, &mut rewrite, &mut changed) } else { Vec::new() };
     if changed.is_empty() {
         return None;
     }
     let original_body = allow_unselected.then(|| body.clone());
+    for relocation in relocations {
+        relocation.apply(body);
+    }
     let original = std::mem::take(&mut body.blocks);
     for block in original {
         let id = block.id;
@@ -267,7 +276,7 @@ fn fuse_body(body: &mut IrBody, context: &FusionContext<'_>, allow_unselected: b
         }
     }
     body.source_bindings.retain(|binding| !rewrite.remove_locals.contains(&binding.value.id));
-    if allow_unselected {
+    if cleanup_arms {
         super::branch_threading::thread_known_branches(body, context.params, context.lifecycle_blocks);
         super::copy_reuse::eliminate_scalar_copies(body, context.params, context.witness, context.lifecycle_blocks);
     }

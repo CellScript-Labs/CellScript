@@ -84,6 +84,51 @@ With optimizations disabled each caller retains one call. A separate
 fixture checks a literal discriminator, a wildcard fallback and a rejected
 variant in both modes.
 
+## Ordered decoder errors
+
+An inlined helper can return one of two distinct constant statuses or
+the bytes from one runtime call. If the caller first excludes the first
+status and then binds the successful variant, the compiler can use the
+two original comparisons as the success predicates. The payload read
+stays on the path where both checks passed. Its arguments, source location
+and runtime failure remain attached to that read.
+
+The [IR pass](../../../src/ir/enum_dispatch/guarded_results.rs) checks
+the three incoming paths, the status and payload types, all uses of the
+temporary result and the two enforcement claims. The error mapping must
+follow the producer order. An extra consumer, identical statuses or a
+different first mapping keeps the original dispatch. Whole-module effect
+inference must agree after the rewrite. A retained call still transports
+the canonical tagged bytes.
+
+The [witness tests](../../../tests/structured_witness_views.rs) use a
+two-byte prefix, a 32-byte payload and the success tag first. The direct
+and optimized ELFs match. They check a change to the last byte, both
+length failures and a read that extends one byte past the witness. The
+same exits hold with branch fusion disabled and with all optional
+optimizations disabled.
+
+The [Perun control](https://github.com/CellScript-Labs/cellscript-perun/tree/def16a795c9cbc63ede5a590c43c55b8e59c4c94/research/checked-bytes-v17)
+uses a canonical Lock Script and the error tag first. A separate trial
+returns `FixedBytes32` directly, classifies total size at most 53 as
+empty, rejects any other size except 85 and reads the exact argument on
+success. The protocol maps the two failures to 19 and 13 before looking
+for a matching input. This profile assumes a valid Script header. Keep
+the general checked reader for data that can have a malformed header.
+
+| Perun Funds, 13 transactions | Group cycles | Instructions | ECALLs | Peak stack bytes | ELF bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Direct enum on `4fefc88c` | 67,798 | 13,566 | 66 | 880 | 2,920 |
+| Manual and existing size checks | 53,526 | 7,210 | 66 | 544 | 2,464 |
+| Direct enum with guard forwarding | 53,526 | 7,210 | 66 | 544 | 2,464 |
+
+Two runs matched every exit, trace and ELF byte across the last two
+rows. The ELF SHA-256 is
+`9c6cfb7e31268a8bb199854dc80b8dc4e1570cd77a0bcd89f282551d5ba67a30`.
+The earlier `Read32.result` experiment still measures a separate record
+wrapper. These measurements do not cover that wrapper or a deployed
+program.
+
 ## Independent checks
 
 The [mutation suite](../../../tests/artifact_checker/committed_aggregates.rs)

@@ -1135,6 +1135,104 @@ fn checked_exact32_returns_only_complete_values_and_preserves_first_failure() {
     }
 }
 
+// A different owner, byte offset, tag order and error pair from the
+// Lock Script reader. The first two predicates overlap on short input.
+const GUARDED_WITNESS: &str = r#"module guarded;
+error Decode { Header = 101, Width = 102, Payload = 103, }
+enum Status { WrongWidth, NoHeader, }
+enum Packet { Content([u8; 32]), Failed(Status), }
+
+fn decode(slot: SourceView) -> Packet {
+    let total = witness::size(slot);
+    if total < 2 { return Packet::Failed(Status::NoHeader); }
+    if total != 34 { return Packet::Failed(Status::WrongWidth); }
+    return Packet::Content(witness::bytes32(slot, 2));
+}
+
+pub action verify() {
+    let field = decode(source::input_view(1));
+    require field != Packet::Failed(Status::NoHeader) else Decode::Header;
+    require let Packet::Content(raw) = field else Decode::Width;
+    require raw == b"abcdefghijklmnopqrstuvwx12345678" else Decode::Payload;
+}"#;
+
+const DIRECT_WITNESS: &str = r#"module guarded;
+error Decode { Header = 101, Width = 102, Payload = 103, }
+pub action verify() {
+    let slot = source::input_view(1);
+    let total = witness::size(slot);
+    require total >= 2 else Decode::Header;
+    require total == 34 else Decode::Width;
+    let raw = witness::bytes32(slot, 2);
+    require raw == b"abcdefghijklmnopqrstuvwx12345678" else Decode::Payload;
+}"#;
+
+fn packet_exit(result: &cellscript::CompileResult, raw: &[u8]) -> i64 {
+    let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 2, 1);
+    fixture.witnesses = vec![Bytes::new(), Bytes::copy_from_slice(raw)];
+    ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, &fixture).exit_code
+}
+
+fn packs_result(result: &cellscript::CompileResult) -> bool {
+    result
+        .verified_lowering_record
+        .as_ref()
+        .unwrap()
+        .typed_semantics
+        .entries
+        .iter()
+        .flat_map(|entry| &entry.blocks)
+        .flat_map(|block| &block.operations)
+        .any(|op| op.opcode == "enum-construct")
+}
+
+#[test]
+fn ordered_result_guards_preserve_the_direct_elf_and_terminal_read_failure() {
+    let input = b"XXabcdefghijklmnopqrstuvwx12345678";
+    let direct = compile_checked_bytes(DIRECT_WITNESS, CompilerDiagnostics::default());
+    let mut last_changed = *input;
+    last_changed[33] ^= 1;
+    let truncated = |source: &str| source.replace("bytes32(slot, 2)", "bytes32(slot, 3)");
+    let reference = compile_checked_bytes(&truncated(DIRECT_WITNESS), CompilerDiagnostics::default());
+    let terminal = packet_exit(&reference, input);
+    assert!(!matches!(terminal, 0 | 101..=103));
+    for diagnostics in [
+        CompilerDiagnostics::default(),
+        CompilerDiagnostics::default().without(cellscript::OptimizationPass::BranchFusion),
+        CompilerDiagnostics::without_optimizations(),
+    ] {
+        let result = compile_checked_bytes(GUARDED_WITNESS, diagnostics);
+        assert_eq!(packs_result(&result), !diagnostics.is_standard(), "{diagnostics}");
+        if diagnostics.is_standard() {
+            assert_eq!(result.artifact_bytes, direct.artifact_bytes);
+        }
+        for (raw, expected) in
+            [(&input[..1], 101), (&input[..33], 102), (&[1; 35][..], 102), (&input[..], 0), (&last_changed[..], 103)]
+        {
+            assert_eq!(packet_exit(&result, raw), expected, "{diagnostics}");
+        }
+        let failed = compile_checked_bytes(&truncated(GUARDED_WITNESS), diagnostics);
+        assert_eq!(packet_exit(&failed, input), terminal, "{diagnostics}");
+        assert_eq!(packet_exit(&failed, &input[..1]), 101);
+        assert_eq!(packet_exit(&failed, &input[..33]), 102);
+    }
+}
+
+#[test]
+fn result_guards_keep_independent_uses_and_distinct_failure_mappings() {
+    let same = GUARDED_WITNESS.replace("return Packet::Failed(Status::WrongWidth)", "return Packet::Failed(Status::NoHeader)");
+    let reversed = GUARDED_WITNESS.replace("field != Packet::Failed(Status::NoHeader)", "field != Packet::Failed(Status::WrongWidth)");
+    let reused = GUARDED_WITNESS.replace("require raw ==", "require field == Packet::Content(raw); require raw ==");
+    let input = b"XXabcdefghijklmnopqrstuvwx12345678";
+    for (source, short, wrong) in [(same, 101, 101), (reversed, 102, 101), (reused, 101, 102)] {
+        let result = compile_checked_bytes(&source, CompilerDiagnostics::default());
+        assert!(packs_result(&result));
+        assert_eq!(packet_exit(&result, &input[..1]), short);
+        assert_eq!(packet_exit(&result, &input[..33]), wrong);
+        assert_eq!(packet_exit(&result, input), 0);
+    }
+}
+
 #[test]
 fn exact_lock_args_keep_the_two_perun_guards_and_full_payload() {
     use ckb_testtool::{

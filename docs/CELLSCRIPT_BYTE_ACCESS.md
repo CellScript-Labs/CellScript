@@ -512,6 +512,9 @@ separate last-byte comparison. On the pinned protocol inputs the
 [Perun comparison](https://github.com/CellScript-Labs/cellscript-perun/tree/def16a795c9cbc63ede5a590c43c55b8e59c4c94/research/checked-bytes-v17)
 preserved all 13 exits. Named extent guards matched the manual image.
 Returning the tagged bytes inside a record increased cycles and stack.
+A separate [direct enum trial](reports/0.40/FIXED_SUM_RESULTS.md#ordered-decoder-errors)
+matched the manual ELF on all 13 cases. It uses two ordered length
+checks on a canonical Lock and returns `FixedBytes32` directly.
 The [ML-DSA projection](https://github.com/CellScript-Labs/cellscript-mldsa-falcon/tree/e7b5bbb7e26f060a0d223dc91e13004b4eb9594d/research/checked-bytes-v17)
 and [Spore reader](https://github.com/CellScript-Labs/cellscript-spore/tree/787799ec6bfd379875935d5595b2be2c7c9d8c3a/research/checked-bytes-v17)
 passed their fixed-input cost checks.

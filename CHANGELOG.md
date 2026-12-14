@@ -15,6 +15,9 @@ The caller supplies the destination for the full tagged encoding. Rebuild
 the producer and consumer together. The independent checker binds the enum
 catalog to typed declarations and verifies the result copy and lifetime.
 Linear payloads stay local and entry return restrictions still apply.
+An inlined decoder with [two ordered error checks](docs/reports/0.40/FIXED_SUM_RESULTS.md#ordered-decoder-errors)
+can now bind the successful bytes directly. Retained calls still use the
+full result encoding.
 
 The Rust type catalog and Molecule manifest now use `IrTypeKind` for
 record kinds. The serialized tags remain `Resource` and `Struct`. The
