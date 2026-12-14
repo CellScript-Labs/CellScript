@@ -78,7 +78,7 @@ fn independent_replies_commit_together_across_waves_and_reframe_the_next_message
     let mut restored = start().resume(&saved.bytes, &saved.commitment).unwrap();
     assert_eq!(restored.schedule().unwrap().placements, after);
     assert_eq!(restored.responses()[1..], [third, second]);
-    assert_eq!(restored.ready().unwrap(), [last.request.clone()]);
+    assert_eq!(restored.ready().unwrap().as_slice(), std::slice::from_ref(&last.request));
     restored.submit_parallel(vec![last]).unwrap();
     let placements = restored.schedule().unwrap().placements;
     let actual = restored.finish().unwrap();
