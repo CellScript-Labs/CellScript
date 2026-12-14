@@ -63,7 +63,7 @@ impl LspServer {
                 return temporary.completion(uri, position);
             }
         }
-        if let Some(members) = self.wire_members(uri, position) {
+        if let Some(members) = self.contextual_members(uri, position) {
             return members.items;
         }
         let mut items = Vec::new();

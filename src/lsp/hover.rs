@@ -9,7 +9,7 @@ use crate::ast::{BindingPattern, Field, Item, ParamSource, Stmt};
 impl LspServer {
     pub fn hover(&self, uri: &str, position: Position) -> Option<Hover> {
         let symbol = self.symbol_at_position(uri, position)?;
-        if let Some(members) = self.wire_members(uri, position) {
+        if let Some(members) = self.contextual_members(uri, position) {
             let member = members.items.into_iter().find(|item| item.label == symbol)?;
             return Some(Hover {
                 contents: format!("{}\n\n{}", member.detail?, member.documentation?),

@@ -1049,6 +1049,15 @@ assigned by the protocol, even when the message resembles a runtime
 diagnostic. `runtimeErrorInfoByCode` remains a direct runtime catalog
 lookup for callers that already know the origin.
 
+The native editor and the browser language service show the qualified
+variant and signed exit on a declaration or mapped guard. For a byte
+also used by the runtime, hover names the corresponding runtime code.
+Go to Definition selects the variant in that error declaration. While
+typing `else PaymentError::`, completion uses the active document's
+declarations even if the guard is unfinished. These hints describe
+source declarations. The generated SDK catalog contains assignments
+retained by the selected artifact.
+
 ## Explicit Lock Script group
 
 ```cellscript

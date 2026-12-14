@@ -557,7 +557,9 @@ impl<'a> Parser<'a> {
         Ok(attrs)
     }
 
-    pub fn parse_module(&mut self) -> Result<Module> {
+    // Completion can still resolve declared errors while the active
+    // requirement is unfinished. Use exactly the module parser's prelude.
+    pub(crate) fn parse_module_prelude(&mut self) -> Result<(Span, String, Vec<FailureDeclaration>)> {
         if !self.tokens.last().is_some_and(|token| token.kind == TokenKind::Eof) {
             let span = self.tokens.last().map_or_else(Span::default, |token| token.span);
             return Err(CompileError::new("token stream must end with EOF", span));
@@ -575,6 +577,11 @@ impl<'a> Parser<'a> {
         self.skip_newlines();
 
         let failure_abi = self.parse_failure_abi(&full_name)?;
+        Ok((start_span, full_name, failure_abi))
+    }
+
+    pub fn parse_module(&mut self) -> Result<Module> {
+        let (start_span, full_name, failure_abi) = self.parse_module_prelude()?;
         let mut items = Vec::new();
         let mut visibilities = std::collections::BTreeMap::new();
         while !self.check(&TokenKind::Eof) {

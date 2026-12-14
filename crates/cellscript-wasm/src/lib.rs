@@ -377,6 +377,21 @@ fn line_column_at(source: &str, byte_offset: usize) -> (usize, usize) {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "language-service")]
+    #[test]
+    fn mapped_guards_show_signed_exits_in_the_browser_without_native_evidence() {
+        let source = "module payments;\nerror Amount { Zero = 1, Short = -128, }\npub action verify(witness n: u64) {\n    require n > 0 else Amount::Zero;\n}";
+        let position = source.lines().nth(3).unwrap().find("Zero").unwrap() as u32 + 1;
+        let result: serde_json::Value = serde_json::from_str(&language_service_json_for_edition(source, "2027", 3, position)).unwrap();
+        let hover = result["hover"]["contents"].as_str().unwrap();
+        assert!(hover.contains("payments::Amount::Zero → Script exit 1") && hover.contains("syscall-failed"), "{result}");
+        let declaration = source.lines().nth(1).unwrap().find("Zero").unwrap();
+        assert_eq!(result["definition"]["range"]["start"], serde_json::json!({"line": 1, "character": declaration}));
+        assert!(result["completions"].as_array().unwrap().iter().any(|item| {
+            item["label"] == "Short" && item["detail"].as_str().is_some_and(|detail| detail.contains("Script exit -128"))
+        }));
+    }
+
     #[test]
     fn batch_widths_and_direct_field_access_share_the_browser_schema() {
         let declarations = include_str!("../../../tests/support/finance_batch_wire_schema.inc");

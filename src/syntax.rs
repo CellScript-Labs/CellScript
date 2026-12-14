@@ -29,6 +29,8 @@ pub struct SyntaxDocument<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyntaxKind {
     ModuleHeader,
+    /// The variant identifier in a module-local error declaration.
+    FailureVariant,
     Item,
     Block,
     Statement {

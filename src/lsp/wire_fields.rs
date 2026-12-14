@@ -2,7 +2,7 @@
 //! local wire schemas. An unrelated variable with the same spelling must
 //! never acquire a witness offset.
 use super::positions::is_ident_char;
-use super::{position_to_offset, type_to_string, CompletionItem, CompletionItemKind, LspServer, Position};
+use super::{position_to_offset, type_to_string, CompletionItem, CompletionItemKind, LspServer, Members, Position};
 use crate::ast::{Expr, FieldAccessExpr, Type};
 use crate::error::Span;
 use crate::lexer::token::{Token, TokenKind};
@@ -32,12 +32,6 @@ impl Access {
         }
         Some(Self { span: member.span, operation, root: root.clone(), parents })
     }
-}
-
-pub(super) struct Members {
-    pub(super) span: Span,
-    pub(super) declaration: Option<Span>,
-    pub(super) items: Vec<CompletionItem>,
 }
 
 impl LspServer {

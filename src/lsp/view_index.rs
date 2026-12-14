@@ -34,6 +34,7 @@ pub(super) struct ViewIndex {
     catalogs: HashMap<String, CellRolesDef>,
     local_types: HashMap<String, crate::resolve::TypeDef>,
     pub(super) wire_sites: HashMap<usize, super::wire_fields::Access>,
+    pub(super) failure_variants: Vec<Span>,
     resolver: Option<Arc<crate::ModuleResolver>>,
     owner: String,
     pub(super) modules: Arc<Vec<crate::LoadedModule>>,
@@ -51,18 +52,20 @@ impl ViewIndex {
         let parsed = crate::frontend::parse_document(source, inputs.edition);
         #[cfg(feature = "collection-explanation")]
         let complete_syntax = parsed.is_ok();
-        let (tokens, blocks) = match parsed {
-            Ok(document) => (
-                document.syntax.tokens,
-                document
-                    .syntax
-                    .nodes
-                    .into_iter()
-                    .filter(|node| node.kind == crate::syntax::SyntaxKind::Block)
-                    .map(|node| node.span)
-                    .collect(),
-            ),
-            Err(_) => (crate::lexer::lex(source).unwrap_or_default(), Vec::new()),
+        let mut blocks = Vec::new();
+        let mut failure_variants = Vec::new();
+        let tokens = match parsed {
+            Ok(document) => {
+                for node in document.syntax.nodes {
+                    match node.kind {
+                        crate::syntax::SyntaxKind::Block => blocks.push(node.span),
+                        crate::syntax::SyntaxKind::FailureVariant => failure_variants.push(node.span),
+                        _ => {}
+                    }
+                }
+                document.syntax.tokens
+            }
+            Err(_) => crate::lexer::lex(source).unwrap_or_default(),
         };
         let resolver = group.resolver();
         let normalized = if inputs.entry.is_none() && module.items.iter().any(|item| matches!(item, Item::Const(_))) {
@@ -98,6 +101,7 @@ impl ViewIndex {
                 })
                 .collect(),
             wire_sites: HashMap::new(),
+            failure_variants,
             local_types: module
                 .items
                 .iter()

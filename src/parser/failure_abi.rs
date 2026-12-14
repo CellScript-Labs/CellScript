@@ -25,6 +25,7 @@ impl Parser<'_> {
             while !self.check(&TokenKind::RBrace) {
                 let site = self.current().span;
                 let variant = self.parse_name()?;
+                self.record_syntax_node(SyntaxKind::FailureVariant, self.previous_non_newline().span);
                 self.expect(TokenKind::Eq)?;
                 self.skip_newlines();
                 let negative = self.check(&TokenKind::Minus);

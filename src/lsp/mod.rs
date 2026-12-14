@@ -10,6 +10,7 @@ mod completion;
 mod diagnostics;
 mod document_ranges;
 mod edits;
+mod failures;
 mod hover;
 mod hover_display;
 mod navigation;
@@ -27,6 +28,18 @@ mod collection_budgets;
 mod view_index;
 mod wire_fields;
 mod workspace;
+
+struct Members {
+    span: Span,
+    declaration: Option<Span>,
+    items: Vec<CompletionItem>,
+}
+
+impl LspServer {
+    fn contextual_members(&self, uri: &str, position: Position) -> Option<Members> {
+        self.wire_members(uri, position).or_else(|| self.failure_members(uri, position))
+    }
+}
 
 #[cfg(all(feature = "lsp", not(feature = "wasm")))]
 pub mod server;

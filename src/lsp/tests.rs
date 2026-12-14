@@ -2186,6 +2186,48 @@ pub action inspect(token: Token) -> u64 {
 }
 
 #[test]
+fn mapped_guard_variants_follow_their_own_declarations_and_signed_exits() {
+    let source = r#"module payments;
+error Amount { Zero = 1, Missing = -128, }
+error Price { Zero = 127, }
+pub action settle(witness amount: u64) {
+    let Zero = 0;
+    require amount != Zero else Amount::Zero;
+    require amount != 1 else Amount::Missing;
+    require amount != 2 else Price::Zero;
+}"#;
+    let mut server = LspServer::new();
+    let uri = "untitled:mapped-guards";
+    server.open_document_with_edition(uri.into(), source.into(), crate::CURRENT_EDITION);
+    assert!(server.get_diagnostics(uri).is_empty(), "{:?}", server.get_diagnostics(uri));
+    for (reference, declaration, exit) in
+        [("Amount::Zero", "Zero = 1,", 1), ("Amount::Missing", "Missing = -128", -128), ("Price::Zero", "Zero = 127", 127)]
+    {
+        let position = offset_to_position(source, source.find(reference).unwrap() + reference.find("::").unwrap() + 3);
+        let hover = server.hover(uri, position).unwrap();
+        assert!(hover.contents.contains(&format!("payments::{reference} → Script exit {exit}")), "{hover:?}");
+        assert_eq!(hover.contents.contains("syscall-failed"), exit == 1);
+        let destination = server.goto_definition(uri, position).unwrap().range.start;
+        assert_eq!(destination, offset_to_position(source, source.find(declaration).unwrap()));
+        assert_eq!(server.hover(uri, destination).unwrap().contents, hover.contents);
+    }
+    let local = offset_to_position(source, source.find("Zero else").unwrap() + 1);
+    assert!(server.failure_members(uri, local).is_none());
+    let edited = source.replace("Zero = 1,", "Zero = -17,");
+    server.update_document(uri.into(), edited.clone());
+    let position = offset_to_position(&edited, edited.find("Amount::Zero").unwrap() + 9);
+    let hover = server.hover(uri, position).unwrap();
+    assert!(hover.contents.contains("Script exit -17") && !hover.contents.contains("syscall-failed"));
+    let draft = edited.replace("Amount::Zero;", "Amount::;");
+    server.update_document(uri.into(), draft.clone());
+    let cursor = offset_to_position(&draft, draft.find("Amount::;").unwrap() + "Amount::".len());
+    let candidates = server.completion(uri, cursor);
+    assert_eq!(candidates.iter().map(|item| item.label.as_str()).collect::<Vec<_>>(), ["Zero", "Missing"]);
+    assert!(candidates[0].detail.as_deref().unwrap().contains("Script exit -17"));
+    assert!(!server.get_diagnostics(uri).is_empty());
+}
+
+#[test]
 fn failure_abi_checks_names_and_offers_mapped_guard_snippets() {
     let source = include_str!("../../tests/syntax_combo/seeds/failure-abi.cell");
     let mut server = LspServer::new();
