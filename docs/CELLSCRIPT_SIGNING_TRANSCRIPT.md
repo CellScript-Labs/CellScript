@@ -566,7 +566,8 @@ uses compact JSON and lowercase hex seals. The checker hashes the exact
 record bytes under `cellscript-signing-checkpoint-v1` and each complete
 request under `cellscript-checkpoint-request-v1`. Both use the checker's
 domain separator followed by a zero byte and the serialized value. A
-change to the session identity requires a new preparation and approvals.
+change to the session identity requires a new preparation. Use the
+extension review below for any approvals the protocol permits reusing.
 
 ### Reviewing an extension
 
@@ -653,8 +654,50 @@ cover two proof keys, changing signer counts, changed and unchanged
 messages, rollback and replay. Their execution is pending. The current
 CPC execution review still covers its fixed unanimous policy. A guest
 that selects signers by proof requires its own execution evidence.
-Multiple nested decisions, discovery of unlisted writers and imports
-between conditional sessions are outside this interface.
+Multiple nested decisions and discovery of unlisted writers remain
+outside this interface.
+
+#### Extending a proof-dependent session
+
+Use `progress()` to follow the current transaction. Before proof
+verification the reported identity is the common session, with one
+ready writer. After verification the selected session reports each
+writer's state. A complete set still awaits final verification.
+
+Call `next.preview_extension(&previous)` with a fresh destination and
+a source that already has a verified first proof. Both sessions must
+use the same network and artifact assurance. The
+[review](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/proof/import.rs)
+binds the prior route, prior session, destination common session and
+the three packed transaction hashes described above.
+
+* Changing any declared writer in any alternative, including reordering
+  the alternatives, gives `ProofPolicyChanged`. The common proof must
+  be renewed even when the old decision would avoid the edited route.
+* The adapter reconstructs the common request on the destination and
+  verifies the old proof on a private candidate. If it selects a
+  different admitted route, the disposition is `ProofRouteChanged`.
+  An invalid proof or an unknown selection aborts review.
+* When the proof needs renewal, the only review entry is writer zero,
+  `selected_session` is absent and the proposal retains no bytes.
+  Otherwise, the adapter checks the selected route's remaining responses
+  in original acceptance order. A later approval can need renewal even
+  when the first proof remains valid.
+
+Call `next.extend_from(&previous, &plan, permit)` after reviewing the
+change. The callback can inspect `preparation()` and `unsigned()` on
+both sessions. Choose an explicit subset containing every predecessor,
+including writer zero for any later approval. The adapter replays that
+subset through proof verification and route selection. An empty selection
+leaves the decision open. Save a new checkpoint only after the destination
+has a verified proof. Repeat the applicable execution reviews on the new
+candidate and call `finish()` before submission.
+
+The [extension fixture](../tests/support/proof_routes/extension.rs) changes
+four bytes in the wallet's `input_type` while preserving the locations
+of all Type seals. It expects the ordinary wallet to renew its approval
+and the Type to verify the same calls. This separation depends on the
+specific coverage of both participants. Execution is pending.
 
 #### Reviewing the common request
 

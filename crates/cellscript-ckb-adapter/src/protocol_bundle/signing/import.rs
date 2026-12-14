@@ -20,6 +20,16 @@ pub enum ApprovalStatus {
     PredecessorsChanged,
     CoverageChanged,
     MessageChanged,
+    ProofPolicyChanged,
+    ProofRouteChanged,
+}
+
+// Rebuild the request in the destination session before deciding whether
+// the old bytes can be proposed. Each coordinator must submit through its
+// own validation path, including proof selection where applicable.
+pub(super) enum Transfer {
+    Renew(ApprovalStatus),
+    Retain(Box<Response>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -46,23 +56,28 @@ pub struct ExtensionPlan {
 }
 
 impl<A: Authority> Session<'_, A> {
+    pub(super) fn writer_review(&self, writer: usize, status: ApprovalStatus) -> WriterReview {
+        let descriptor = &self.writers[writer];
+        WriterReview {
+            writer,
+            owner: descriptor.owner,
+            verifier: descriptor.verifier,
+            seal: descriptor.seal.clone(),
+            predecessors: self.dependencies[writer].clone(),
+            status,
+        }
+    }
+
     /// Rebuild the maximal import on an isolated candidate. The verification
     /// hooks must be repeatable. No signer or final verifier is invoked.
     pub fn preview_extension(&self, previous: &Self) -> Result<ExtensionPlan> {
         self.check_extension_context(previous)?;
         let mut trial = Session::with_inputs(self.authority, self.preparation, self.unsigned, self.cells, self.writers.clone())?;
         previous.authority.authorize(previous.preparation, previous.unsigned, previous.writers())?;
-        let mut writers = self
-            .writers
-            .iter()
-            .enumerate()
-            .map(|(i, writer)| WriterReview {
-                writer: i,
-                owner: writer.owner,
-                verifier: writer.verifier,
-                seal: writer.seal.clone(),
-                predecessors: self.dependencies[i].clone(),
-                status: if previous.writer(i).is_none() { ApprovalStatus::NewWriter } else { ApprovalStatus::Unsigned },
+        let mut writers = (0..self.writers.len())
+            .map(|i| {
+                let status = if previous.writer(i).is_none() { ApprovalStatus::NewWriter } else { ApprovalStatus::Unsigned };
+                self.writer_review(i, status)
             })
             .collect::<Vec<_>>();
         // Acceptance order is topological for any transferable response.
@@ -86,35 +101,44 @@ impl<A: Authority> Session<'_, A> {
     }
 
     fn try_import(&mut self, previous: &Self, old: &Response) -> Result<ApprovalStatus> {
+        match self.transfer(previous, old)? {
+            Transfer::Renew(status) => Ok(status),
+            Transfer::Retain(response) => {
+                self.submit(*response)?;
+                Ok(ApprovalStatus::Eligible)
+            }
+        }
+    }
+
+    pub(super) fn transfer(&self, previous: &Self, old: &Response) -> Result<Transfer> {
         let i = old.request.writer;
         let writer = &self.writers[i];
         if matches!(writer.transcript, SigningPlan::Lock { profile: Profile::ResolvedSegment { .. }, .. }) {
-            return Ok(ApprovalStatus::SegmentReviewRequired);
+            return Ok(Transfer::Renew(ApprovalStatus::SegmentReviewRequired));
         }
         if writer.seal != previous.writers[i].seal {
-            return Ok(ApprovalStatus::SealChanged);
+            return Ok(Transfer::Renew(ApprovalStatus::SealChanged));
         }
         if writer != &previous.writers[i] {
-            return Ok(ApprovalStatus::WriterChanged);
+            return Ok(Transfer::Renew(ApprovalStatus::WriterChanged));
         }
         if self.dependencies[i] != previous.dependencies[i] {
-            return Ok(ApprovalStatus::PredecessorsChanged);
+            return Ok(Transfer::Renew(ApprovalStatus::PredecessorsChanged));
         }
         if self.dependencies[i].iter().any(|&j| self.response(j).is_none()) {
-            return Ok(ApprovalStatus::WaitingForPredecessors);
+            return Ok(Transfer::Renew(ApprovalStatus::WaitingForPredecessors));
         }
         let request = self.request(i, self.candidate())?;
         if request.predecessors != old.request.predecessors {
-            return Ok(ApprovalStatus::PredecessorsChanged);
+            return Ok(Transfer::Renew(ApprovalStatus::PredecessorsChanged));
         }
         if request.transcript != old.request.transcript || request.descriptor != old.request.descriptor {
-            return Ok(ApprovalStatus::CoverageChanged);
+            return Ok(Transfer::Renew(ApprovalStatus::CoverageChanged));
         }
         if request.message != old.request.message {
-            return Ok(ApprovalStatus::MessageChanged);
+            return Ok(Transfer::Renew(ApprovalStatus::MessageChanged));
         }
-        self.submit(Response { request, seal: old.seal.clone() })?;
-        Ok(ApprovalStatus::Eligible)
+        Ok(Transfer::Retain(Box::new(Response { request, seal: old.seal.clone() })))
     }
 
     /// Repeat the reviewed proposal and ask the application for the exact set
@@ -129,13 +153,19 @@ impl<A: Authority> Session<'_, A> {
         let plan = self.preview_extension(previous)?;
         ensure!(plan == *reviewed, "stale signing extension review");
         let selected = permit(previous, &self, &plan)?;
-        for &i in &selected {
-            ensure!(plan.writers.get(i).is_some_and(|w| w.status == ApprovalStatus::Eligible), "writer {i} requires a fresh approval");
-            ensure!(self.dependencies[i].is_subset(&selected), "writer {i} missing approved predecessor");
-        }
+        check_selection(&plan.writers, &selected)?;
         for old in previous.responses().iter().filter(|old| selected.contains(&old.request.writer)) {
             ensure!(self.try_import(previous, old)? == ApprovalStatus::Eligible, "approved response changed during import");
         }
         Ok(self)
     }
+}
+
+pub(super) fn check_selection(writers: &[WriterReview], selected: &BTreeSet<usize>) -> Result<()> {
+    for &i in selected {
+        let writer = writers.get(i).filter(|w| w.status == ApprovalStatus::Eligible);
+        let Some(review) = writer else { anyhow::bail!("writer {i} requires a fresh approval") };
+        ensure!(review.predecessors.is_subset(selected), "writer {i} missing approved predecessor");
+    }
+    Ok(())
 }

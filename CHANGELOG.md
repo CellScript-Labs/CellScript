@@ -94,6 +94,11 @@ CPC wallets use the resolved secp256k1 profile, including group-head fields
 larger than a local hash prefix. Regenerate all writer plans and responses
 for session v5. Earlier wire records are rejected.
 
+The Rust adapter adds [conditional extension review](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#extending-a-proof-dependent-session)
+to `ProofSession`. A reusable proof must verify on the destination
+and select the same route under the same ordered policy. Applications
+authorize the retained subset and verify the final candidate separately.
+
 [CPC signing reviews](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#reviewing-cpc-execution-before-dispatch)
 now select a caller from the concrete probe or signed transaction before
 execution. The adapter checks a shared message contract across all sites

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Local signing checkpoints. Keep the expected commitment in a trusted
 //! store that tracks the latest revision independently of checkpoint bytes.
-use super::{canonical_hash, hash_hex, Authority, Response, Session, MAX_SEAL, MAX_WRITERS};
+use super::{canonical_hash, hash_hex, Authority, Request, Response, Session, MAX_SEAL, MAX_WRITERS};
 use anyhow::{ensure, Result};
 use cellscript_artifact_checker::{canonical_bytes, domain_hash_bytes};
 use ckb_types::prelude::*;
@@ -88,7 +88,10 @@ impl<A: Authority> Session<'_, A> {
     /// Recheck the current authority and approvals. Only finish invokes
     /// final verification. A stale session returns an error.
     pub fn progress(&self) -> Result<Progress> {
-        let ready = self.ready()?;
+        Ok(self.progress_for(self.ready()?))
+    }
+
+    pub(super) fn progress_for(&self, ready: Vec<Request>) -> Progress {
         let mut writers = vec![WriterStage::Waiting; self.writers.len()];
         for request in ready {
             writers[request.writer] = WriterStage::Ready;
@@ -101,7 +104,7 @@ impl<A: Authority> Session<'_, A> {
             n if n == writers.len() => Stage::AwaitingFinalVerification,
             _ => Stage::PartiallyAuthorized,
         };
-        Ok(Progress { session: self.id.clone(), candidate: hash_hex(self.candidate.data().as_slice()), stage, writers })
+        Progress { session: self.id.clone(), candidate: hash_hex(self.candidate.data().as_slice()), stage, writers }
     }
 
     /// Persist only verified seals and commitments in acceptance order.

@@ -2,15 +2,17 @@
 //! A verified first seal can select one of a finite set of signing plans.
 //! No unselected session or mutable signer list crosses this boundary.
 use super::{
-    canonical_hash, checkpoint::Record, hash_hex, Authority, Checkpoint, ProtocolBundleLiveCellObservation,
-    ProtocolBundleReadyToSignEvidence, Request, Response, Session, Writer, MAX_WRITERS,
+    canonical_hash, checkpoint::Record, hash_hex, Authority, Checkpoint, Progress, ProtocolBundleLiveCellObservation,
+    ProtocolBundleReadyToSignEvidence, Request, Response, Session, Stage, Writer, WriterStage, MAX_WRITERS,
 };
 use anyhow::{ensure, Context, Result};
 use ckb_types::{core::TransactionView, prelude::*};
 use std::collections::BTreeSet;
 
 mod execution;
+mod import;
 pub use execution::{ProofCall, ProofDeployment, ProofExecution, ProofProbe, ProofStage};
+pub use import::ProofExtensionPlan;
 
 const PROOF_DOMAIN: &str = "cellscript-signing-proof-routes-v1";
 const ROUTE_DOMAIN: &str = "cellscript-signing-selected-route-v1";
@@ -113,6 +115,30 @@ impl<'a, A: ProofAuthority> ProofSession<'a, A> {
             }
         }
         Ok(requests)
+    }
+
+    /// A fresh session has no selected route. Do not label it with the
+    /// identity or signer count of the first alternative.
+    pub fn progress(&self) -> Result<Progress> {
+        let ready = self.ready()?;
+        if self.selected.is_some() {
+            return Ok(self.active().progress_for(ready));
+        }
+        let [first] = ready.as_slice() else { anyhow::bail!("expected one common proof request") };
+        Ok(Progress {
+            session: first.session.clone(),
+            candidate: hash_hex(self.candidate().data().as_slice()),
+            stage: Stage::Unsigned,
+            writers: vec![WriterStage::Ready],
+        })
+    }
+
+    pub fn preparation(&self) -> &ProtocolBundleReadyToSignEvidence {
+        self.active().preparation()
+    }
+
+    pub fn unsigned(&self) -> &TransactionView {
+        self.active().unsigned()
     }
 
     /// Only the common writer is visible before the first seal.

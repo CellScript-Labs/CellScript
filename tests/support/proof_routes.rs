@@ -37,6 +37,9 @@ mod cost_measurement;
 #[path = "cost_trace.rs"]
 mod cost_trace;
 
+#[path = "proof_routes/extension.rs"]
+mod extension;
+
 const MAX_CYCLES: u64 = 100_000_000;
 const CHILD: &str = "1f55dc1cee96cfee4022a0ce9a6808c4d6056c460625b6f009a529d3c872f1f3";
 const WALLET: u8 = 55;
@@ -417,7 +420,8 @@ fn policy_digest(tx: &TransactionView, domain: &[u8], ordered: &[&[u8]]) -> [u8;
 fn wallet_digest(tx: &TransactionView) -> [u8; 32] {
     let mut reference = blake2b_simd::Params::new().hash_length(32).personal(b"ckb-default-hash").to_state();
     reference.update(tx.hash().as_slice());
-    let blank = packed::WitnessArgs::new_builder().lock(Some(Bytes::from(vec![0; 65])).pack()).build();
+    let head = packed::WitnessArgs::from_slice(&tx.witnesses().get(0).unwrap().raw_data()).unwrap();
+    let blank = head.as_builder().lock(Some(Bytes::from(vec![0; 65])).pack()).build();
     let extra = tx.witnesses().get(1).unwrap().raw_data();
     for bytes in [blank.as_slice(), extra.as_ref()] {
         reference.update(&(bytes.len() as u64).to_le_bytes());
@@ -719,7 +723,8 @@ fn check_both_routes(packet: Packet) {
             assert_eq!(group.status, "measured", "{:?}", group.unavailable_reason);
             assert_eq!(group.exit_code, Some(expected));
         }
-        results.push([short.data().as_bytes(), joint.data().as_bytes()]);
+        let extended = extension::both_routes(dir.path(), &bundle, sdk, &policy, &input);
+        results.push((short.data().as_bytes(), joint.data().as_bytes(), extended));
     }
     assert_eq!(results[0], results[1]);
 }

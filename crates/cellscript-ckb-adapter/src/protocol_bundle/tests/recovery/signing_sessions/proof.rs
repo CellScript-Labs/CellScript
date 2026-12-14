@@ -5,6 +5,8 @@ use super::*;
 use crate::signing::{ProofAuthority, ProofSession};
 use std::cell::Cell;
 
+mod import;
+
 #[derive(Default)]
 struct Policy {
     supplied: Option<Vec<Vec<Writer>>>,

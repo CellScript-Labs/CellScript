@@ -750,7 +750,11 @@ The separate [conditional Type fixtures](../../CELLSCRIPT_SIGNING_TRANSCRIPT.md#
 target two proof keys, first-request controls, a fixed BIP340 policy
 and an ECDSA approval between BIP340 slots. They include independent
 message reconstruction, verifier argument and process exit checks, checkpoint replay
-after resizing and final wallet coverage. Execution and pinned-node
-comparisons remain pending.
+after resizing and final wallet coverage. The
+[conditional extension cases](../../CELLSCRIPT_SIGNING_TRANSCRIPT.md#extending-a-proof-dependent-session)
+exercise policy changes, shifted seal reads and a same-width wallet
+edit on both builder paths. They require a fresh wallet signature,
+replay of the selected policy and complete transaction verification.
+Execution and pinned-node comparisons remain pending.
 Repeat the assurance checks whenever a deployment's executable changes.
 Full backend acceptance and ABI approval remain open.

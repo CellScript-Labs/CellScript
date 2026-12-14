@@ -27,7 +27,9 @@ pub use import::{ApprovalStatus, ExtensionPlan, WriterReview};
 mod lock;
 mod proof;
 mod verifier;
-pub use proof::{ProofAuthority, ProofCall, ProofDeployment, ProofExecution, ProofProbe, ProofSession, ProofStage};
+pub use proof::{
+    ProofAuthority, ProofCall, ProofDeployment, ProofExecution, ProofExtensionPlan, ProofProbe, ProofSession, ProofStage,
+};
 pub use verifier::{ProofRejection, VerifierTrace};
 mod raw;
 pub use raw::raw_seal_schema;
