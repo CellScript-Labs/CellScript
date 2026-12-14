@@ -54,6 +54,21 @@ A separate guarded path maps an insufficient amount or price extent to
 111. At 40 bytes an invalid amount must still return 112 before the price
 guard. A complete following WitnessArgs field cannot extend a short lock.
 
+At literal base three the amount guard compares the witness length with
+43. The handwritten control uses the same single comparison and reads at
+35. Both variants must report 111 at 39 row bytes and read the amount at
+40. When the base is the largest `u64`, a failed size query on a missing
+witness must still produce `SyscallFailed` before any mapped error.
+
+The linked reader accepts a `SourceView`, constructs a Lock view bounded
+by the Multi width and passes it to a private helper. Group members occur
+at transaction inputs one and three. An absolute index of one reads the
+first member. A group index of one reads the second. The comparison
+supplies a valid decoy at the other coordinate and varies the selected
+Lock between a valid amount, a wrong amount, seven available bytes and
+an absent field. It checks the encoded source at the logical reader and
+the actual index and source at every syscall, including a failing read.
+
 The bounded Lock comparison distinguishes a failed reader return from
 an exit inside a raw witness reader. It checks the Lock owner, maximum
 of 104 bytes and relative offset on entry. It then separates the size,

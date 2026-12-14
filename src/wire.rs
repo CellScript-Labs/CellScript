@@ -211,20 +211,15 @@ impl<'a> Schemas<'a> {
             Expr::Identifier(name)
         };
         let source = capture("source", source, (name == FITS).then_some(Type::U64));
-        let offset = capture("offset", offset, Some(Type::U64));
-        let reader = Reader { source, offset, span };
-        let result = if name == FITS {
-            // The selected end is within the checked root extent. Keep
-            // the runtime base out of this addition. A field guard must
-            // neither require later siblings nor wrap at a large base.
-            let width = Expr::Integer((start + selected.size()) as u128);
-            let room = reader.binary(BinaryOp::Ge, reader.source.clone(), width.clone());
-            let end = reader.binary(BinaryOp::Sub, reader.source.clone(), width);
-            let within = reader.binary(BinaryOp::Le, reader.offset.clone(), end);
-            reader.binary(BinaryOp::And, room, within)
-        } else {
-            reader.read(selected, start)?
+        // A representable literal has no evaluation effects. Keep it visible
+        // even when the owner or size query needs a temporary. A larger
+        // literal must still go through ordinary u64 admission.
+        let offset = match offset {
+            Expr::Integer(base) if u64::try_from(base).is_ok() => Expr::Integer(base),
+            value => capture("offset", value, Some(Type::U64)),
         };
+        let reader = Reader { source, offset, span };
+        let result = if name == FITS { reader.fits(start + selected.size()) } else { reader.read(selected, start)? };
         // Only the reader's own small unsigned conversions are redundant
         // under a direct widening. Exact byte/u32 reads already produce
         // zero-extended u64, and the two-byte assembly is at most 65535.
@@ -289,17 +284,35 @@ impl Reader {
         })
     }
 
+    fn literal_position(&self, displacement: usize) -> Option<Expr> {
+        let Expr::Integer(base) = &self.offset else { return None };
+        let position = u64::try_from(*base).ok()?.checked_add(u64::try_from(displacement).ok()?)?;
+        Some(Expr::Integer(position.into()))
+    }
+
+    fn fits(&self, extent: usize) -> Expr {
+        // The caller captures the size as u64 exactly once, including when
+        // the selected end is unrepresentable. Never skip a fallible query.
+        if let Some(end) = self.literal_position(extent) {
+            return self.binary(BinaryOp::Ge, self.source.clone(), end);
+        }
+        // A dynamic or overflowing base must not wrap. The short-circuit
+        // keeps subtraction unreachable when the selected extent is short.
+        let width = Expr::Integer(extent as u128);
+        let room = self.binary(BinaryOp::Ge, self.source.clone(), width.clone());
+        let end = self.binary(BinaryOp::Sub, self.source.clone(), width);
+        let within = self.binary(BinaryOp::Le, self.offset.clone(), end);
+        self.binary(BinaryOp::And, room, within)
+    }
+
     fn exact(&self, name: &str, start: usize) -> Expr {
         let offset = if start == 0 {
             self.offset.clone()
-        } else if let Expr::Integer(base) = &self.offset
-            && let Ok(base) = u64::try_from(*base)
-            && let Some(position) = base.checked_add(start as u64)
-        {
+        } else if let Some(position) = self.literal_position(start) {
             // A literal base plus a schema displacement is the same u64
             // operand as a handwritten literal, even without optimization.
             // Leave out-of-range literals and sums on the checked path.
-            Expr::Integer(position.into())
+            position
         } else {
             self.binary(BinaryOp::Add, self.offset.clone(), Expr::Integer(start as u128))
         };
@@ -380,6 +393,24 @@ pub(crate) fn projection(expr: &Expr) -> Option<(&'static str, &CallExpr, Vec<St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_literal_guard_compares_the_exact_end_or_retains_the_checked_predicate() {
+        let guard = |offset| {
+            let reader = Reader { source: Expr::Identifier("size".into()), offset, span: Span::default() };
+            let Expr::Binary(test) = reader.fits(40) else { panic!("expected a binary guard") };
+            test
+        };
+        let max = u128::from(u64::MAX);
+        for base in [0, 3, max - 40] {
+            let test = guard(Expr::Integer(base));
+            assert!(matches!(test.op, BinaryOp::Ge));
+            assert!(matches!(*test.right, Expr::Integer(n) if n == base + 40));
+        }
+        for base in [Expr::Integer(max - 39), Expr::Integer(max), Expr::Identifier("start".into())] {
+            assert!(matches!(guard(base).op, BinaryOp::And));
+        }
+    }
 
     #[test]
     fn folding_a_literal_displacement_never_wraps_the_base() {

@@ -496,6 +496,9 @@ let operation = witness::decode_at::<BatchOperationWire>(tape, offset);
 
 Use this explicit guard only where protocol order calls for a complete
 length check. `fits_at` checks `size >= width && offset <= size - width`.
+For a literal offset and a representable end the compiler can emit
+just `size >= end`. Both forms evaluate the size argument once, even
+when the requested range cannot fit.
 It reads no bytes and cannot authenticate the supplied extent. Use the
 size of the same raw witness or the same bounded field. A failing size
 query retains its own error. A false predicate selects the caller's

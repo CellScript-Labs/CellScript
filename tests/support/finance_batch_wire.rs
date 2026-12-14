@@ -5,8 +5,9 @@ use super::{
     RangeLiquidityChange, TickIndex, TickRange,
 };
 use cellscript::{
-    ckb_abi::syscall, runtime_errors::CellScriptRuntimeError, CompileOptions, CompileResult, CompilerDiagnostics,
-    ExecutableSurfacePolicy,
+    ckb_abi::{decode_source_view, source, syscall},
+    runtime_errors::CellScriptRuntimeError,
+    CompileOptions, CompileResult, CompilerDiagnostics, ExecutableSurfacePolicy,
 };
 use ckb_testtool::{
     ckb_script::ScriptGroupType,
@@ -253,13 +254,36 @@ fn observe(result: &CompileResult, row: &[u8], offsets: &[u64]) -> PathObservati
 }
 
 fn observe_path(result: &CompileResult, row: &[u8], offsets: &[u64], outcome: Outcome) -> PathObservation {
-    observe_witness(result, &fixture(row), 0, WordReader::Raw, offsets, outcome)
+    observe_witness(result, &fixture(row), Coordinate::Input(0), WordReader::Raw, offsets, outcome)
+}
+
+#[derive(Clone, Copy)]
+enum Coordinate {
+    Input(usize),
+    GroupInput(usize),
+}
+
+impl Coordinate {
+    fn resolve(self, fixture: &ckb_script_runner::CkbVmFixture) -> (usize, (u64, u64)) {
+        match self {
+            Self::Input(index) => (index, (source::INPUT, index as u64)),
+            Self::GroupInput(index) => {
+                // Membership is defined by the fixture. The VM indexes a
+                // group in transaction order, independent of insertion order.
+                let absolute = (0..fixture.inputs.len())
+                    .filter(|i| fixture.current_type_script_input_indices.contains(i))
+                    .nth(index)
+                    .expect("missing fixture group member");
+                (absolute, (source::GROUP_INPUT, index as u64))
+            }
+        }
+    }
 }
 
 fn observe_witness(
     result: &CompileResult,
     fixture: &ckb_script_runner::CkbVmFixture,
-    index: usize,
+    coordinate: Coordinate,
     reader: WordReader,
     offsets: &[u64],
     outcome: Outcome,
@@ -281,6 +305,7 @@ fn observe_witness(
         .unwrap();
     let reads = Rc::new(RefCell::new(Reads::default()));
     let log = reads.clone();
+    let (index, expected) = coordinate.resolve(fixture);
     let witness = fixture.witnesses[index].clone();
     let payload = match reader {
         WordReader::Raw => Some(witness.clone()),
@@ -336,6 +361,7 @@ fn observe_witness(
                         }
                     }
                     if pc == entry {
+                        assert_eq!(decode_source_view(regs[10]), Some(expected), "logical witness coordinate");
                         let offset = reader.offset(&regs);
                         assert!(pending_word.replace((regs[1], offset)).is_none());
                         log.borrow_mut().offsets.push(offset);
@@ -348,7 +374,7 @@ fn observe_witness(
                             assert!(log.borrow_mut().termination.replace(termination).is_none());
                             return;
                         }
-                        assert_eq!((regs[14], regs[13]), (1, index as u64), "absolute witness coordinate");
+                        assert_eq!((regs[14], regs[13]), expected, "physical witness coordinate");
                         let bytes = vm.memory_mut().load_bytes(regs[11], 8).unwrap();
                         let count = u64::from_le_bytes(bytes.as_ref().try_into().unwrap());
                         if matches!(reader, WordReader::Lock) && !matches!((regs[12], count), (0, 0 | 16) | (16, 4)) {
@@ -530,6 +556,10 @@ fn business_reader(row: &[u8], typed: bool, diagnostics: CompilerDiagnostics) ->
         ),
     )
     .unwrap();
+    compile_linked(&entry, diagnostics)
+}
+
+fn compile_linked(entry: &Path, diagnostics: CompilerDiagnostics) -> CompileResult {
     let result = cellscript::compile_path_with_executable_surface_policy(
         entry.to_str().unwrap(),
         CompileOptions { diagnostics, target: Some("riscv64-elf".into()), target_profile: Some("ckb".into()), ..Default::default() },
@@ -649,7 +679,7 @@ fn second_swap_in_full_sdk_tapes_uses_the_trailing_witness_and_stops_before_proo
         for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
             let measure = |manual| {
                 let reader = compile_at("", &check_row(row, manual), diagnostics, 2, base);
-                let path = observe_witness(&reader, &fixture, 2, WordReader::Raw, &offsets, Outcome::Returned(0));
+                let path = observe_witness(&reader, &fixture, Coordinate::Input(2), WordReader::Raw, &offsets, Outcome::Returned(0));
                 (reader.artifact_bytes.len(), path)
             };
             assert_eq!(measure(true), measure(false), "full {width}-byte row at {base} {diagnostics}");
@@ -775,7 +805,7 @@ fn compare_lock(manual: &CompileResult, typed: &CompileResult, bytes: Bytes, off
     let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
     fixture.witnesses = vec![bytes];
     let run = |result: &CompileResult| {
-        let path = observe_witness(result, &fixture, 0, WordReader::Lock, offsets, outcome);
+        let path = observe_witness(result, &fixture, Coordinate::Input(0), WordReader::Lock, offsets, outcome);
         let payload = path.reads.windows.iter().filter(|window| window.start >= 20);
         assert!(payload.map(|window| window.start).eq(offsets.iter().map(|&offset| 20 + offset)));
         (result.artifact_bytes.len(), path)
@@ -856,6 +886,37 @@ fn bounded_price_reads_the_low_word_before_a_short_high_word() {
 }
 
 #[test]
+fn literal_field_guard_matches_the_exact_end_and_never_skips_a_failing_size_query() {
+    let mut row = [0u8; 104];
+    row[32] = 17;
+    for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+        let hand = compile(
+            "let size: u64 = witness::size(tape);
+             require size >= 43 else Decode::Short;
+             require witness::u64_le(tape, 35) == 17 else Decode::First;",
+            diagnostics,
+        );
+        let typed = compile(
+            "require wire::fits_at::<MultiBatchOperationWire>(witness::size(tape), 3).operation.amount else Decode::Short;
+             require witness::view_at::<MultiBatchOperationWire>(tape, 3).operation.amount == 17 else Decode::First;",
+            diagnostics,
+        );
+        assert_eq!(hand.artifact_bytes.len(), typed.artifact_bytes.len());
+        for n in [0, 39, 40, 96, 104] {
+            let (offsets, status): (&[u64], _) = if n < 40 { (&[], 111) } else { (&[35], 0) };
+            let measure = |program| observe_path(program, &row[..n], offsets, Outcome::Returned(status));
+            assert_eq!(measure(&hand), measure(&typed), "{diagnostics} at length {n}");
+        }
+        let overflow = compile(
+            "require wire::fits_at::<MultiBatchOperationWire>(witness::size(source::input(1)), 18446744073709551615).operation.amount
+                else Decode::Short;",
+            diagnostics,
+        );
+        assert_eq!(exit(&overflow, &row), i64::try_from(CellScriptRuntimeError::SyscallFailed.code()).unwrap());
+    }
+}
+
+#[test]
 fn literal_projection_matches_a_handwritten_absolute_offset() {
     let mut row = [0u8; 104];
     row[32] = 17;
@@ -864,6 +925,78 @@ fn literal_projection_matches_a_handwritten_absolute_offset() {
         let typed = compile("require witness::view_at::<MultiBatchOperationWire>(tape, 3).operation.amount == 17;", diagnostics);
         assert_eq!(hand.artifact_bytes.len(), typed.artifact_bytes.len());
         assert_eq!(observe(&hand, &row, &[35]), observe(&typed, &row, &[35]));
+    }
+}
+
+// The importing action chooses the SourceView. The linked module owns the
+// wire schema, turns the coordinate into a Lock loan, and passes it to a
+// private reader. Neither index one nor the field name is enough to choose
+// the correct byte range without the source tag and owner.
+fn linked_amount(selector: &str, expression: &str, diagnostics: CompilerDiagnostics) -> CompileResult {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("batch_wire.cell"),
+        format!(
+            "module batch_wire;
+            {WIRE}
+            fn amount(field: WitnessBytesView<lock, EXTENDED>) -> u64 {{
+                return {expression};
+            }}
+            pub fn projected_amount(slot: SourceView) -> u64 {{
+                let field = witness::bounded_lock(slot, EXTENDED);
+                return amount(field);
+            }}"
+        ),
+    )
+    .unwrap();
+    let entry = root.path().join("main.cell");
+    fs::write(
+        &entry,
+        format!(
+            "module consumer;
+        use batch_wire::projected_amount;
+        error Decode {{ First = 112, }}
+        pub action verify() {{
+            require projected_amount(source::{selector}(1)) == 23 else Decode::First;
+        }}"
+        ),
+    )
+    .unwrap();
+    compile_linked(&entry, diagnostics)
+}
+
+#[test]
+fn linked_projection_retains_a_noncontiguous_group_coordinate_and_lock_extent() {
+    let lock = |value: u64, available: usize| {
+        let mut payload = vec![0u8; 32];
+        payload.extend_from_slice(&value.to_le_bytes()[..available]);
+        lock_witness(Some(Bytes::from(payload)))
+    };
+    let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 4, 1);
+    fixture.current_type_script_input_indices = vec![1, 3];
+    for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+        for (selector, coordinate, selected, other) in
+            [("input_view", Coordinate::Input(1), 1, 3), ("group_input_view", Coordinate::GroupInput(1), 3, 1)]
+        {
+            let manual = linked_amount(selector, "witness::u64_le(field, 32)", diagnostics);
+            let typed = linked_amount(selector, "witness::view_at::<MultiBatchOperationWire>(field, 0).operation.amount", diagnostics);
+            for (bytes, outcome) in [
+                (lock(23, 8), Outcome::Returned(0)),
+                (lock(24, 8), Outcome::Returned(112)),
+                (lock(23, 7), Outcome::RejectedWord(32, CellScriptRuntimeError::BoundsCheckFailed)),
+                (lock_witness(None), Outcome::RejectedWord(32, CellScriptRuntimeError::WitnessFieldAbsent)),
+            ] {
+                fixture.witnesses = vec![lock(99, 8); 4];
+                fixture.witnesses[other] = lock(23, 8);
+                fixture.witnesses[selected] = bytes;
+                let offsets: &[u64] = if matches!(outcome, Outcome::Returned(_)) { &[32] } else { &[] };
+                let run = |program: &CompileResult| {
+                    let path = observe_witness(program, &fixture, coordinate, WordReader::Lock, offsets, outcome);
+                    (program.artifact_bytes.len(), path)
+                };
+                assert_eq!(run(&manual), run(&typed), "{selector} {diagnostics}");
+            }
+        }
     }
 }
 
@@ -909,6 +1042,8 @@ fn fixed_wire_width_rejects_dynamic_or_escaping_values() {
         "let n = witness::view_at::<BatchOperationWire>(source::input(0), 0).pool;",
         "let n = wire::fits_at::<MultiBatchOperationWire>(96, 0).operation.pool;",
         "let n = wire::fits_at::<BatchOperationWire>(96, 0).amount.value;",
+        "let n = wire::fits_at::<BatchOperationWire>(96, 18446744073709551616).amount;",
+        "let n = wire::fits_at::<BatchOperationWire>(false, 3).amount;",
         "let n = witness::decode_at::<BatchOperationWire>(source::input(0));",
     ] {
         let source = format!("module witness_wire;\n{WIRE}\npub action verify() {{ {statement} }}");
