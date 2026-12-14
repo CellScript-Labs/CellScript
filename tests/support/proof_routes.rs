@@ -11,8 +11,8 @@ use cellscript_artifact_checker::{
 use cellscript_ckb_adapter::{
     signing::{
         cpc::{secp_wallet_plan, Member, SealEncoding},
-        Authority, Frame, Mode, ProofAuthority, ProofCall, ProofDeployment, ProofExecution, ProofSession, ProofStage, ProofTrace,
-        Read, Request, Response, Seal, SealField, SigningPlan, Transcript, Writer,
+        Authority, Frame, Mode, ProofAuthority, ProofCall, ProofDeployment, ProofExecution, ProofProbe, ProofRejection, ProofSession,
+        ProofStage, ProofTrace, Read, Request, Response, Seal, SealField, SigningPlan, Transcript, Writer,
     },
     ProtocolBundleLiveCellObservation as Cell, ProtocolBundleReadyToSignEvidence as Preparation,
 };
@@ -45,6 +45,10 @@ const JOINT: u8 = 2;
 const APPROVER: u8 = 3;
 const COSIGNER: u8 = 4;
 
+fn rejected_signature() -> ProofRejection {
+    ProofRejection { verifier: NonZeroI8::new(1).unwrap(), policy: NonZeroI8::new(113).unwrap() }
+}
+
 fn secret(n: u8) -> SecretKey {
     SecretKey::from_slice(&[n; 32]).unwrap()
 }
@@ -63,15 +67,52 @@ fn owner(n: u8) -> [u8; 32] {
     id
 }
 
-fn policy_source(verifier: [u8; 32]) -> String {
-    let mut source = include_str!("proof_routes.cell.in").to_owned();
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Packet {
+    Fixed,
+    Framed,
+}
+
+impl Packet {
+    fn ecdsa(self, id: u8) -> bool {
+        self == Self::Framed && id == APPROVER
+    }
+
+    fn member(self, id: u8, verifier: [u8; 32]) -> Member {
+        if self.ecdsa(id) {
+            let mut key = hash(&public(id).serialize());
+            key[20..].fill(0);
+            Member { key, algorithm: 0, verifier, encoding: SealEncoding::U32Le { minimum: 41, maximum: 104 } }
+        } else {
+            Member { key: owner(id), algorithm: 7, verifier, encoding: SealEncoding::Fixed { bytes: 96 } }
+        }
+    }
+
+    fn probe(self, id: u8) -> Vec<u8> {
+        if self.ecdsa(id) {
+            // A 45-byte control replaces a 96-byte reservation. The
+            // compressed key is real and the eight zero bytes are invalid DER.
+            let payload = [public(id).serialize().as_slice(), &[0u8; 8]].concat();
+            self.member(id, [0; 32]).encoding.encode(&payload).unwrap()
+        } else {
+            [x(id).as_slice(), &[0u8; 64]].concat()
+        }
+    }
+}
+
+fn policy_source(verifier: [u8; 32], packet: Packet) -> String {
+    let mut source = match packet {
+        Packet::Fixed => include_str!("proof_routes.cell.in"),
+        Packet::Framed => include_str!("proof_routes_framed.cell.in"),
+    }
+    .to_owned();
     for (name, bytes) in [
         ("VERIFIER", verifier),
         ("JOINT_KEY", x(JOINT)),
         ("SINGLE_KEY", x(SINGLE)),
         ("JOINT_OWNER", owner(JOINT)),
         ("SINGLE_OWNER", owner(SINGLE)),
-        ("APPROVER", owner(APPROVER)),
+        ("APPROVER", packet.member(APPROVER, verifier).key),
         ("COSIGNER", owner(COSIGNER)),
     ] {
         let literal = bytes.iter().map(|b| format!("\\x{b:02x}")).collect::<String>();
@@ -94,6 +135,7 @@ fn members(root: u8) -> Vec<(u8, &'static [u8])> {
 }
 
 struct Policy<'a> {
+    packet: Packet,
     context: &'a Context,
     deployment: ProofDeployment<'a>,
     child: [u8; 32],
@@ -108,13 +150,15 @@ impl Policy<'_> {
         let executable = hash(self.deployment.loaded);
         let replay_context = tx.hash().unpack();
         for (i, (id, domain)) in members(root).into_iter().enumerate() {
+            let member = self.packet.member(id, self.child);
+            let (minimum, maximum) = member.encoding.encoded_bounds()?;
             let mut reads = vec![Read::Packed {
                 span: Span { offset: 12, length: tx.data().raw().as_slice().len().try_into()? },
                 frame: Frame::Raw,
             }];
             reads.extend((0..i).map(|writer| Read::Seal { writer, frame: Frame::Raw }));
             writers.push(Writer {
-                owner: if i == 0 { hash(&[x(SINGLE), x(JOINT)].concat()) } else { owner(id) },
+                owner: if i == 0 { hash(&[x(SINGLE), x(JOINT)].concat()) } else { member.key },
                 policy,
                 verifier: self.child,
                 replay_context,
@@ -126,7 +170,7 @@ impl Policy<'_> {
                     reads,
                     suffix: vec![],
                 }),
-                seal: Seal { field: SealField::Lock {}, slot: 1, offset: 96 * i as u32, minimum: 96, maximum: 96, placeholder: 96 },
+                seal: Seal { field: SealField::Lock {}, slot: 1, offset: 96 * i as u32, minimum, maximum, placeholder: 96 },
                 after: Default::default(),
             });
         }
@@ -147,7 +191,18 @@ impl Policy<'_> {
     }
 
     fn calls(&self, _: &TransactionView, proof: &Response) -> Result<Vec<ProofCall>> {
-        members(branch(&proof.seal)?)
+        self.route_calls(branch(&proof.seal)?)
+    }
+
+    fn controls(&self, _: &TransactionView) -> Result<Vec<ProofProbe>> {
+        [SINGLE, JOINT]
+            .into_iter()
+            .map(|id| Ok(ProofProbe { calls: self.route_calls(id)?, seal: self.packet.probe(id), rejection: rejected_signature() }))
+            .collect()
+    }
+
+    fn route_calls(&self, root: u8) -> Result<Vec<ProofCall>> {
+        members(root)
             .into_iter()
             .map(|(id, domain)| {
                 // These distinct domains are fixed in the policy source. Select
@@ -159,10 +214,7 @@ impl Policy<'_> {
                 });
                 let site = matches.next().context("missing policy hash site")?;
                 ensure!(matches.next().is_none(), "ambiguous policy hash site");
-                Ok(ProofCall {
-                    site,
-                    member: Member { key: owner(id), algorithm: 7, verifier: self.child, encoding: SealEncoding::Fixed { bytes: 96 } },
-                })
+                Ok(ProofCall { site, member: self.packet.member(id, self.child) })
             })
             .collect()
     }
@@ -187,8 +239,17 @@ impl Authority for Policy<'_> {
                 2 => COSIGNER,
                 _ => anyhow::bail!("unknown member"),
             };
-            ensure!(response.seal[..32] == x(id));
-            secp.verify_schnorr(&Signature::from_slice(&response.seal[32..])?, &digest, &public(id).x_only_public_key().0)?;
+            let member = self.packet.member(id, self.child);
+            let proof = member.encoding.decode(&response.seal)?;
+            if self.packet.ecdsa(id) {
+                ensure!(proof[..33] == public(id).serialize());
+                let signature = secp256k1::ecdsa::Signature::from_der(&proof[33..])?;
+                ensure!(signature.serialize_der().as_ref() == &proof[33..]);
+                secp.verify_ecdsa(&Message::from_digest(digest), &signature, &public(id))?;
+            } else {
+                ensure!(proof[..32] == x(id));
+                secp.verify_schnorr(&Signature::from_slice(&proof[32..])?, &digest, &public(id).x_only_public_key().0)?;
+            }
         }
         Ok(())
     }
@@ -208,7 +269,7 @@ impl ProofAuthority for Policy<'_> {
     }
 }
 
-fn sign(request: Request, id: u8) -> Response {
+fn sign(packet: Packet, request: Request, id: u8) -> Response {
     let digest = request.message.digest().unwrap();
     let secp = Secp256k1::new();
     let seal = if id == WALLET {
@@ -217,6 +278,10 @@ fn sign(request: Request, id: u8) -> Response {
         let mut seal = bytes.to_vec();
         seal.push(i32::from(recid) as u8);
         seal
+    } else if packet.ecdsa(id) {
+        let der = secp.sign_ecdsa(&Message::from_digest(digest), &secret(id)).serialize_der();
+        let payload = [public(id).serialize().as_slice(), der.as_ref()].concat();
+        packet.member(id, [0; 32]).encoding.encode(&payload).unwrap()
     } else {
         let sig = secp.sign_schnorr_no_aux_rand(&digest, &secret(id).keypair(&secp));
         [x(id).as_slice(), &sig[..]].concat()
@@ -227,12 +292,17 @@ fn sign(request: Request, id: u8) -> Response {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Observation {
     Actual,
+    FirstKey,
     ChangedProof,
     MissingChild,
     WrongKey,
     WrongProgram,
     WrongDigest,
     WrongCandidate,
+    WrongVerifierExit,
+    MissingVerifierExit,
+    DifferentProcess,
+    RepeatedExit,
     WrongExit,
 }
 
@@ -254,15 +324,33 @@ impl Policy<'_> {
             }),
             || {
                 cost_trace::with_child_observer(
-                    Box::new(move |loaded, args| {
+                    Box::new(move |event| {
+                        let (vm, loaded, args) = match event {
+                            cost_trace::ChildEvent::Load { vm, program, argv } => (vm, program, argv),
+                            cost_trace::ChildEvent::Exit { vm, status } => {
+                                if case == Observation::MissingVerifierExit {
+                                    return;
+                                }
+                                let id = if case == Observation::DifferentProcess { vm + 1 } else { vm };
+                                let code = if case == Observation::WrongVerifierExit { status ^ 1 } else { status };
+                                let result = children.child_exit(id, code);
+                                if case == Observation::Actual {
+                                    result.unwrap();
+                                }
+                                if case == Observation::RepeatedExit {
+                                    let _ = children.child_exit(id, code);
+                                }
+                                return;
+                            }
+                        };
                         let mut args = args.to_vec();
                         *count.borrow_mut() += 1;
-                        if *count.borrow() == 2 {
+                        if *count.borrow() == if case == Observation::FirstKey { 1 } else { 2 } {
                             let change = match case {
                                 Observation::MissingChild => return,
                                 Observation::ChangedProof => Some(1),
                                 Observation::WrongDigest => Some(2),
-                                Observation::WrongKey => Some(3),
+                                Observation::FirstKey | Observation::WrongKey => Some(3),
                                 _ => None,
                             };
                             if let Some(index) = change {
@@ -274,7 +362,7 @@ impl Policy<'_> {
                         let program = if case == Observation::WrongProgram { b"wrong".as_slice() } else { loaded };
                         // Deliberately ignore errors for altered observations.
                         // The adapter must still reject at completion.
-                        let event = children.child(program, &args);
+                        let event = children.child(vm, program, &args);
                         if case == Observation::Actual {
                             event.unwrap();
                         }
@@ -302,37 +390,189 @@ impl Policy<'_> {
     }
 }
 
+// Reference construction uses packed CKB entities directly. It never
+// resolves SDK coordinates or reads offsets from the transcript.
+fn extra_lock(tx: &TransactionView) -> Bytes {
+    let witness = tx.witnesses().get(1).unwrap().raw_data();
+    let args = packed::WitnessArgs::from_slice(&witness).unwrap();
+    assert!(args.input_type().to_opt().is_none() && args.output_type().to_opt().is_none());
+    args.lock().to_opt().unwrap().raw_data()
+}
+
+fn policy_digest(tx: &TransactionView, domain: &[u8], ordered: &[&[u8]]) -> [u8; 32] {
+    let mut reference = blake2b_simd::Params::new().hash_length(32).personal(domain).to_state();
+    reference.update(tx.data().raw().as_slice());
+    for bytes in ordered {
+        reference.update(bytes);
+    }
+    reference.finalize().as_bytes().try_into().unwrap()
+}
+
+fn wallet_digest(tx: &TransactionView) -> [u8; 32] {
+    let mut reference = blake2b_simd::Params::new().hash_length(32).personal(b"ckb-default-hash").to_state();
+    reference.update(tx.hash().as_slice());
+    let blank = packed::WitnessArgs::new_builder().lock(Some(Bytes::from(vec![0; 65])).pack()).build();
+    let extra = tx.witnesses().get(1).unwrap().raw_data();
+    for bytes in [blank.as_slice(), extra.as_ref()] {
+        reference.update(&(bytes.len() as u64).to_le_bytes());
+        reference.update(bytes);
+    }
+    reference.finalize().as_bytes().try_into().unwrap()
+}
+
 fn exercise(policy: &Policy<'_>, prep: &Preparation, tx: &TransactionView, input: &Cell, root: u8) -> TransactionView {
+    let sign = |request, id| sign(policy.packet, request, id);
     let start = || ProofSession::new(policy, prep, tx, std::slice::from_ref(input)).unwrap();
     let mut session = start();
     let common = session.ready().unwrap().remove(0);
+    assert_eq!(common.message.digest().unwrap(), policy_digest(tx, b"proof-v1", &[]));
+    let reviewed = session
+        .review_first(
+            &policy.deployment,
+            &common,
+            |tx| policy.controls(tx),
+            |tx, script, trace| policy.observe(tx, script, trace, Observation::Actual),
+        )
+        .unwrap();
+    assert_eq!(reviewed.len(), 2);
+    assert_ne!(reviewed[0].packed_hash, reviewed[1].packed_hash);
+    for review in &reviewed {
+        let [call] = review.calls.as_slice() else { panic!("expected exactly one common proof hash") };
+        assert_eq!(call.descriptor, common.descriptor);
+        assert_eq!(call.digest, common.message.digest().unwrap());
+    }
+    if root == SINGLE {
+        for case in ["missing", "duplicate", "order", "width", "future", "site"] {
+            let mut controls = policy.controls(tx).unwrap();
+            match case {
+                "missing" => {
+                    controls.pop();
+                }
+                "duplicate" => controls[1].seal = controls[0].seal.clone(),
+                "order" => controls.swap(0, 1),
+                "width" => {
+                    controls[1].seal.pop();
+                }
+                "future" => controls[1].calls[2].member.key = owner(SINGLE),
+                _ => controls[1].calls[0].site = usize::MAX,
+            }
+            assert!(
+                session
+                    .review_first(
+                        &policy.deployment,
+                        &common,
+                        |_| Ok(controls.clone()),
+                        |_, _, _| panic!("invalid controls reached the observer: {case}"),
+                    )
+                    .is_err(),
+                "{case}"
+            );
+        }
+        for case in [
+            Observation::FirstKey,
+            Observation::WrongProgram,
+            Observation::WrongCandidate,
+            Observation::WrongVerifierExit,
+            Observation::MissingVerifierExit,
+            Observation::DifferentProcess,
+            Observation::RepeatedExit,
+            Observation::WrongExit,
+        ] {
+            assert!(session
+                .review_first(
+                    &policy.deployment,
+                    &common,
+                    |tx| policy.controls(tx),
+                    |tx, script, trace| policy.observe(tx, script, trace, case),
+                )
+                .is_err());
+        }
+    }
+    assert_eq!(session.candidate().data().as_slice(), tx.data().as_slice());
+    assert!(session.responses().is_empty());
+    assert!(session.checkpoint().is_err());
+    assert_eq!(session.ready().unwrap(), [common.clone()]);
     let mut invalid = sign(common.clone(), root);
     invalid.seal[95] ^= 1;
     assert!(session.submit(invalid).is_err());
-    session.submit(sign(common, root)).unwrap();
+    session.submit(sign(common.clone(), root)).unwrap();
+    assert!(session
+        .review_first(
+            &policy.deployment,
+            &common,
+            |tx| policy.controls(tx),
+            |_, _, _| panic!("selected route reached the first-proof observer"),
+        )
+        .is_err());
     let saved = session.checkpoint().unwrap();
     session = start().resume(&saved.bytes, &saved.commitment).unwrap();
     let members = members(root);
-    for (index, &(id, _)) in members.iter().enumerate().skip(1) {
+    for (index, &(id, domain)) in members.iter().enumerate().skip(1) {
         let [request]: [Request; 1] = session.ready().unwrap().try_into().unwrap();
         assert_eq!(request.writer, index);
+        let prior = extra_lock(session.candidate());
+        let mut chunks = vec![&prior[..96]];
+        if index == 2 {
+            let approval = &prior[96..prior.len() - 96];
+            if policy.packet == Packet::Framed {
+                let length = u32::from_le_bytes(approval[..4].try_into().unwrap()) as usize;
+                assert_eq!(4 + length, approval.len());
+                assert_ne!(policy_digest(tx, domain, &[chunks[0], &approval[4..]]), request.message.digest().unwrap());
+            }
+            chunks.push(approval);
+        }
+        assert_eq!(request.message.digest().unwrap(), policy_digest(tx, domain, &chunks));
+        let control = policy.packet.probe(id);
+        if policy.packet.ecdsa(id) {
+            let mut broken = control.clone();
+            broken[0] ^= 1;
+            assert!(session
+                .review_type(
+                    &policy.deployment,
+                    ProofStage::Approval { request: &request, seal: &broken, rejection: rejected_signature() },
+                    |tx, proof| policy.calls(tx, proof),
+                    |_, _, _| panic!("invalid frame reached the observer"),
+                )
+                .is_err());
+        }
         let review = session
             .review_type(
                 &policy.deployment,
-                ProofStage::Approval { request: &request, rejection: NonZeroI8::new(113).unwrap() },
+                ProofStage::Approval { request: &request, seal: &control, rejection: rejected_signature() },
                 |tx, proof| policy.calls(tx, proof),
-                |tx, script, trace| policy.observe(tx, script, trace, Observation::Actual),
+                |probe, script, trace| {
+                    let lock = extra_lock(probe);
+                    let offset = prior.len() - 96 * (3 - index);
+                    assert_eq!(&lock[..offset], &prior[..offset]);
+                    assert_eq!(&lock[offset..offset + control.len()], &control);
+                    assert_eq!(&lock[offset + control.len()..], &prior[offset + 96..]);
+                    policy.observe(probe, script, trace, Observation::Actual)
+                },
             )
             .unwrap();
         assert_eq!(review.calls.len(), index + 1);
+        assert_eq!(extra_lock(session.candidate()), prior);
         let mut stale = sign(request.clone(), id);
         stale.request.predecessors.clear();
         assert!(session.submit(stale).is_err());
-        session.submit(sign(request, id)).unwrap();
+        let signed = sign(request, id);
+        if policy.packet.ecdsa(id) {
+            let mut broken = signed.clone();
+            broken.seal[0] ^= 1;
+            assert!(session.submit(broken).is_err());
+            assert_eq!(extra_lock(session.candidate()), prior);
+            assert!(signed.seal.len() > 96 && signed.seal.len() <= 108);
+        }
+        session.submit(signed).unwrap();
+        let bytes = session.candidate().data().as_bytes();
+        let saved = session.checkpoint().unwrap();
+        session = start().resume(&saved.bytes, &saved.commitment).unwrap();
+        assert_eq!(session.candidate().data().as_bytes(), bytes);
     }
     let [wallet]: [Request; 1] = session.ready().unwrap().try_into().unwrap();
     assert_eq!(wallet.writer, members.len());
     assert_eq!(wallet.predecessors.len(), members.len());
+    assert_eq!(wallet.message.digest().unwrap(), wallet_digest(session.candidate()));
     let before = session
         .review_type(
             &policy.deployment,
@@ -362,6 +602,10 @@ fn exercise(policy: &Policy<'_>, prep: &Preparation, tx: &TransactionView, input
             Observation::WrongProgram,
             Observation::WrongDigest,
             Observation::WrongCandidate,
+            Observation::WrongVerifierExit,
+            Observation::MissingVerifierExit,
+            Observation::DifferentProcess,
+            Observation::RepeatedExit,
             Observation::WrongExit,
         ] {
             assert!(review(changed).is_err());
@@ -377,9 +621,15 @@ fn admit([elf, metadata, record, map]: [&[u8]; 4]) -> Arc<Program> {
 
 #[test]
 fn conditional_policy_has_one_checked_site_for_each_declared_message() {
+    for packet in [Packet::Fixed, Packet::Framed] {
+        check_sites(packet);
+    }
+}
+
+fn check_sites(packet: Packet) {
     let dir = tempfile::tempdir().unwrap();
     let child = hex::decode(CHILD).unwrap().try_into().unwrap();
-    package(dir.path(), "app", &policy_source(child), "");
+    package(dir.path(), "app", &policy_source(child, packet), "");
     lock(dir.path());
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         let source = compile(dir.path(), diagnostics);
@@ -402,11 +652,17 @@ fn conditional_policy_has_one_checked_site_for_each_declared_message() {
 #[test]
 #[ignore = "requires the pinned Co-Build framed CPC verifier ELF"]
 fn verified_proof_selects_the_type_calls_and_the_wallet_covers_the_final_extra_witness() {
+    for packet in [Packet::Fixed, Packet::Framed] {
+        check_both_routes(packet);
+    }
+}
+
+fn check_both_routes(packet: Packet) {
     let child = fs::read(std::env::var_os("CELLSCRIPT_CPC_VERIFIER_ELF").expect("provide the pinned CPC verifier")).unwrap();
     let verifier = hash(&child);
     assert_eq!(hex::encode(verifier), CHILD);
     let dir = tempfile::tempdir().unwrap();
-    let bundle = wallet_bundles(dir.path(), &policy_source(verifier), Some(&child));
+    let bundle = wallet_bundles(dir.path(), &policy_source(verifier, packet), Some(&child));
     let program = admit(bundle.checked.bundle());
     let input = Cell { out_point: bundle.input.clone(), output: bundle.input_cell.clone(), data: Bytes::new() };
     let script = input.output.type_().to_opt().unwrap();
@@ -418,6 +674,7 @@ fn verified_proof_selects_the_type_calls_and_the_wallet_covers_the_final_extra_w
         let manifest = fs::read(dir.path().join(sdk).join("cellscript-builder-manifest.json")).unwrap();
         let sites = prep.signing_sites(&evidence.bundle_hash, "app", &manifest).unwrap();
         let policy = Policy {
+            packet,
             context: &bundle.context,
             deployment: ProofDeployment { sites: &sites, program: &program, loaded: bundle.source.artifact(), script: &script },
             child: verifier,
@@ -425,6 +682,17 @@ fn verified_proof_selects_the_type_calls_and_the_wallet_covers_the_final_extra_w
         };
         let short = exercise(&policy, &prep, tx, &input, SINGLE);
         let joint = exercise(&policy, &prep, tx, &input, JOINT);
+        if packet == Packet::Framed {
+            // Preserve the proof and final approval bytes. Alter only
+            // the length preceding the middle ECDSA proof.
+            let mut bytes = joint.witnesses().get(1).unwrap().raw_data().to_vec();
+            bytes[20 + 96] ^= 1;
+            let edited =
+                joint.as_advanced_builder().set_witnesses(vec![joint.witnesses().get(0).unwrap(), Bytes::from(bytes).pack()]).build();
+            let group = cost_trace::measure(&bundle.context, &edited, &script, ScriptGroupType::Type, MAX_CYCLES);
+            assert_eq!(group.status, "measured", "{:?}", group.unavailable_reason);
+            assert_eq!(group.exit_code, Some(111));
+        }
         assert_eq!(short.hash(), joint.hash());
         assert_ne!(short.witnesses().get(0).unwrap().as_slice(), joint.witnesses().get(0).unwrap().as_slice());
         // Both Type witnesses are valid for the same raw transaction.

@@ -148,7 +148,9 @@ impl DefaultMachineRunner for ObservedMachine {
         });
         let bytes = self.machine.load_program_with_metadata(program, metadata, args)?;
         if observe_child {
-            CHILD_OBSERVER.with(|slot| slot.borrow_mut().as_mut().expect("installed child observer")(program, &argv));
+            CHILD_OBSERVER.with(|slot| {
+                slot.borrow_mut().as_mut().expect("installed child observer")(ChildEvent::Load { vm: self.id, program, argv: &argv });
+            });
         }
         if self.loaded || self.traces.lock().unwrap().contains_key(&(self.id, self.generation)) {
             self.generation += 1;
@@ -226,19 +228,32 @@ impl DefaultMachineRunner for ObservedMachine {
             drop(traces);
             result?;
         }
-        Ok(self.machine.exit_code())
+        let status = self.machine.exit_code();
+        if self.id != 0 {
+            CHILD_OBSERVER.with(|slot| {
+                if let Some(observe) = slot.borrow_mut().as_mut() {
+                    observe(ChildEvent::Exit { vm: self.id, status });
+                }
+            });
+        }
+        Ok(status)
     }
 }
 
 type RootObserver = Box<dyn FnMut(&mut DefaultMachine<Core>, u64)>;
-type ChildObserver = Box<dyn FnMut(&[u8], &[Bytes])>;
+#[allow(dead_code)]
+pub(super) enum ChildEvent<'a> {
+    Load { vm: VmId, program: &'a [u8], argv: &'a [Bytes] },
+    Exit { vm: VmId, status: i8 },
+}
+type ChildObserver = Box<dyn FnMut(ChildEvent<'_>)>;
 thread_local! {
     static ROOT_OBSERVER: RefCell<Option<RootObserver>> = const { RefCell::new(None) };
     static CHILD_OBSERVER: RefCell<Option<ChildObserver>> = const { RefCell::new(None) };
 }
 
-/// Observe actual child loads and unmodified loader arguments on the same
-/// thread as root instruction replay. Do not substitute a planned argv.
+/// Observe child loads, unmodified loader arguments and normal exits on
+/// the same thread as root replay. A VM yield leaves the child active.
 #[allow(dead_code)]
 pub(super) fn with_child_observer<T>(observer: ChildObserver, replay: impl FnOnce() -> T) -> T {
     struct Clear;

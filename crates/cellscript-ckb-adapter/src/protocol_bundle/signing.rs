@@ -26,7 +26,9 @@ pub use extension::{RetainedSegment, SegmentExtensionPlan};
 pub use import::{ApprovalStatus, ExtensionPlan, WriterReview};
 mod lock;
 mod proof;
-pub use proof::{ProofAuthority, ProofCall, ProofDeployment, ProofExecution, ProofSession, ProofStage, ProofTrace};
+pub use proof::{
+    ProofAuthority, ProofCall, ProofDeployment, ProofExecution, ProofProbe, ProofRejection, ProofSession, ProofStage, ProofTrace,
+};
 mod raw;
 pub use raw::raw_seal_schema;
 mod reads;

@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: MIT
+// Two fixed BIP340 slots bracket a length-prefixed ECDSA approval.
+// The first signature determines the domain and whether the last slot is used.
+module app;
+
+error PolicyError {
+    Layout = 111,
+    Owner = 112,
+    Signature = 113,
+    Unused = 114,
+}
+
+struct Approval has fixed, serializable {
+    public_key: Hash,
+    r: Hash,
+    s: Hash,
+}
+const WIDTH: u64 = encoded_size::<Approval>();
+const HEADER: u64 = encoded_size::<u32>();
+const MIN_PROOF: u64 = 41;
+const MAX_PROOF: u64 = 104;
+const MAX_PACKET: u64 = WIDTH * 2 + HEADER + MAX_PROOF;
+
+fn authenticate(seal: Approval, message: Hash, owner: Hash) -> bool {
+    let mut payload: Vec<u8> = Vec::new();
+    payload.push(7 as u8);
+    payload.extend_from_slice(seal.public_key.0);
+    payload.extend_from_slice(seal.r.0);
+    payload.extend_from_slice(seal.s.0);
+    payload.extend_from_slice(message.0);
+    let id = owner.0;
+    for i in 0..20 { payload.push(id[i]); }
+    require ckb::trusted_spawn_wait_cell_dep_hex4(1, VERIFIER, payload, 1, WIDTH, 32, 20)
+        else PolicyError::Signature;
+    return true;
+}
+
+fn approve(field: WitnessBytesView<lock, MAX_PACKET>, size: u64, message: Hash) -> bool {
+    let mut payload: Vec<u8> = Vec::new();
+    payload.push(0 as u8);
+    for i in 0..MAX_PROOF {
+        if i < size { payload.push(witness::byte(field, WIDTH + HEADER + i) as u8); }
+    }
+    payload.extend_from_slice(message.0);
+    let approver = APPROVER;
+    let id = approver.0;
+    for i in 0..20 { payload.push(id[i]); }
+    require ckb::trusted_spawn_wait_cell_dep_hex4(1, VERIFIER, payload, 1, size, 32, 20)
+        else PolicyError::Signature;
+    return true;
+}
+
+pub action verify() {
+    let slot = source::input(1);
+    require witness::count() == 2 else PolicyError::Layout;
+    let field = witness::bounded_lock(slot, MAX_PACKET);
+    require witness::size(slot) == field.size + 20 else PolicyError::Layout;
+    require field.size >= WIDTH * 2 + HEADER + MIN_PROOF else PolicyError::Layout;
+
+    let first = witness::decode_at::<Approval>(field, 0);
+    let root = first.public_key;
+    let joint = root == JOINT_KEY;
+    require joint || root == SINGLE_KEY else PolicyError::Owner;
+    let proof = ckb::transaction_blake2b_personalized(
+        [(12, ckb::transaction_u32_le(8) - 12)], b"", b"", b"proof-v1",
+    );
+    let signer = if joint { JOINT_OWNER } else { SINGLE_OWNER };
+    require authenticate(first, proof, signer);
+
+    // Only after the common proof is verified is the next frame required.
+    let size = witness::u32_le(field, WIDTH);
+    require size >= MIN_PROOF && size <= MAX_PROOF else PolicyError::Layout;
+    let framed = HEADER + size;
+    require field.size == WIDTH * 2 + framed else PolicyError::Layout;
+    let start = ckb::transaction_u32_le(0) - field.size;
+    if joint {
+        let approval = ckb::transaction_blake2b_personalized(
+            [(12, ckb::transaction_u32_le(8) - 12), (start, WIDTH)], b"", b"", b"joint-v1",
+        );
+        require approve(field, size, approval);
+        let extra = ckb::transaction_blake2b_personalized(
+            [(12, ckb::transaction_u32_le(8) - 12), (start, WIDTH), (start + WIDTH, framed)], b"", b"", b"extra-v1",
+        );
+        require authenticate(witness::decode_at::<Approval>(field, WIDTH + framed), extra, COSIGNER);
+    } else {
+        let unused = witness::decode_at::<Approval>(field, WIDTH + framed);
+        require unused.public_key == Hash::zero() && unused.r == Hash::zero() && unused.s == Hash::zero()
+            else PolicyError::Unused;
+        let approval = ckb::transaction_blake2b_personalized(
+            [(12, ckb::transaction_u32_le(8) - 12), (start, WIDTH)], b"", b"", b"single-v1",
+        );
+        require approve(field, size, approval);
+    }
+}

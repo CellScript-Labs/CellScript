@@ -627,7 +627,9 @@ They do not change the bytes signed by an existing protocol.
 2. Call `ready()`. Only the common request is available. Its identity
    commits to the ordered list of admitted session identities under
    `cellscript-signing-proof-routes-v1`. The proof writer and its
-   resolved request must agree across all plans.
+   resolved request must agree across all plans. For a policy Type
+   with one verifier per hash, run `review_first` on every alternative
+   before dispatching this request.
 3. Call `submit(response)`. After verifying the proof on the candidate,
    the application selects the unique applicable plan. Requests on
    that route bind the common identity and the selected plan identity
@@ -654,6 +656,30 @@ that selects signers by proof requires its own execution evidence.
 Multiple nested decisions, discovery of unlisted writers and imports
 between conditional sessions are outside this interface.
 
+#### Reviewing the common request
+
+[`ProofSession::review_first`](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/proof/execution.rs)
+checks the common request before a proof selects any signers. The
+authenticated policy supplies one `ProofProbe` per alternative in
+the same order as `routes`. Each control contains the route's full
+ordered call list, a distinct encoded first seal and a `ProofRejection`
+with separate nonzero verifier and policy exits. Choose a control that reaches the intended
+verifier with a recognized key and an invalid signature.
+
+The adapter checks every route's writer identities, bounds, operation
+sites and first request before calling the observer. For each control
+it inserts the first seal into a disposable copy of the transaction,
+resolves the request again, and requires one matching hash and child
+load followed by the predicted Type rejection. The policy is queried
+again after observation. A partial set of results is never returned.
+Neither the selector nor a signer receives the controls. The original
+candidate and approvals stay unchanged.
+
+These observations cover the common request on the supplied controls.
+They cannot establish which route an actual signature will select or
+whether a later call will execute. Always verify the real proof and
+review its selected route separately.
+
 #### Execution review after the first proof
 
 [`ProofSession::review_type`](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/proof/execution.rs)
@@ -671,10 +697,12 @@ that supplied the common proof. Later members must match the individual
 writer identities. The observer cannot choose the sites. The SDK
 repeats the decision after observation.
 
-* `Approval` checks a ready policy writer after an exact prefix of
-  approvals. Its fixed zero placeholder must reach the expected child
-  and the group must return the predetermined rejection code. A
-  variable-length seal needs its own protocol-specific probe.
+* `Approval` takes a ready request, its complete encoded probe seal
+  and the expected pair of exits. The adapter replaces the reservation,
+  rebuilds the enclosing lengths, rechecks prior approvals and derives
+  the pending request again. An invalid frame fails before observation.
+  The exact prefix of approved members must reach the next verifier,
+  which receives the decoded proof without its framing.
 * `Wallet` checks the successful Type on the candidate about to be
   signed by the wallet.
 * `Signed` checks the successful Type on the complete candidate.
@@ -682,8 +710,14 @@ repeats the decision after observation.
   alone conveys no authorization, chain inclusion or finality.
 
 Feed every root instruction to `ProofTrace::step` and every successful
-child load to `ProofTrace::child` with the actual ELF and unmodified
-loader arguments. The observer must identify the deployed group, cover
+child load to `ProofTrace::child` with the process ID, actual ELF
+and unmodified loader arguments. Report each normal child exit to
+`ProofTrace::child_exit` with the same ID. A suspended child has no
+exit yet. This sequential profile requires a fresh nonzero process ID
+and one matching exit before the next hash. Every approved verifier
+must exit zero. Only the pending verifier can return the prescribed
+failure. The fixture pins verifier exit 1 and Type exit 113 separately.
+The observer must identify the deployed group, cover
 the entire VM execution and compare with the ordinary Script verifier.
 The SDK checks the verifier hash and exact lower-case hex encodings of
 the algorithm byte, decoded seal, digest and 20-byte key identifier.
@@ -698,7 +732,18 @@ The single-approval branch requires the unused slot to be zero.
 The fixture compares final transaction bytes across both builder
 modes and swaps extra witnesses under a stale wallet signature.
 An isolated Type replay checks the last slot independently of the
-wallet. These are pending controls, with no new execution result.
+wallet.
+
+The [mixed policy](../tests/support/proof_routes_framed.cell.in)
+retains both BIP340 endpoints and replaces the middle reservation
+with a four-byte little-endian length, a 33-byte compressed public key
+and a canonical low-S DER ECDSA signature. The control takes 45 bytes,
+the unsigned reservation takes 96 and a signed frame can occupy up to
+108. The third signer commits to the complete frame, including the
+length. The wallet commits to the full extra WitnessArgs. The fixture
+rebuilds each digest from packed CKB fields, restores each checkpoint
+and checks a changed length in the Type group separately from the
+wallet. Both policies are pending execution controls.
 
 The VM case uses the [pinned Co-Build child](https://github.com/CellScript-Labs/cellscript-cobuild/tree/8ddf689c29bc03e29772634fa0f367fe4e5c139d/research/framed-cpc/verifier).
 Set `CELLSCRIPT_CPC_VERIFIER_ELF` to the release `cpc-verifier` built
