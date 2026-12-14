@@ -156,6 +156,44 @@ Group cycles fell from 14,657,723 to 14,611,084. No fixed case increased
 under the original or revised comparison. The default packages retain
 their original readers.
 
+## Spore Type argument prefixes
+
+The [Spore reader](https://github.com/CellScript-Labs/cellscript-spore/tree/787799ec6bfd379875935d5595b2be2c7c9d8c3a/research/checked-bytes-v17)
+allows a suffix on the 32-byte Spore ID. Its cluster and agent checks
+require an exact extent. The imported prefix helper evaluated the same
+header-plus-width expression twice on the exact path. Each evaluation
+added three instructions. The [shared library](../../../examples/checked-bytes/checked.cell)
+now defines the complete extent once with `encoded_size::<Hash>()`.
+The existing exact getter and longer prefix loop keep their read order.
+
+| Fixed cases | Handwritten cycles | First checked reader | Named extent | Instruction increases before / after |
+| --- | ---: | ---: | ---: | ---: |
+| 50 Co-Build lifecycle | 2,286,823 | 2,273,019 | 2,272,070 | 25 / 0 |
+| 53 Co-Build transfers | 3,057,111 | 3,056,688 | 3,056,051 | 29 / 0 |
+| 50 native lifecycle | 1,795,422 | 1,795,422 | 1,794,759 | 0 / 0 |
+| 37 native transfers | 1,211,867 | 1,211,867 | 1,211,645 | 0 / 0 |
+| 6 native transport | 104,222 | 104,222 | 104,186 | 0 / 0 |
+
+The Co-Build ELF measured 33,088, 33,032 and 33,008 bytes respectively.
+Both checked readers used 64 fewer peak stack bytes than the control.
+The native entry shares the mint ID comparison. Its ELF fell from 29,152
+to 29,128 bytes. The named extent saved 16 stack bytes in 82 native cases
+and left the other 11 unchanged. All 196 transaction and verdict pairs
+matched, with identical syscall counts. The compiler source was
+`285c962a` for both readers. The named extent was the only change to the
+first checked reader. These fixed VM measurements do not establish
+deployment or signing equivalence for the replacement images.
+
+To reproduce, use a disposable checkout of the linked Spore revision.
+In `research/checked-bytes-v17` keep `source.rev` and `src/spore.cell`
+fixed. Set `compiler.rev` to the full current CellScript commit and copy
+its `examples/checked-bytes/checked.cell` to `src/checked.cell`. Follow
+the study's replay instructions with the pinned SDK. The original
+compiler and first checked comparison remain in that checkout's history.
+The [Type prefix regression](../../../tests/structured_witness_views.rs)
+also compares short, exact and suffixed inputs to an independent literal
+extent under the same compiler, including last-byte mismatches.
+
 ## Returned bytes
 
 The VM observer uses the [checked call range](../../../crates/cellscript-artifact-checker/src/fixed_results.rs)

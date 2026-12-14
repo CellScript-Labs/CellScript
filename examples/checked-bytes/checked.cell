@@ -12,6 +12,7 @@ pub enum ByteStatus {
 }
 
 const SCRIPT_HEADER: u64 = 53;
+const SCRIPT_WITH_HASH_ARGS: u64 = SCRIPT_HEADER + encoded_size::<Hash>();
 const MAX_ARGS: u64 = 4294967295 - SCRIPT_HEADER;
 
 // A caller can classify one complete Script size with separate errors.
@@ -76,8 +77,8 @@ pub fn present_type_args_equal(cell: SourceView, digest: [u8; 32], width: u64) -
 // 32 argument bytes. A longer Script can still carry the same prefix.
 pub fn present_type_args_prefix32(cell: SourceView, expected: [u8; 32]) -> bool {
     let total = ckb::cell_type_size(cell);
-    if total < SCRIPT_HEADER + 32 { return false; }
-    if total == SCRIPT_HEADER + 32 {
+    if total < SCRIPT_WITH_HASH_ARGS { return false; }
+    if total == SCRIPT_WITH_HASH_ARGS {
         return Hash::from_bytes(ckb::cell_type_args32(cell)) == Hash::from_bytes(expected);
     }
     for i in 0..32 {

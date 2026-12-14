@@ -883,6 +883,80 @@ pub action verify() {{
 }
 
 #[test]
+fn imported_type_prefix_matches_a_fixed_extent_reader() {
+    use ckb_testtool::ckb_script::ScriptGroupType;
+
+    // Keep the reference independent of the library's encoded size calculation.
+    let control = r#"module cellscript::checked_bytes;
+pub fn present_type_args_prefix32(cell: SourceView, expected: [u8; 32]) -> bool {
+    let total = ckb::cell_type_size(cell);
+    if total < 85 { return false; }
+    if total == 85 {
+        return Hash::from_bytes(ckb::cell_type_args32(cell)) == Hash::from_bytes(expected);
+    }
+    for i in 0..32 {
+        if ckb::cell_type_u8(cell, 53 + i) != expected[i] as u64 { return false; }
+    }
+    return true;
+}"#;
+    let compile = |library: &str| {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("checked.cell"), library).unwrap();
+        let entry = root.path().join("main.cell");
+        std::fs::write(
+            &entry,
+            r#"module prefix;
+error Layout { Prefix = 11, }
+use cellscript::checked_bytes::{present_type_args_prefix32};
+pub action verify() {
+    let id = Hash::from_bytes(b"abcdefghijklmnopqrstuvwx12345678");
+    require present_type_args_prefix32(source::group_output_view(0), id.0) else Layout::Prefix;
+}"#,
+        )
+        .unwrap();
+        let result = cellscript::compile_path_with_executable_surface_policy(
+            entry.to_str().unwrap(),
+            CompileOptions { target: Some("riscv64-elf".into()), ..Default::default() },
+            None,
+            ExecutableSurfacePolicy::DenyFailClosed,
+        )
+        .unwrap();
+        result.validate().unwrap();
+        result.artifact_bytes
+    };
+    let manual = compile(control);
+    let checked = compile(include_str!("../examples/checked-bytes/checked.cell"));
+    for (width, mismatch, expected) in [(31, false, 11), (32, false, 0), (32, true, 11), (33, false, 0), (33, true, 11)] {
+        let mut id = b"abcdefghijklmnopqrstuvwx12345678".to_vec();
+        id.resize(width, 0xa5);
+        if mismatch {
+            id[31] ^= 1;
+        }
+        let fixture = ckb_script_runner::build_simple_fixture(Bytes::from(id), 1, 1);
+        let measure = |elf: &[u8]| {
+            let (execution, trace) = ckb_script_runner::execute_cellscript_script_with_observer(
+                elf,
+                &fixture,
+                |tx, _| tx,
+                |ctx, tx, script| cost_trace::measure(ctx, tx, script, ScriptGroupType::Type, 10_000_000),
+            );
+            assert_eq!(execution.exit_code, i64::from(expected));
+            assert_eq!(trace.status, "measured", "{:?}", trace.unavailable_reason);
+            assert_eq!(trace.exit_code, Some(expected));
+            assert_eq!(trace.authoritative_cycles, trace.stepped_cycles);
+            let [vm] = trace.vms.as_slice() else { panic!("expected one Type VM") };
+            (trace.authoritative_cycles.unwrap(), vm.instructions.values().sum::<u64>(), vm.observed_stack_bytes, vm.syscalls.clone())
+        };
+        let base = measure(&manual);
+        let actual = measure(&checked);
+        println!("type prefix {width} mismatch={mismatch} checked {actual:?} control {base:?}");
+        assert!(actual.0 <= base.0 && actual.1 <= base.1 && actual.2 <= base.2);
+        assert_eq!(actual.3, base.3);
+    }
+    assert!(checked.len() <= manual.len());
+}
+
+#[test]
 fn known_type_prefix_and_exact_extent_keep_distinct_suffix_rules() {
     use cellscript::runtime_errors::CellScriptRuntimeError;
 
