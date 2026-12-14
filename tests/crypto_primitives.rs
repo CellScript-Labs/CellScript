@@ -490,3 +490,71 @@ pub action verify() -> u64 {
         );
     }
 }
+
+#[test]
+fn counted_lock_hashes_distinguish_lanes_survive_eviction_and_preserve_live_values() {
+    use ckb_testtool::{
+        builtin::ALWAYS_SUCCESS,
+        ckb_types::{core::TransactionBuilder, prelude::Pack},
+        context::Context,
+    };
+    let variants = context_variants(
+        r#"
+module counted_hashes;
+fn identity(view: u64) -> Hash { return ckb::cell_lock_hash(view); }
+pub action verify() -> u64 {
+    let first = source::input(0);
+    let next = source::input(1);
+    let before = ckb::cell_lock_hash(first);
+    let before_next = ckb::cell_lock_hash(next);
+    let count = ckb::cell_count(first);
+    require count == 6;
+    require before != before_next;
+    require ckb::cell_count(source::group_input(0)) == 1;
+    require ckb::cell_count(source::output(0)) == 1;
+    require identity(first) == before;
+    require identity(next) == before_next;
+    require identity(source::input(2)) != before;
+    require identity(source::group_input(0)) == before_next;
+    require identity(source::output(0)) != before;
+    require ckb::cell_capacity(first) == 100000000000;
+    require ckb::cell_capacity(next) == 100000000001;
+    let mut total: u128 = 0;
+    for i in 0..count {
+        let item = source::input(i);
+        total += ckb::cell_capacity(item) as u128;
+        require ckb::cell_data_u8(item, 0) == i;
+    }
+    require total == 600000000015;
+    require identity(next) == before_next;
+    require ckb::cell_count(next) == count;
+    require identity(first) == before;
+    require identity(next) == before_next;
+    return 0;
+}
+"#,
+    );
+    for elf in variants {
+        let mut context = Context::new_with_deterministic_rng();
+        let code = context.deploy_cell(Bytes::from(elf));
+        let script = context.build_script(&code, Bytes::new()).unwrap();
+        let lock_code = context.deploy_cell(ALWAYS_SUCCESS.clone());
+        let mut tx = TransactionBuilder::default();
+        for i in 0u8..7 {
+            let lock = context.build_script(&lock_code, Bytes::from(vec![i])).unwrap();
+            let cell = packed::CellOutput::new_builder()
+                .capacity(100_000_000_000u64 + u64::from(i))
+                .lock(lock)
+                .type_((i == 1).then(|| script.clone()).pack())
+                .build();
+            if i == 6 {
+                tx = tx.output(cell).output_data(Bytes::new().pack());
+            } else {
+                let point = context.create_cell(cell, Bytes::from(vec![i]));
+                tx = tx.input(packed::CellInput::new_builder().previous_output(point).build());
+            }
+        }
+        let transaction = context.complete_tx(tx.build());
+        context.verify_tx(&transaction, 10_000_000).unwrap();
+    }
+}

@@ -37,6 +37,40 @@ pub(crate) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf, owner: 
         c.exact(0x00008067)?;
         return Ok(());
     }
+    if field == 3
+        && let Some(header) = exact_cache::scanned_hash_header(record, elf)?
+    {
+        let miss = Cache(64);
+        c.branch(0, 11, 0, miss)?;
+        c.branch(0, 12, 0, miss)?;
+        c.immediate(0x13, 5, 5, 10, 32)?;
+        c.li(6, 1)?;
+        c.branch(1, 5, 6, miss)?;
+        c.immediate(0x13, 1, 5, 10, 32)?;
+        c.immediate(0x13, 5, 5, 5, 32)?;
+        c.li(6, 2)?;
+        c.branch(7, 5, 6, miss)?;
+        c.addi(16, 27, header + 312)?;
+        c.immediate(3, 3, 6, 16, 24)?;
+        c.branch(0, 6, 0, miss)?;
+        c.immediate(3, 3, 6, 16, 32)?;
+        c.li(7, 5)?;
+        c.branch(1, 6, 7, miss)?;
+        c.immediate(3, 3, 6, 16, 16)?;
+        c.branch(7, 5, 6, miss)?;
+        c.li(6, 120)?;
+        c.register(0, 1, 5, 5, 6)?;
+        c.add(5, 16, 5)?;
+        for off in [0, 8, 16, 24] {
+            c.immediate(3, 3, 6, 5, 64 + off)?;
+            c.hash_store(6, 11, off as u32, false)?;
+        }
+        c.li(5, 32)?;
+        c.hash_store(5, 12, 0, false)?;
+        c.li(10, 0)?;
+        c.exact(0x8067)?;
+        c.label(miss);
+    }
     c.addi(2, 2, -64)?;
     c.hash_store(1, 2, 56, false)?;
     c.hash_store(11, 2, 40, false)?;

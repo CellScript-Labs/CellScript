@@ -2,8 +2,13 @@
 
 ## Unreleased
 
+Counted Cell scans can share stack slots across disjoint lifetimes.
+SourceView decoding for Cell reads uses one check to exclude header
+dependencies after tag validation. Exact reads share one four-way probe
+loop and repeated input Lock hash reads share a checked helper.
+
 The [context read optimizer](docs/CELLSCRIPT_BYTE_ACCESS.md#reusing-transaction-reads)
-can retain Script and Cell data prefixes, Type hashes and capacities in the
+can retain Script and Cell data prefixes, Type and Lock hashes and capacities in the
 entry's existing read cache. A complete cached range can serve fixed byte
 comparisons and little-endian word loops across helpers. The independent
 checker binds the cache-producing runtime bodies. Rebuild the ELF, its

@@ -128,35 +128,40 @@ impl CodeGenerator {
         }
 
         self.emit_label(&scan);
-        for way in 0..RUNTIME_EXACT_READ_CACHE_WAYS {
-            let next = self.fresh_label("exact_read_cache_next_way");
-            self.emit_add_immediate("a6", "a2", self.exact_read_cache_header_size() + way * RUNTIME_EXACT_READ_CACHE_ENTRY_SIZE);
-            self.emit_load(LoadOp::Double, "t0", "a6", VALID);
-            self.emit(format!("beqz t0, {next}"));
-            self.emit_load(LoadOp::Double, "t0", "a6", VIEW);
-            self.emit(format!("bne t0, a0, {next}"));
-            self.emit_load(LoadOp::Double, "t0", "a6", KIND);
-            self.emit(format!("bne t0, a4, {next}"));
-            self.emit_load(LoadOp::Double, "t0", "a6", START);
-            self.emit(format!("bltu a1, t0, {next}"));
-            self.emit("sub t4, a1, t0");
-            self.emit_load(LoadOp::Double, "t1", "a6", LEN);
-            self.emit(format!("bltu t1, t4, {next}"));
-            self.emit("sub t1, t1, t4");
-            self.emit(format!("bltu t1, a3, {next}"));
-            self.emit_store(StoreOp::Double, "a6", "a2", LAST);
-            if self.module_uses_exact_read_hot_cache {
-                self.emit("mv s10, a6");
-                self.emit("mv s9, a0");
-                self.emit("mv s8, a4");
-                self.emit_load(LoadOp::Double, "s7", "a6", START);
-                self.emit_load(LoadOp::Double, "s6", "a6", LEN);
-                self.emit_add_immediate("s5", "a6", BUFFER);
-            }
-            self.emit(format!("j {load}"));
-            self.emit_label(&next);
+        // The last-window and register hits above do not walk the cache.
+        // Keep one checked fallback body. t3 holds the exclusive end and is
+        // dead on every path out of this loop.
+        let probe = self.fresh_label("exact_read_probe");
+        let next = self.fresh_label("exact_read_cache_next_way");
+        self.emit_add_immediate("a6", "a2", self.exact_read_cache_header_size());
+        self.emit_add_immediate("t3", "a6", RUNTIME_EXACT_READ_CACHE_WAYS * RUNTIME_EXACT_READ_CACHE_ENTRY_SIZE);
+        self.emit_label(&probe);
+        self.emit_load(LoadOp::Double, "t0", "a6", VALID);
+        self.emit(format!("beqz t0, {next}"));
+        self.emit_load(LoadOp::Double, "t0", "a6", VIEW);
+        self.emit(format!("bne t0, a0, {next}"));
+        self.emit_load(LoadOp::Double, "t0", "a6", KIND);
+        self.emit(format!("bne t0, a4, {next}"));
+        self.emit_load(LoadOp::Double, "t0", "a6", START);
+        self.emit(format!("bltu a1, t0, {next}"));
+        self.emit("sub t4, a1, t0");
+        self.emit_load(LoadOp::Double, "t1", "a6", LEN);
+        self.emit(format!("bltu t1, t4, {next}"));
+        self.emit("sub t1, t1, t4");
+        self.emit(format!("bltu t1, a3, {next}"));
+        self.emit_store(StoreOp::Double, "a6", "a2", LAST);
+        if self.module_uses_exact_read_hot_cache {
+            self.emit("mv s10, a6");
+            self.emit("mv s9, a0");
+            self.emit("mv s8, a4");
+            self.emit_load(LoadOp::Double, "s7", "a6", START);
+            self.emit_load(LoadOp::Double, "s6", "a6", LEN);
+            self.emit_add_immediate("s5", "a6", BUFFER);
         }
-        self.emit(format!("j {miss}"));
+        self.emit(format!("j {load}"));
+        self.emit_label(&next);
+        self.emit_add_immediate("a6", "a6", RUNTIME_EXACT_READ_CACHE_ENTRY_SIZE);
+        self.emit(format!("bltu a6, t3, {probe}"));
 
         self.emit_label(&miss);
         self.emit_load(LoadOp::Double, "t0", "a2", 0);
@@ -562,7 +567,6 @@ impl CodeGenerator {
             return;
         }
         let invalid = self.fresh_label("script_read_invalid_source");
-        let ready = self.fresh_label("script_read_source_ready");
         let failed = self.fresh_label("script_read_failed");
         let done = self.fresh_label("script_read_done");
         self.emit_stack_adjustment(-(FRAME as i64));
@@ -570,19 +574,7 @@ impl CodeGenerator {
         if byte {
             self.emit_stack_store("a1", OFFSET);
         }
-        self.emit_decode_source_view_to_t1_t2(&invalid);
-        for allowed in [
-            CKB_SOURCE_INPUT,
-            CKB_SOURCE_OUTPUT,
-            CKB_SOURCE_CELL_DEP,
-            CKB_SOURCE_GROUP_FLAG | CKB_SOURCE_INPUT,
-            CKB_SOURCE_GROUP_FLAG | CKB_SOURCE_OUTPUT,
-        ] {
-            self.emit(format!("li t0, {allowed}"));
-            self.emit(format!("beq t0, t2, {ready}"));
-        }
-        self.emit(format!("j {invalid}"));
-        self.emit_label(&ready);
+        self.emit_decode_cell_source_view(&invalid);
         let prefix = match field {
             CKB_CELL_FIELD_LOCK if !byte && self.context_reads.lock_prefix => Some((0, 2)),
             CKB_CELL_FIELD_TYPE if !byte && self.context_reads.type_prefix => Some((1, 3)),

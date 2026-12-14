@@ -197,6 +197,12 @@ call or an element ending at the payload boundary needs no readable word
 beyond that value. Schema-dependent addresses retain their layout checks.
 The [context read plan](CELLSCRIPT_BYTE_ACCESS.md#reusing-transaction-reads)
 applies the same full-extent rule to cached source ranges.
+In counted Cell scans, the frame allocator can reuse a dead scalar slot
+for a pointer to a fixed hash or a `u128`. Each payload retains its own
+storage. Liveness includes loop back edges, and the destination cannot
+overlap an operand that the emitter might read again. The allocator
+excludes borrows, external calls and unclassified operations from this
+layout.
 Wide bitwise expressions write both limbs into owned storage. Equality
 combines the differences between the two limbs, and ordering uses the
 borrow from full-width subtraction. Neither comparison needs a branch

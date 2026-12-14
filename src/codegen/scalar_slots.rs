@@ -1,4 +1,5 @@
-//! Deterministic scalar-only slot reuse. Any unclassified instruction, pointer,
+//! Reuse scalar slots and pointer slots of separately allocated fixed values.
+//! Any unclassified instruction, borrow,
 //! resource binding, external call or checked bounded-helper call retains the
 //! original function layout.
 //!
@@ -17,6 +18,13 @@ pub(super) fn allocate(
     abis: &HashMap<String, CallableAbi>,
     local_calls: &BTreeSet<String>,
 ) -> Option<BTreeMap<usize, usize>> {
+    // Counted Cell scans use scalar coordinates and non-escaping by-value
+    // arguments. The slot stores a word or a pointer. Fixed byte storage is
+    // owned separately by the frame and never aliases another buffer here.
+    let scan =
+        body.blocks.iter().flat_map(|block| &block.instructions).any(
+            |inst| matches!(inst, IrInstruction::Call { func, .. } if func.runtime_helper() == Some(RuntimeHelper::CkbCellCount)),
+        );
     if !body.cell_bindings.is_empty()
         || !body.consume_set.is_empty()
         || !body.read_refs.is_empty()
@@ -26,7 +34,7 @@ pub(super) fn allocate(
         || !body.bounded_collection_ops.is_empty()
         || !body.borrow_regions.is_empty()
         || !body.trusted_external_calls.is_empty()
-        || params.iter().any(|param| !scalar(&param.ty) || param.is_ref || param.is_read_ref)
+        || params.iter().any(|param| !slot_value(&param.ty, scan) || param.is_ref || param.is_read_ref)
     {
         return None;
     }
@@ -36,20 +44,20 @@ pub(super) fn allocate(
     for block in &body.blocks {
         let mut instructions = Vec::new();
         for instruction in &block.instructions {
-            let (uses, defs) = instruction_effect(instruction, abis, local_calls)?;
+            let (uses, defs) = instruction_effect(instruction, abis, local_calls, scan)?;
             variables.extend(uses.iter().chain(&defs).copied());
             instructions.push((uses, defs));
         }
         let mut terminal = Variables::new();
         let next = match &block.terminator {
             IrTerminator::Return(Some(value)) => {
-                operand(value, &mut terminal)?;
+                operand(value, &mut terminal, scan)?;
                 vec![]
             }
             IrTerminator::Return(None) => vec![],
             IrTerminator::Jump(next) => vec![next.0],
             IrTerminator::Branch { cond, then_block, else_block } => {
-                operand(cond, &mut terminal)?;
+                operand(cond, &mut terminal, scan)?;
                 vec![then_block.0, else_block.0]
             }
         };
@@ -73,7 +81,8 @@ pub(super) fn allocate(
         clique(&live, &mut interference);
         for (uses, defs) in instructions.iter().rev() {
             for defined in defs {
-                for other in &live {
+                // A multiword emitter can reread an operand during a definition.
+                for other in live.iter().chain(uses.iter().filter(|_| scan)) {
                     connect(*defined, *other, &mut interference);
                 }
             }
@@ -96,12 +105,17 @@ fn scalar(ty: &IrType) -> bool {
     matches!(ty, IrType::Bool | IrType::U8 | IrType::U16 | IrType::U32 | IrType::I32 | IrType::U64)
 }
 
-fn operand(value: &IrOperand, uses: &mut Variables) -> Option<()> {
+fn slot_value(ty: &IrType, scan: bool) -> bool {
+    scalar(ty) || (scan && matches!(ty, IrType::Hash | IrType::U128))
+}
+
+fn operand(value: &IrOperand, uses: &mut Variables, scan: bool) -> Option<()> {
     match value {
-        IrOperand::Var(var) if scalar(&var.ty) => {
+        IrOperand::Var(var) if slot_value(&var.ty, scan) => {
             uses.insert(var.id);
             Some(())
         }
+        IrOperand::Const(IrConst::U128(_) | IrConst::Hash(_)) if scan => Some(()),
         IrOperand::Const(IrConst::Unit | IrConst::Bool(_) | IrConst::U8(_) | IrConst::U16(_) | IrConst::U32(_) | IrConst::U64(_)) => {
             Some(())
         }
@@ -113,30 +127,60 @@ fn instruction_effect(
     instruction: &IrInstruction,
     abis: &HashMap<String, CallableAbi>,
     local_calls: &BTreeSet<String>,
+    scan: bool,
 ) -> Option<Effect> {
+    use RuntimeHelper::*;
     let mut uses = Variables::new();
     let dest = match instruction {
         IrInstruction::LoadConst { dest, value } => {
-            operand(&IrOperand::Const(value.clone()), &mut uses)?;
+            operand(&IrOperand::Const(value.clone()), &mut uses, scan)?;
             Some(dest)
         }
         IrInstruction::LoadVar { dest, .. } => Some(dest),
         IrInstruction::StoreVar { src, .. } => {
-            operand(src, &mut uses)?;
+            operand(src, &mut uses, scan)?;
             None
         }
         IrInstruction::Move { dest, src } => {
-            operand(src, &mut uses)?;
+            operand(src, &mut uses, scan)?;
             Some(dest)
         }
         IrInstruction::Unary { dest, operand: value, .. } => {
-            operand(value, &mut uses)?;
+            operand(value, &mut uses, scan)?;
             Some(dest)
         }
         IrInstruction::Binary { dest, left, right, .. } => {
-            operand(left, &mut uses)?;
-            operand(right, &mut uses)?;
+            operand(left, &mut uses, scan)?;
+            operand(right, &mut uses, scan)?;
             Some(dest)
+        }
+        IrInstruction::Call { dest, func, args }
+            if scan
+                && matches!(
+                    func.runtime_helper(),
+                    Some(
+                        CkbSourceInput
+                            | CkbSourceOutput
+                            | CkbSourceGroupInput
+                            | CkbSourceGroupOutput
+                            | CkbCellCount
+                            | CkbCellCapacity
+                            | CkbCellLockSize
+                            | CkbCellTypeSize
+                            | CkbCellHasType
+                            | CkbCellLockHash
+                            | CkbCellTypeHash
+                            | CkbCellDataSize
+                            | CkbCellDataU64Le
+                            | CkbCurrentScriptHash
+                            | CkbInputSinceAt
+                    )
+                ) =>
+        {
+            for arg in args {
+                operand(arg, &mut uses, scan)?;
+            }
+            dest.as_ref()
         }
         IrInstruction::Call { dest, func, args } => {
             let abi = func.function_symbol().and_then(|symbol| abis.get(symbol))?;
@@ -148,12 +192,12 @@ fn instruction_effect(
                 || !abi.type_hash_param_indices.is_empty()
                 || !abi.runtime_bound_param_indices.is_empty()
                 || !abi.bounded_plan_param_indices.is_empty()
-                || abi.params.iter().any(|param| !scalar(&param.ty) || param.is_ref || param.is_read_ref)
+                || abi.params.iter().any(|param| !slot_value(&param.ty, scan) || param.is_ref || param.is_read_ref)
             {
                 return None;
             }
             for arg in args {
-                operand(arg, &mut uses)?;
+                operand(arg, &mut uses, scan)?;
             }
             dest.as_ref()
         }
@@ -161,7 +205,7 @@ fn instruction_effect(
     };
     let mut defs = Variables::new();
     if let Some(dest) = dest {
-        if !scalar(&dest.ty) {
+        if !slot_value(&dest.ty, scan) {
             return None;
         }
         defs.insert(dest.id);

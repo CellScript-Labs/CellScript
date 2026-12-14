@@ -4,8 +4,8 @@ use super::super::{
 };
 use super::super::{
     cell_scan, CellScriptRuntimeError, CodeGenerator, LoadOp, StoreOp, CKB_CELL_FIELD_DATA_HASH, CKB_CELL_FIELD_OCCUPIED_CAPACITY,
-    CKB_INDEX_OUT_OF_BOUND, CKB_LENGTH_NOT_ENOUGH, CKB_ROLE_UNKNOWN, CKB_SOURCE_CELL_DEP, CKB_SOURCE_GROUP_FLAG, CKB_SOURCE_INPUT,
-    CKB_SOURCE_OUTPUT, CKB_SOURCE_VIEW_GROUP_OUTPUT, CKB_SOURCE_VIEW_OUTPUT, CKB_SOURCE_VIEW_SHIFT,
+    CKB_INDEX_OUT_OF_BOUND, CKB_LENGTH_NOT_ENOUGH, CKB_ROLE_UNKNOWN, CKB_SOURCE_CELL_DEP, CKB_SOURCE_VIEW_GROUP_OUTPUT,
+    CKB_SOURCE_VIEW_OUTPUT, CKB_SOURCE_VIEW_SHIFT,
 };
 
 impl CodeGenerator {
@@ -184,7 +184,6 @@ impl CodeGenerator {
         const RA: usize = 56;
         const FRAME: usize = 64;
         let invalid = self.fresh_label("cell_probe_invalid");
-        let ready = self.fresh_label("cell_probe_ready");
         // Keep the existing Type-presence helper's evidence labels stable.
         let scan = self.fresh_label("cell_probe_scan");
         let absent = self.fresh_label("cell_probe_absent");
@@ -193,21 +192,7 @@ impl CodeGenerator {
         let abi = self.runtime_abi();
         self.emit_stack_adjustment(-(FRAME as i64));
         self.emit_stack_store("ra", RA);
-        self.emit_decode_source_view_to_t1_t2(&invalid);
-        // This API counts Cells, not headers. Reject any decoded non-cell
-        // source rather than interpreting its first missing item as an empty set.
-        for source in [
-            CKB_SOURCE_INPUT,
-            CKB_SOURCE_OUTPUT,
-            CKB_SOURCE_CELL_DEP,
-            CKB_SOURCE_GROUP_FLAG | CKB_SOURCE_INPUT,
-            CKB_SOURCE_GROUP_FLAG | CKB_SOURCE_OUTPUT,
-        ] {
-            self.emit(format!("li t0, {source}"));
-            self.emit(format!("beq t0, t2, {ready}"));
-        }
-        self.emit(format!("j {invalid}"));
-        self.emit_label(&ready);
+        self.emit_decode_cell_source_view(&invalid);
         self.emit_stack_store("t2", SOURCE);
         if count {
             self.emit_cell_source_count_scan(

@@ -27,7 +27,14 @@ impl Helper {
 }
 
 impl Decoder<'_> {
-    pub(super) fn context_helper(&mut self, helper: Helper, hot: bool, ambient: bool, abort: u64) -> Result<(), CheckerError> {
+    pub(super) fn context_helper(
+        &mut self,
+        helper: Helper,
+        hot: bool,
+        ambient: bool,
+        input_hashes: bool,
+        abort: u64,
+    ) -> Result<(), CheckerError> {
         use Helper::*;
         let header = if hot { 72 } else { 24 };
         if helper == Capacity && ambient {
@@ -39,18 +46,15 @@ impl Decoder<'_> {
         self.cache_store(1, 2, (frame - 8) as u32)?;
         self.cache_decode_source(0)?;
         if !matches!(helper, Data | Capacity) {
-            for source in [1, 2, 3, 0x0100_0000_0000_0001, 0x0100_0000_0000_0002] {
-                self.constant(5, source)?;
-                self.cache_branch(0, 5, 7, 3)?;
-            }
-            self.cache_jump(0)?;
-            self.cache_label(3);
+            // The decoder above rejects all but the six SourceView tags.
+            self.li(5, 4)?;
+            self.cache_branch(0, 7, 5, 0)?;
         }
         if probe {
             self.cache_store(7, 2, 0)?;
         }
         match helper {
-            Count => self.count_prefix(header, hot, ambient)?,
+            Count => self.count_prefix(header, hot, ambient, ambient && input_hashes)?,
             Capacity => self.capacity_syscall()?,
             Presence => {
                 self.cache_store(6, 2, 8)?;
@@ -190,7 +194,7 @@ impl Decoder<'_> {
         self.register(0, 1, 5, 5, 6)?;
         self.add(16, 16, 5)
     }
-    fn count_prefix(&mut self, header: i32, hot: bool, ambient: bool) -> Result<(), CheckerError> {
+    fn count_prefix(&mut self, header: i32, hot: bool, ambient: bool, hashes: bool) -> Result<(), CheckerError> {
         if ambient {
             self.addi(16, 27, header + 312)?;
             self.cache_load(5, 16, 24)?;
@@ -202,6 +206,9 @@ impl Decoder<'_> {
             if hot {
                 self.invalidate_mirror()?;
             }
+            if hashes {
+                self.cache_store(0, 16, 16)?;
+            }
             for lane in 0..6 {
                 self.cache_store(0, 16, 56 + 40 * lane)?;
             }
@@ -212,25 +219,59 @@ impl Decoder<'_> {
             self.cache_label(8);
             self.capacity_lane_offset(false)?;
         }
+        if hashes {
+            self.li(30, 8)?;
+            self.li(15, 0)?;
+            self.cache_load(14, 2, 0)?;
+            self.li(5, 1)?;
+            self.cache_branch(1, 14, 5, 14)?;
+            self.li(30, 32)?;
+            self.li(15, 3)?;
+            self.cache_label(14);
+        }
         self.cache_store(0, 2, 8)?;
         self.cache_label(9);
-        self.li(5, 8)?;
-        self.cache_store(5, 2, 16)?;
+        if hashes {
+            self.cache_store(30, 2, 16)?;
+        } else {
+            self.li(5, 8)?;
+            self.cache_store(5, 2, 16)?;
+        }
         self.addi(10, 2, 24)?;
         self.addi(11, 2, 16)?;
         self.li(12, 0)?;
         self.cache_load(13, 2, 8)?;
-        self.cache_load(14, 2, 0)?;
-        self.li(15, 0)?;
+        if !hashes {
+            self.cache_load(14, 2, 0)?;
+            self.li(15, 0)?;
+        }
         self.constant(17, 2081)?;
         self.exact(0x73)?;
         self.li(5, 1)?;
         self.cache_branch(0, 10, 5, 11)?;
         self.cache_branch(1, 10, 0, 0)?;
         self.cache_load(5, 2, 16)?;
-        self.li(6, 8)?;
-        self.cache_branch(1, 5, 6, 0)?;
-        self.cache_load(5, 2, 8)?;
+        if hashes {
+            self.cache_branch(1, 5, 30, 0)?;
+            self.cache_load(5, 2, 8)?;
+            self.cache_branch(0, 15, 0, 15)?;
+            self.li(6, 2)?;
+            self.cache_branch(7, 5, 6, 12)?;
+            // The two 32-byte blocks occupy the payloads of lanes 0 and 3.
+            self.li(6, 120)?;
+            self.register(0, 1, 6, 5, 6)?;
+            self.add(6, 16, 6)?;
+            for off in (0..32).step_by(8) {
+                self.cache_load(7, 2, 24 + off)?;
+                self.cache_store(7, 6, 64 + off as u32)?;
+            }
+            self.cache_jump(12)?;
+            self.cache_label(15);
+        } else {
+            self.li(6, 8)?;
+            self.cache_branch(1, 5, 6, 0)?;
+            self.cache_load(5, 2, 8)?;
+        }
         if ambient {
             self.li(6, 4)?;
             self.cache_branch(7, 5, 6, 12)?;
@@ -249,11 +290,21 @@ impl Decoder<'_> {
         if !ambient {
             return Ok(());
         }
+        if hashes {
+            self.cache_branch(0, 15, 0, 16)?;
+            self.cache_store(10, 16, 16)?;
+            self.cache_jump(17)?;
+            self.cache_label(16);
+        }
         self.li(5, 4)?;
         self.cache_branch(7, 10, 5, 13)?;
         self.addi(5, 10, 0)?;
         self.cache_label(13);
-        self.cache_store(5, 16, 56)
+        self.cache_store(5, 16, 56)?;
+        if hashes {
+            self.cache_label(17);
+        }
+        Ok(())
     }
     fn capacity_hit(&mut self, header: i32) -> Result<(), CheckerError> {
         self.addi(16, 27, header + 312)?;

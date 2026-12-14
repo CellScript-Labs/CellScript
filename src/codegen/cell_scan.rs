@@ -1,10 +1,12 @@
-//! Complete capacity-field scans shared by source cardinality and bounded
+//! Complete fixed-field scans shared by source cardinality and bounded
 //! selection lowering. A missing Type field must never terminate this scan.
 
 use super::*;
 
 // Six SourceView tags, each with a published length and four capacities.
-// The header-dep lane is never populated. A way evicted by ordinary reads
+// In hash mode the transaction Input and unused HeaderDep lanes instead
+// hold one Lock hash each. Both capacity lengths stay zero. Offset 16
+// then holds the completed Input count. A way evicted by ordinary reads
 // must be reinitialized before the next complete scan.
 const CAPACITY_KIND: u64 = 5;
 const PREFIX: usize = 4;
@@ -43,6 +45,9 @@ impl CodeGenerator {
                 self.emit("li s10, 0");
                 self.emit_label(&keep);
             }
+            if self.context_reads.input_hashes {
+                self.emit_store(StoreOp::Double, "zero", "a6", 16);
+            }
             for i in 0..LANES {
                 self.emit_store(StoreOp::Double, "zero", "a6", 56 + i * STRIDE);
             }
@@ -61,6 +66,41 @@ impl CodeGenerator {
         self.emit(format!("li t1, {STRIDE}"));
         self.emit("mul t0, t0, t1");
         self.emit("add a6, a6, t0");
+    }
+
+    // a0 is the complete tagged coordinate and a1 points to the caller's
+    // 32-byte output. Preserve the ordinary call arguments on every miss.
+    pub(super) fn emit_scanned_lock_hash_hit(&mut self) {
+        let miss = self.fresh_label("input_hash_miss");
+        self.emit(format!("beqz a1, {miss}"));
+        self.emit(format!("beqz a2, {miss}"));
+        self.emit("srli t0, a0, 32");
+        self.emit(format!("li t1, {CKB_SOURCE_VIEW_INPUT}"));
+        self.emit(format!("bne t0, t1, {miss}"));
+        self.emit("slli t0, a0, 32");
+        self.emit("srli t0, t0, 32");
+        self.emit("li t1, 2");
+        self.emit(format!("bgeu t0, t1, {miss}"));
+        self.emit_add_immediate("a6", "s11", self.exact_read_cache_header_size() + RUNTIME_EXACT_READ_CACHE_ENTRY_SIZE);
+        self.emit_load(LoadOp::Double, "t1", "a6", 24);
+        self.emit(format!("beqz t1, {miss}"));
+        self.emit_load(LoadOp::Double, "t1", "a6", 32);
+        self.emit(format!("li t2, {CAPACITY_KIND}"));
+        self.emit(format!("bne t1, t2, {miss}"));
+        self.emit_load(LoadOp::Double, "t1", "a6", 16);
+        self.emit(format!("bgeu t0, t1, {miss}"));
+        self.emit(format!("li t1, {}", 3 * STRIDE));
+        self.emit("mul t0, t0, t1");
+        self.emit("add t0, a6, t0");
+        for offset in (0..32).step_by(8) {
+            self.emit_load(LoadOp::Double, "t1", "t0", 64 + offset);
+            self.emit_store(StoreOp::Double, "t1", "a1", offset);
+        }
+        self.emit("li t0, 32");
+        self.emit_store(StoreOp::Double, "t0", "a2", 0);
+        self.emit("li a0, 0");
+        self.emit("ret");
+        self.emit_label(&miss);
     }
 
     pub(super) fn emit_scanned_capacity_hit(&mut self) {
@@ -93,27 +133,67 @@ impl CodeGenerator {
         if capacities {
             self.capacity_lane(None);
         }
+        let hashes = capacities && self.context_reads.input_hashes;
+        let published = self.fresh_label("scan_published");
+        if hashes {
+            // Both fields exist for every Cell. Only a complete Input
+            // scan can publish hashes. Other sources still use capacity.
+            let ready = self.fresh_label("scan_field_ready");
+            self.emit("li t5, 8");
+            self.emit(format!("li a5, {CKB_CELL_FIELD_CAPACITY}"));
+            self.emit_stack_load("a4", frame.source);
+            self.emit(format!("li t0, {CKB_SOURCE_INPUT}"));
+            self.emit(format!("bne a4, t0, {ready}"));
+            self.emit("li t5, 32");
+            self.emit(format!("li a5, {CKB_CELL_FIELD_LOCK_HASH}"));
+            self.emit_label(&ready);
+        }
         self.emit_stack_store("zero", frame.index);
         self.emit_label(&scan);
-        self.emit("li t0, 8");
-        self.emit_stack_store("t0", frame.length);
+        if hashes {
+            self.emit_stack_store("t5", frame.length);
+        } else {
+            self.emit("li t0, 8");
+            self.emit_stack_store("t0", frame.length);
+        }
         self.emit_sp_addi("a0", frame.buffer);
         self.emit_sp_addi("a1", frame.length);
         self.emit("li a2, 0");
         self.emit_stack_load("a3", frame.index);
-        self.emit_stack_load("a4", frame.source);
-        self.emit(format!("li a5, {CKB_CELL_FIELD_CAPACITY}"));
+        if !hashes {
+            self.emit_stack_load("a4", frame.source);
+            self.emit(format!("li a5, {CKB_CELL_FIELD_CAPACITY}"));
+        }
         self.emit(format!("li a7, {}", self.runtime_abi().load_cell_by_field));
         self.emit("ecall");
         self.emit(format!("li t0, {CKB_INDEX_OUT_OF_BOUND}"));
         self.emit(format!("beq a0, t0, {end}"));
         self.emit(format!("bnez a0, {invalid}"));
         self.emit_stack_load("t0", frame.length);
-        self.emit("li t1, 8");
-        self.emit(format!("bne t0, t1, {invalid}"));
+        if hashes {
+            self.emit(format!("bne t0, t5, {invalid}"));
+        } else {
+            self.emit("li t1, 8");
+            self.emit(format!("bne t0, t1, {invalid}"));
+        }
         self.emit_stack_load("t0", frame.index);
         if capacities {
             let skip = self.fresh_label("capacity_skip");
+            if hashes {
+                let capacity = self.fresh_label("scan_capacity");
+                self.emit(format!("beqz a5, {capacity}"));
+                self.emit("li t1, 2");
+                self.emit(format!("bgeu t0, t1, {skip}"));
+                self.emit(format!("li t1, {}", 3 * STRIDE));
+                self.emit("mul t1, t0, t1");
+                self.emit("add t1, a6, t1");
+                for offset in (0..32).step_by(8) {
+                    self.emit_stack_load("t2", frame.buffer + offset);
+                    self.emit_store(StoreOp::Double, "t2", "t1", 64 + offset);
+                }
+                self.emit(format!("j {skip}"));
+                self.emit_label(&capacity);
+            }
             self.emit(format!("li t1, {PREFIX}"));
             self.emit(format!("bgeu t0, t1, {skip}"));
             self.emit("slli t1, t0, 3");
@@ -133,12 +213,22 @@ impl CodeGenerator {
         self.emit_label(&end);
         self.emit_stack_load("a0", frame.index);
         if capacities {
+            if hashes {
+                let capacity = self.fresh_label("publish_capacity");
+                self.emit(format!("beqz a5, {capacity}"));
+                self.emit_store(StoreOp::Double, "a0", "a6", 16);
+                self.emit(format!("j {published}"));
+                self.emit_label(&capacity);
+            }
             let publish = self.fresh_label("capacity_publish");
             self.emit(format!("li t0, {PREFIX}"));
             self.emit(format!("bgeu a0, t0, {publish}"));
             self.emit("mv t0, a0");
             self.emit_label(&publish);
             self.emit_store(StoreOp::Double, "t0", "a6", 56);
+            if hashes {
+                self.emit_label(&published);
+            }
         }
     }
 }

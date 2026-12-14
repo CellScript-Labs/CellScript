@@ -140,6 +140,14 @@ impl CodeGenerator {
         self.emit_label(&done);
     }
 
+    // The closed SourceView decoder admits exactly six tags. HeaderDep
+    // is the only one without a Cell. Preserve the decoded index in t1.
+    pub(super) fn emit_decode_cell_source_view(&mut self, invalid: &str) {
+        self.emit_decode_source_view_to_t1_t2(invalid);
+        self.emit(format!("li t0, {CKB_SOURCE_HEADER_DEP}"));
+        self.emit(format!("beq t2, t0, {invalid}"));
+    }
+
     pub(super) fn emit_decode_input_source_view_to_t1_t2(&mut self, invalid_label: &str) {
         let done = self.fresh_label("input_source_view_decoded");
         self.emit_decode_source_view_to_t1_t2(invalid_label);
@@ -221,6 +229,9 @@ impl CodeGenerator {
         const RA_OFFSET: usize = 56;
         const FRAME_SIZE: usize = align_frame(RA_OFFSET + 8);
 
+        if field_id == super::super::CKB_CELL_FIELD_LOCK_HASH && self.context_reads.capacities && self.context_reads.input_hashes {
+            self.emit_scanned_lock_hash_hit();
+        }
         let invalid = self.fresh_label("cell_hash_source_invalid");
         let bad_output = self.fresh_label("cell_hash_output_invalid");
         let failed = self.fresh_label("cell_hash_load_failed");

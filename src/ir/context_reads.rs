@@ -11,6 +11,7 @@ pub(crate) struct ContextReadPlan {
     pub lock_prefix: bool,
     pub type_prefix: bool,
     pub type_hash: bool,
+    pub input_hashes: bool,
     pub capacities: bool,
 }
 
@@ -25,6 +26,7 @@ impl ContextReadPlan {
         let mut type_size = false;
         let mut type_presence = false;
         let mut type_hash = false;
+        let mut lock_hashes = 0;
         let mut count = false;
         let mut capacity = false;
         let mut capacity_property = false;
@@ -53,6 +55,7 @@ impl ContextReadPlan {
                     Some(RuntimeHelper::CkbCellTypeSize) => type_size = true,
                     Some(RuntimeHelper::CkbCellHasType) => type_presence = true,
                     Some(RuntimeHelper::CkbCellTypeHash) => type_hash = true,
+                    Some(RuntimeHelper::CkbCellLockHash) => lock_hashes += 1,
                     Some(RuntimeHelper::CkbCellCount) => count = true,
                     Some(RuntimeHelper::CkbCellCapacity) => {
                         capacity = true;
@@ -68,6 +71,7 @@ impl ContextReadPlan {
             lock_prefix: lock_size && lock_byte,
             type_prefix: type_size && type_byte,
             type_hash: type_presence && type_hash,
+            input_hashes: lock_hashes >= 2,
             capacities: count && capacity && !capacity_property && !(type_size && type_byte),
         }
     }

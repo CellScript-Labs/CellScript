@@ -76,10 +76,14 @@ fn exact_cached_reads_bind_initialization_regions_and_complete_helper_bodies() {
                 0x33 => 1 << 20,
                 _ => continue,
             };
-            let mut changed = valid.clone();
-            changed.replace_machine_word(instruction.address, word ^ mask);
-            assert!(changed.check().is_err(), "cache hot={hot} mutation accepted at {:#x}", instruction.address);
-            mutations += 1;
+            // The four ways share one probe loop. Check the source register
+            // as well as the condition, offset or second operand at each site.
+            for flip in [mask, 1 << 15] {
+                let mut changed = valid.clone();
+                changed.replace_machine_word(instruction.address, word ^ flip);
+                assert!(changed.check().is_err(), "cache hot={hot} mutation {flip:#x} accepted at {:#x}", instruction.address);
+                mutations += 1;
+            }
         }
         assert!(mutations > 180);
         let entry = valid
@@ -922,6 +926,7 @@ module context_proof;
 pub action verify() -> u64 {{
     let first = source::input(0);
     require ckb::cell_count(first) > 0;
+    require ckb::cell_lock_hash(first) != ckb::cell_lock_hash(source::input(1));
     require ckb::cell_capacity(first) > 0;
     require ckb::cell_has_type(first);
     require ckb::cell_type_hash(first) != Hash::zero();
@@ -943,7 +948,7 @@ pub action verify() -> u64 {{
         );
         valid.check().unwrap();
         let elf = parse_elf(&valid.artifact, CheckerBudgets::default().instructions).unwrap();
-        for name in ["lock_size", "data_size", "has_type", "count", "capacity"] {
+        for name in ["lock_size", "data_size", "has_type", "count", "capacity", "lock_hash"] {
             let owner = format!("runtime:__ckb_cell_{name}");
             let blocks = valid.record.blocks.iter().filter(|block| block.owner_entry == owner).collect::<Vec<_>>();
             let words = elf
@@ -952,6 +957,16 @@ pub action verify() -> u64 {{
                 .filter(|word| blocks.iter().any(|block| block.range.contains(word.address)))
                 .collect::<Vec<_>>();
             let address = words.iter().find(|word| word.word & 0xfffff == (27 << 15) | (16 << 7) | 0x13).unwrap();
+            if name == "count" {
+                // The only alternate probe field is LockHash. Its full width
+                // and the 120-byte stride separating hash slots are fixed.
+                for instruction in [0x00300793, 0x02000f13, 0x07800313] {
+                    let site = words.iter().find(|word| word.word == instruction).unwrap();
+                    let mut changed = valid.clone();
+                    changed.replace_machine_word(site.address, site.word ^ (1 << 20));
+                    assert!(changed.check().is_err());
+                }
+            }
             let syscall = words.iter().find(|word| word.word == 0x73).unwrap();
             let status = words.iter().find(|word| word.address > syscall.address && word.word & 0x7f == 0x63).unwrap();
             let publish =

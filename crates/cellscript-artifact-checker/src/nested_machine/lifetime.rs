@@ -1450,6 +1450,14 @@ impl Proof<'_> {
                             || script_hash_fields::kind(&callee).is_some()
                             || callee == out_point_hash::OWNER
                         {
+                            if callee == "runtime:__ckb_cell_lock_hash"
+                                && self.cache.as_ref().is_some_and(|cache| cache.scanned_hashes)
+                            {
+                                let pointer = state.registers[27];
+                                if self.cache_call(&mut state, pointer, frame, &non_cache_protected, pc)? {
+                                    self.cache_borrowers.insert(owner.to_string());
+                                }
+                            }
                             if !self.done.contains(&callee) {
                                 if let Some(field) = hash_fields::field(&callee) {
                                     hash_fields::validate(self.record, self.elf, &callee, field)?;

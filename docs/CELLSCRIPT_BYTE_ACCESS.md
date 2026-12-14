@@ -164,12 +164,19 @@ ProofPlan obligations are unchanged.
 | Lock or Type Script size | Up to 256 bytes from the beginning of the serialized Script, including its header |
 | Cell data size with a leading word reader | Up to 16 bytes of data, with the full reported length returned to the caller |
 | Type presence | The complete 32-byte Type hash after a successful width check |
-| Complete Cell count | Capacity of up to the first four Cells per source after reaching the end of the source |
+| Complete Cell count | Capacities of up to the first four Cells per source, or the first two Lock hashes for transaction inputs |
 
 These are optimization limits. Longer Scripts, Cells and scans retain
 their original bounds. The count always probes the end of the source.
-Its capacity entries share space with the Type Script window and are
-disabled when that window is planned. Typed properties with dedicated
+Scan results share space with the Type Script window and are disabled
+when that window is planned. In an eligible capacity scan plan with at
+least two Lock hash call sites, the transaction input count reads the
+32-byte Lock hash at each index. Only the first two hashes are retained.
+Both Capacity and Lock hash are present on every Cell. A short field or
+failed read cannot publish a partial scan. The shared Lock hash helper
+checks the source, index, cache kind and completed count before copying.
+Other sources, including group inputs, keep the capacity probe.
+Typed properties with dedicated
 machine contracts retain their own reads. A missing Type invalidates the
 presence slot. It cannot produce a zero or stale hash.
 

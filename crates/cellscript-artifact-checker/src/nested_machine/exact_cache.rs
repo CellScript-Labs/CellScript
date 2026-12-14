@@ -11,6 +11,7 @@ pub(super) struct Checked {
     pub hot: bool,
     pub wrappers: BTreeSet<String>,
     pub ambient: BTreeSet<String>,
+    pub scanned_hashes: bool,
 }
 
 impl Checked {
@@ -24,6 +25,42 @@ impl Checked {
     pub fn bytes(&self) -> i64 {
         self.header() + WAYS * ENTRY_BYTES
     }
+}
+
+fn repeated_lock_hashes(record: &VerifiedLoweringRecord) -> bool {
+    record
+        .typed_semantics
+        .entries
+        .iter()
+        .flat_map(|e| &e.blocks)
+        .flat_map(|b| &b.operations)
+        .filter_map(|op| op.call.as_ref())
+        .filter(|call| call.target == "__ckb_cell_lock_hash")
+        .take(2)
+        .count()
+        == 2
+}
+
+// The count helper must pass the full independent grammar in validate().
+// Select the matching hash-reader contract from its actual cache binding.
+pub(super) fn scanned_hash_header(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Result<Option<i32>, CheckerError> {
+    if !repeated_lock_hashes(record) || !record.entries.iter().any(|entry| entry.id == "runtime:__ckb_cell_count") {
+        return Ok(None);
+    }
+    let (start, end) = extent(record, "runtime:__ckb_cell_count")?;
+    if !elf
+        .instructions
+        .iter()
+        .any(|inst| (start..end).contains(&inst.address) && inst.word & 0xfffff == (27 << 15) | (16 << 7) | 0x13)
+    {
+        return Ok(None);
+    }
+    if !record.entries.iter().any(|entry| wrapper(&entry.id).is_some()) {
+        return Err(invalid("input hash reader lacks an exact cache"));
+    }
+    let (entry, _) = extent(record, "runtime:__cellscript_exact_read_cached")?;
+    let hot = elf.instructions.iter().any(|inst| inst.address == entry && inst.word & 0x7f == 0x63);
+    Ok(Some(if hot { 72 } else { 24 }))
 }
 
 fn wrapper(owner: &str) -> Option<(u32, u32)> {
@@ -75,7 +112,7 @@ pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf, abort: 
     let mut c = Decoder { pc: start, words: &words, targets: &targets, labels: BTreeMap::new(), branches: Vec::new() };
     c.cache_body(hot, abort)?;
     finish(&c, elf, start, end)?;
-    let mut checked = Checked { hot, wrappers: BTreeSet::new(), ambient: BTreeSet::new() };
+    let mut checked = Checked { hot, scanned_hashes: false, wrappers: BTreeSet::new(), ambient: BTreeSet::new() };
     for (entry, (width, kind)) in wrappers {
         let (begin, end) = extent(record, &entry.id)?;
         let mut c = Decoder { pc: begin, words: &words, targets: &targets, labels: BTreeMap::new(), branches: Vec::new() };
@@ -83,6 +120,7 @@ pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf, abort: 
         finish(&c, elf, begin, end)?;
         checked.wrappers.insert(entry.id.clone());
     }
+    let input_hashes = repeated_lock_hashes(record);
     for entry in &record.entries {
         let Some(helper) = context::Helper::for_entry(&entry.id) else { continue };
         let (begin, end) = extent(record, &entry.id)?;
@@ -90,13 +128,14 @@ pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf, abort: 
         // contract, including when an edited body no longer refers to s11.
         let ambient = words.range(begin..end).any(|(_, word)| word & 0xfffff == (27 << 15) | (16 << 7) | 0x13);
         let mut c = Decoder { pc: begin, words: &words, targets: &targets, labels: BTreeMap::new(), branches: Vec::new() };
-        c.context_helper(helper, hot, ambient, abort)
+        c.context_helper(helper, hot, ambient, input_hashes, abort)
             .and_then(|()| finish(&c, elf, begin, end))
             .map_err(|err| invalid(format!("context helper {} at {:#x}: {err}", entry.id, c.pc)))?;
         if ambient {
             checked.ambient.insert(entry.id.clone());
         }
     }
+    checked.scanned_hashes = input_hashes && checked.ambient.contains("runtime:__ckb_cell_count");
     Ok(Some(checked))
 }
 
@@ -177,7 +216,7 @@ impl Decoder<'_> {
         Ok(())
     }
     fn cache_body(&mut self, hot: bool, abort: u64) -> Result<(), CheckerError> {
-        // Labels 0..19 are the fixed CFG; 20..23 are the four way misses;
+        // Labels 0..19 are the fixed CFG; 20..21 bind the four-way scan;
         // 40..41 belong to the independent source-tag decoder.
         if hot {
             self.cache_hot_hit(0, 13)?;
@@ -191,22 +230,23 @@ impl Decoder<'_> {
         }
         let header = if hot { 72 } else { 24 };
         self.cache_label(0);
-        for way in 0..4 {
-            self.addi(16, 12, header + way * 312)?;
-            self.cache_hit(20 + way as u8)?;
-            self.cache_store(16, 12, 8)?;
-            if hot {
-                self.addi(26, 16, 0)?;
-                self.addi(25, 10, 0)?;
-                self.addi(24, 14, 0)?;
-                self.cache_load(23, 16, 8)?;
-                self.cache_load(22, 16, 16)?;
-                self.addi(21, 16, 56)?;
-            }
-            self.cache_jump(12)?;
-            self.cache_label(20 + way as u8);
+        self.addi(16, 12, header)?;
+        self.addi(28, 16, 4 * 312)?;
+        self.cache_label(20);
+        self.cache_hit(21)?;
+        self.cache_store(16, 12, 8)?;
+        if hot {
+            self.addi(26, 16, 0)?;
+            self.addi(25, 10, 0)?;
+            self.addi(24, 14, 0)?;
+            self.cache_load(23, 16, 8)?;
+            self.cache_load(22, 16, 16)?;
+            self.addi(21, 16, 56)?;
         }
-        self.cache_jump(1)?;
+        self.cache_jump(12)?;
+        self.cache_label(21);
+        self.addi(16, 16, 312)?;
+        self.cache_branch(6, 16, 28, 20)?;
         self.cache_label(1);
         self.cache_load(5, 12, 0)?;
         self.addi(6, 5, 1)?;
