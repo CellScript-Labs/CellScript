@@ -13,6 +13,15 @@ supply the donation rows. A third fixture gives each word a distinct
 value with its high bit set. The reader starts three bytes into the
 witness so a mistaken absolute offset or alignment assumption is visible.
 
+The complete SDK tapes exercise a second coordinate. Two wallets precede
+the rows, with a payment in the first Ordered row and a donation to pool
+zero in the first Multi row. The second row is the same swap on both
+paths. It starts at byte 168 in Ordered and 288 in Multi. Multi appends
+pool one. One step proof follows each swap. Both programs must select
+absolute witness two after two decoys, return the quoted tick and fill,
+and stop logical reads at the proof boundary. The physical cache window
+may contain part of the proof.
+
 | Field | Offset in row | Encoded bytes | Business value |
 | --- | ---: | ---: | --- |
 | kind, owner, selector, recipient | 0, 8, 16, 24 | 8 each | u64 |

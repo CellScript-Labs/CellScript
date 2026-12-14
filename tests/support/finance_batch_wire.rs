@@ -122,14 +122,18 @@ fn compile(body: &str, diagnostics: CompilerDiagnostics) -> CompileResult {
 }
 
 fn compile_with_declarations(declarations: &str, body: &str, diagnostics: CompilerDiagnostics) -> CompileResult {
+    compile_at(declarations, body, diagnostics, 0, 3)
+}
+
+fn compile_at(declarations: &str, body: &str, diagnostics: CompilerDiagnostics, index: usize, base: usize) -> CompileResult {
     let source = format!(
         "module witness_wire;
 error Decode {{ Short = 111, First = 112, }}
 {WIRE}
 {declarations}
 pub action verify() {{
-    let tape = source::input(0);
-    let base: u64 = 3;
+    let tape = source::input({index});
+    let base: u64 = {base};
     {body}
 }}"
     );
@@ -212,6 +216,16 @@ fn observe(result: &CompileResult, row: &[u8], offsets: &[u64]) -> PathObservati
 }
 
 fn observe_path(result: &CompileResult, row: &[u8], offsets: &[u64], outcome: Outcome) -> PathObservation {
+    observe_witness(result, &fixture(row), 0, offsets, outcome)
+}
+
+fn observe_witness(
+    result: &CompileResult,
+    fixture: &ckb_script_runner::CkbVmFixture,
+    index: usize,
+    offsets: &[u64],
+    outcome: Outcome,
+) -> PathObservation {
     let (exit, failed) = match outcome {
         Outcome::Returned(status) => (status, None),
         Outcome::ShortWord(offset) => (i8::try_from(CellScriptRuntimeError::SyscallFailed.code()).unwrap(), Some(offset)),
@@ -228,16 +242,15 @@ fn observe_path(result: &CompileResult, row: &[u8], offsets: &[u64], outcome: Ou
         .unwrap();
     let reads = Rc::new(RefCell::new(Reads::default()));
     let log = reads.clone();
-    let fixture = fixture(row);
-    let witness = fixture.witnesses[0].clone();
+    let witness = fixture.witnesses[index].clone();
     let mut pending_load: Option<(u64, u64, u64, u64)> = None;
     let mut pending_word: Option<(u64, u64)> = None;
     let (execution, trace) = ckb_script_runner::execute_cellscript_script_with_observer(
         &result.artifact_bytes,
-        &fixture,
+        fixture,
         |tx, _| tx,
         |ctx, tx, script| {
-            assert_eq!(tx.witnesses().get(0).unwrap().raw_data(), witness);
+            assert_eq!(tx.witnesses().get(index).unwrap().raw_data(), witness);
             cost_trace::with_root_observer(
                 Box::new(move |vm, pc| {
                     let regs: [u64; 32] = vm.registers().try_into().unwrap();
@@ -281,7 +294,7 @@ fn observe_path(result: &CompileResult, row: &[u8], offsets: &[u64], outcome: Ou
                             assert!(log.borrow_mut().termination.replace(termination).is_none());
                             return;
                         }
-                        assert_eq!((regs[14], regs[13]), (1, 0), "absolute input zero");
+                        assert_eq!((regs[14], regs[13]), (1, index as u64), "absolute witness coordinate");
                         let bytes = vm.memory_mut().load_bytes(regs[11], 8).unwrap();
                         let count = u64::from_le_bytes(bytes.as_ref().try_into().unwrap());
                         pending_load = Some((regs[10], regs[11], regs[12], count));
@@ -506,6 +519,78 @@ fn wire_rows_match_sdk_and_handwritten_machine_reads() {
             assert_eq!(hand.artifact_bytes.len(), typed.artifact_bytes.len(), "wire ELF size for {} bytes", row.len());
             assert_eq!(observe(&hand, &row, &offsets), observe(&typed, &row, &offsets));
             compare_short_words(&hand, &typed, &row, &offsets, |before, after| assert_eq!(before, after));
+        }
+    }
+}
+
+#[test]
+fn second_swap_in_full_sdk_tapes_uses_the_trailing_witness_and_stops_before_proofs() {
+    use super::{
+        concentrated_settlement::STEP_BYTES,
+        concentrated_swaps::{Amount, Direction, Request},
+    };
+
+    let request = Request {
+        direction: Direction::BToA,
+        amount: Amount::ExactInput { gross: 12, minimum_output: 1 },
+        price_limit: price_at_tick(4140).unwrap(),
+        fee_bps: 30,
+        step_limit: 1,
+    };
+    let m = market(9);
+    let single = ordered::prepare(
+        m.pool,
+        m.balances,
+        m.index,
+        m.fee,
+        &[[100; 2]; 2],
+        &[
+            ordered::Operation { owner: 0, action: ordered::Action::Pay { recipient: 1, asset: ordered::AssetSide::B, amount: 7 } },
+            ordered::Operation { owner: 1, action: ordered::Action::Swap(request) },
+        ],
+    )
+    .unwrap();
+    let multiple = multi::prepare(
+        vec![market(8), market(9)],
+        vec![vec![100; 2]; 2],
+        &[
+            multi::Operation { owner: 0, action: multi::Action::Donate { pool: 0, amounts: [23, 41] } },
+            multi::Operation { owner: 1, action: multi::Action::Swap { pool: 1, request } },
+        ],
+    )
+    .unwrap();
+    // Two wallets with two u128 balances each. Multi also encodes two
+    // asset hashes and the two asset indices of each of two pools.
+    let wallets = 2 * 2 * 16;
+    let ordered_base = 8 + wallets + ordered::OPERATION_BYTES;
+    let multi_base = multi::HEADER_BYTES + 2 * 32 + 2 * 2 * 8 + wallets + multi::ROW_BYTES;
+    assert_eq!(&single.tape[..8], b"CSBATCH1");
+    assert_eq!(&multiple.tape[..8], b"CSBATCH2");
+    let shared = &single.tape[ordered_base..ordered_base + ordered::OPERATION_BYTES];
+    assert_eq!(&multiple.tape[multi_base..multi_base + ordered::OPERATION_BYTES], shared);
+    assert_eq!(word(&multiple.tape, multi_base + 96), 1);
+    assert_eq!([word(shared, 0), word(shared, 8), word(shared, 16)], [0, 1, 1]);
+    assert_eq!([word(shared, 32), word(shared, 40)], [12, 1]);
+    assert_eq!(&shared[48..64], &request.price_limit.to_le_bytes());
+    assert_eq!(word(shared, 64), single.successor.tick);
+    assert_eq!(word(shared, 72), 1);
+    assert_eq!([word(shared, 80), word(shared, 88)], single.trades[0]);
+
+    for (tape, base, width) in [(single.tape, ordered_base, ordered::OPERATION_BYTES), (multiple.tape, multi_base, multi::ROW_BYTES)] {
+        assert_eq!(tape.len(), base + width + STEP_BYTES);
+        let row = &tape[base..base + width];
+        let offsets: Vec<_> = (base as u64..(base + width) as u64).step_by(8).collect();
+        // Absolute witness 2 is outside the input list. Neither ordinary
+        // input's witness may satisfy a read from the trailing tape.
+        let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 2, 1);
+        fixture.witnesses = vec![Bytes::from(vec![0; tape.len()]), Bytes::from(vec![1; tape.len()]), Bytes::copy_from_slice(&tape)];
+        for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+            let measure = |manual| {
+                let reader = compile_at("", &check_row(row, manual), diagnostics, 2, base);
+                let path = observe_witness(&reader, &fixture, 2, &offsets, Outcome::Returned(0));
+                (reader.artifact_bytes.len(), path)
+            };
+            assert_eq!(measure(true), measure(false), "full {width}-byte row at {base} {diagnostics}");
         }
     }
 }
