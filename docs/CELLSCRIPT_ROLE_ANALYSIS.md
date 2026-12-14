@@ -125,6 +125,17 @@ control flow and successful validation require independent group execution.
 The application must bind the operation in its Scripts as well.
 
 The rule verifies the declared result against concrete transaction bytes.
+Both participants need a named claim for their actual deployment CellDep.
+For each successful rule, `produced[rule_name]` records the closed role,
+schema, absolute output index, byte length and prefixed CKB BLAKE2b-256
+hash of the complete output payload. Each participant includes its original
+role reference, exact handle hash, complete Script hash, absolute CellDep
+index and zero-based `access_index` into the selected entry's
+`ckb_runtime_accesses`. For the producer this identifies the aligned
+create. For the reader it identifies the first matching static
+`LOAD_CELL_DATA` site. A site ordinal is local to that admitted artifact.
+It does not indicate which branch ran.
+
 The producer's reviewed behavior, external code semantics and the live
 contents of a CellDep require separate evidence. A closed binding alone
 cannot establish a result from an opaque binary. An application that needs
@@ -156,7 +167,7 @@ can be checked even when the producer has no CellScript artifact.
 
 The report records each successful observation under `derived_type_ids`
 by rule name. Any conflict or an unresolved check other than RC302 clears
-these observations. An external Lock or Type retains RC302 even when the
+both `produced` and `derived_type_ids`. An external Lock or Type retains RC302 even when the
 identifier is known. Resolving the identifier grants no typed data claim,
 payment credit, authorization, evidence of live code or guarantee about
 external program behavior.
@@ -192,7 +203,7 @@ execution and the live code dependencies require separate evidence.
 
 ## Diagnostics and evidence
 
-The `cellscript-role-analysis-v2` report includes the checked bundle,
+The `cellscript-role-analysis-v3` report includes the checked bundle,
 a commitment to the named rules, a verdict, conflicts and unknowns.
 The ordinary bundle retains claims, entry and source-map hashes, ProofPlan
 validation and checker reports. Each diagnostic points to a physical key or

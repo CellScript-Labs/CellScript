@@ -6,6 +6,7 @@ mod producer;
 mod witness;
 use cellscript_artifact_checker::effect_facts::{ContextSource, EffectFacts};
 pub use identity::{DerivedTypeId, TypeIdObservation};
+pub use producer::{ProducedObservation, ResultParticipant};
 pub use witness::{WitnessExpectation, WitnessRead};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -68,6 +69,7 @@ pub struct Analysis {
     pub schema: &'static str,
     pub verdict: Verdict,
     pub rules_hash: String,
+    pub produced: BTreeMap<String, ProducedObservation>,
     pub derived_type_ids: BTreeMap<String, TypeIdObservation>,
     pub bundle: ProtocolBundleReport,
     pub conflicts: Vec<ProtocolBundleConflict>,
@@ -145,9 +147,9 @@ impl ProtocolBundleVerifier {
         let mut conflicts = report.conflicts.clone();
         let bundle = &report.bundle;
         assess_groups(bundle, &mut conflicts, &mut unknown);
-        let mut derived_type_ids = assess_rules(bundle, rules, &projections, &mut conflicts, &mut unknown)?;
+        let mut observations = assess_rules(bundle, rules, &projections, &mut conflicts, &mut unknown)?;
         if result_blocker(&conflicts, &unknown).is_some() {
-            derived_type_ids.clear();
+            observations = Observations::default();
         }
         conflicts.sort();
         conflicts.dedup();
@@ -161,8 +163,9 @@ impl ProtocolBundleVerifier {
             Verdict::Compatible
         };
         Ok(Analysis {
-            schema: "cellscript-role-analysis-v2",
-            derived_type_ids,
+            schema: "cellscript-role-analysis-v3",
+            produced: observations.produced,
+            derived_type_ids: observations.derived_type_ids,
             verdict,
             rules_hash: protocol_json_commitment(rules)?,
             bundle: report,
@@ -269,14 +272,20 @@ fn matches_bytes(data: &str, offset: u32, bytes: &str, exact_size: Option<u32>) 
         && (offset as usize).checked_mul(2).and_then(|index| raw.get(index..)).is_some_and(|rest| rest.starts_with(&bytes[2..]))
 }
 
+#[derive(Default)]
+struct Observations {
+    produced: BTreeMap<String, ProducedObservation>,
+    derived_type_ids: BTreeMap<String, TypeIdObservation>,
+}
+
 fn assess_rules(
     bundle: &ResolvedProtocolBundle,
     rules: &BTreeMap<String, RoleRule>,
     projections: &BTreeMap<String, producer::Projection>,
     conflicts: &mut Vec<ProtocolBundleConflict>,
     unknown: &mut Vec<ProtocolBundleConflict>,
-) -> Result<BTreeMap<String, TypeIdObservation>> {
-    let mut derived = BTreeMap::new();
+) -> Result<Observations> {
+    let mut observed = Observations::default();
     let witnesses: BTreeMap<_, _> = bundle.witnesses.iter().map(|w| ((w.artifact.as_str(), w.name.as_str()), w)).collect();
     let roles: BTreeMap<_, _> = bundle.roles.iter().map(|r| ((r.artifact.as_str(), r.name.as_str()), r)).collect();
     let lookup = |role: &ProtocolPhysicalRoleRef| {
@@ -331,16 +340,21 @@ fn assess_rules(
                 canonical_raw_hash32(producer_handle_hash, "producer handle hash")?;
                 canonical_raw_hash32(reader_handle_hash, "reader handle hash")?;
                 canonical_hex_bytes(data, "produced Cell data")?;
-                if let Err((code, detail)) = producer::check(bundle, projections, role, cell, &rule.requirement) {
-                    let destination = if code == "RC305" { &mut *unknown } else { &mut *conflicts };
-                    push_conflict(destination, code, "output-result", key, owner, detail);
+                match producer::check(bundle, projections, role, cell, &rule.requirement) {
+                    Ok(observation) => {
+                        observed.produced.insert(name.clone(), observation);
+                    }
+                    Err((code, detail)) => {
+                        let destination = if code == "RC305" { &mut *unknown } else { &mut *conflicts };
+                        push_conflict(destination, code, "output-result", key, owner, detail);
+                    }
                 }
             }
             Requirement::DerivedTypeId(request) => {
                 request.validate()?;
                 match request.check(bundle, projections, role, cell) {
                     Ok(observation) => {
-                        derived.insert(name.clone(), observation);
+                        observed.derived_type_ids.insert(name.clone(), observation);
                     }
                     Err((code, detail)) => {
                         let destination = if code == "RC305" { &mut *unknown } else { &mut *conflicts };
@@ -406,5 +420,5 @@ fn assess_rules(
             }
         }
     }
-    Ok(derived)
+    Ok(observed)
 }

@@ -152,6 +152,9 @@ pub(super) fn check_mixed_recipe_results(
         },
     );
     let approved = plan.check_results(&mut verifier, &input, root, &requirements).unwrap();
+    assert_eq!(approved.produced.len(), 1);
+    assert_eq!(approved.produced["record"].index, 0);
+    assert_eq!(approved.produced["record"].reader.role.artifact, "order");
     assert_eq!(approved.derived_type_ids["identifier"].identifier, identifier);
     assert_eq!(approved.verdict, Verdict::Unknown);
     assert!(approved.unknown.iter().all(|issue| issue.code == "RC302"));
@@ -161,6 +164,7 @@ pub(super) fn check_mixed_recipe_results(
     let mut unrelated = input.clone();
     unrelated.transaction.outputs[1].data = Some("0x1122".into());
     let other = plan.check_results(&mut verifier, &unrelated, root, &requirements).unwrap();
+    assert_eq!(other.produced, approved.produced);
     assert_eq!(other.verdict, Verdict::Unknown);
     for case in ["stale", "opaque", "missing", "substitute", "unknown"] {
         let mut changed = input.clone();

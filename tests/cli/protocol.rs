@@ -2589,6 +2589,37 @@ fn check_role_assignment(root: &std::path::Path, manifest: &serde_json::Value, r
     let mut pins = BTreeMap::from([("proof".to_string(), pin("order"))]);
     let proof = verifier.analyze_roles(&exact, root, &pins).unwrap();
     assert_eq!(proof.verdict, Verdict::Compatible, "{:?} {:?}", proof.conflicts, proof.unknown);
+    assert_eq!(proof.schema, "cellscript-role-analysis-v3");
+    let result = &proof.produced["proof"];
+    assert_eq!(result.closed_role, binding.role_id);
+    assert_eq!(result.schema_identity, binding.schema_identity);
+    assert_eq!((result.index, result.data_bytes), (0, 8));
+    assert_eq!(result.data_hash, format!("0x{}", hex::encode(cellscript::ckb_blake2b256(&1u64.to_le_bytes()))));
+    assert_eq!(result.reader.role, role("order"));
+    assert_eq!(result.producer.role.claim, "token-output");
+    for (party, name, dep) in [(&result.producer, "token", 1), (&result.reader, "order", 0)] {
+        let artifact = exact.artifacts.iter().find(|a| a.id == name).unwrap();
+        let deployment = &artifact.deployment;
+        assert_eq!(party.role.artifact, name);
+        assert_eq!(party.cell_dep_index, dep);
+        assert_eq!(exact.transaction.cell_deps[dep as usize], deployment.code_cell_dep);
+        assert_eq!(party.script_hash, cellscript::script_handle::ckb_script_identity_hash(&deployment.script).unwrap());
+        let file = std::fs::read(root.join(&artifact.files.metadata)).unwrap();
+        let meta: cellscript::CompileMetadata = serde_json::from_slice(&file).unwrap();
+        let action = meta.actions.iter().find(|a| a.name == artifact.entry.name).unwrap();
+        let site = &action.ckb_runtime_accesses[party.access_index];
+        assert_eq!(site.provenance.index.value, Some(0));
+        assert_eq!(site.provenance.source.resolved_source, "Output");
+        if name == "token" {
+            assert_eq!(party.exact_handle_hash, binding.provider.exact_handle_hash);
+            assert_eq!(site.operation, "create");
+        } else {
+            assert_eq!(party.exact_handle_hash, binding.consumers.iter().find(|c| c.artifact == name).unwrap().exact_handle_hash);
+            assert_eq!(site.syscall, "LOAD_CELL_DATA");
+            assert_eq!(site.provenance.range.offset.value, Some(0));
+            assert_eq!(site.provenance.range.length.value, Some(8));
+        }
+    }
     use cellscript::protocol_bundle::recipe::{RecipeResultContract, RecipeResultRequirement};
     let plan = recipe.plan().unwrap();
     let approved = |reader: &str| RecipeResultRequirement {
@@ -2604,6 +2635,19 @@ fn check_role_assignment(root: &std::path::Path, manifest: &serde_json::Value, r
     let mut required = BTreeMap::from([("record".to_string(), approved("order"))]);
     let checked = plan.check_results(&mut verifier, &exact, root, &required).unwrap();
     checked.require_compatible().unwrap();
+    assert_eq!(checked.produced.len(), 1);
+    assert_eq!(&checked.produced["record"], result);
+    for other in [
+        pin("auth"),
+        rule("order", Requirement::Opaque {}),
+        rule("order", Requirement::Position { location: ProtocolCellLocation::Input, index: 0 }),
+    ] {
+        let mut all = pins.clone();
+        all.insert("other".into(), other);
+        let blocked = verifier.analyze_roles(&exact, root, &all).unwrap();
+        assert!(blocked.produced.is_empty());
+        assert!(blocked.require_compatible().is_err());
+    }
     assert!(plan.check_results(&mut verifier, &input, root, &required).is_err());
     assert!(plan.check_results(&mut verifier, &exact, root, &BTreeMap::new()).is_err());
     recipe_results::check_mixed_recipe_results(root, recipe, &exact, &required);
@@ -2619,9 +2663,13 @@ fn check_role_assignment(root: &std::path::Path, manifest: &serde_json::Value, r
     let mut duplicate = exact.clone();
     duplicate.transaction.outputs.push(duplicate.transaction.outputs[0].clone());
     assert!(verifier.analyze_roles(&duplicate, root, &pins).unwrap().conflicts.iter().any(|c| c.code == "RC209"));
-    let mut missing = exact.clone();
-    missing.cell_deps.retain(|c| c.artifact != "token");
-    assert!(verifier.analyze_roles(&missing, root, &pins).unwrap().conflicts.iter().any(|c| c.code == "RC209"));
+    for participant in ["token", "order"] {
+        let mut missing = exact.clone();
+        missing.cell_deps.retain(|c| c.artifact != participant);
+        let refused = verifier.analyze_roles(&missing, root, &pins).unwrap();
+        assert!(refused.conflicts.iter().any(|c| c.code == "RC209"));
+        assert!(refused.produced.is_empty());
+    }
     let mut opaque = exact.clone();
     opaque.closed_roles.clear();
     assert_eq!(verifier.analyze_roles(&opaque, root, &pins).unwrap().verdict, Verdict::Unknown);

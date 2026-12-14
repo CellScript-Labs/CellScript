@@ -65,9 +65,14 @@ impl RecipePlan {
             if entries.get(request.reader_action.as_str()) != Some(&request.reader.artifact.as_str()) {
                 return Err(CompileError::without_span(format!("Recipe result '{name}' targets a different reader Action")));
             }
-            if matches!(&request.contract, RecipeResultContract::DerivedTypeId { .. }) && !analysis.derived_type_ids.contains_key(name)
-            {
-                return Err(CompileError::without_span(format!("Recipe result '{name}' has no creation identifier")));
+            match &request.contract {
+                RecipeResultContract::Produced { .. } if !analysis.produced.contains_key(name) => {
+                    return Err(CompileError::without_span(format!("Recipe result '{name}' has no typed output observation")));
+                }
+                RecipeResultContract::DerivedTypeId { .. } if !analysis.derived_type_ids.contains_key(name) => {
+                    return Err(CompileError::without_span(format!("Recipe result '{name}' has no creation identifier")));
+                }
+                _ => {}
             }
         }
         Ok(analysis)
