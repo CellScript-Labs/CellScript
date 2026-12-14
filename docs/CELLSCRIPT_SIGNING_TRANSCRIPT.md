@@ -1319,6 +1319,23 @@ original placeholder ranges even when all submitted proofs have already
 changed the candidate lengths. Compare the candidate, writer states
 and placements from the same review before displaying ranges to sign.
 
+Use `previewCpcApproval(source)` for a separate comparison with a trusted
+native preflight. This and reservation review take the same
+`CpcSigningSource`, including the original unsigned proposal, deployment,
+decoder, layout, responses and proof verifier. The preview rechecks
+every received proof and returns the first pending policy `request`,
+the current candidate commitment, the private `probe` commitment and
+the probe's encoded `ranges` relative to the second Lock. These ranges
+may move when a shorter reservation expands to a full framed proof.
+The wallet gets no bytes to submit from this call.
+
+Compare `candidate` to the native schedule before review. Compare `probe`
+to the observed packed transaction hash and the rejecting child index
+to `request.writer`. Keep subsequent proofs in the transaction even when
+that child stops execution. The preview rejects a completed policy,
+including one awaiting a wallet response. Only local execution can
+establish the caller, the observed verifier prefix and the exits.
+
 - `policy` exposes the missing independent member requests. Responses
   may arrive in either order, including for two different variable widths.
 - `wallet` exposes the last writer after the SDK has framed every proof

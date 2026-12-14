@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {prepareCpcSigning, previewCpcResize, resizeCpcSigning, reviewCpcTransition, reviewSigningMessage} from './src/index.ts'
+import {prepareCpcSigning, previewCpcApproval, previewCpcResize, resizeCpcSigning, reviewCpcTransition, reviewSigningMessage} from './src/index.ts'
 
 const meta = JSON.parse(readFileSync('../review.elf.meta.json'))
 const u32 = n => { const v = Buffer.alloc(4); v.writeUInt32LE(n); return v }
@@ -226,6 +226,37 @@ assert.throws(() => stage([first], verify, alteredTx), /stale/)
 // Only the unmodified coordinates can retain a proof. Verify all old
 // signatures before preview, including the one that will be replaced.
 const source = {packed:proposalTx, spent, deployment:trust, decode, layout, responses:[second,first], verify}
+{
+  const emptyFixed = Buffer.alloc(2)
+  const emptyFramed = vec(Buffer.alloc(3))
+  for (const [responses, prefix, suffix, missing] of [
+    [[], emptyFixed, emptyFramed, 0],
+    [[second], emptyFixed, vec(rawProofs[1]), 0],
+    [[first], rawProofs[0], emptyFramed, 1]
+  ]) {
+    const approval = previewCpcApproval({...source, responses})
+    const probe = candidate(Buffer.concat([prefix, suffix]))
+    assert.deepEqual(approval, {
+      request:initial.pending[missing], candidate:stage(responses).progress.candidate,
+      probe:packedHash(probe), ranges:review(decode, probe).ranges
+    })
+    assert.equal(approval.packed, undefined)
+    assert.deepEqual(proposalTx, original)
+  }
+  assert.throws(() => previewCpcApproval(source), /no pending policy approval/)
+  assert.throws(() => previewCpcApproval({...source, responses:[second], verify:()=>false}), /proof rejected for writer 1/)
+  assert.throws(() => previewCpcApproval({...source, responses:[{...second,request:first.request}]}), /stale request/)
+  assert.throws(() => previewCpcApproval({...source, responses:[last]}), /before all/)
+  const stateful = (() => {
+    let calls = 0
+    return data => {
+      const value = structuredClone(decode(data))
+      if (++calls > 2) value.members[0].key = key(12)
+      return value
+    }
+  })()
+  assert.throws(() => previewCpcApproval({...source, responses:[], decode:stateful}), /policy changed/)
+}
 const wider = [1,7]
 const preview = previewCpcResize(source,wider)
 const savedPlan = JSON.stringify(preview)

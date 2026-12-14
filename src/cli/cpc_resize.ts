@@ -1,17 +1,8 @@
 // SPDX-License-Identifier: MIT
 // The only permitted edit is repartitioning the dedicated zero-filled
 // approval Lock. No caller-supplied replacement transaction is accepted.
-export type CpcResizeSource = {
-  packed: Uint8Array; spent: ResolvedLockCell; deployment: CpcDeployment;
-  decode: (data: Uint8Array) => CpcPolicy; layout: CpcSigningLayout;
-  responses: readonly CpcSigningResponse[]; verify: CpcProofVerifier;
-};
-
-function cpcResizeTrial(source: CpcResizeSource, requested: readonly number[]) {
-  const {decode, verify} = source;
-  const {tx, cell} = cpcSnapshot(source.packed, source.spent);
-  const deployment = structuredClone(source.deployment);
-  const {walletLockHash, widths, received} = cpcSigningInputs(source.layout, source.responses, verify);
+function cpcResizeTrial(source: CpcSigningSource, requested: readonly number[]) {
+  const {tx, cell, deployment, decode, verify, walletLockHash, widths, received, replay} = cpcSigningSource(source);
   cpcCheck(Array.isArray(requested) && requested.length === widths.length, "reservation count changed");
   const next = Array.from(requested, n => {
     cpcCheck(lockReviewWord(n) > 0 && n <= 65536, "invalid reservation width");
@@ -20,12 +11,7 @@ function cpcResizeTrial(source: CpcResizeSource, requested: readonly number[]) {
   cpcCheck(next.some((n, i) => n !== widths[i]), "unchanged reservations");
 
   // Check every old response, even those which cannot be transferred.
-  const seals = new Map<number, Uint8Array>();
-  const prior = prepareCpcSigning(tx, cell, deployment, decode, {walletLockHash, widths},
-    Array.from(received.values()), (request, proof) => {
-      if (request.stage === "policy") seals.set(request.writer, cpcEncodedProof(request.member.encoding, proof.slice()));
-      return verify(request, proof);
-    });
+  const {prior, seals} = replay();
   const [raw, slots] = lockReviewTable(tx, 2);
   const [head] = lockReviewTable(slots, 2);
   const packed = cpcWithApprovals(raw, head, new Uint8Array(next.reduce((a,b) => a+b, 0)));
@@ -68,7 +54,7 @@ function cpcResizeTrial(source: CpcResizeSource, requested: readonly number[]) {
 
 /** Compare the original reservations with the requested widths. The review
  * contains proof commitments, never proof bytes or transferable responses. */
-export function previewCpcResize(source: CpcResizeSource, widths: readonly number[]) {
+export function previewCpcResize(source: CpcSigningSource, widths: readonly number[]) {
   return cpcResizeTrial(source, widths).review;
 }
 
@@ -89,7 +75,7 @@ function cpcSameReview(expected: unknown, actual: unknown): boolean {
  * Dispatch no signer. A changed or moved reservation and the final wallet
  * always need fresh responses. An invalid choice rejects the entire import. */
 export function resizeCpcSigning(
-  source: CpcResizeSource, widths: readonly number[], reviewed: CpcResizeReview,
+  source: CpcSigningSource, widths: readonly number[], reviewed: CpcResizeReview,
   permit: (review: CpcResizeReview) => readonly number[]
 ) {
   const {review, packed, layout, received, target, resume} = cpcResizeTrial(source, widths);

@@ -7,6 +7,11 @@ export type CpcSigningRequest = {
 } & ({stage: "policy"; member: CpcMember} | {stage: "wallet"; walletLockHash: string});
 export type CpcSigningResponse = {writer: number; request: string; proof: string};
 export type CpcProofVerifier = (request: CpcSigningRequest, proof: Uint8Array) => boolean;
+export type CpcSigningSource = {
+  packed: Uint8Array; spent: ResolvedLockCell; deployment: CpcDeployment;
+  decode: (data: Uint8Array) => CpcPolicy; layout: CpcSigningLayout;
+  responses: readonly CpcSigningResponse[]; verify: CpcProofVerifier;
+};
 
 // Match the native schedule fields that are derivable from this wallet's
 // inputs. The native session ID additionally binds the admitted preparation.
@@ -232,4 +237,47 @@ export function prepareCpcSigning(
   const final = reviewResolvedLockMessage(signed, [cell], lockHash, {kind: "secp-sighash"});
   cpcCheck(final.digest.every((byte, index) => byte === message.digest[index]), "wallet message changed during assembly");
   return {stage: "assembled" as const, review: resolved, pending, packed: signed, ...schedule(signed, seal)};
+}
+
+// Snapshot the response set before entering any application callback.
+// Keep framed copies private so verification cannot change the replay.
+function cpcSigningSource(source: CpcSigningSource) {
+  const {decode, verify} = source;
+  const {tx, cell} = cpcSnapshot(source.packed, source.spent);
+  const deployment = structuredClone(source.deployment);
+  const {walletLockHash, widths, received} = cpcSigningInputs(source.layout, source.responses, verify);
+  const replay = () => {
+    const seals = new Map<number, Uint8Array>();
+    const prior = prepareCpcSigning(tx, cell, deployment, decode, {walletLockHash, widths},
+      Array.from(received.values()), (request, proof) => {
+        if (request.stage === "policy") seals.set(request.writer, cpcEncodedProof(request.member.encoding, proof.slice()));
+        return verify(request, proof);
+      });
+    return {prior, seals};
+  };
+  return {tx, cell, deployment, decode, verify, walletLockHash, widths, received, replay};
+}
+
+/** Compare with a trusted local Approval review. Only the first pending
+ * member can be the rejecting child. This neither runs the Type nor
+ * returns a transaction containing the synthetic proofs. */
+export function previewCpcApproval(source: CpcSigningSource) {
+  const {tx, cell, deployment, decode, replay} = cpcSigningSource(source);
+  const {prior, seals} = replay();
+  cpcCheck(prior.stage === "policy" && prior.pending.length > 0, "no pending policy approval");
+  const request = prior.pending[0];
+  const {members, context, digest, descriptor} = prior.review;
+  const parts = members.map(({encoding}, writer) => {
+    const accepted = seals.get(writer);
+    if (accepted) return accepted;
+    const maximum = encoding.kind === "fixed" ? encoding.bytes : encoding.maximum;
+    return cpcEncodedProof(encoding, new Uint8Array(maximum));
+  });
+  const [raw, slots] = lockReviewTable(tx, 2);
+  const [head] = lockReviewTable(slots, 2);
+  const probe = cpcWithApprovals(raw, head, cpcJoin(parts));
+  const review = reviewCpcTransition(probe, cell, deployment, decode, {kind: "assembled"});
+  cpcCheck(review.context === context && review.digest === digest && review.descriptor === descriptor,
+    "policy changed during approval review");
+  return {request, candidate: prior.progress.candidate, probe: cpcCommitment(probe), ranges: review.ranges};
 }
