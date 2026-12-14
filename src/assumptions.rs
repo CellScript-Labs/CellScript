@@ -1308,31 +1308,15 @@ fn transaction_witness_input_type(tx: &Value, index: usize) -> Result<Vec<u8>, S
 }
 
 fn parse_witness_args_input_type(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    if bytes.len() < 16 {
-        return Err("raw WitnessArgs is shorter than its 16-byte table header".to_string());
-    }
-    let word = |offset: usize| -> u32 { u32::from_le_bytes(bytes[offset..offset + 4].try_into().expect("bounded u32 slice")) };
-    let total = word(0) as usize;
-    let lock_offset = word(4) as usize;
-    let input_type_offset = word(8) as usize;
-    let output_type_offset = word(12) as usize;
-    if total != bytes.len()
-        || lock_offset != 16
-        || !(lock_offset <= input_type_offset && input_type_offset <= output_type_offset && output_type_offset <= total)
-    {
-        return Err("raw WitnessArgs has invalid Molecule table offsets".to_string());
-    }
-    if input_type_offset == output_type_offset {
-        return Err("raw WitnessArgs has no input_type field".to_string());
-    }
-    if output_type_offset - input_type_offset < 4 {
-        return Err("raw WitnessArgs input_type Bytes is truncated".to_string());
-    }
-    let length = word(input_type_offset) as usize;
-    if length != output_type_offset - input_type_offset - 4 {
-        return Err("raw WitnessArgs input_type Bytes length does not match its field span".to_string());
-    }
-    Ok(bytes[input_type_offset + 4..output_type_offset].to_vec())
+    use crate::witness_payload::{payload_range, FieldError, WitnessBytesOwner};
+    let range = payload_range(bytes, WitnessBytesOwner::Entry).map_err(|error| match error {
+        FieldError::ShortHeader => "raw WitnessArgs is shorter than its 16-byte table header",
+        FieldError::InvalidOffsets | FieldError::PastEnd => "raw WitnessArgs has invalid Molecule table offsets",
+        FieldError::Absent => "raw WitnessArgs has no input_type field",
+        FieldError::ShortLength => "raw WitnessArgs input_type Bytes is truncated",
+        FieldError::InvalidLength => "raw WitnessArgs input_type Bytes length does not match its field span",
+    })?;
+    Ok(bytes[range].to_vec())
 }
 
 fn canonical_lower_hash(value: &str) -> bool {

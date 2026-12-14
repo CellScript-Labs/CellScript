@@ -29,6 +29,8 @@ mod cost_measurement;
 mod cost_trace;
 #[path = "finance_batch_wire_failures.rs"]
 mod failures;
+#[path = "finance_batch_wire_payload.rs"]
+mod payload;
 #[path = "finance_batch_wire_sdk.rs"]
 mod sdk;
 

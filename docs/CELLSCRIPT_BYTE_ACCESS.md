@@ -108,8 +108,48 @@ the field and returns `null` on a short prefix. A path must name at least
 one field. An unknown path, an unsupported layout or a noncanonical
 selected boolean is an error. The TypeScript base must be a nonnegative
 safe integer. A read leaves all unselected fields unchecked and permits
-trailing bytes. Bound the slice to the selected payload before reading,
-especially when another WitnessArgs field follows it.
+trailing bytes.
+
+### Selecting the payload from serialized witnesses
+
+When the input is a list of witness byte strings, resolve the physical
+slot first. A group index of one may correspond to physical slot three.
+The [native reader](../src/witness_payload.rs) and [generated reader](../src/cli/witness_payload.ts)
+apply the selected owner and maximum before the first projection.
+
+```typescript
+const selected = sdk.boundedWitness(witnesses, 3, { owner: "lock", maximum: 104 });
+if (!selected.ok) throw new Error(selected.error.name);
+const amount = sdk.fixedStructProjection("MultiBatchOperationWire", ["operation", "amount"]);
+const bytes = amount.read(selected.bytes, 0);
+if (bytes === null) throw new Error("short amount");
+```
+
+Rust uses `witness_payload::bounded_witness(&witnesses, 3, view)` with
+`WitnessBytesViewType { owner: WitnessBytesOwner::Lock, maximum: 104 }`.
+The result borrows the payload and returns its physical slot, owner,
+maximum and offset within the witness. TypeScript copies just the
+payload. Projection offsets are relative to those bytes. At a base
+of zero the eight-byte amount starts at `selected.offset + 32` in the
+serialized witness. An adjacent field cannot supply a missing byte.
+
+| Owner | Selected bytes |
+| --- | --- |
+| `raw` | Entire witness, without interpreting its contents |
+| `lock` | WitnessArgs.lock |
+| `entry` | WitnessArgs.input_type |
+| `output_type` | WitnessArgs.output_type |
+
+The maximum ranges from 0 through 65,536. A missing slot reports
+`syscall-failed`. For a table the readers check the total size and
+ordered offsets first, then the presence and length word of just
+the selected field, then its maximum. A final offset beyond the table
+reports `witness-field-truncated`. Invalid framing reports
+`witness-malformed`. Absence reports `witness-field-absent`. A present
+empty field succeeds even at a zero maximum. An oversized payload
+reports `witness-bound-exceeded`. A short but well-framed payload can
+still satisfy an early field read. These host results cannot establish
+the actual group membership or a successful VM read.
 
 ### Reading a DAO rate once
 

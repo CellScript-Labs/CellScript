@@ -192,6 +192,7 @@ mod verified_artifact;
 #[cfg(not(feature = "wasm"))]
 pub mod verifier_status;
 pub mod wasm;
+pub mod witness_payload;
 #[cfg(not(feature = "wasm"))]
 pub mod zk_client;
 pub mod zk_contract;

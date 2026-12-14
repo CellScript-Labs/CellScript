@@ -79,6 +79,18 @@ when the caller overwrites the input. The TypeScript encoder rebuilds
 both swap rows from those projections. Resolving a pool on Ordered must
 fail even when the tape contains enough proof bytes to fill a word.
 
+The [bounded witness comparison](../../../tests/support/finance_batch_wire_payload.rs)
+supplies 47 inputs to native Rust, [generated TypeScript](../../../tests/support/finance_batch_wire_payload.mjs)
+and both compiler configurations. Each selects physical slot one after
+a decoy. Eight lengths and values cover the raw witness and each of
+the three WitnessArgs fields. Five additional table cases per field
+cover absence, a short header, an offset past the end, a wrong length
+on an already oversized field and an invalid length on a sibling.
+The amount read must stop at the selected field. A bad amount at
+40 bytes returns 112 before a missing pool can return 111. Only the
+native and generated readers also exercise a zero maximum, a missing
+slot and an out-of-range maximum. Execution is pending.
+
 ## Returned bytes
 
 The VM observer uses the [checked call range](../../../crates/cellscript-artifact-checker/src/fixed_results.rs)

@@ -405,6 +405,8 @@ pub(super) fn typescript_builder_index(
         ts.push_str(&format!("export const {name} = fixedWireContracts({catalog});\n"));
     }
     ts.push_str(include_str!("../fixed_cell_builder.ts"));
+    ts.push_str(&format!("\nconst witnessViewMaximum = {};\n", crate::ast::MAX_WITNESS_BYTES_VIEW));
+    ts.push_str(include_str!("../witness_payload.ts"));
     ts.push_str(&format!(
         "export const nestedCellContracts = {} as const;\n",
         json_string_pretty("nested Cell contracts", &crate::nested_builder::nested_cell_contracts(metadata)?)?
