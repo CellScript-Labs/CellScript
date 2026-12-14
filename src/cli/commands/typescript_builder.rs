@@ -228,6 +228,7 @@ pub(super) fn typescript_builder_manifest(
             "private_keys": "never-in-bundle-or-evidence"
         },
         "runtime_error_catalog": runtime_error_catalog_json(metadata),
+        "failure_abi": metadata.typed_semantics.failure_abi,
         "runtime_contract": {
             "requires_live_cell_resolution": true,
             "requires_deployment_resolution": true,
@@ -418,6 +419,7 @@ pub(super) fn typescript_builder_index(
         ts.push_str(&format!("export const actionErrorContexts = {action_error_contexts_json} as const;\n"));
     }
     ts.push_str(&format!("export const runtimeErrorCatalog = {runtime_error_catalog_json} as const;\n\n"));
+    ts.push_str(include_str!("../failure_abi.ts"));
     ts.push_str(&typescript_protocol_bundle_api());
     ts.push_str(include_str!("../signing_message.ts"));
     ts.push_str(include_str!("../resolved_lock_message.ts"));
@@ -739,6 +741,7 @@ pub(super) fn typescript_builder_index(
          }\n\n\
          export function explainCellScriptRuntimeError(error: unknown, action?: string): CellScriptRuntimeErrorExplanation | null {\n\
            const code = runtimeErrorCodeFrom(error);\n\
+           if (code !== null && protocolFailureCatalog.some(row => row.exit === code)) return null;\n\
            const name = runtimeErrorNameFrom(error);\n\
            const message = runtimeErrorMessageFrom(error);\n\
            let info = code === null ? null : runtimeErrorInfoByCode(code);\n\
@@ -1925,9 +1928,15 @@ fn typescript_builder_test(metadata: &CompileMetadata, actions: &[&crate::Action
            const byCode = builder.runtimeErrorInfoByCode(25);\n\
            assert.equal(byCode.name, \"entry-witness-abi-invalid\");\n\
            const fromObject = builder.explainCellScriptRuntimeError({ exitCode: 25 }, first.name);\n\
-           assert.equal(fromObject.code, 25);\n\
-           assert.equal(fromObject.action, first.name);\n\
-           assert.equal(fromObject.actionFields.length, context.fields.length);\n\
+           const matches = builder.failureCandidatesForExit(25);\n\
+           assert.deepEqual(matches.runtime, byCode);\n\
+           if (matches.protocol) {\n\
+             assert.equal(fromObject, null);\n\
+           } else {\n\
+             assert.equal(fromObject.code, 25);\n\
+             assert.equal(fromObject.action, first.name);\n\
+             assert.equal(fromObject.actionFields.length, context.fields.length);\n\
+           }\n\
            const fromMessage = builder.explainCellScriptRuntimeError({ message: \"entry witness payload layout failed\" }, first.name);\n\
            assert.equal(fromMessage.name, \"entry-witness-abi-invalid\");\n\
            assert.equal(builder.explainCellScriptRuntimeError({ exitCode: 999999 }, first.name), null);\n\

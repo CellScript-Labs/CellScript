@@ -130,6 +130,16 @@ no script exit and use `NO_SCRIPT_EXIT` outside the signed byte range.
 The first short-field case deliberately expects `-1`. Exhausting the
 cycle budget must never satisfy that expectation.
 
+The [shared exit fixture](../../../tests/support/finance_batch_wire_failures.rs)
+assigns 1 to `Amount::Zero`. With 39 available bytes the raw amount
+read must exit with 1 before returning. With 40 zero bytes the read must
+return and the business predicate must exit with 1. Only the latter
+path may have a typed protocol site. The native and
+[generated SDK](../../../tests/support/finance_batch_wire_failures.mjs)
+must report both catalog matches for 1, distinguish the two signed
+endpoints and leave an unassigned negative code unexplained. These
+diagnostics and the machine comparison await execution.
+
 Use an invalid first word and vary only the length. The expected outcomes
 below belong to the fixture. Error 112 identifies the business predicate.
 A short word terminates inside the reader with `SyscallFailed`. Offsets

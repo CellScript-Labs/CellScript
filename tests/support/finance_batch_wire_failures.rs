@@ -3,6 +3,8 @@
 use super::{
     compile_program, observe_path, sdk_rows, word, CompileResult, CompilerDiagnostics, Outcome, ProtocolFailureIdentity, WIRE,
 };
+use cellscript::runtime_errors::failure_candidates_for_exit;
+use std::{fs, process::Command};
 
 pub(super) const FIELDS: [(&str, usize, usize); 12] = [
     ("kind", 0, 8),
@@ -112,4 +114,47 @@ fn projected_field_errors_match_the_executed_handwritten_failure_site() {
             }
         }
     }
+}
+
+#[test]
+fn a_short_raw_read_and_a_protocol_failure_can_share_the_same_signed_exit() {
+    let source = format!(
+        "module batch_amount;
+         error Amount {{ Zero = 1, TooSmall = -128, TooLarge = 127, }}
+         {WIRE}
+         pub action verify() {{
+             let tape = source::input(0);
+             let amount = witness::view_at::<MultiBatchOperationWire>(tape, 3).operation.amount;
+             require amount != 0 else Amount::Zero;
+             require amount >= 2 else Amount::TooSmall;
+             require amount <= 100 else Amount::TooLarge;
+         }}"
+    );
+    let program = compile_program(&source, CompilerDiagnostics::default());
+    let candidates = |exit| failure_candidates_for_exit(&program.metadata, exit);
+    let ambiguous = candidates(1).unwrap();
+    assert_eq!(ambiguous.runtime.unwrap().name, "syscall-failed");
+    assert_eq!(ambiguous.protocol.unwrap().variant, "Zero");
+    assert_eq!(candidates(0), None);
+    let unknown = candidates(-1).unwrap();
+    assert_eq!((unknown.runtime, unknown.protocol), (None, None));
+    let short = observe_path(&program, &[0; 39], &[], Outcome::ShortWord(35));
+    assert_eq!(short.reads.termination, Some((1, Some(35))));
+    assert_eq!(short.reads.protocol_exit, None);
+    for (value, code, variant) in [(0u64, 1i8, "Zero"), (1, -128, "TooSmall"), (101, 127, "TooLarge"), (2, 0, "")] {
+        let mut row = [0u8; 40];
+        row[32..].copy_from_slice(&value.to_le_bytes());
+        let path = observe_path(&program, &row, &[35], Outcome::Returned(code));
+        assert_eq!(path.reads.termination, Some((code, None)));
+        let expected = candidates(code).and_then(|item| item.protocol);
+        assert_eq!(path.reads.protocol_exit.as_ref(), expected);
+        assert_eq!(expected.map_or("", |item| item.variant.as_str()), variant);
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    super::sdk::generate(root, "amount", &program);
+    fs::write(root.join("amount.mjs"), include_str!("finance_batch_wire_failures.mjs")).unwrap();
+    let output = Command::new("node").args(["--experimental-strip-types", "amount.mjs"]).current_dir(root).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }

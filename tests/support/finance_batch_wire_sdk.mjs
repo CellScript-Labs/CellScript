@@ -54,6 +54,10 @@ function projectSwap (sdk, schema, tape, start) {
 }
 
 function roundTrip (sdk) {
+  assert.equal(sdk.builderManifest.failure_abi, null)
+  assert.deepEqual(sdk.protocolFailureCatalog, [])
+  assert.equal(sdk.failureCandidatesForExit(1).protocol, null)
+  assert.equal(sdk.failureCandidatesForExit(1).runtime.name, 'syscall-failed')
   projectSwap(sdk, base, readFileSync('ordered.bin'), 168)
   projectSwap(sdk, multi, readFileSync('multi.bin'), 288)
   const { fixedStructContracts: schemas, decodeFixedStructData: decode, encodeFixedStructData: encode } = sdk

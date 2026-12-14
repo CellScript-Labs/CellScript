@@ -1024,6 +1024,31 @@ the associated ProofPlan records. EffectFacts retain the context,
 lifecycle and process dimensions. This evidence does not establish
 whole-program equivalence or recover errors hidden in a Boolean helper.
 
+### Interpreting an observed Script exit
+
+For the selected artifact, Rust provides
+`runtime_errors::failure_candidates_for_exit(&metadata, exit)`. The
+generated TypeScript builder publishes `builderManifest.failure_abi`
+and `protocolFailureCatalog`. Call `failureCandidatesForExit(exit)` with
+the signed byte reported for the Script. TypeScript rejects values outside
+the signed byte range, including unsigned encodings such as 255 for -1.
+Do not pass a node rejection, a transport error or a missing exit as a
+Script status.
+
+Zero returns `None` in Rust and `null` in TypeScript. For other statuses
+the result contains the signed `exit` and two independent optional fields.
+`protocol` gives the module, declaration, variant and exit assigned by the
+artifact. `runtime` gives the matching entry in its runtime catalog.
+Both fields can be absent. Both can also be present, for example when
+a business rule uses exit 1 and a reader can fail with `SyscallFailed`.
+Catalog membership alone cannot prove the origin of a rejection. Use
+the executed instruction and the checked lowering record for that.
+
+The generated `explainCellScriptRuntimeError` returns `null` for a code
+assigned by the protocol, even when the message resembles a runtime
+diagnostic. `runtimeErrorInfoByCode` remains a direct runtime catalog
+lookup for callers that already know the origin.
+
 ## Explicit Lock Script group
 
 ```cellscript

@@ -38,7 +38,7 @@ fn project_swap(program: &CompileResult, tape: &[u8], base: usize, width: usize)
     }
 }
 
-fn generate(root: &Path, name: &str, program: &CompileResult) {
+pub(super) fn generate(root: &Path, name: &str, program: &CompileResult) {
     let file = root.join(format!("{name}.meta.json"));
     fs::write(&file, serde_json::to_vec(&program.metadata).unwrap()).unwrap();
     let generated = Command::new(env!("CARGO_BIN_EXE_cellc"))

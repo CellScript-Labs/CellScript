@@ -595,6 +595,29 @@ pub fn runtime_error_info_by_code(code: u64) -> Option<CellScriptRuntimeErrorInf
     CellScriptRuntimeError::from_code(code).map(runtime_error_info)
 }
 
+/// Catalog matches for one signed Script exit. A protocol mapping may
+/// share its byte with a runtime error. Neither match proves which site ran.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FailureCandidates<'a> {
+    pub exit: i8,
+    pub protocol: Option<&'a cellscript_artifact_checker::ProtocolFailureIdentity>,
+    pub runtime: Option<CellScriptRuntimeErrorInfo>,
+}
+
+/// Use the selected artifact's validated metadata and a real Script exit.
+/// Success has no failure. A nonzero byte may have no catalog match.
+pub fn failure_candidates_for_exit(metadata: &crate::CompileMetadata, exit: i8) -> Option<FailureCandidates<'_>> {
+    if exit == 0 {
+        return None;
+    }
+    let protocol = metadata.typed_semantics.failure_abi.as_ref().and_then(|abi| abi.assignments.iter().find(|item| item.exit == exit));
+    let runtime = u64::try_from(exit)
+        .ok()
+        .filter(|&code| metadata.constraints.runtime_errors.iter().any(|error| error.code == code))
+        .and_then(runtime_error_info_by_code);
+    Some(FailureCandidates { exit, protocol, runtime })
+}
+
 pub fn runtime_error_info_by_name(name: &str) -> Option<CellScriptRuntimeErrorInfo> {
     ALL_RUNTIME_ERRORS.iter().copied().find(|error| error.name() == name).map(runtime_error_info)
 }
