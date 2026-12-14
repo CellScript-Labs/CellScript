@@ -13,4 +13,4 @@
 [submodule "proposals/evolving-dob/evolving-dob-profile-v1"]
 	path = proposals/evolving-dob/evolving-dob-profile-v1
 	url = https://github.com/CellScript-Labs/dob-evo.git
-	branch = main
+	branch = 0.40
