@@ -578,8 +578,8 @@ fn deposit_phase1_unoccupied_capacity(deposit_capacity: u64) -> u64 {
     deposit_capacity.saturating_sub(occupied)
 }
 
-fn side_run_from_result<E: std::fmt::Debug>(
-    result: Result<u64, E>,
+fn side_run_from_result(
+    result: Result<u64, ckb_testtool::ckb_error::Error>,
     tx: &TransactionView,
     occupied_capacity_shannons: u64,
     fee_shannons: u64,
@@ -599,10 +599,12 @@ fn side_run_from_result<E: std::fmt::Debug>(
             error: None,
         },
         Err(error) => {
+            let exit = ckb_script_runner::validation_exit(&error)
+                .unwrap_or_else(|| panic!("iCKB comparison requires a script validation exit: {error:?}"));
             let error = format!("{error:?}");
             DepositPhase1SideRun {
                 status: "fail",
-                exit_code: parse_ckb_script_error_code(&error).unwrap_or(-1),
+                exit_code: i64::from(exit),
                 cycles: 0,
                 tx_context_sha256,
                 tx_size_bytes,

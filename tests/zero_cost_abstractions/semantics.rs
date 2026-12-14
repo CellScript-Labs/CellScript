@@ -4757,7 +4757,7 @@ fn constructor_dispatch_preserves_empty_loop_cycle_limit() {
         let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
         fixture.witnesses = vec![packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build().as_bytes()];
         let execution = ckb_script_runner::execute_cellscript_script_with_cycle_limit(&artifact.artifact_bytes, &fixture, 100_000);
-        assert_eq!(execution.exit_code, -1, "{execution:?}");
+        assert_eq!(execution.exit_code, ckb_script_runner::NO_SCRIPT_EXIT, "{execution:?}");
         assert!(execution.captured_debug.iter().any(|message| message.contains("ExceededMaximumCycles")), "{execution:?}");
     }
 }

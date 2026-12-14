@@ -8,6 +8,7 @@
 //! This harness is protocol-neutral. It does not contain iCKB-specific logic.
 
 use ckb_testtool::ckb_hash::blake2b_256;
+use ckb_testtool::ckb_script::{ScriptError, TransactionScriptError};
 use ckb_testtool::ckb_types::{
     bytes::Bytes,
     core::{DepType, EpochNumberWithFraction, HeaderBuilder, TransactionBuilder, TransactionView},
@@ -17,6 +18,18 @@ use ckb_testtool::ckb_types::{
 use ckb_testtool::context::Context;
 
 const MAX_CYCLES: u64 = 10_000_000;
+
+/// Outside the signed byte domain. A verification or resource failure
+/// cannot stand in for a contract returning a legitimate -1.
+pub const NO_SCRIPT_EXIT: i64 = i8::MIN as i64 - 1;
+
+pub fn validation_exit(error: &ckb_testtool::ckb_error::Error) -> Option<i8> {
+    let cause = error.root_cause().downcast_ref::<TransactionScriptError>()?;
+    match cause.script_error() {
+        ScriptError::ValidationFailure(_, code) => Some(*code),
+        _ => None,
+    }
+}
 
 /// CellScript source for the pass-case VM harness test.
 /// Uses ckb::current_script_hash() which invokes the real LOAD_SCRIPT_HASH
@@ -247,7 +260,7 @@ pub const VM_HARNESS_ICKB_DEPOSIT_ACTION: &str = "test_ickb_deposit_verification
 /// Result of executing a CKB script via ckb-testtool.
 #[derive(Debug, Clone)]
 pub struct CkbScriptExecutionResult {
-    /// 0 for pass, non-zero for script error.
+    /// Zero for success, a signed validation byte, or NO_SCRIPT_EXIT.
     pub exit_code: i64,
     /// Transaction-success cycles. The legacy zero on error is unavailable
     /// evidence, never a measured rejection cost. Cost-report consumers use a
@@ -602,7 +615,7 @@ where
             let debug_messages: Vec<String> = context.captured_messages().into_iter().map(|m| m.message).collect();
             // Extract error source details for debugging.
             let error_detail = format!("{:#?}", verify_failure);
-            let exit_code = parse_ckb_script_error_code(&error_detail).unwrap_or(-1);
+            let exit_code = validation_exit(&verify_failure).map_or(NO_SCRIPT_EXIT, i64::from);
             let mut all_debug = debug_messages;
             all_debug.push(format!("CKB_ERROR: {}", error_detail));
             CkbScriptExecutionResult {
@@ -627,18 +640,6 @@ fn deterministic_fixture_out_point(domain: &[u8], index: usize) -> packed::OutPo
         .tx_hash(blake2b_256(&preimage).pack())
         .index(u32::try_from(index).expect("fixture index fits u32"))
         .build()
-}
-
-fn parse_ckb_script_error_code(error: &str) -> Option<i64> {
-    for marker in ["error code ", "error code: "] {
-        if let Some(start) = error.find(marker).map(|index| index + marker.len()) {
-            let digits: String = error[start..].chars().take_while(|ch| ch.is_ascii_digit() || *ch == '-').collect();
-            if let Ok(code) = digits.parse() {
-                return Some(code);
-            }
-        }
-    }
-    None
 }
 
 /// Build a simple harness fixture for testing CellScript script execution.

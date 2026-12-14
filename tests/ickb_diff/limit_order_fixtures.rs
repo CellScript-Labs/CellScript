@@ -567,15 +567,3 @@ fn cellscript_byte_string_literal(bytes: &[u8]) -> String {
     literal.push('"');
     literal
 }
-
-fn parse_ckb_script_error_code(error: &str) -> Option<i64> {
-    for marker in ["error code ", "error code: "] {
-        if let Some(start) = error.find(marker).map(|index| index + marker.len()) {
-            let digits: String = error[start..].chars().take_while(|ch| ch.is_ascii_digit() || *ch == '-').collect();
-            if let Ok(code) = digits.parse() {
-                return Some(code);
-            }
-        }
-    }
-    None
-}
