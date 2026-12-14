@@ -36,6 +36,12 @@ Low-word getters omit the remaining hash bytes and cannot establish complete
 identity. Source coordinates identify where a read occurs; the application
 still checks identity and authority. HeaderDep is not a Cell-data source.
 
+For [packed witness records](CELLSCRIPT_AUTHORING_GRAMMAR.md#packed-witness-fields), use the
+same field path on `wire::fits_at::<T>(size, base)` and
+`witness::view_at::<T>(view, base)` to map a short field before its
+exact read. A later field can be checked after earlier business rules.
+Use `witness::decode_at::<T>(view, base)` for an ordered full decode.
+
 ### Reading a DAO rate once
 
 When the protocol needs the rate and assigns an error to a missing header,

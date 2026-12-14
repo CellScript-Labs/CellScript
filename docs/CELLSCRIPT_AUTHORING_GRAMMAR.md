@@ -488,6 +488,26 @@ size of the same raw witness or the same bounded field. A failing size
 query retains its own error. A false predicate selects the caller's
 declared error. Exact-length protocols must also reject a suffix.
 
+When a protocol checks fields in sequence, apply the same field path
+to the guard and to the read.
+
+```cellscript
+let size = witness::size(tape);
+require wire::fits_at::<MultiBatchOperationWire>(size, offset).operation.amount
+    else Decode::Short;
+let amount = witness::view_at::<MultiBatchOperationWire>(tape, offset).operation.amount;
+require amount > 0 else Decode::ZeroAmount;
+require wire::fits_at::<MultiBatchOperationWire>(size, offset).pool
+    else Decode::Short;
+```
+
+A projected guard returns a boolean. The compiler substitutes the end of
+the selected field relative to the record start for the width. Here the
+first guard needs 40 bytes from `offset`, the last needs 104. A zero
+amount in a 40-byte prefix therefore reports `ZeroAmount` first. The
+path `.operation` tests the 96-byte nested record. No guard reads any
+field or adds an unchecked runtime offset to the base.
+
 The initial record boundary accepts concrete local plain structs with
 `fixed, serializable` and no identity or validity policy. Width calculation
 also accepts fixed scalar encodings, arrays and tuples. The reader accepts

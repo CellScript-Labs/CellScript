@@ -1,6 +1,8 @@
 // audit: phase=accept
 module cellscript::audit::seed_wire;
 
+error Decode { Short = 43, }
+
 struct Prefix has fixed, serializable {
     selector: u64,
     amount: u64,
@@ -12,10 +14,10 @@ struct Extended has fixed, serializable {
 }
 
 const WIDTH: u64 = encoded_size::<Prefix>();
-error Decode { Short = 43, }
 
 pub action inspect() {
     let view = witness::bounded_lock(witness::args(0), 64);
+    require wire::fits_at::<Extended>(view.size, 0).prefix.amount else Decode::Short;
     require wire::fits_at::<Prefix>(view.size, 0) else Decode::Short;
     let prefix = witness::decode_at::<Prefix>(view, 0);
     require prefix.amount == witness::view_at::<Extended>(view, 0).prefix.amount;

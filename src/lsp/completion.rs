@@ -581,7 +581,9 @@ impl LspServer {
                     label: "fits_at".into(),
                     kind: CompletionItemKind::Function,
                     detail: Some("wire::fits_at::<T>(size, offset) -> bool".into()),
-                    documentation: Some("Check the complete extent without reading any witness bytes.".into()),
+                    documentation: Some(
+                        "Check a packed record or append a field path to check only through that field. Reads no bytes.".into(),
+                    ),
                     insert_text: Some("wire::fits_at::<${1:Record}>(${2:size}, ${3:offset})".into()),
                 });
                 return items;

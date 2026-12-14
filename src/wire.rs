@@ -164,13 +164,13 @@ impl<'a> Schemas<'a> {
         self.next_binding += 1;
         let mut remaining = MAX_NODES;
         let root = self.layout(ty, span, 0, &mut remaining)?;
-        let width = Expr::Integer(root.size() as u128);
         if name == SIZE {
             if !call.args.is_empty() {
                 return Err(CompileError::new("encoded_size takes no value arguments", span));
             }
-            return Ok(width);
+            return Ok(Expr::Integer(root.size() as u128));
         }
+        let (selected, start) = root.project(path, span)?;
         let [source, offset]: [Expr; 2] = call
             .args
             .try_into()
@@ -198,14 +198,15 @@ impl<'a> Schemas<'a> {
         let offset = capture("offset", offset, Some(Type::U64));
         let reader = Reader { source, offset, span };
         let result = if name == FITS {
-            // Keep subtraction in the short-circuited arm. No wraparound
-            // for a malicious offset, and no witness access here.
+            // The selected end is within the checked root extent. Keep
+            // the runtime base out of this addition. A field guard must
+            // neither require later siblings nor wrap at a large base.
+            let width = Expr::Integer((start + selected.size()) as u128);
             let room = reader.binary(BinaryOp::Ge, reader.source.clone(), width.clone());
             let end = reader.binary(BinaryOp::Sub, reader.source.clone(), width);
             let within = reader.binary(BinaryOp::Le, reader.offset.clone(), end);
             reader.binary(BinaryOp::And, room, within)
         } else {
-            let (selected, start) = root.project(path, span)?;
             reader.read(selected, start)?
         };
         if prefix.is_empty() {
@@ -350,7 +351,7 @@ impl Reader {
 
 /// Keep the entire projection until its root has been identified. Lowering
 /// the inner member first would eagerly read siblings of the selected leaf.
-pub(crate) fn projection(expr: &Expr) -> Option<(&CallExpr, Vec<String>)> {
+pub(crate) fn projection(expr: &Expr) -> Option<(&'static str, &CallExpr, Vec<String>)> {
     let mut current = expr;
     let mut depth = 0;
     while let Expr::FieldAccess(field) = current {
@@ -361,9 +362,12 @@ pub(crate) fn projection(expr: &Expr) -> Option<(&CallExpr, Vec<String>)> {
         current = &field.expr;
     }
     let Expr::Call(call) = current else { return None };
-    if !matches!(call.func.as_ref(), Expr::Identifier(name) if name == VIEW) {
-        return None;
-    }
+    let Expr::Identifier(name) = call.func.as_ref() else { return None };
+    let operation = match name.as_str() {
+        VIEW => VIEW,
+        FITS => FITS,
+        _ => return None,
+    };
     let mut path = Vec::with_capacity(depth);
     let mut current = expr;
     while let Expr::FieldAccess(field) = current {
@@ -371,5 +375,5 @@ pub(crate) fn projection(expr: &Expr) -> Option<(&CallExpr, Vec<String>)> {
         current = &field.expr;
     }
     path.reverse();
-    Some((call, path))
+    Some((operation, call, path))
 }

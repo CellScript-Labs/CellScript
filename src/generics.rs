@@ -1732,11 +1732,11 @@ impl<'bounds> Monomorphizer<'bounds> {
 
     fn rewrite_expr(&mut self, expr: Expr, substitution: &HashMap<String, Type>, context: &mut RewriteContext) -> Result<Expr> {
         if matches!(expr, Expr::FieldAccess(_))
-            && let Some((call, path)) = crate::wire::projection(&expr)
+            && let Some((operation, call, path)) = crate::wire::projection(&expr)
         {
             let mut call = call.clone();
             self.rewrite_call_arguments(&mut call, substitution, context)?;
-            return self.wire.expand(crate::wire::VIEW, call, &path);
+            return self.wire.expand(operation, call, &path);
         }
         match expr {
             Expr::Integer(_) | Expr::Bool(_) | Expr::String(_) | Expr::ByteString(_) | Expr::Identifier(_) => Ok(expr),

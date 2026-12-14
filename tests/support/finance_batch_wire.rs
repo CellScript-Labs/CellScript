@@ -370,6 +370,7 @@ fn wire_rows_match_sdk_and_handwritten_machine_reads() {
         for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
             let hand = compile(&check_row(&row, true), diagnostics);
             let typed = compile(&check_row(&row, false), diagnostics);
+            assert_eq!(hand.artifact_bytes.len(), typed.artifact_bytes.len(), "wire ELF size for {} bytes", row.len());
             assert_eq!(observe(&hand, &row, &offsets), observe(&typed, &row, &offsets));
             for end in (7..row.len()).step_by(8) {
                 let original = exit(&hand, &row[..end]);
@@ -406,6 +407,49 @@ fn wire_projection_skips_unrequested_fields_and_preserves_first_failure() {
         assert_eq!(exit(&guarded, &[1; 8]), 112);
         let raw = compile("require witness::u64_le(tape, base) == 0 else Decode::First;", diagnostics);
         assert_eq!(exit(&guarded, &[1; 7]), exit(&raw, &[1; 7]));
+    }
+}
+
+#[test]
+fn projected_guards_map_only_the_selected_end_before_reading() {
+    for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+        let typed = compile(
+            "let size = witness::size(tape);
+             require wire::fits_at::<MultiBatchOperationWire>(size, base).operation.amount else Decode::Short;
+             require witness::view_at::<MultiBatchOperationWire>(tape, base).operation.amount == 23 else Decode::First;
+             require wire::fits_at::<MultiBatchOperationWire>(size, base).operation.price_limit else Decode::Short;
+             require !wire::fits_at::<MultiBatchOperationWire>(size, 18446744073709551615).operation.amount;
+             require wire::fits_at::<MultiBatchOperationWire>(size, base).operation == (size >= 99);
+             require wire::fits_at::<MultiBatchOperationWire>(size, base).pool == (size >= 107);",
+            diagnostics,
+        );
+        let manual = compile(
+            "let size = witness::size(tape);
+             require size >= 40 && base <= size - 40 else Decode::Short;
+             require witness::u64_le(tape, base + 32) == 23 else Decode::First;
+             require size >= 64 && base <= size - 64 else Decode::Short;",
+            diagnostics,
+        );
+        let mut row = [0; 104];
+        for (amount, end, expected) in [
+            (99, 0, 111),
+            (99, 39, 111),
+            (99, 40, 112),
+            (23, 40, 111),
+            (23, 63, 111),
+            (23, 64, 0),
+            (23, 95, 0),
+            (23, 96, 0),
+            (23, 103, 0),
+            (23, 104, 0),
+        ] {
+            row[32] = amount;
+            assert_eq!(exit(&manual, &row[..end]), expected);
+            assert_eq!(exit(&typed, &row[..end]), expected, "amount {amount}, length {end}");
+        }
+        // A size query may issue its own syscall. Only the amount is
+        // decoded, even when the field guard selects a two-word price.
+        observe(&typed, &row[..64], &[35]);
     }
 }
 
@@ -486,6 +530,8 @@ fn fixed_wire_width_rejects_dynamic_or_escaping_values() {
         "let n = encoded_size::<WitnessBytesView<raw, 104>>();",
         "let n = witness::view_at::<BatchOperationWire>(source::input(0), 0);",
         "let n = witness::view_at::<BatchOperationWire>(source::input(0), 0).pool;",
+        "let n = wire::fits_at::<MultiBatchOperationWire>(96, 0).operation.pool;",
+        "let n = wire::fits_at::<BatchOperationWire>(96, 0).amount.value;",
         "let n = witness::decode_at::<BatchOperationWire>(source::input(0));",
     ] {
         let source = format!("module witness_wire;\n{WIRE}\npub action verify() {{ {statement} }}");
