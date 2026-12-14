@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Byte literals keep their fixed length through indexing and helper inlining.
+An in-range constant index selects a byte directly. A dynamic index uses
+the same bounds check as a named byte array.
+
 [Zero-argument EXEC](docs/CELLSCRIPT_TRUSTED_EXTERNAL_VERIFIERS.md#source-surface)
 lets a caller name just the dependency and the expected code hash.
 It selects the zero-count case of the existing byte transport and keeps

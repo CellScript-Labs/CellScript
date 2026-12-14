@@ -851,6 +851,12 @@ impl ControlFlowReplay {
                             });
                         }
                     }
+                    IrInstruction::Index { dest, arr, idx } => generator.emit_array_index(
+                        self.locals[&dest.id].clone(),
+                        bind(arr),
+                        bind(idx),
+                        generator.block_mut(blocks, *active),
+                    ),
                     _ => generator.block_mut(blocks, *active).instructions.push(remap(instruction, &self.locals, &bind)),
                 }
             }
@@ -958,7 +964,6 @@ fn remap(instruction: &IrInstruction, locals: &HashMap<usize, IrVar>, bind: &imp
             }
         }
         IrInstruction::FieldAccess { obj, field, .. } => IrInstruction::FieldAccess { dest, obj: bind(obj), field: field.clone() },
-        IrInstruction::Index { arr, idx, .. } => IrInstruction::Index { dest, arr: bind(arr), idx: bind(idx) },
         IrInstruction::Tuple { fields, .. } => IrInstruction::Tuple { dest, fields: fields.iter().map(bind).collect() },
         IrInstruction::EnumConstruct { enum_name, variant, fields, .. } => IrInstruction::EnumConstruct {
             dest,

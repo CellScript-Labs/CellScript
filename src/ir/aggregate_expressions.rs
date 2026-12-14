@@ -58,8 +58,28 @@ impl IrGenerator<'_> {
         };
 
         let dest = self.new_var("index_tmp", result_ty);
-        self.block_mut(blocks, active).instructions.push(IrInstruction::Index { dest: dest.clone(), arr: array, idx: offset });
+        self.emit_array_index(dest.clone(), array, offset, self.block_mut(blocks, active));
         LoweredExpr { operand: IrOperand::Var(dest), current: Some(active) }
+    }
+
+    /// A literal can reach this operation directly or replace a parameter
+    /// during helper replay. Only an in-range constant needs no array owner.
+    pub(super) fn emit_array_index(&mut self, dest: IrVar, mut arr: IrOperand, idx: IrOperand, block: &mut IrBlock) {
+        if let IrOperand::Const(IrConst::Array(bytes)) = &arr
+            && dest.ty == IrType::U8
+            && !bytes.is_empty()
+            && bytes.iter().all(|byte| matches!(byte, IrConst::U8(_)))
+        {
+            if let Some(value) = const_usize_operand(&idx).and_then(|index| bytes.get(index)) {
+                block.instructions.push(IrInstruction::LoadConst { dest, value: value.clone() });
+                return;
+            }
+            // Keep the ordinary checked fixed-array path, including the
+            // original index width, for every other projection.
+            let ty = IrType::Array(Box::new(IrType::U8), bytes.len());
+            arr = IrOperand::Var(self.materialize_operand_with_type("indexed_bytes", arr, ty, block));
+        }
+        block.instructions.push(IrInstruction::Index { dest, arr, idx });
     }
 
     /// Snapshot every piece once, in argument order. Reuse the ordinary array

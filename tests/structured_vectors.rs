@@ -1104,6 +1104,68 @@ pub action verify(witness mode: u8, witness expected: u64) {
 }
 
 #[test]
+fn byte_literal_indices_survive_direct_reads_and_inlined_helpers() {
+    execute(
+        r#"module words;
+fn word(bytes: [u8; 4]) -> u64 {
+    return bytes[0] as u64 + (bytes[1] as u64) * 256 +
+           (bytes[2] as u64) * 65536 + (bytes[3] as u64) * 16777216;
+}
+fn choose(bytes: [u8; 4], high: bool) -> u64 {
+    if high { return bytes[3] as u64; }
+    return bytes[0] as u64;
+}
+pub action verify(witness high: bool) {
+    require word(b"appl") == 0x6c707061;
+    require word(b"\x00\xfe\x01\x80") == 0x8001fe00;
+    require choose(b"\x81_B\xfa", high) == 250;
+    require (b"das"[2] as u64) == 115;
+    require (bytes::concat(b"ab", b"cd")[1] as u64) == 98;
+}"#,
+        &[EntryWitnessArg::Bool(true)],
+    );
+}
+
+#[test]
+fn dynamic_byte_literal_index_checks_the_true_extent() {
+    let source = r#"module dynamic;
+fn at(bytes: [u8; 4], index: u64) -> u64 { return bytes[index] as u64; }
+pub action verify(witness index: u64, witness indirect: bool) -> u64 {
+    let value = if indirect { at(b"abcd", index) } else { b"abcd"[index] as u64 };
+    if index == 0 && value == 97 { return 0; }
+    if index == 3 && value == 100 { return 0; }
+    return 13;
+}"#;
+    for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+        let result = cellscript::compile_with_executable_surface_policy(
+            source,
+            CompileOptions { target: Some("riscv64-elf".into()), diagnostics, ..Default::default() },
+            ExecutableSurfacePolicy::DenyFailClosed,
+        )
+        .unwrap();
+        result.validate().unwrap();
+        for (index, indirect) in [0, 3, 4, u64::MAX].into_iter().flat_map(|i| [(i, false), (i, true)]) {
+            let payload = result.metadata.actions[0]
+                .entry_witness_args(&[EntryWitnessArg::U64(index), EntryWitnessArg::Bool(indirect)])
+                .unwrap();
+            let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+            fixture.witnesses =
+                vec![packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build().as_bytes()];
+            let result = ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, &fixture);
+            if index < 4 {
+                assert_eq!(result.exit_code, 0, "{index}: {result:?}");
+            } else {
+                assert_eq!(
+                    result.exit_code,
+                    cellscript::runtime_errors::CellScriptRuntimeError::BoundsCheckFailed as i64,
+                    "{index}: {result:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn fixed_byte_concat_has_the_same_checked_elf_as_explicit_indices() {
     let source = r#"module joined;
 pub action verify(witness digest: Hash, witness expected: [u8; 36]) {

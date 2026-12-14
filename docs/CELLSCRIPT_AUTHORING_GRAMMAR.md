@@ -365,6 +365,10 @@ exposes absence as a boolean before reading a field.
 
 ### Fixed byte construction
 
+Byte string literals support the same indexing as named fixed arrays.
+For example, `b"das"[2]` selects the byte `115`. When a helper receives
+a byte literal, a dynamic index still checks the actual array length.
+
 Use `bytes::concat(raw, b"\x00\x00\x00\x80")` to append four bytes to a
 fixed byte array. A 32-byte `raw` gives exactly `[u8; 36]`. Convert a digest
 explicitly with `digest.0`. Each of two or more operands must have type

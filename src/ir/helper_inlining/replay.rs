@@ -255,7 +255,7 @@ impl IrGenerator<'_> {
                     return IrOperand::Var(value.clone());
                 }
                 let dest = self.new_var("inline_element", step.ty.clone());
-                self.block_mut(blocks, active).instructions.push(IrInstruction::Index { dest: dest.clone(), arr, idx });
+                self.emit_array_index(dest.clone(), arr, idx, self.block_mut(blocks, active));
                 IrOperand::Var(dest)
             }
             InlineOperation::Tuple(fields) => {
