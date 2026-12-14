@@ -133,6 +133,15 @@ size first, so a missing Type Script stops with `CellLoadFailed` even for an
 invalid width. Both comparisons require exactly 1 to 32 argument bytes
 and compare them to the corresponding prefix of a 32-byte array.
 
+When the protocol permits trailing arguments, use
+`present_type_args_prefix32(cell, expected)` after establishing Type
+presence. It compares the first 32 bytes and ignores any suffix. Fewer
+than 32 bytes or a mismatch returns false, allowing the caller to choose
+its own error. A missing Type or a failed read remains terminal. The
+exact-width case uses the existing fixed getter. A longer argument only
+needs its first 32 bytes compared. For arbitrary slices use
+`compare` with `Region::Prefix` or `Region::From`.
+
 For two known Type Scripts, `same_present_type_args(left, right)` compares
 the complete arguments, including the empty case. It ignores both code
 hashes and hash types. To bind the arguments to an OutPoint, pass the

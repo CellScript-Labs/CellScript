@@ -670,6 +670,74 @@ pub action verify() {
 }
 
 #[test]
+fn known_type_prefix_and_exact_extent_keep_distinct_suffix_rules() {
+    use cellscript::runtime_errors::CellScriptRuntimeError;
+
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("checked.cell"), include_str!("../examples/checked-bytes/checked.cell")).unwrap();
+    let entry = root.path().join("main.cell");
+    std::fs::write(
+        &entry,
+        r#"module prefix;
+use cellscript::checked_bytes::{present_type_args_prefix32, present_type_args_equal};
+error Layout { Prefix = 11, Exact = 12, }
+fn matches(cell: SourceView, expected: [u8; 32]) -> bool {
+    return present_type_args_prefix32(cell, expected);
+}
+pub action verify() {
+    let cell = source::group_output_view(0);
+    let mode = ckb::cell_data_size(cell);
+    let id = Hash::from_bytes(b"abcdefghijklmnopqrstuvwx12345678");
+    if mode == 2 {
+        require matches(source::input_view(0), id.0) else Layout::Prefix;
+    }
+    require matches(cell, id.0) else Layout::Prefix;
+    if mode == 1 {
+        require present_type_args_equal(cell, id.0, 32) else Layout::Exact;
+    }
+}"#,
+    )
+    .unwrap();
+    for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+        let result = cellscript::compile_path_with_executable_surface_policy(
+            entry.to_str().unwrap(),
+            CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() },
+            None,
+            ExecutableSurfacePolicy::DenyFailClosed,
+        )
+        .unwrap();
+        result.validate().unwrap();
+        let run = |args: Vec<u8>, mode: usize| {
+            let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::from(args), 1, 1);
+            fixture.outputs[0].data = Bytes::from(vec![0; mode]);
+            ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, &fixture).exit_code
+        };
+        let id = b"abcdefghijklmnopqrstuvwx12345678";
+        assert_eq!(run(id.to_vec(), 2), CellScriptRuntimeError::CellLoadFailed as i64);
+        for n in [0, 20, 31, 32, 33, 37, 203, 204, 4096] {
+            let mut bytes = id.to_vec();
+            bytes.resize(n, 0xaa);
+            assert_eq!(run(bytes.clone(), 0), if n >= 32 { 0 } else { 11 });
+            assert_eq!(
+                run(bytes.clone(), 1),
+                match n {
+                    0..32 => 11,
+                    32 => 0,
+                    _ => 12,
+                }
+            );
+            if n >= 32 {
+                for i in [0, 31] {
+                    bytes[i] ^= 1;
+                    assert_eq!(run(bytes.clone(), 0), 11);
+                    bytes[i] ^= 1;
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn type_argument_comparisons_keep_group_and_absolute_coordinates_distinct() {
     use ckb_testtool::{
         builtin::ALWAYS_SUCCESS,
