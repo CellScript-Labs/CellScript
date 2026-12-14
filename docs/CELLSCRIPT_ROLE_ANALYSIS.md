@@ -248,5 +248,13 @@ at a Type group. Editing just the notice header, sequence or extra length
 kept the raw transaction hash and changed the wallet digest. In each
 deployment the role report retained RC302 for the external wallet.
 
+The [v3 signed reader comparison](https://github.com/CellScript-Labs/cellscript-unique-cell/tree/eab0475d7afd343375a44e5569fbef3ba5ac08db/research/role-reads-v17)
+pins compiler `4542e05e`. It records the actual bytes copied by the
+reader's output syscalls on the two accepted paths. The native comparison
+requires the complete Notice and the external comparison requires the
+producer Script hash inside the reader's arguments. Both must match the
+ordinary verifier's result and cycles. Execution is pending. The earlier
+deployments do not establish this comparison.
+
 See the [Recipe design](CELLSCRIPT_RECIPE_DESIGN.md) and
 [ProtocolBundle tutorial](wiki/Tutorial-17-ProtocolBundle-End-to-End.md).
