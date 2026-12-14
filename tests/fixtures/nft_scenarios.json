@@ -1,16 +1,16 @@
 {
   "artifact_identities": {
     "capacity": {
-      "artifact_hash": "0x4a5c2e2840b7320b074eb31c2d5f7d549181890f4437dde8a539f70130327eed",
-      "lowering_record_hash": "0x40af10a299c2d92617d1261906f4822a327a78325d2e9bf3a052e14aed976bd2",
-      "source_map_hash": "0x763913e6d091c4d468018f8dc15a9a98147c041b1032835a8c830a8cb23fafc1",
-      "verified_bundle_id": "0xef01c080c93e3f39f71191b459c033b2a2d4d6d6f6d08e71b9c6d636982e282f"
+      "artifact_hash": "0xe0179b51432c890221edfee9f4619ad6c551988d99548df45ecd5d20a770754a",
+      "lowering_record_hash": "0x7dbed35f39dc39207e38e446d85909473dfdc9032de3a147a7d1ed53fc9a09ae",
+      "source_map_hash": "0xe5a7e81897790148d0bc6b4deead5621271924f7c1bfd80e1a6177652e1cfd0c",
+      "verified_bundle_id": "0xef8fd7d9f82f5554f77af648160c33421e8926d82e424f7cd853d3232a969388"
     },
     "policy": {
       "artifact_hash": "0x7b9936214292d78942622436162bebbdf900c436af43b66875c9d78ec06e327f",
-      "lowering_record_hash": "0xdcf745280c7b3ecd0f6f2156827c6ab6dbbc549b1fa2683a39565be134abcd2f",
-      "source_map_hash": "0xcd3f0e737ebc951b08ad836d5276432fc42afb21b7a14c9943166149747563b1",
-      "verified_bundle_id": "0x083a866ac5a91b0f37c193cc746819e104d28fe08330db2a607497eabff8171a"
+      "lowering_record_hash": "0x3f94e46059b0a0efe75375d68e68843bc0021f6d63c850ff1a38e20227b84a18",
+      "source_map_hash": "0x36de300de2ef533b46b8adeb140d1ad3925f1a7f1e839cde96bf8dc306b918a0",
+      "verified_bundle_id": "0x766c569752ff4d1a4f72040e295e6640104ae3008dfd1da0dd2d1640cd7aee9d"
     }
   },
   "cases": [
@@ -25,10 +25,10 @@
     {
       "expected_exit_code": 0,
       "outcome": "positive",
-      "raw_transaction_hash": "0x93e9b12482b6d919b3332bfa6d3f06e49e36e7876391176e505d14cc45e678ce",
+      "raw_transaction_hash": "0xb7042cac734b61ef0b81cb41f2bd03b1510708f33201cc7e4c8819fd268bf37d",
       "rejection_stage": "ckb-vm",
       "scenario": "capacity_adjustment",
-      "serialized_transaction_hash": "0xb9a7358a1185fcc8749388b4afb0d9d43d82987f59989289933fe5351bcc8c79"
+      "serialized_transaction_hash": "0x00589ac1704731680aab7f90f99cb3811551d2eb9cdb8d1f790cd434f2950a77"
     },
     {
       "expected_exit_code": 21,

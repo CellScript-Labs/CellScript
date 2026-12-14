@@ -2780,7 +2780,7 @@ fn launch_seed_pool_composition_is_scheduler_visible() {
 }
 
 #[test]
-fn canonical_examples_compile_under_primitive_strict_015() {
+fn canonical_examples_compile_with_current_capabilities() {
     let strict_options = CompileOptions::default();
     for example in BUNDLED_EXAMPLES {
         let path = example_path(example);

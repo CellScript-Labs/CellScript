@@ -813,10 +813,10 @@
             "tests/fungible_scenarios.rs",
             "tests/fixtures/nft_capacity_scenario.cell"
           ],
-          "raw_transaction_hash": "0x93e9b12482b6d919b3332bfa6d3f06e49e36e7876391176e505d14cc45e678ce",
-          "serialized_transaction_hash": "0xb9a7358a1185fcc8749388b4afb0d9d43d82987f59989289933fe5351bcc8c79",
+          "raw_transaction_hash": "0xb7042cac734b61ef0b81cb41f2bd03b1510708f33201cc7e4c8819fd268bf37d",
+          "serialized_transaction_hash": "0x00589ac1704731680aab7f90f99cb3811551d2eb9cdb8d1f790cd434f2950a77",
           "artifact_hashes": [
-            "0x4a5c2e2840b7320b074eb31c2d5f7d549181890f4437dde8a539f70130327eed"
+            "0xe0179b51432c890221edfee9f4619ad6c551988d99548df45ecd5d20a770754a"
           ]
         },
         {
@@ -1025,10 +1025,10 @@
           "evidence": [
             "tests/order_amm_scenarios.rs"
           ],
-          "raw_transaction_hash": "0xecc05bfe9a4e8267b817c5b426f44b19ed6ff02262660ede1997e59c7c21d962",
-          "serialized_transaction_hash": "0x1d22c439445c65be11c1c977dfb0781a523f37b6c3b3c93d0ef8365251ee1950",
+          "raw_transaction_hash": "0xf16723c73ccd569eb800aef211e93c1fabc32a3e2fdbd7bdbc198f776f491121",
+          "serialized_transaction_hash": "0xd3e50ebe9204ce4291cfb53100fa5d9553026352a9c24e8e6f0cc38314ba1619",
           "artifact_hashes": [
-            "0x50aa1b1c1fd23e638bbac7d59dd71c234543a9a4ef3d8a96b8915e2ce73478fe"
+            "0x3e5b0968df33f8c62611b75821d1e1c3c0abda8d5020d6cd1208c48abacd4a27"
           ]
         },
         {
@@ -1039,10 +1039,10 @@
           "evidence": [
             "tests/order_amm_scenarios.rs"
           ],
-          "raw_transaction_hash": "0xac9280cc8a6cbdf2e7737b3cd1167e317c350e7f264aaff10e0812c54c4c69b5",
-          "serialized_transaction_hash": "0xb3a10c18dc554e98d712cae162beeff3c445716c3764aa57dab660e0812c9394",
+          "raw_transaction_hash": "0x709583d652380083051ef2de8945b4ab6799d146f4f83ea8e79e80ead4a1f0f8",
+          "serialized_transaction_hash": "0xf89ffe617dcd519fdef3d9a9021ea703c2814626b3b5553b5e30e4553d66a841",
           "artifact_hashes": [
-            "0x50aa1b1c1fd23e638bbac7d59dd71c234543a9a4ef3d8a96b8915e2ce73478fe"
+            "0x3e5b0968df33f8c62611b75821d1e1c3c0abda8d5020d6cd1208c48abacd4a27"
           ]
         }
       ],
