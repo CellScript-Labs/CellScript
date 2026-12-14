@@ -123,7 +123,10 @@ fn exact_output_quotes_match_independent_integer_search_and_expose_retained_roun
         (quote.amount_in, quote.amount_out, quote.retained_output, quote.next.reserve_b),
         (1, 1, MAX_AMOUNT / 2 - 1, MAX_AMOUNT - 1)
     );
-    std::fs::write(Path::new(env!("CARGO_MANIFEST_DIR")).join("target/finance-exact-output-quote-evidence.json"),serde_json::to_vec_pretty(&json!({"scope":"public quote versus independent BigInt search; transaction acceptance is separate","request":request,"model":model})).unwrap()).unwrap();
+    write_quote_evidence(
+        "finance-exact-output-quote-evidence.json",
+        &json!({"scope":"public quote versus independent BigInt search; transaction acceptance is separate","request":request,"model":model}),
+    );
 }
 
 fn same_route(actual: RouteQuote, expected: &Value) {
@@ -182,5 +185,8 @@ fn two_pool_routes_match_independent_search_and_consume_the_exact_intermediate_a
     }
     assert_eq!(quote::route_exact_out(repeated, 100, MAX_AMOUNT), Err(QuoteError::RepeatedPool));
     assert_eq!(quote::route_exact_in(broken, 1000, 0), Err(QuoteError::InvalidRouteAssets));
-    std::fs::write(Path::new(env!("CARGO_MANIFEST_DIR")).join("target/finance-route-quote-evidence.json"),serde_json::to_vec_pretty(&json!({"scope":"public quote versus independent BigInt search; transaction acceptance is separate","request":request,"model":model})).unwrap()).unwrap();
+    write_quote_evidence(
+        "finance-route-quote-evidence.json",
+        &json!({"scope":"public quote versus independent BigInt search; transaction acceptance is separate","request":request,"model":model}),
+    );
 }

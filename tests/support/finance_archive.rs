@@ -92,7 +92,7 @@ pub struct ArchivedProgram {
 pub struct Archive {
     report: Value,
     programs: Vec<ArchivedProgram>,
-    dependencies: Vec<Cell>,
+    dependencies: BTreeMap<Vec<u8>, Cell>,
     headers: BTreeMap<packed::Byte32, HeaderView>,
     cases: Vec<Value>,
     local_observations: Vec<Value>,
@@ -116,16 +116,19 @@ impl Archive {
     pub fn programs(&self) -> &[ArchivedProgram] {
         &self.programs
     }
-    /// A new empty Context receives exactly this archive's dependencies and
-    /// this case's resolved inputs. No auto-completion may add dependencies or
+    /// A new empty Context receives exactly this case's dependencies and
+    /// resolved inputs. No auto-completion may add dependencies or
     /// rewrite the archived transaction, witnesses or outpoints.
     pub fn load_case(&self, index: usize) -> Result<(Context, TransactionView, Value)> {
         let case = self.cases.get(index).ok_or_else(|| error("resolution", "case index is outside archive"))?;
         let mut context = Context::new_with_deterministic_rng();
-        for cell in self.dependencies.iter().chain(&self.inputs[index]) {
+        let deps = self.transactions[index].cell_deps();
+        let cell_count = deps.len() + self.inputs[index].len();
+        let selected = deps.into_iter().map(|dep| &self.dependencies[dep.out_point().as_slice()]);
+        for cell in selected.chain(&self.inputs[index]) {
             context.create_cell_with_out_point(cell.point.clone(), cell.output.clone(), cell.data.clone());
         }
-        require(context.cells.len() == self.dependencies.len() + self.inputs[index].len(), "resolution", "restored Cells alias")?;
+        require(context.cells.len() == cell_count, "resolution", "restored Cells alias")?;
         for hash in self.transactions[index].header_deps() {
             context.insert_header(self.headers[&hash].clone());
         }
@@ -351,17 +354,16 @@ pub fn load_archive(directory: &Path) -> Result<Archive> {
         programs.push(program);
     }
     require(!programs.is_empty(), "integrity", "archive has no checked programs")?;
-    let mut dependencies = Vec::new();
-    let mut points = BTreeSet::new();
+    let mut dependencies = BTreeMap::new();
     for dependency in array(&report, "dependencies")? {
         require(number(dependency, "dep_type")? == 0, "resolution", "archive replay requires direct code dependencies")?;
         let parsed = cell(dependency)?;
-        require(points.insert(parsed.point.as_slice().to_vec()), "resolution", "duplicate dependency outpoint")?;
-        dependencies.push(parsed);
+        let prior = dependencies.insert(parsed.point.as_slice().to_vec(), parsed);
+        require(prior.is_none(), "resolution", "duplicate dependency outpoint")?;
     }
     for program in &programs {
         require(
-            dependencies.iter().any(|dep| dep.data.as_ref() == program.elf.as_slice()),
+            dependencies.values().any(|dep| dep.data.as_ref() == program.elf.as_slice()),
             "integrity",
             "checked ELF is absent from archived CellDeps",
         )?;
@@ -443,24 +445,32 @@ pub fn load_archive(directory: &Path) -> Result<Archive> {
             "resolution",
             "transaction HeaderDep is unresolved",
         )?;
+        let mut seen = BTreeSet::new();
         for dep in tx.cell_deps() {
             require(
-                u8::from(dep.dep_type()) == 0 && points.contains(dep.out_point().as_slice()),
+                u8::from(dep.dep_type()) == 0
+                    && dependencies.contains_key(dep.out_point().as_slice())
+                    && seen.insert(dep.out_point().as_slice().to_vec()),
                 "resolution",
-                "transaction dependency is unresolved or a dep group",
+                "transaction dependency is unresolved, duplicated or a dep group",
             )?;
         }
         let resolved = array(case, "inputs")?.iter().map(cell).collect::<Result<Vec<_>>>()?;
         require(resolved.len() == tx.inputs().len(), "resolution", "resolved input list is incomplete")?;
-        let mut seen = BTreeSet::new();
         for (input, resolved) in tx.inputs().into_iter().zip(&resolved) {
             require(
-                input.previous_output() == resolved.point
-                    && seen.insert(resolved.point.as_slice().to_vec())
-                    && !points.contains(resolved.point.as_slice()),
+                input.previous_output() == resolved.point && seen.insert(resolved.point.as_slice().to_vec()),
                 "resolution",
                 "input identity/order is duplicated, aliased or substituted",
             )?;
+            // A Cell read by another transaction may later be spent. Its bytes remain immutable.
+            if let Some(dependency) = dependencies.get(resolved.point.as_slice()) {
+                require(
+                    dependency.output == resolved.output && dependency.data == resolved.data,
+                    "resolution",
+                    "input disagrees with the same OutPoint in the dependency archive",
+                )?;
+            }
         }
         let input_capacity = resolved
             .iter()

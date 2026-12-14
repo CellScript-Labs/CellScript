@@ -4,6 +4,44 @@ This is a research checkpoint for [#145](https://github.com/CellScript-Labs/Cell
 The [native operation and signing session guide](../../CELLSCRIPT_SIGNING_TRANSCRIPT.md)
 defines the implemented scope.
 
+## Authoring v17 acceptance
+
+At [1cc0aca7](https://github.com/CellScript-Labs/CellScript/commit/1cc0aca72963cfc32ae3f50d6d7341f0986e9873),
+both [conditional Type tests](../../../tests/support/proof_routes.rs)
+passed with the pinned Co-Build verifier. The suite exercised the fixed
+and framed packets, both signing routes and both builder modes. Each
+route was replayed after a change to the wallet witness. The VM accepted
+the completed transactions and rejected a signature copied between
+the two routes with the same raw transaction hash.
+
+The [wallet comparison](../../../tests/support/proof_routes/wallet.mjs)
+reconstructed the pending requests and intermediate transaction hashes
+from the authenticated preflight and wallet policy. It matched Rust's
+final packed bytes. The fixture uses native signature verification and
+checks the exact approved triples in JavaScript. A wallet integration
+must supply its own signature verifier and policy decision.
+
+To repeat, set `CELLSCRIPT_CPC_VERIFIER_ELF` to the built child with CKB
+data hash `1f55dc1cee96cfee4022a0ce9a6808c4d6056c460625b6f009a529d3c872f1f3`
+and run `cargo test --locked -p cellscript --test frozen_interface proof_routes:: -- --include-ignored`.
+The default run skips the transaction test. These conditional fixtures
+ran in CKB-VM. The separate CPC rotation driver exercises a local node.
+
+The [CPC receipts](https://github.com/CellScript-Labs/cellscript-cobuild/tree/612225ad26b308a9763f026ab1078b03a11b2723/research/verifier-exits-v17)
+cover two fresh local deployments and an offline replay at the same
+compiler revision. Both deployments ran initialization, migration,
+hybrid authorization, rotation and exercise. The comparison matched
+196 calls, ten Type images and 44 refusal codes and locations against
+the previous study. Each deployment checked 76 preflights, 22 signed
+reconstructions and 22 altered child exits. Both SDKs checked 68
+checkpoints and 158 ordered approvals per deployment.
+
+All ten submitted transactions reached one confirmation. The restored
+client rejected a substituted body with the original raw hash in every
+case. The offline replay matched process events, exit status and packed
+layouts byte for byte. Node admission and inclusion were observed during
+the fresh runs only.
+
 ## Evidence by layer
 
 * [Dual-role iCKB Logic](https://github.com/CellScript-Labs/cellscript-ickb/tree/b6d7aa78a2c3deeec99588034d17a630c607d5e5/research/logic-admission/pc-relative)
@@ -367,7 +405,7 @@ Predicting the active branch before signing remains a separate obligation.
 The current CPC review requires VM load and exit events for each verifier
 under one shared signing hash. The proof-selected review requires a new
 hash for each member. Both use the [same observer](../../../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/verifier.rs).
-The new requirements await replay. Earlier measurements below cover the
+The v17 results above cover both paths. Earlier measurements below cover the
 observers and compiler revisions identified in each study.
 
 The [CPC driver](https://github.com/CellScript-Labs/cellscript-cobuild/tree/be005c0a5c9168fa2ccebb67463dede5164136f8/research/preflight-cpc)
@@ -734,7 +772,7 @@ Fresh node evidence is reported separately for each deployment.
 | [Time Scripts](https://github.com/CellScript-Labs/cellscript-time-scripts/blob/daf3d0c35473ddfdff2e986f44f8e4dd81f754f3/docs/SIGNED.md) | Wallet coverage includes the extra and, on update, an empty group continuation. Time and successor checks remain with the Types. | [59c7207bc](https://github.com/CellScript-Labs/cellscript-time-scripts/tree/59c7207bc7032139351f36c67851e484c585686c/research/dual-sdk) Creation and update with both native scripts and both individual substitutions. | [39168095f](https://github.com/CellScript-Labs/cellscript-time-scripts/tree/39168095fd4b5a352493a819e43b7875d91efd6a/research/operation-review) |
 | [Unique Cell](https://github.com/CellScript-Labs/cellscript-unique-cell/blob/afde0a14d901460d745f4a1d554b1aac26eb00b1/docs/SIGNED.md) | A standard secp wallet signs creation. The Type enforces its first-input identity separately. | [7f71e7218](https://github.com/CellScript-Labs/cellscript-unique-cell/tree/7f71e7218b39ac37b60f23dc8ff2abd45e173a1f/research/dual-sdk) Native and mixed identity checks with the checked byte module in the frozen package. | [4f360af39](https://github.com/CellScript-Labs/cellscript-unique-cell/tree/4f360af39341cd1a60f0db8aab28a12f2823feab/research/operation-review) |
 
-## Signing schedule controls awaiting execution
+## Signing schedule controls
 
 The [session v9 cases](../../../crates/cellscript-ckb-adapter/src/protocol_bundle/tests/recovery/signing_sessions/schedule.rs)
 cover the direct message limit, repeated framed reads, mandatory shrink,
@@ -751,20 +789,23 @@ The resolved cases include a signed tail moving across a resized head.
 The [raw cases](../../../crates/cellscript-ckb-adapter/src/protocol_bundle/tests/recovery/signing_sessions/raw.rs)
 preserve gaps and neighboring bytes. The [generated wallet controls](../../../tests/cli/cpc_review.mjs)
 exercise a framed proof, both arrival orders and an all-zero test response
-with an unchanged candidate hash. These comparisons await execution.
+with an unchanged candidate hash. These comparisons passed. After a
+reservation grows from one byte to seven, signing produces the same
+transaction as before resizing. The final placement still records the
+seven-byte reservation of the new proposal.
 
 ## Remaining acceptance work
 
 Verify resolution and ordered reads inside the guest for every supported
 legacy profile. Extend the observed branch and bounded iteration checks
 to the remaining production candidates. Extend the checked builder binding to the remaining
-signer policies. Extend the execution checks beyond the single-Cell
-unanimous CPC policy and its standard wallet. Policies that change the
-message or the required authorities based on proof bytes still need
-separate execution review. The two-caller trial held both fixed.
+signer policies. The conditional VM cases cover one proof selecting
+among preauthorized routes. Other policies that change the message or
+required authorities based on proof bytes still need separate execution
+review. The two-caller trial held both fixed.
 The [proof-dependent host coordinator](../../CELLSCRIPT_SIGNING_TRANSCRIPT.md#proof-dependent-signing)
-adds a single decision over preauthorized plans. Its ECDSA controls
-await execution and do not expand the CPC deployment evidence.
+adds a single decision over preauthorized plans. Its host ECDSA controls
+passed. The deployed CPC policy has its own acceptance record below.
 The separate [conditional Type fixtures](../../CELLSCRIPT_SIGNING_TRANSCRIPT.md#reviewing-the-common-request)
 target two proof keys, first-request controls, a fixed BIP340 policy
 and an ECDSA approval between BIP340 slots. They include independent
@@ -791,16 +832,18 @@ The [recovery controls](../../../crates/cellscript-ckb-adapter/src/protocol_bund
 use synthetic admission and inclusion responses. They cover a changed
 preparation, failed persistence, a lost reply, a second attempted send,
 same-hash witness substitution, a changed inclusion and an unchanged raw
-SDK slot. These cases and both Finance node recovery paths await execution.
-The [Co-Build recorder and independent comparison](https://github.com/CellScript-Labs/cellscript-cobuild/tree/d7d08b01036313b36a8b3f0d734bd219c2d142d5/research/verifier-exits-v17)
-pin compiler `91522d13`. They target the original CPC Type, two assurance
+SDK slot. The synthetic cases passed. The [Finance node trials](../../CELLSCRIPT_FINANCE_RESOURCES.md#authoring-v17-replay)
+covered the complete and operations paths in both assurance modes.
+
+The [Co-Build recorder and independent comparison](https://github.com/CellScript-Labs/cellscript-cobuild/tree/612225ad26b308a9763f026ab1078b03a11b2723/research/verifier-exits-v17)
+pin compiler `1cc0aca7`. They target the original CPC Type, two assurance
 modes, compact and full placeholders, and the extended rotation. Each
 deployment must account for 22 signed layouts. The comparison separates
 the ECDSA length prefix from the bytes delivered to its verifier.
-For each preflight and signed run, the [process observer](https://github.com/CellScript-Labs/cellscript-cobuild/blob/d7d08b01036313b36a8b3f0d734bd219c2d142d5/research/verifier-exits-v17/status.rs)
+For each preflight and signed run, the [process observer](https://github.com/CellScript-Labs/cellscript-cobuild/blob/612225ad26b308a9763f026ab1078b03a11b2723/research/verifier-exits-v17/status.rs)
 matches the resolved program, caller argument strings, loader inputs,
 SPAWN process ID and WAIT result against the child events. The
-[SDK comparison](https://github.com/CellScript-Labs/cellscript-cobuild/blob/d7d08b01036313b36a8b3f0d734bd219c2d142d5/research/verifier-exits-v17/status.mjs)
+[SDK comparison](https://github.com/CellScript-Labs/cellscript-cobuild/blob/612225ad26b308a9763f026ab1078b03a11b2723/research/verifier-exits-v17/status.mjs)
 recomputes the four inputs from the candidate and policy. Both SDKs
 select the Lock of physical witness one within a 408-byte maximum.
 The CKB reader and the independent table decoder check the selection
@@ -823,19 +866,19 @@ one batch in descending policy order. A stale request, early wallet,
 repeated writer or changed last signature must preserve the initial
 checkpoint. After successful replay the restored candidate must produce
 the same wallet request, signed bytes and receipt as sequential signing.
-The node driver uses that restored result. Execution is pending.
+The node driver used the restored result for each submission.
 
-The [out-of-order comparison](https://github.com/CellScript-Labs/cellscript-cobuild/blob/d7d08b01036313b36a8b3f0d734bd219c2d142d5/research/verifier-exits-v17/out_of_order.rs)
+The [out-of-order comparison](https://github.com/CellScript-Labs/cellscript-cobuild/blob/612225ad26b308a9763f026ab1078b03a11b2723/research/verifier-exits-v17/out_of_order.rs)
 also withholds each approval that precedes another received response.
 The 22 layouts give 30 additional probes per deployment. After restart
 from each checkpoint the selector receives all the actual later proofs.
 Only the missing payload receives zeros at maximum width. The SDK
 must observe the prefix through that rejection, preserve the checkpoint
 and produce the same wallet request after the final reply. A separate
-table encoder reconstructs the private probe and the candidate. These
-comparisons await execution.
+table encoder reconstructs the private probe and the candidate. The
+comparisons passed on both deployments and in the offline replay.
 
-The [generated wallet](https://github.com/CellScript-Labs/cellscript-cobuild/blob/d7d08b01036313b36a8b3f0d734bd219c2d142d5/research/verifier-exits-v17/schedule.patch)
+The [generated wallet](https://github.com/CellScript-Labs/cellscript-cobuild/blob/612225ad26b308a9763f026ab1078b03a11b2723/research/verifier-exits-v17/schedule.patch)
 must also reproduce each policy probe from the original proposal and
 the accepted responses. The 54 ordinary dispatches include reissue
 after rotation. A further 30 previews exercise delayed replies. Compare
@@ -845,14 +888,14 @@ the independent encoder. Match the private bytes to the transaction
 actually observed in the Type. Preview provides no execution evidence
 by itself.
 
-The [fresh local driver](https://github.com/CellScript-Labs/cellscript-cobuild/blob/d7d08b01036313b36a8b3f0d734bd219c2d142d5/research/verifier-exits-v17/node.rs)
+The [fresh local driver](https://github.com/CellScript-Labs/cellscript-cobuild/blob/612225ad26b308a9763f026ab1078b03a11b2723/research/verifier-exits-v17/node.rs)
 requires an aggregate estimate and a pool response for every layout.
 Only the independent full reservation advances to submission for each
 of the five operations. The adapter must observe the same inclusion and
 transaction index as the original driver, which also checks the witnesses,
 live outputs and consumed inputs.
 
-The [CPC recovery driver](https://github.com/CellScript-Labs/cellscript-cobuild/blob/d7d08b01036313b36a8b3f0d734bd219c2d142d5/research/verifier-exits-v17/restart.rs)
+The [CPC recovery driver](https://github.com/CellScript-Labs/cellscript-cobuild/blob/612225ad26b308a9763f026ab1078b03a11b2723/research/verifier-exits-v17/restart.rs)
 persists both packed transactions and the v2 signing identity before
 submission. After confirmation it reopens the files in the same process.
 The observer must reject the original placeholders under the same raw
@@ -862,6 +905,5 @@ Offline replay recomputes the archived identity commitment and compares
 both transaction hashes with the rebuilt bytes. It cannot refresh node
 evidence or establish recovery after a process crash.
 
-Execution and pinned-node comparisons remain pending.
 Repeat the assurance checks whenever a deployment's executable changes.
 Full backend acceptance and ABI approval remain open.

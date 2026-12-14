@@ -12,9 +12,8 @@ capability registry and entailment v2. The [build plan](docs/CELLSCRIPT_PACKAGE_
 
 The Rust type catalog and Molecule manifest now use `IrTypeKind` for
 record kinds. The serialized tags remain `Resource` and `Struct`. The
-[record kind checks](docs/reports/0.40/SCHEDULER_INSTANCES.md#record-kind-checks-awaiting-execution)
+[record kind checks](docs/reports/0.40/SCHEDULER_INSTANCES.md#record-kind-checks)
 reject retired tags and declarations that disagree with typed semantics.
-The new checks await execution.
 
 Counted Cell scans can share stack slots across disjoint lifetimes.
 SourceView decoding for Cell reads uses one check to exclude header
@@ -39,12 +38,13 @@ A failed size query retains its original error.
 When a decoded record is used only for its fields, the optimizer can
 reuse immutable scalar values in a [second fixed record](docs/reports/0.40/BATCH_WIRE.md)
 and in explicit unsigned widening conversions. The reads and conversions
-keep their original order. The matched execution comparison is pending.
+keep their original order. The matched VM comparison covers both the
+96-byte and 104-byte records with optimization enabled and disabled.
 
 The [ordinary fixed struct codecs](docs/CELLSCRIPT_BYTE_ACCESS.md#encoding-fixed-witness-records-in-the-sdk)
 add Rust decoding and generated TypeScript encoding and decoding by
 field name. Nested records keep their exact bytes. The Batch comparison
-against finance SDK encodings and VM reads is pending.
+matched the finance SDK encodings and VM reads.
 
 [Zero-argument EXEC](docs/CELLSCRIPT_TRUSTED_EXTERNAL_VERIFIERS.md#source-surface)
 lets a caller name just the dependency and the expected code hash.
@@ -95,8 +95,9 @@ Rebuild sessions and checkpoints together.
 [Recovery journals](docs/CELLSCRIPT_FINANCE_RECOVERY.md#durable-original-attempt-journal)
 use v2 for both SDK unlockers and signing sessions. Reopen an original
 submission for observation only. The two node observations require the
-original signed bytes. Old records block restart. The updated recovery
-and Finance node cases await execution.
+original signed bytes. Old records block restart. The
+[signing trials](docs/reports/0.40/SIGNING_TRANSCRIPT.md#authoring-v17-acceptance)
+include two local CPC deployments and offline replay of the saved transactions.
 
 [Signing extension reviews](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#reviewing-an-extension)
 show the approvals that can be reused and the reasons other writers must

@@ -70,7 +70,7 @@ reads action EffectFacts and omits the retired flag. The browser summary
 does not authorize parallel execution. Consumers still need resolved
 transaction evidence and must serialize unresolved cases.
 
-## Record kind checks awaiting execution
+## Record kind checks
 
 Native and browser metadata now take their record kind from
 `IrTypeKind`. The Rust public metadata fields use that enum. JSON keeps
@@ -85,3 +85,8 @@ sidecars. A matching pair of `Struct` labels must still fail against
 the typed resource. The [builder cases](../../../tests/fixed_cell_builder.rs)
 exercise metadata-only SDK generation. These checks cover declaration
 identity. Transaction scheduling still needs resolved instance accesses.
+
+At `1cc0aca7` the edition and fixed builder suites passed eleven tests.
+The explicit fixture exporter stayed disabled. The independent check
+`checked_record_kinds_survive_sidecar_rebinding` passed in the 337-case
+artifact checker suite.

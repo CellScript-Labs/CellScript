@@ -76,6 +76,48 @@ fn rejected(directory: &Path, stage: &str) {
 }
 
 #[test]
+#[ignore = "requires the native-pool-storage archive with a pool snapshot and a later spend"]
+fn archived_snapshot_and_spend_share_bytes_but_never_a_transaction_role() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/finance-protocol-evidence/native-pool-storage");
+    let archive = load_archive(&source).unwrap();
+    let (dir, mut report) = snapshot(&source);
+    let deps = report["dependencies"].as_array().unwrap();
+    let (index, dep) = archive
+        .cases()
+        .iter()
+        .enumerate()
+        .find_map(|(i, case)| {
+            case["inputs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find_map(|input| deps.iter().position(|d| d["out_point"] == input["out_point"]).map(|d| (i, d)))
+        })
+        .expect("a dependency must become a later input");
+    let (context, tx, _) = archive.load_case(index).unwrap();
+    assert_eq!(context.cells.len(), tx.cell_deps().len() + tx.inputs().len());
+    let point = packed::OutPoint::from_slice(&hex::decode(deps[dep]["out_point"].as_str().unwrap()).unwrap()).unwrap();
+    let (output, data) = context.get_cell(&point).unwrap();
+    let mut changed = data.to_vec();
+    changed.push(0);
+    let mut altered = report.clone();
+    altered["dependencies"][dep] = format::cell(&point, &output, &Bytes::from(changed));
+    altered["dependencies"][dep]["dep_type"] = json!(0);
+    write_report(dir.path(), altered);
+    rejected(dir.path(), "resolution");
+
+    let alias = packed::CellDep::new_builder().out_point(point).build();
+    let tx = tx.as_advanced_builder().cell_dep(alias).build();
+    let case = &mut report["cases"][index];
+    case["transaction"] = json!(hex::encode(tx.data().as_slice()));
+    case["transaction_bytes"] = json!(tx.data().as_slice().len());
+    case["transaction_hash"] = json!(hex::encode(tx.hash().as_slice()));
+    case["serialized_transaction_hash"] = json!(format::hash(tx.data().as_slice()));
+    write_report(dir.path(), report);
+    rejected(dir.path(), "resolution");
+}
+
+#[test]
 #[ignore = "requires a v2 archived real transaction; tests hash, resolution and actual VM rejection"]
 fn archived_transaction_input_dependency_and_source_tampering_fail_closed() {
     let source = archives()

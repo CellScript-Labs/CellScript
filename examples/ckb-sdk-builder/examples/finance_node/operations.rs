@@ -928,6 +928,7 @@ fn rpc_fault_and_reorg(
         history_source.as_ref().map(|source| history_observation::Observation::read(node, source, &successor)).transpose()?;
     observer.observe_transaction(&node.chain, &H256::from(node.network_domain), &hash, serde_json::from_value(first.clone())?)?;
     node.node.rpc("truncate", vec![pre_tip["hash"].clone()])?;
+    node.node.wait_tx_pool_tip("operations rollback")?;
     if let Some(observation) = &mut index_observation {
         observation.rolled_back(node)?;
     }
@@ -946,6 +947,8 @@ fn rpc_fault_and_reorg(
     }
     node.live = live_before;
     node.node.rpc("generate_block", vec![])?;
+    // Admission must see the replacement chain before resolving the original inputs.
+    node.node.wait_tx_pool_tip("operations replacement block")?;
     // Explicit private-node test-driver rebroadcast of identical original bytes.
     // ObservationOnlyRecovery itself grants no send or signing capability.
     CkbSdkAcceptance::new(&node.rpc).send_transaction(&signed)?;

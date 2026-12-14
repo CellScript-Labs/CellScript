@@ -17,6 +17,28 @@ From 7934bf2c to 43aa64ee, stack reuse saved 1,296 bytes. Its isolated build add
 
 The [v17 compiler](https://github.com/CellScript-Labs/CellScript/commit/106d7db048a29f4fc21eb4892d10a48f91855975) reproduced the [measured Lock ELF](https://github.com/CellScript-Labs/cellscript-session-kit/blob/b577beb0d234cfa0d0e244eb2791fecfddb86fe6/docs/compiler.json) byte for byte. That is a build check. The runtime measurements above belong to the pinned experiment.
 
+## Authoring v17 acceptance
+
+At [1cc0aca7](https://github.com/CellScript-Labs/CellScript/commit/1cc0aca72963cfc32ae3f50d6d7341f0986e9873),
+all twenty repositories reproduced the ELF digests in their
+`research/checked-v17/entries.json` manifests for
+[79fe860d](https://github.com/CellScript-Labs/CellScript/commit/79fe860d2e20c35b7e73a71800fe5347e59f8f39).
+Each run used the source at the corresponding `translation.rev` and
+the repository's `check.mjs` with Node 22 and TypeScript 5.9.3.
+Each assurance mode covered 69 entries, 727,984 ELF bytes, 2,789 proof
+records, 480 passing SDK tests and 348 conditional skips. This checks
+the builds, artifact verification and generated SDKs. Only the protocols
+with separate execution records have runtime measurements.
+
+For [Session Kit](https://github.com/CellScript-Labs/cellscript-session-kit/tree/1649c49656134f1368a9a23fb8143ebdb151a049)
+the existing profile runner executed the rebuilt Lock and the reference
+Lock on 11,650 distinct fixture and group pairs. Weighting repeated
+invocations reproduced all 12,893 numeric outcomes and the entire
+[profile](https://github.com/CellScript-Labs/cellscript-session-kit/blob/1649c49656134f1368a9a23fb8143ebdb151a049/docs/profile.json)
+byte for byte. The single VM 0 fault remains outside these totals.
+The CellScript measurements equal the `43aa64ee` row above. This run
+used the saved corpus and invocation counts.
+
 ## Checks across twenty independent repositories
 
 Each repository link selects the exact source revision. Both columns use the v17 compiler. **Frozen** selects the source snapshot in `research/authoring-v16/source`. **Current** selects the corresponding path from the root of the linked repository. These source sets contain different programs. Their size difference does not measure a compiler optimization.

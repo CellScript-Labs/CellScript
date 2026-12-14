@@ -153,6 +153,44 @@ Passing these local VM case ceilings does not set
 review disposition and the programme's other acceptance requirements need their
 own evidence. No gates or CI are invoked by these focused commands.
 
+## Authoring v17 replay
+
+The [1cc0aca7 compiler](https://github.com/CellScript-Labs/CellScript/commit/1cc0aca72963cfc32ae3f50d6d7341f0986e9873)
+produced 46 finance archives with 926 cases. The host test profile used
+optimization level 2 with debug assertions and overflow checks enabled
+for the long VM runs. The archive reader now restores only each transaction's
+own dependencies. A pool Cell can supply a storage snapshot and later
+be consumed by another transaction. The reader checks its exact output
+and data in both roles and rejects aliases within a transaction.
+The eleven-namespace VM check above passed all 164 selected cases.
+
+The [paired solvency check](../examples/ckb-sdk-builder/README.md#replay-financial-solvency-across-a-signed-history)
+used the pinned local integration node and both assurance modes. Each
+row counts one pair of runs. The same verifier may appear in several rows.
+
+| Lane | Developer source replays | Architect ELFs checked |
+| --- | ---: | ---: |
+| `complete` | 31 | 10 |
+| `operations` | 14 | 10 |
+| `native-pool` | 16 | 7 |
+| `backed-claims` | 19 | 7 |
+| `concentrated-funded-genesis` | 4 | 7 |
+
+An initial independent recovery run failed to resolve an input after
+rollback. The fixture now waits for the pool tip to match the chain
+after truncation and again after mining the replacement block. Three
+subsequent pairs passed. Each of the six runs observed one reorganization,
+one rebroadcast of the same signed bytes by the test driver, no new
+signatures and no new economic attempt. The observer reached `Confirmed`.
+
+The separate [recovery limits](../examples/ckb-sdk-builder/finance-node-recovery-limits.json)
+check failed. The executable, source and build inputs differ from the
+original freeze. Six samples exceeded the packing call limits. Each of
+three contention samples and the nonconflicting control used four calls
+against three, the rebuild used six against four and the order race used
+nine against seven. The limits and the independent Recipe comparison
+remain in force. Node resource acceptance stays open.
+
 ## Measured node experiment policy
 
 The public example accepts `--resource-limits` with

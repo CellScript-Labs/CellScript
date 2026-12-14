@@ -1,7 +1,8 @@
 # Trusted External Verifiers
 
 **Status on 0.40.** The bounded verifier adapters delegate to external
-programs. The SDK comparisons below await execution.
+programs. The CPC and Force Bridge SDK comparisons passed. The separate
+Force Bridge wire migration remains blocked on cost.
 
 CellScript can delegate to an existing CKB verifier through `EXEC` or
 `SPAWN`/`WAIT` without claiming that the compiler has proved the delegated
@@ -164,18 +165,21 @@ with the selected transaction and process trace for those observations.
 The [paired SDK cases](../tests/support/verifier_status.rs) use synthetic
 events to isolate the transport contract.
 
-The [Force Bridge comparison](https://github.com/CellScript-Labs/cellscript-force-bridge-eth/tree/f8d04acc8807e679bfeeb93cb4f02494d58bfa68/research/checked-bytes-v17)
-pins [compiler abdcfcf1](https://github.com/CellScript-Labs/CellScript/commit/abdcfcf1d2957e16a12666caa4028e13a5375bd9) and
+The [Force Bridge comparison](https://github.com/CellScript-Labs/cellscript-force-bridge-eth/tree/c5749299027740f39345ac10af18dd1f324dbb57/research/checked-bytes-v17)
+pins [compiler 1cc0aca7](https://github.com/CellScript-Labs/CellScript/commit/1cc0aca72963cfc32ae3f50d6d7341f0986e9873) and
 checks that the upstream witness reader gets zero arguments and keeps
 the instrumented run separate from the cost measurement. It compares
 the four bounded witness selections with the transaction from that
 measurement, including an absent field and a present empty field. The
-[CPC comparison](https://github.com/CellScript-Labs/cellscript-cobuild/tree/d7d08b01036313b36a8b3f0d734bd219c2d142d5/research/verifier-exits-v17)
-pins [compiler 91522d13](https://github.com/CellScript-Labs/CellScript/commit/91522d13cc21bd53710117d69d2ff04069729b3d) and
+[CPC comparison](https://github.com/CellScript-Labs/cellscript-cobuild/tree/612225ad26b308a9763f026ab1078b03a11b2723/research/verifier-exits-v17)
+pins [compiler 1cc0aca7](https://github.com/CellScript-Labs/CellScript/commit/1cc0aca72963cfc32ae3f50d6d7341f0986e9873) and
 reconstructs the four arguments from policy members and packed candidates.
 For delayed approvals it retains all received proofs in the selector's
 input and compares child observations through the first missing member.
-Both require paired process and WAIT observations. Execution is pending.
+Both comparisons matched process and WAIT observations. In each Force
+Bridge series nine paths reached the verifier and six of those succeeded.
+The missing dependency failed before SPAWN. CPC checked 196 preflight and
+signed executions and rejected 44 altered exit observations.
 
 ## Manifest declaration
 

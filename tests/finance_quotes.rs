@@ -15,6 +15,13 @@ use std::{
     process::{Command, Stdio},
 };
 
+fn write_quote_evidence(file: &str, report: &Value) {
+    // An external CARGO_TARGET_DIR leaves a fresh checkout without target/.
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join(file), serde_json::to_vec_pretty(report).unwrap()).unwrap();
+}
+
 fn bigint(script: &str, request: &Value) -> Value {
     let mut process = Command::new("node")
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support").join(script))
@@ -157,11 +164,7 @@ fn public_pool_quotes_match_independent_continuous_and_boundary_traces() {
         "scope":"public client versus independent model; not Script execution or node acceptance",
         "quote_source_hash":hex::encode(cellscript::ckb_blake2b256(include_bytes!("../examples/finance_client/quote.rs"))),
         "model_source_hash":hex::encode(cellscript::ckb_blake2b256(include_bytes!("support/finance_model.mjs"))),"scenarios":evidence});
-    std::fs::write(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("target/finance-quote-evidence.json"),
-        serde_json::to_vec_pretty(&report).unwrap(),
-    )
-    .unwrap();
+    write_quote_evidence("finance-quote-evidence.json", &report);
 }
 
 #[test]

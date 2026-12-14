@@ -1,9 +1,36 @@
 # Batch witness acceptance on Authoring v17
 
 Issues #149, #150 and #155 share one [executable comparison](../../../tests/support/finance_batch_wire.rs).
-**Execution is pending.** The [finance reader](../../../examples/finance/concentrated-batch/src/lib.cell)
-and the business entry points remain unchanged. Migration requires a
-successful comparison of both layouts and a review of the measured costs.
+All 19 focused tests passed on [1cc0aca7](https://github.com/CellScript-Labs/CellScript/commit/1cc0aca72963cfc32ae3f50d6d7341f0986e9873).
+The [finance reader](../../../examples/finance/concentrated-batch/src/lib.cell)
+and the business entry points remain unchanged.
+
+## Measured operation reads
+
+The VM ran the same conversion to a business record with the existing
+finance helper, field projections and full decoding. These measurements
+use the normal compiler settings. The last input sets the high bits of the
+amount, bound and price limit independently of the SDK's business limits.
+
+| Input | Reader | Cycles | Instructions | Peak stack (B) | ELF (B) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Ordered 96 B | Finance | 7,210 | 2,683 | 2,336 | 3,864 |
+| Ordered 96 B | Projected | 2,863 | 650 | 1,808 | 2,392 |
+| Ordered 96 B | Decoded | 2,917 | 670 | 1,792 | 2,472 |
+| Multi 104 B | Finance | 7,321 | 2,729 | 2,368 | 3,928 |
+| Multi 104 B | Projected | 2,974 | 696 | 1,840 | 2,456 |
+| Multi 104 B | Decoded | 3,033 | 718 | 1,824 | 2,544 |
+| Multi high bits | Finance | 7,350 | 2,744 | 2,368 | 3,984 |
+| Multi high bits | Projected | 3,003 | 711 | 1,840 | 2,512 |
+| Multi high bits | Decoded | 3,062 | 733 | 1,824 | 2,600 |
+
+In the separate raw record test, the handwritten wire control matched
+`decode_at` on cost and read windows. With optimization disabled, the
+full decoder in the business conversion cost more
+than the finance helper. For the Ordered row it used 8,706 cycles and
+2,496 B of stack against 7,358 cycles and 2,352 B. Both builds preserved
+the order of reads and the first failure. Whole settlement cost needs
+separate measurement.
 
 ## Layout and interpretation
 
@@ -67,7 +94,7 @@ checks both generated catalogs, splits the nested row and rebuilds
 the original bytes in reversed property order. Each decoder must
 reject the other row's length. The VM receives the bytes returned by
 TypeScript, starting after a three-byte prefix. The observer expects
-25 consecutive word reads. This comparison awaits execution.
+25 consecutive word reads. Both layouts passed.
 
 Both SDKs also project every field from the second swap in the original
 Ordered and Multi tapes. For each field, the test supplies every prefix
@@ -95,7 +122,7 @@ An unrepresentable field end must preserve an earlier framing error.
 The amount read must stop at the selected field. A bad amount at
 40 bytes returns 112 before a missing pool can return 111. Only the
 native and generated readers also exercise a zero maximum, a missing
-slot and an out-of-range maximum. Execution is pending.
+slot and an out-of-range maximum.
 
 Another 24 cases place each SDK swap tape in each of the four payloads
 at physical slot two. The other two slots remain complete. Each version
@@ -109,11 +136,19 @@ amount must issue no payload load even beside a full sibling field.
 The handwritten and projected paths must agree on costs in both builds.
 
 Two protocol drivers use the same [bounded payload API](../../CELLSCRIPT_BYTE_ACCESS.md#selecting-the-payload-from-serialized-witnesses).
-[CPC](https://github.com/CellScript-Labs/cellscript-cobuild/tree/d7d08b01036313b36a8b3f0d734bd219c2d142d5/research/verifier-exits-v17)
-checks proof ranges in the second witness at compiler `91522d13`.
-[Force Bridge](https://github.com/CellScript-Labs/cellscript-force-bridge-eth/tree/f8d04acc8807e679bfeeb93cb4f02494d58bfa68/research/checked-bytes-v17)
-compares the first witness in the measured and instrumented runs at compiler `abdcfcf1`.
+[CPC](https://github.com/CellScript-Labs/cellscript-cobuild/tree/612225ad26b308a9763f026ab1078b03a11b2723/research/verifier-exits-v17)
+checks proof ranges in the second witness at compiler `1cc0aca7`.
+[Force Bridge](https://github.com/CellScript-Labs/cellscript-force-bridge-eth/tree/c5749299027740f39345ac10af18dd1f324dbb57/research/checked-bytes-v17)
+compares the first witness in the measured and instrumented runs at compiler `1cc0aca7`.
 Neither protocol uses the Batch operation layout.
+
+Both witness comparisons passed. The Force Bridge overlay preserved the
+packed transaction, resolved inputs and child measurements for all 101
+fixed cases. In the separate Data2 series, 29 Lock arguments committed
+to the changed Light image. The fixture recomputed the expected bytes
+for each build. The [cost gate](https://github.com/CellScript-Labs/cellscript-force-bridge-eth/blob/c5749299027740f39345ac10af18dd1f324dbb57/research/checked-bytes-v17/cost.json)
+rejected the overlay. Cycles increased for 63 fixed cases, including
+18 Bridge Type cases. The default packages retain their original readers.
 
 ## Returned bytes
 
@@ -158,7 +193,7 @@ compares module, declaration, variant and signed exit with the expected
 assignment. A reader exit with the same numeric code cannot satisfy this
 comparison. The handwritten and projected readers must agree on each
 logical read and physical window. The normal build must also meet the
-cost limits below. Execution is pending.
+cost limits below.
 
 The transaction harness reads the signed byte from CKB's typed
 `ScriptError::ValidationFailure`. Other verification failures have
@@ -174,7 +209,7 @@ path may have a typed protocol site. The native and
 [generated SDK](../../../tests/support/finance_batch_wire_failures.mjs)
 must report both catalog matches for 1, distinguish the two signed
 endpoints and leave an unassigned negative code unexplained. These
-diagnostics and the machine comparison await execution.
+diagnostics and the machine comparison passed.
 
 Use an invalid first word and vary only the length. The expected outcomes
 below belong to the fixture. Error 112 identifies the business predicate.
