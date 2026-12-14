@@ -26,6 +26,8 @@ mod cost_measurement;
 #[allow(dead_code)]
 #[path = "cost_trace.rs"]
 mod cost_trace;
+#[path = "finance_batch_wire_sdk.rs"]
+mod sdk;
 
 const WIRE: &str = r#"
 struct BatchOperationWire has fixed, serializable {
@@ -138,8 +140,12 @@ pub action verify() {{
     {body}
 }}"
     );
+    compile_program(&source, diagnostics)
+}
+
+fn compile_program(source: &str, diagnostics: CompilerDiagnostics) -> CompileResult {
     let result = cellscript::compile_with_executable_surface_policy(
-        &source,
+        source,
         CompileOptions { diagnostics, target: Some("riscv64-elf".into()), target_profile: Some("ckb".into()), ..Default::default() },
         ExecutableSurfacePolicy::DenyFailClosed,
     )

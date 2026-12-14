@@ -1,37 +1,57 @@
-interface FixedCellWireContract {
+interface FixedWireContract {
   readonly schema_hash: string;
   readonly encoded_bytes: number;
   readonly fields: readonly { readonly name: string; readonly ty: string; readonly width: number }[];
 }
 
-function requireFixedCellContract(type: string): FixedCellWireContract {
-  const contracts: Readonly<Record<string, FixedCellWireContract>> = fixedCellContracts;
-  if (!Object.hasOwn(contracts, type)) throw new Error("Fixed Cell type is not supported by this artifact");
+type FixedWireCatalog = Readonly<Record<string, FixedWireContract>>;
+
+function fixedWireContracts(entries: readonly (readonly [string, FixedWireContract])[]): FixedWireCatalog {
+  for (const [, contract] of entries) {
+    for (const field of contract.fields) Object.freeze(field);
+    Object.freeze(contract.fields);
+    Object.freeze(contract);
+  }
+  return Object.freeze(Object.fromEntries(entries));
+}
+
+function requireFixedContract(contracts: FixedWireCatalog, type: string): FixedWireContract {
+  if (typeof type !== "string" || !Object.hasOwn(contracts, type)) {
+    throw new Error("Fixed record type is not supported by the selected artifact catalog");
+  }
   return contracts[type];
 }
 
-function isCanonicalFixedCellField(field: FixedCellWireContract["fields"][number], value: Uint8Array): boolean {
+function isCanonicalFixedField(field: FixedWireContract["fields"][number], value: Uint8Array): boolean {
   return value.length > 0 && value.length === field.width && (field.ty !== "bool" || (value.length === 1 && value[0] <= 1));
 }
 
-/** Encode a supported flat fixed Cell schema from exact named field bytes.
- * Scalars use little-endian bytes; bool is exactly 0 or 1. This neither signs
- * the transaction nor authenticates metadata or experimental artifact proofs. */
+/** Encode one fixed Cell from exact named field bytes in declaration order. */
 export function encodeFixedCellData(type: string, fields: Readonly<Record<string, Uint8Array>>): Uint8Array {
-  const contract = requireFixedCellContract(type);
+  return encodeFixedFields(requireFixedContract(fixedCellContracts, type), fields);
+}
+
+/** Encode one ordinary struct. Supply nested records as exact field bytes. */
+export function encodeFixedStructData(type: string, fields: Readonly<Record<string, Uint8Array>>): Uint8Array {
+  return encodeFixedFields(requireFixedContract(fixedStructContracts, type), fields);
+}
+
+function encodeFixedFields(contract: FixedWireContract, fields: Readonly<Record<string, Uint8Array>>): Uint8Array {
   if (fields === null || typeof fields !== "object" || Array.isArray(fields)
       || Reflect.ownKeys(fields).length !== contract.fields.length) {
-    throw new Error("Fixed Cell fields must exactly match the source declaration");
+    throw new Error("Fixed record fields must exactly match the source declaration");
   }
   const values: Uint8Array[] = [];
   for (const field of contract.fields) {
-    if (!Object.hasOwn(fields, field.name)) throw new Error("Fixed Cell is missing a declared field");
+    if (!Object.hasOwn(fields, field.name)) throw new Error("Fixed record is missing a declared field");
     const value = fields[field.name];
-    if (!(value instanceof Uint8Array) || !isCanonicalFixedCellField(field, value)) {
-      throw new Error("Fixed Cell field width or boolean value is not canonical");
+    if (!(value instanceof Uint8Array) || value.length !== field.width) {
+      throw new Error("Fixed record fields require exact-width byte arrays");
     }
     // Snapshot caller-owned bytes before reading later fields or getters.
-    values.push(new Uint8Array(value));
+    const snapshot = new Uint8Array(value);
+    if (!isCanonicalFixedField(field, snapshot)) throw new Error("Fixed record field width or boolean value is not canonical");
+    values.push(snapshot);
   }
   const data = new Uint8Array(contract.encoded_bytes);
   let cursor = 0;
@@ -41,21 +61,29 @@ export function encodeFixedCellData(type: string, fields: Readonly<Record<string
 
 /** Decode the selected artifact's fixed Cell layout into independent field bytes. */
 export function decodeFixedCellData(type: string, data: Uint8Array): Readonly<Record<string, Uint8Array>> {
-  const contract = requireFixedCellContract(type);
+  return decodeFixedFields(requireFixedContract(fixedCellContracts, type), data);
+}
+
+/** Decode exactly one ordinary struct. Nested fields retain their wire bytes. */
+export function decodeFixedStructData(type: string, data: Uint8Array): Readonly<Record<string, Uint8Array>> {
+  return decodeFixedFields(requireFixedContract(fixedStructContracts, type), data);
+}
+
+function decodeFixedFields(contract: FixedWireContract, data: Uint8Array): Readonly<Record<string, Uint8Array>> {
   if (!(data instanceof Uint8Array) || data.length === 0 || data.length !== contract.encoded_bytes) {
-    throw new Error("Fixed Cell data does not match the declared size");
+    throw new Error("Fixed record does not match the declared size");
   }
   const snapshot = new Uint8Array(data);
   const fields = new Map<string, Uint8Array>();
   let cursor = 0;
   for (const field of contract.fields) {
     const value = snapshot.slice(cursor, cursor + field.width);
-    if (!isCanonicalFixedCellField(field, value) || fields.has(field.name)) {
-      throw new Error("Fixed Cell field width, name or boolean value is not canonical");
+    if (!isCanonicalFixedField(field, value) || fields.has(field.name)) {
+      throw new Error("Fixed record field width, name or boolean value is not canonical");
     }
     fields.set(field.name, value);
     cursor += field.width;
   }
-  if (cursor !== snapshot.length) throw new Error("Fixed Cell data contains bytes outside the declared fields");
+  if (cursor !== snapshot.length) throw new Error("Fixed record contains bytes outside the declared fields");
   return Object.fromEntries(fields);
 }

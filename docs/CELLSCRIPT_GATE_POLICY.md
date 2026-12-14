@@ -383,6 +383,9 @@ the existing `nested_builder` suite and the complete transfer fixture, which
 executes SDK-generated Cell bytes. Generated packages must still pass their
 `npm run build` TypeScript check. The flat encoder enforces source field widths
 and canonical booleans; it does not certify the metadata or business invariants.
+For ordinary fixed records, the [Batch SDK comparison](reports/0.40/BATCH_WIRE.md#sdk-comparison)
+checks generated TypeScript against native codecs and passes both rows to
+the VM. Include it in the focused `finance_concentrated_pool` run.
 
 Experimental exact-role builder changes use the focused `selection_bundle` and
 `bounded_cell_selection` integration suites, plus adapter/CLI ProtocolBundle

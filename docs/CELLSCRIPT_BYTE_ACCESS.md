@@ -44,6 +44,35 @@ Use `witness::decode_at::<T>(view, base)` for an ordered full decode.
 The [Batch acceptance cases](reports/0.40/BATCH_WIRE.md) distinguish
 field reads, nested record reads and full decodes on short inputs.
 
+### Encoding fixed witness records in the SDK
+
+Use `fixedStructContracts` from the generated TypeScript package to
+select a supported ordinary struct. Pass exactly one record. The SDK
+rejects a short input or a suffix. Nested fields retain their encoded
+bytes, so the calling code chooses when to unpack the inner record.
+
+```typescript
+const row = sdk.decodeFixedStructData("MultiBatchOperationWire", bytes);
+const operation = sdk.decodeFixedStructData("BatchOperationWire", row.operation);
+const packed = sdk.encodeFixedStructData("MultiBatchOperationWire", {
+  pool: row.pool,
+  operation: sdk.encodeFixedStructData("BatchOperationWire", operation),
+});
+```
+
+Here `row.operation` is 96 bytes and `row.pool` is eight bytes. Both
+`operation.amount` and `operation.bound` are eight-byte little-endian
+fields. The business conversion widens them separately. The Rust
+[`decode_fixed_struct_data` and `encode_fixed_struct_data`](../src/fixed_cell_builder.rs)
+functions take the artifact metadata first. Rust returns borrowed field
+slices. The generated TypeScript decoder copies each field.
+
+The encoder requires all declared fields exactly once and emits them in
+declaration order. The SDK supports the [fixed field layouts](CELLSCRIPT_BOUNDED_RUNTIME_FOUNDATIONS.md)
+published for the selected artifact. The Cell data catalog is separate.
+These codecs check physical layout only. The application still selects
+the correct witness, validates its enclosing format and checks authority.
+
 ### Reading a DAO rate once
 
 When the protocol needs the rate and assigns an error to a missing header,

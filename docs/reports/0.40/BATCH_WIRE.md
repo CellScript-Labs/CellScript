@@ -45,6 +45,22 @@ the two amounts with `u64::MAX` and `1 << 63` and sets distinct price
 limbs to expose sign extension and word swaps without asking the SDK
 to approve an out-of-policy amount.
 
+## SDK comparison
+
+The [native comparison](../../../tests/support/finance_batch_wire_sdk.rs)
+places the two donation rows back to back in a 200-byte fixture. This
+concatenation is local to the comparison. The actual tapes retain their
+separate framing. One fixture derives the two widths with `encoded_size`
+and adds them in an array bound. Its control uses 96, 104 and 200.
+Both must emit the same ELF, interface hash and Molecule schema manifest.
+
+The [TypeScript comparison](../../../tests/support/finance_batch_wire_sdk.mjs)
+checks both generated catalogs, splits the nested row and rebuilds
+the original bytes in reversed property order. Each decoder must
+reject the other row's length. The VM receives the bytes returned by
+TypeScript, starting after a three-byte prefix. The observer expects
+25 consecutive word reads. This comparison awaits execution.
+
 ## Returned bytes
 
 The VM observer uses the [checked call range](../../../crates/cellscript-artifact-checker/src/fixed_results.rs)

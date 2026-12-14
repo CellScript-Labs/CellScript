@@ -35,6 +35,11 @@ reuse immutable scalar values in a [second fixed record](docs/reports/0.40/BATCH
 and in explicit unsigned widening conversions. The reads and conversions
 keep their original order. The matched execution comparison is pending.
 
+The [ordinary fixed struct codecs](docs/CELLSCRIPT_BYTE_ACCESS.md#encoding-fixed-witness-records-in-the-sdk)
+add Rust decoding and generated TypeScript encoding and decoding by
+field name. Nested records keep their exact bytes. The Batch comparison
+against finance SDK encodings and VM reads is pending.
+
 [Zero-argument EXEC](docs/CELLSCRIPT_TRUSTED_EXTERNAL_VERIFIERS.md#source-surface)
 lets a caller name just the dependency and the expected code hash.
 It selects the zero-count case of the existing byte transport and keeps

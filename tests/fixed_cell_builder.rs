@@ -1,5 +1,7 @@
 #![cfg(feature = "cli")]
-use cellscript::fixed_cell_builder::{encode_fixed_cell_data, encode_fixed_struct_data, fixed_cell_contracts};
+use cellscript::fixed_cell_builder::{
+    decode_fixed_struct_data, encode_fixed_cell_data, encode_fixed_struct_data, fixed_cell_contracts,
+};
 use std::{collections::BTreeMap, process::Command};
 
 const SOURCE: &str = r#"
@@ -27,7 +29,14 @@ pub action inspect(witness terms: Terms) -> u64 { return terms.amount; }
     let amount = 17u64.to_le_bytes();
     let recipient = [0x73; 32];
     let fields = BTreeMap::from([("recipient".to_owned(), recipient.as_slice()), ("amount".to_owned(), amount.as_slice())]);
-    assert_eq!(encode_fixed_struct_data(&metadata, "Terms", &fields).unwrap(), [amount.as_slice(), &recipient].concat());
+    let wire = [amount.as_slice(), &recipient].concat();
+    assert_eq!(encode_fixed_struct_data(&metadata, "Terms", &fields).unwrap(), wire);
+    let decoded = decode_fixed_struct_data(&metadata, "Terms", &wire).unwrap();
+    assert_eq!(decoded, fields);
+    assert_eq!(decoded["amount"].as_ptr(), wire.as_ptr());
+    assert!(decode_fixed_struct_data(&metadata, "Packet", &wire).is_err());
+    assert!(decode_fixed_struct_data(&metadata, "Terms", &wire[..39]).is_err());
+    assert!(decode_fixed_struct_data(&metadata, "Terms", &[wire.as_slice(), &[0]].concat()).is_err());
     assert!(encode_fixed_cell_data(&metadata, "Terms", &fields).is_err());
     assert!(encode_fixed_struct_data(&metadata, "Packet", &fields).is_err());
     let mut short = fields.clone();
@@ -38,6 +47,7 @@ pub action inspect(witness terms: Terms) -> u64 { return terms.amount; }
     let terms = metadata.types.iter_mut().find(|definition| definition.name == "Terms").unwrap();
     terms.fields[1].offset += 1;
     assert!(encode_fixed_struct_data(&metadata, "Terms", &fields).is_err());
+    assert!(decode_fixed_struct_data(&metadata, "Terms", &wire).is_err());
 }
 
 #[test]
@@ -147,6 +157,15 @@ import fs from 'node:fs';
 import * as sdk from './sdk/src/index.ts';
 const v = JSON.parse(fs.readFileSync(new URL('./vectors.json', import.meta.url)));
 assert.deepEqual(sdk.fixedCellContracts, v.contracts);
+const id = Uint8Array.of(19,0,0,0,0,0,0,0);
+assert.deepEqual(sdk.encodeFixedStructData('Plain', {id}), id);
+assert.deepEqual(sdk.decodeFixedStructData('Plain', id), {id});
+assert.throws(() => sdk.decodeFixedStructData('Aggregate', id));
+assert.throws(() => sdk.encodeFixedStructData('Aggregate', {value:id}));
+assert.throws(() => sdk.decodeFixedStructData('toString', id));
+assert.throws(() => sdk.encodeFixedStructData('Plain', Object.create({id})));
+assert.throws(() => { sdk.fixedStructContracts.Plain.fields[0].width = 9; });
+assert.throws(() => { sdk.fixedStructContracts.Plain = sdk.fixedCellContracts.Packet; });
 assert.deepEqual([...sdk.encodeFixedCellData('__proto__', {value:Uint8Array.of(7)})], [7]);
 assert.deepEqual([...sdk.encodeFixedCellData('Aggregate', {value:Uint8Array.of(19,0,0,0,0,0,0,0)})], [19,0,0,0,0,0,0,0]);
 const fields = Object.fromEntries(Object.entries(v.fields).reverse().map(([name, bytes]) => [name, Uint8Array.from(bytes)]));

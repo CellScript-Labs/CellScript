@@ -394,13 +394,13 @@ pub(super) fn typescript_builder_index(
         json_string_pretty("nested value contracts", &crate::nested_builder::nested_value_contracts(metadata)?)?
     ));
     ts.push_str(include_str!("../nested_builder.ts"));
-    ts.push_str(&format!(
-        "export const fixedCellContracts = Object.fromEntries({}) as Readonly<Record<string, FixedCellWireContract>>;\n",
-        json_string_pretty(
-            "fixed Cell contracts",
-            &crate::fixed_cell_builder::fixed_cell_contracts(metadata)?.into_iter().collect::<Vec<_>>()
-        )?
-    ));
+    for (name, contracts) in [
+        ("fixedCellContracts", crate::fixed_cell_builder::fixed_cell_contracts(metadata)?),
+        ("fixedStructContracts", crate::fixed_cell_builder::fixed_struct_contracts(metadata)?),
+    ] {
+        let catalog = json_string_pretty(name, &contracts.into_iter().collect::<Vec<_>>())?;
+        ts.push_str(&format!("export const {name} = fixedWireContracts({catalog});\n"));
+    }
     ts.push_str(include_str!("../fixed_cell_builder.ts"));
     ts.push_str(&format!(
         "export const nestedCellContracts = {} as const;\n",

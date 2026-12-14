@@ -1982,11 +1982,14 @@ error 5. These are finite corpus ceilings, not global worst-case bounds.
 
 The [native fixed Cell encoder](../src/fixed_cell_builder.rs) and generated
 `encodeFixedCellData(type, fields)` accept named fields with exact bytes. Source
-declaration order determines concatenation; JavaScript property order does not.
+declaration order determines concatenation.
 The supported flat profile includes unsigned integers, `i32`, Hash/Address,
-1–256-byte arrays and canonical booleans (one byte, 0 or 1). Ordinary structs,
-aggregate fields, enums and dynamic fields are absent from `fixedCellContracts`;
-they cannot fall back to an unchecked raw encoder. Type/field identity, contiguous
+1–256-byte arrays and canonical booleans (one byte, 0 or 1). A field may
+also contain a flat fixed struct or an array of such structs within 512
+bytes. The embedded fields use the same scalar and byte-array profile
+excluding booleans and `i32`. Nested record fields are exact bytes.
+Ordinary structs have a separate [fixed struct catalog](CELLSCRIPT_BYTE_ACCESS.md#encoding-fixed-witness-records-in-the-sdk).
+Enums and dynamic fields are absent from both catalogs. Type/field identity, contiguous
 offsets and encoded sizes are derived from source metadata. This is a fixed
 Molecule struct with no table header. Encoding does not authenticate metadata,
 check application invariants, sign a transaction or remove admission blockers.

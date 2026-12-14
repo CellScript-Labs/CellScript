@@ -22,23 +22,23 @@ pub struct FixedCellContract {
 }
 
 impl FixedCellContract {
-    /// Read the exact fields of this fixed Cell. Use a contract obtained from
+    /// Read the exact fields of this fixed record. Use a contract obtained from
     /// the metadata for the selected artifact. Values borrow the input bytes.
     pub fn decode_fields<'schema, 'data>(&'schema self, mut data: &'data [u8]) -> Result<BTreeMap<&'schema str, &'data [u8]>> {
         if data.is_empty() || data.len() != self.encoded_bytes as usize {
-            return Err(invalid("fixed Cell data does not match the declared size"));
+            return Err(invalid("fixed record does not match the declared size"));
         }
         let mut fields = BTreeMap::new();
         for field in &self.fields {
             let (value, remaining) =
-                data.split_at_checked(field.width as usize).ok_or_else(|| invalid("fixed Cell field exceeds the declared size"))?;
+                data.split_at_checked(field.width as usize).ok_or_else(|| invalid("fixed record field exceeds the declared size"))?;
             if !is_canonical_field(field, value) || fields.insert(field.name.as_str(), value).is_some() {
-                return Err(invalid("fixed Cell field width, name or boolean value is not canonical"));
+                return Err(invalid("fixed record field width, name or boolean value is not canonical"));
             }
             data = remaining;
         }
         if !data.is_empty() {
-            return Err(invalid("fixed Cell data contains bytes outside the declared fields"));
+            return Err(invalid("fixed record contains bytes outside the declared fields"));
         }
         Ok(fields)
     }
@@ -72,9 +72,14 @@ fn record_width(ty: &str, definitions: &BTreeMap<&str, &TypeMetadata>) -> Option
         .molecule_schema
         .as_ref()
         .filter(|schema| schema.layout == "fixed-struct-v1" && schema.abi == "molecule" && schema.dynamic_fields.is_empty())?;
+    let mut names = BTreeSet::new();
     let stride = item.fields.iter().try_fold(0u32, |offset, field| {
         let field_width = width(&field.ty).filter(|_| !matches!(field.ty.as_str(), "bool" | "i32"))?;
-        if field.offset != offset as usize || !field.fixed_width || field.encoded_size != Some(field_width as usize) {
+        if !names.insert(&field.name)
+            || field.offset != offset as usize
+            || !field.fixed_width
+            || field.encoded_size != Some(field_width as usize)
+        {
             return None;
         }
         offset.checked_add(field_width)
@@ -85,12 +90,22 @@ fn record_width(ty: &str, definitions: &BTreeMap<&str, &TypeMetadata>) -> Option
     (1..=512).contains(&stride).then_some(stride)
 }
 
+fn struct_definitions(metadata: &CompileMetadata) -> Result<BTreeMap<&str, &TypeMetadata>> {
+    let mut records = BTreeMap::new();
+    for record in metadata.types.iter().filter(|ty| ty.kind == "Struct") {
+        if records.insert(record.name.as_str(), record).is_some() {
+            return Err(invalid("fixed struct definition is ambiguous"));
+        }
+    }
+    Ok(records)
+}
+
 /// Unsupported aggregate/enum/dynamic fields have no contract. They cannot
 /// silently fall back to caller-supplied offsets or an unchecked raw encoder.
 pub fn fixed_cell_contracts(metadata: &CompileMetadata) -> Result<BTreeMap<String, FixedCellContract>> {
     let mut contracts = BTreeMap::new();
     let mut names = BTreeSet::new();
-    let records = metadata.types.iter().filter(|ty| ty.kind == "Struct").map(|ty| (ty.name.as_str(), ty)).collect();
+    let records = struct_definitions(metadata)?;
     for definition in &metadata.types {
         if !matches!(definition.kind.as_str(), "Resource" | "Shared" | "Receipt") {
             continue;
@@ -103,6 +118,26 @@ pub fn fixed_cell_contracts(metadata: &CompileMetadata) -> Result<BTreeMap<Strin
         }
     }
     Ok(contracts)
+}
+
+// Ordinary structs and Cell data use the same physical layout checks. Keep
+// separate catalogs so a witness record never becomes a Cell data schema.
+#[cfg(all(feature = "cli", not(feature = "wasm")))]
+pub(crate) fn fixed_struct_contracts(metadata: &CompileMetadata) -> Result<BTreeMap<String, FixedCellContract>> {
+    let records = struct_definitions(metadata)?;
+    let mut contracts = BTreeMap::new();
+    for (name, definition) in &records {
+        if let Some(contract) = fixed_contract(definition, &records)? {
+            contracts.insert((*name).to_owned(), contract);
+        }
+    }
+    Ok(contracts)
+}
+
+fn fixed_struct_contract(metadata: &CompileMetadata, ty: &str) -> Result<FixedCellContract> {
+    let records = struct_definitions(metadata)?;
+    let definition = records.get(ty).ok_or_else(|| invalid("fixed struct is not present in this artifact"))?;
+    fixed_contract(definition, &records)?.ok_or_else(|| invalid("fixed struct type is not supported by this artifact"))
 }
 
 fn fixed_contract(definition: &TypeMetadata, records: &BTreeMap<&str, &TypeMetadata>) -> Result<Option<FixedCellContract>> {
@@ -153,16 +188,19 @@ pub fn encode_fixed_cell_data(metadata: &CompileMetadata, ty: &str, fields: &BTr
 /// Encode an ordinary fixed struct, for example the payload of
 /// `EntryWitnessArg::Bytes` for a schema-backed witness parameter.
 pub fn encode_fixed_struct_data(metadata: &CompileMetadata, ty: &str, fields: &BTreeMap<String, &[u8]>) -> Result<Vec<u8>> {
-    let mut records = BTreeMap::new();
-    for record in metadata.types.iter().filter(|ty| ty.kind == "Struct") {
-        if records.insert(record.name.as_str(), record).is_some() {
-            return Err(invalid("fixed struct definition is ambiguous"));
-        }
-    }
-    let definition = records.get(ty).ok_or_else(|| invalid("fixed struct is not present in this artifact"))?;
-    let contract =
-        fixed_contract(definition, &records)?.ok_or_else(|| invalid("fixed struct type is not supported by this artifact"))?;
-    encode_fixed_fields(&contract, fields)
+    encode_fixed_fields(&fixed_struct_contract(metadata, ty)?, fields)
+}
+
+/// Decode exactly one ordinary struct. Nested records borrow their full
+/// field bytes and can be decoded separately with their own type name.
+pub fn decode_fixed_struct_data<'data>(
+    metadata: &CompileMetadata,
+    ty: &str,
+    data: &'data [u8],
+) -> Result<BTreeMap<String, &'data [u8]>> {
+    let contract = fixed_struct_contract(metadata, ty)?;
+    let fields = contract.decode_fields(data)?;
+    Ok(fields.into_iter().map(|(name, value)| (name.to_owned(), value)).collect())
 }
 
 fn encode_fixed_fields(contract: &FixedCellContract, fields: &BTreeMap<String, &[u8]>) -> Result<Vec<u8>> {
