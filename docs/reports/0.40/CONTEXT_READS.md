@@ -2,6 +2,21 @@
 
 The [context read rules](../../CELLSCRIPT_BYTE_ACCESS.md#reusing-transaction-reads) apply to one Script invocation. A complete scan can seed later reads, and disjoint live ranges can share storage. A hit still requires the full source coordinate and the right field. Short reads, missing Type Scripts and early exits retain their own behavior.
 
+## Cache placement across helpers
+
+The [Unique Cell control](https://github.com/CellScript-Labs/cellscript-unique-cell/blob/fc054c19fcc06bb7a20bb93357d32a4cd2eae070/tests/support/controls.rs)
+keeps an output scan and a checked argument reader in separate functions
+when inlining is disabled. Scalar slot reuse placed the cache at byte 112
+of the entry frame. The independent lifetime check reserved through byte
+144 using the source local IDs and rejected that layout with V2420.
+
+The [frame allocator](../../../src/codegen/frame.rs) keeps reused slots
+and moves the shared cache past the reserved extent when needed. A scalar
+forwarder can still use a smaller extent when the checker validates its
+machine instructions. Leaf scans keep their compact frames.
+The [regression](../../../tests/artifact_checker/cache_forwarders.rs)
+checks the generated cache address with and without retained calls.
+
 ## Session Lock
 
 The [pinned experiment](https://github.com/CellScript-Labs/cellscript-session-kit/blob/b577beb0d234cfa0d0e244eb2791fecfddb86fe6/docs/CONTEXT_READS.md) kept the guest inputs, group selection and invocation weights fixed across compiler variants. Rust and CellScript matched all 12,893 numeric exits, with 4,105 accepts and 8,788 refusals. One additional invocation faulted in both guests on VM 0 and has no numeric result. The totals include repeated invocations. Stack and touched memory are observed maxima.

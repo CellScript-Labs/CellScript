@@ -10,7 +10,7 @@ mod cost_measurement;
 #[path = "../support/cost_trace.rs"]
 mod cost_trace;
 
-fn observe_storage(result: &CompileResult, input: &Input, width: usize, present: bool, retained: bool) -> u64 {
+fn observe_storage(result: &CompileResult, input: &Input, width: usize, expected: [Vec<u8>; 2], retained: bool) -> u64 {
     let record = result.verified_lowering_record.as_ref().unwrap();
     let calls = &record.entries.iter().find(|entry| entry.name == "verify").unwrap().fixed_result_calls;
     let mut buffers = Vec::new();
@@ -51,14 +51,7 @@ fn observe_storage(result: &CompileResult, input: &Input, width: usize, present:
     assert_eq!(trace.authoritative_cycles, trace.stepped_cycles);
     assert_eq!(trace.vms.len(), 1);
     if retained || !calls.is_empty() {
-        let empty = vec![0; width];
-        let mut first = empty.clone();
-        if present {
-            first[0] = 1;
-            first[1..].fill(b'x');
-            first[width - 1] = b'z';
-        }
-        assert_eq!(*observed.borrow(), [first, empty]);
+        assert_eq!(*observed.borrow(), expected);
     }
     trace.vms[0].observed_stack_bytes
 }
@@ -170,7 +163,16 @@ fn linked(width: usize, shape: &str) -> Vec<Measurement> {
         }
         let measurement = observe(&result, &inputs, shape);
         let retained = diagnostics == CompilerDiagnostics::without_optimizations();
-        let stack = [0, 1].map(|i| observe_storage(&result, &inputs[i], width, i == 1, retained));
+        let stack = [0, 1].map(|i| {
+            let empty = vec![0; width];
+            let mut first = empty.clone();
+            if i == 1 {
+                first[0] = 1;
+                first[1..].fill(b'x');
+                first[width - 1] = b'z';
+            }
+            observe_storage(&result, &inputs[i], width, [first, empty], retained)
+        });
         println!(
             "{shape}/{width}/{diagnostics} {} ELF bytes, {:?} cycles, {stack:?} stack bytes",
             result.artifact_bytes.len(),
@@ -190,6 +192,129 @@ fn linked_sum_results_preserve_wide_payloads_and_caller_storage() {
             for (expected, actual) in flat.iter().zip(measured) {
                 assert_eq!(expected.exit_codes, actual.exit_codes);
             }
+        }
+    }
+}
+
+// Compile the same business calculations with both result representations.
+// Only the local copy of the producer in the temporary package changes.
+fn math_provider(tagged: bool) -> String {
+    let source = include_str!("../../examples/finance/concentrated-math/src/lib.cell");
+    if !tagged {
+        return source.to_owned();
+    }
+    let mut provider = source
+        .replace(
+            "pub struct QuantityQuote has fixed, serializable {\n    accepted: bool,\n    value: u128,\n}",
+            "pub enum QuantityQuote has fixed, serializable { Rejected, Accepted(u128), }",
+        )
+        .replace("new QuantityQuote {\n            accepted: false,\n            value: 0,\n        }", "QuantityQuote::Rejected");
+    for value in ["price_at_admitted_tick(index)", "liquidity"] {
+        provider = provider.replace(
+            &format!("new QuantityQuote {{\n        accepted: true,\n        value: {value},\n    }}"),
+            &format!("QuantityQuote::Accepted({value})"),
+        );
+    }
+    assert_eq!(provider.matches("QuantityQuote::Accepted(").count(), 2);
+    assert_eq!(provider.matches("QuantityQuote::Rejected").count(), 2);
+    provider
+}
+
+#[test]
+fn linked_quantity_quotes_distinguish_rejection_from_zero_liquidity() {
+    let cases = [
+        (0, 0, Some(2_851_554_886), Some(0)),
+        (4096, 1, Some(4_294_967_296), Some(4)),
+        (8192, 1_000_000_000_001, Some(6_469_012_454), None),
+        (8193, 0, None, Some(0)),
+        (u64::MAX, u128::MAX, None, None),
+    ];
+    let encoded = |amount: Option<u128>| {
+        let mut bytes = vec![u8::from(amount.is_some())];
+        bytes.extend(amount.unwrap_or_default().to_le_bytes());
+        bytes
+    };
+    let mut inputs = Vec::new();
+    for (tick, amount, price, liquidity) in cases {
+        let arguments = vec![
+            Arg::U64(tick),
+            Arg::U128(amount),
+            Arg::Bool(price.is_some()),
+            Arg::U128(price.unwrap_or_default()),
+            Arg::Bool(liquidity.is_some()),
+            Arg::U128(liquidity.unwrap_or_default()),
+        ];
+        inputs.push(Input { arguments, exit_code: 0 });
+    }
+    for (slot, wrong) in [(2, Arg::Bool(false)), (3, Arg::U128(1 << 96)), (4, Arg::Bool(false)), (5, Arg::U128(1 << 96))] {
+        let mut arguments = inputs[0].arguments.clone();
+        arguments[slot] = wrong;
+        inputs.push(Input { arguments, exit_code: ASSERTION });
+    }
+    for tagged in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let app = folder.path().join("app");
+        package(&folder.path().join("finance_math"), "finance_math", "", include_str!("../../examples/finance_math/src/lib.cell"));
+        package(
+            &folder.path().join("quotes"),
+            "finance_concentrated_math",
+            "[dependencies]\nfinance_math = { path = \"../finance_math\" }",
+            &math_provider(tagged),
+        );
+        let check = |name: &str| {
+            if tagged {
+                format!("match {name} {{ QuantityQuote::Accepted(value) => has_{name} && value == expected_{name}, QuantityQuote::Rejected => !has_{name}, }}")
+            } else {
+                format!("({name}.accepted == has_{name}) && (!has_{name} || {name}.value == expected_{name})")
+            }
+        };
+        let consumer = format!(
+            "module consumer;
+            use finance_concentrated_math::{{sqrt_price_at_tick, range_liquidity, QuantityQuote}};
+            pub action verify(witness tick: u64, witness amount: u128, witness has_price: bool, witness expected_price: u128,
+                              witness has_liquidity: bool, witness expected_liquidity: u128) {{
+                let price = sqrt_price_at_tick(tick);
+                let liquidity = range_liquidity(3221225472, 5368709120, 4294967296, amount, amount);
+                let price_ok: bool = {};
+                let liquidity_ok: bool = {};
+                require price_ok;
+                require liquidity_ok;
+            }}",
+            check("price"),
+            check("liquidity")
+        );
+        package(&app, "consumer", "[dependencies]\nfinance_concentrated_math = { path = \"../quotes\" }", &consumer);
+        let lock =
+            std::process::Command::new(env!("CARGO_BIN_EXE_cellc")).current_dir(&app).args(["lock", "--json"]).output().unwrap();
+        assert!(lock.status.success(), "{}", String::from_utf8_lossy(&lock.stdout));
+        for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+            let result = cellscript::compile_path_with_executable_surface_policy(
+                camino::Utf8Path::from_path(&app).unwrap(),
+                CompileOptions { target: Some("riscv64-elf".into()), source_contracts: true, diagnostics, ..Default::default() },
+                None,
+                ExecutableSurfacePolicy::DenyFailClosed,
+            )
+            .unwrap_or_else(|error| panic!("{tagged}/{diagnostics}: {error}"));
+            result.validate().unwrap();
+            let measured = observe(&result, &inputs, "quantity");
+            let stack = cases
+                .iter()
+                .zip(&inputs)
+                .map(|((_, _, price, liquidity), input)| {
+                    observe_storage(
+                        &result,
+                        input,
+                        17,
+                        [encoded(*price), encoded(*liquidity)],
+                        diagnostics == CompilerDiagnostics::without_optimizations(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            println!(
+                "quantity tagged={tagged}/{diagnostics} {} ELF bytes, {:?} cycles, {stack:?} stack bytes",
+                result.artifact_bytes.len(),
+                measured.success_cycles
+            );
         }
     }
 }

@@ -12,6 +12,29 @@ use super::*;
 type Variables = BTreeSet<usize>;
 type Effect = (Variables, Variables);
 
+// Preserve compact forwarding frames. The independent checker still
+// verifies the arguments, physical spills, call, return and failure edge.
+pub(super) fn cache_forwarder(body: &IrBody, params: &[IrParam]) -> bool {
+    let Some(first) = body.blocks.first() else { return false };
+    let [IrInstruction::Call { dest: Some(result), func: IrCallTarget::Function(_), args }, rest @ ..] = first.instructions.as_slice()
+    else {
+        return false;
+    };
+    if params.is_empty() {
+        return body.blocks.len() == 1
+            && args.is_empty()
+            && matches!(rest, [IrInstruction::Binary {
+                op: BinaryOp::Eq, left: IrOperand::Var(value), right: IrOperand::Const(IrConst::U64(0)), ..
+            }] if value.id == result.id);
+    }
+    rest.is_empty()
+        && matches!(body.blocks.len(), 1 | 3)
+        && result.ty == IrType::Bool
+        && args.len() >= params.len()
+        && args.len() <= 8
+        && args.iter().zip(params).all(|(arg, param)| matches!(arg, IrOperand::Var(var) if var.id == param.binding.id))
+}
+
 pub(super) fn allocate(
     body: &IrBody,
     params: &[IrParam],

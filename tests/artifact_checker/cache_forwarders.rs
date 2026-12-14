@@ -200,6 +200,54 @@ fn cache_forwarders_reject_rebound_parameter_result_frame_and_call_mutations() {
 }
 
 #[test]
+fn counted_scan_owns_cache_above_the_typed_scalar_region() {
+    let source = r#"
+module retained_scan;
+fn amount(cell: SourceView) -> u64 {
+    return ckb::cell_data_u64_le(cell, 0);
+}
+fn valid(index: u64) -> bool {
+    return amount(source::output_view(index)) == 7;
+}
+pub action verify() -> u64 {
+    let count = ckb::cell_count(source::group_output(0));
+    if count > 1 { return 8; }
+    if count == 0 { return 4; }
+    let identity = ckb::current_script_hash();
+    let mut index: u64 = 0;
+    while !ckb::cell_has_type(source::output(index)) || ckb::cell_type_hash(source::output(index)) != identity {
+        index += 1;
+    }
+    if !valid(index) { return 6; }
+    if ckb::cell_count(source::group_input(0)) != 0 { return 7; }
+    return 0;
+}
+"#;
+    let leaf = format!("module leaf_scan;\npub action {}", source.split_once("pub action ").unwrap().1)
+        .replace("!valid(index)", "ckb::cell_data_u64_le(source::output(index), 0) != 7");
+    let placement = |program: &str, diagnostics| {
+        let valid = Fixture::from_result(compile_forwarder(program, diagnostics));
+        valid.check().unwrap();
+        let id = "action:verify";
+        let typed = valid.record.typed_semantics.entries.iter().find(|entry| entry.id == id).unwrap();
+        let scalar_end = typed.locals.iter().map(|local| (local.source_id + 1) * 8).max().unwrap();
+        let elf = parse_elf(&valid.artifact, CheckerBudgets::default().instructions).unwrap();
+        let owned = |pc| valid.record.blocks.iter().any(|b| b.owner_entry == id && b.range.contains(pc));
+        let cache =
+            elf.instructions.iter().find(|word| owned(word.address) && word.word & 0x000fffff == (2 << 15 | 27 << 7 | 0x13)).unwrap();
+        let base = (cache.word as i32) >> 20;
+        (i64::from(base), i64::try_from(scalar_end).unwrap())
+    };
+    for diagnostics in ordinary_call_variants() {
+        let (base, scalar_end) = placement(source, diagnostics);
+        assert!(base >= scalar_end, "cache {base}, scalar end {scalar_end}");
+    }
+    // A leaf has no shared cache lifetime to prove. Keep its compact slots.
+    let (base, scalar_end) = placement(&leaf, CompilerDiagnostics::default());
+    assert!(base < scalar_end, "cache {base}, scalar end {scalar_end}");
+}
+
+#[test]
 fn cache_forwarders_bind_action_parameters_literal_and_assertion() {
     let action = SOURCE
         .replace("pub lock verify", "pub action verify")

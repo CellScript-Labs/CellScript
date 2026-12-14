@@ -39,6 +39,31 @@ three direct forms saved cycles relative to the flat control. They used
 more stack and a larger ELF. The record wrapper added work on both paths.
 These small fixtures do not establish a cost bound for a protocol.
 
+## Two concentrated liquidity quotes
+
+The same VM fixture compiles the [finance library](../../../examples/finance/concentrated-math/src/lib.cell)
+in two temporary packages. The second replaces only the `QuantityQuote`
+declaration and its constructors with `Rejected` and `Accepted(u128)`.
+Both callers keep the price live across a second call to `range_liquidity`.
+The ranges span 0.75 to 1.25 in Q32 at a price of 1. Each row uses the same
+amount for both assets. A dash means rejection. Zero is a valid payload.
+
+| Tick | Amount | Price in Q32 | Liquidity | Record cycles | Enum cycles |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 0 | 2,851,554,886 | 0 | 18,548 | 18,968 |
+| 4,096 | 1 | 4,294,967,296 | 4 | 16,451 | 16,871 |
+| 8,192 | 1,000,000,000,001 | 6,469,012,454 | – | 9,045 | 9,292 |
+| 8,193 | 0 | – | 0 | 16,033 | 16,283 |
+| Maximum u64 | Maximum u128 | – | – | 6,536 | 6,613 |
+
+The table uses standard optimization. The enum caller and provider together
+used 5,552 ELF bytes and 6,720 peak stack bytes, up 120 and 16 respectively.
+With optimizations off, the enum added 48 ELF bytes and 48 peak stack
+bytes. In both modes four deliberately wrong expectations failed. The
+observer checked both 17-byte returns at retained calls, including the
+inactive payload and the distinction between zero and rejection.
+This comparison leaves the deployed encoding and finance sources unchanged.
+
 ## Independent checks
 
 The [mutation suite](../../../tests/artifact_checker/committed_aggregates.rs)

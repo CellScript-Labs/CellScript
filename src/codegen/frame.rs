@@ -907,9 +907,25 @@ impl CodeGenerator {
 
         if self.current_function_owns_exact_read_cache && self.module_uses_exact_read_cache {
             next_cell_slot = align_up(next_cell_slot, 8);
+            // Liveness can pack several source IDs into one physical slot.
+            // For a cache shared across a retained call, the lifetime
+            // checker can prove a smaller physical extent only for scalar
+            // forwarders. Count any intervening buffers towards the bound.
+            let calls_helper = body
+                .blocks
+                .iter()
+                .flat_map(|block| &block.instructions)
+                .any(|instruction| matches!(instruction, IrInstruction::Call { func: IrCallTarget::Function(_), .. }));
+            if calls_helper
+                && !scalar_slots::cache_forwarder(body, params)
+                && let Some(last) = scalar_ids.last()
+            {
+                let extent = crate::ir::checked_fixed_size(last.checked_add(1).and_then(|n| n.checked_mul(8)))?;
+                next_cell_slot = next_cell_slot.max(extent);
+            }
             self.storage.exact_read_cache_offset = Some(next_cell_slot);
-            next_cell_slot +=
-                self.exact_read_cache_header_size() + RUNTIME_EXACT_READ_CACHE_WAYS * RUNTIME_EXACT_READ_CACHE_ENTRY_SIZE;
+            let bytes = self.exact_read_cache_header_size() + RUNTIME_EXACT_READ_CACHE_WAYS * RUNTIME_EXACT_READ_CACHE_ENTRY_SIZE;
+            next_cell_slot = crate::ir::checked_fixed_size(next_cell_slot.checked_add(bytes))?;
         }
 
         let collection_slot_size = 8 + RUNTIME_COLLECTION_BUFFER_SIZE;
