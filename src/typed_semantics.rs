@@ -2475,7 +2475,6 @@ fn identity_policy_label(identity: &ir::IrIdentityPolicy) -> String {
 
 fn destruction_policy_label(policy: &ir::IrDestructionPolicy) -> String {
     match policy {
-        ir::IrDestructionPolicy::Default => "default".to_string(),
         ir::IrDestructionPolicy::SingletonType => "singleton-type".to_string(),
         ir::IrDestructionPolicy::Unique { identity } => format!("unique:{identity}"),
         ir::IrDestructionPolicy::Instance { identity_field } => format!("instance:{identity_field}"),

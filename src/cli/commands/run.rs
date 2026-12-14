@@ -18,7 +18,7 @@ impl CommandExecutor {
                 debug: false,
                 target: Some("riscv64-elf".to_string()),
                 target_profile: None,
-                primitive_compat: None,
+                primitive_assurance: None,
             },
         );
 

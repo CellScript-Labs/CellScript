@@ -10,13 +10,13 @@ pub use block_table::LoweringBlocks;
 pub use edge_table::LoweringEdges;
 pub use operation_wire::compact_metadata_operations;
 
-pub const COMPILE_METADATA_SCHEMA_VERSION: u32 = 81;
+pub const COMPILE_METADATA_SCHEMA_VERSION: u32 = 82;
 /// Closed target-profile vocabulary; not a claim that every extension is emitted.
 pub const CKB_RISCV_ISA: &str = "rv64imac_zbb";
-pub const SOURCE_SEMANTICS_2027: &str = "cellscript-source-semantics-2027-0.33-authoring-v16";
+pub const SOURCE_SEMANTICS_2027: &str = "cellscript-source-semantics-2027-0.33-authoring-v17";
 
 pub const LOWERING_RECORD_SCHEMA: &str = "cellscript-verified-lowering-record-v16";
-pub const TYPED_SEMANTICS_SCHEMA: &str = "cellscript-typed-semantics-v18";
+pub const TYPED_SEMANTICS_SCHEMA: &str = "cellscript-typed-semantics-v19";
 pub const SEMANTIC_FOUNDATION_SCHEMA: &str = "cellscript-semantic-foundation-v8";
 pub const PROVENANCE_GRAPH_SCHEMA: &str = "cellscript-value-provenance-dag-v1";
 pub const SOURCE_MAP_SCHEMA: &str = "cellscript-source-artifact-map-v4";
@@ -24,7 +24,7 @@ pub const VERIFIED_ARTIFACT_BOUNDARY_SCHEMA: &str = "cellscript-verified-artifac
 pub const CHECKER_POLICY_SCHEMA: &str = "cellscript-artifact-checker-policy-v1";
 pub const CHECKER_REPORT_SCHEMA: &str = "cellscript-artifact-checker-report-v1";
 pub const LOWERING_RECORD_VERSION: u32 = 16;
-pub const TYPED_SEMANTICS_VERSION: u32 = 18;
+pub const TYPED_SEMANTICS_VERSION: u32 = 19;
 pub const SEMANTIC_FOUNDATION_VERSION: u32 = 8;
 pub const PROVENANCE_GRAPH_VERSION: u32 = 1;
 pub const SOURCE_MAP_VERSION: u32 = 4;

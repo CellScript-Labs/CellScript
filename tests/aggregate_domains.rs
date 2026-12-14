@@ -212,7 +212,7 @@ fn an_unused_or_unselected_helper_does_not_discharge_the_entry_invariant() {
             assert!(!aggregate(&result).on_chain_checked, "{:?}", aggregate(&result));
             assert_eq!(execute(&result, 0, &[]), 0);
             let mut strict = options(diagnostics);
-            strict.primitive_compat = Some("0.17".into());
+            strict.primitive_assurance = Some("0.18".into());
             let error = cellscript::compile(&source, strict).unwrap_err();
             assert!(error.message.contains("PP0170"), "{error}");
         }
@@ -322,9 +322,9 @@ fn explicit_fungible_profile_reports_owner_or_conservation_and_cannot_be_selecte
         "assert_conserved(Token.amount);",
         "action placeholder() {}",
     );
-    for assurance in ["0.16", "0.17"] {
+    for assurance in ["0.16", "0.18"] {
         let mut profile_options = options(CompilerDiagnostics::default());
-        profile_options.primitive_compat = Some(assurance.into());
+        profile_options.primitive_assurance = Some(assurance.into());
         let result = cellscript::compile_fungible_type_group_entry(&source, profile_options).unwrap();
         result.validate().unwrap();
         for plan in result.metadata.runtime.proof_plan.iter().filter(|plan| plan.origin.starts_with("invariant:")) {

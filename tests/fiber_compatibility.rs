@@ -222,7 +222,7 @@ fn compile_fungible_elf() -> Vec<u8> {
         cellscript::CompileOptions {
             target: Some("riscv64-elf".to_string()),
             target_profile: Some("ckb".to_string()),
-            primitive_compat: Some("0.17".to_string()),
+            primitive_assurance: Some("0.18".to_string()),
             ..Default::default()
         },
     )

@@ -132,7 +132,7 @@
         let source = r#"
 module test;
 
-pub resource Token has destroy {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
@@ -151,7 +151,7 @@ pub action inspect(input token: Token, witness expected: u64) -> u64 {
             require positive(view);
             require (view.amount > 0);
         }
-        destroy token;
+        destroy_singleton_type(token);
         return expected;
 }
 "#;
@@ -179,7 +179,7 @@ pub action inspect(input token: Token, witness expected: u64) -> u64 {
         let source = r#"
 module test;
 
-pub resource Token has destroy { amount: u64, }
+pub resource Token has consume, burn { amount: u64, }
 
 pub action inspect(input token: Token) -> u64 {
 
@@ -188,7 +188,7 @@ pub action inspect(input token: Token) -> u64 {
                 require *again > 0;
             }
         }
-        destroy token;
+        destroy_singleton_type(token);
         return 0;
 }
 "#;
@@ -206,12 +206,12 @@ pub action inspect(input token: Token) -> u64 {
 
         let invalid = r#"
 module test;
-pub resource Token has destroy { amount: u64, }
+pub resource Token has consume, burn { amount: u64, }
 pub action bad(input token: Token) {
 
         borrow token.amount as amount_view {
             borrow amount_view as again {
-                destroy token;
+                destroy_singleton_type(token);
                 require *again > 0;
             }
         }
@@ -226,7 +226,7 @@ pub action bad(input token: Token) {
         let source = r#"
 module test;
 
-pub resource Token has destroy { amount: u64, }
+pub resource Token has consume, burn { amount: u64, }
 
 pub fn visible<T: cell>(value: &T) -> bool {
     return true;
@@ -237,7 +237,7 @@ pub action inspect(input token: Token) -> u64 {
         borrow token as view {
             require visible::<Token>(view);
         }
-        destroy token;
+        destroy_singleton_type(token);
         return 0;
 }
 "#;
@@ -253,12 +253,12 @@ pub action inspect(input token: Token) -> u64 {
     fn compile_rejects_borrow_regions_that_cross_root_lifecycle_operations() {
         let direct = r#"
 module test;
-pub resource Token has destroy { amount: u64, }
+pub resource Token has consume, burn { amount: u64, }
 pub action bad(input token: Token) {
 
         borrow token as view {
             require view.amount > 0;
-            destroy token;
+            destroy_singleton_type(token);
         }
 }
 "#;
@@ -271,14 +271,14 @@ pub action bad(input token: Token) {
 
         let branch = r#"
 module test;
-pub resource Token has destroy { amount: u64, }
+pub resource Token has consume, burn { amount: u64, }
 pub action bad(input token: Token, witness flag: bool) {
 
         borrow token as view {
             if flag {
-                destroy token;
+                destroy_singleton_type(token);
             } else {
-                destroy token;
+                destroy_singleton_type(token);
             }
             require view.amount > 0;
         }
@@ -296,13 +296,13 @@ pub action bad(input token: Token, witness flag: bool) {
     fn compile_rejects_borrow_escape_through_storage_and_return() {
         let stored = r#"
 module test;
-pub resource Token has destroy { amount: u64, }
+pub resource Token has consume, burn { amount: u64, }
 pub action bad(input token: Token) {
 
         borrow token as view {
             let escaped = (view, 1);
         }
-        destroy token;
+        destroy_singleton_type(token);
 }
 "#;
         let error = compile(stored, CompileOptions::default()).unwrap_err();
@@ -314,7 +314,7 @@ pub action bad(input token: Token) {
 
         let returned = r#"
 module test;
-pub resource Token has destroy { amount: u64, }
+pub resource Token has consume, burn { amount: u64, }
 pub action bad(input token: Token) -> u64 {
 
         borrow token as view {
@@ -334,8 +334,8 @@ pub action bad(input token: Token) -> u64 {
     fn compile_checks_callee_effects_for_borrowed_views() {
         let source = r#"
 module test;
-pub resource Token has create, destroy { amount: u64, }
-pub action change() {  let value = create Token { amount: 1, }; destroy value; }
+pub resource Token has create, consume, burn { amount: u64, }
+pub action change() {  let value = create Token { amount: 1, }; destroy_singleton_type(value); }
 
 pub fn incompatible(token: &Token) -> bool {
     change();
@@ -347,7 +347,7 @@ pub action bad(input token: Token) {
         borrow token as view {
             require incompatible(view);
         }
-        destroy token;
+        destroy_singleton_type(token);
 }
 "#;
         let error = compile(source, CompileOptions::default()).unwrap_err();

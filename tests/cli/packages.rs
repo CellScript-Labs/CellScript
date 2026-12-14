@@ -513,7 +513,7 @@ fn cellc_verify_ckb_fixtures_rejects_invalid_manifest_claim() {
 }
 
 #[test]
-fn cellc_top_level_accepts_primitive_strict_for_kernel_effect_capabilities() {
+fn cellc_top_level_accepts_kernel_effect_capabilities() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("strict.cell");
     let output = dir.path().join("strict.s");
@@ -528,7 +528,7 @@ pub resource Token has store, consume, burn {
 
 pub action burn(input token: Token) {
 
-        destroy token;
+        destroy_singleton_type(token);
 }
 "#,
     )
@@ -536,8 +536,6 @@ pub action burn(input token: Token) {
 
     let run = Command::new(env!("CARGO_BIN_EXE_cellc"))
         .arg(&input)
-        .arg("--primitive-strict")
-        .arg("0.15")
         .arg("-o")
         .arg(&output)
         .output()
@@ -548,7 +546,7 @@ pub action burn(input token: Token) {
 }
 
 #[test]
-fn cellc_top_level_primitive_strict_rejects_legacy_capabilities() {
+fn cellc_top_level_rejects_retired_capabilities_by_default() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("legacy.cell");
     std::fs::write(
@@ -562,19 +560,30 @@ pub resource Token has store, destroy {
 
 pub action burn(input token: Token) {
 
-        destroy token;
+        destroy_singleton_type(token);
 }
 "#,
     )
     .unwrap();
 
-    let run = Command::new(env!("CARGO_BIN_EXE_cellc")).arg(&input).arg("--primitive-strict").arg("0.15").output().unwrap();
+    let run = Command::new(env!("CARGO_BIN_EXE_cellc")).arg(&input).output().unwrap();
 
-    assert!(!run.status.success(), "legacy capability should fail strict mode");
+    assert!(!run.status.success(), "legacy capability should be rejected");
     let stderr = String::from_utf8_lossy(&run.stderr);
     assert!(stderr.contains("CS0151"), "unexpected stderr: {}", stderr);
     assert!(stderr.contains("legacy capability 'destroy'"), "unexpected stderr: {}", stderr);
     assert!(stderr.contains("consume + burn"), "unexpected stderr: {}", stderr);
+}
+
+#[test]
+fn retired_primitive_flags_are_not_accepted() {
+    for args in [["--primitive-compat", "0.14"], ["--primitive-strict", "0.15"], ["--primitive-strict", "0.17"]] {
+        let run = Command::new(env!("CARGO_BIN_EXE_cellc")).args(args).arg("input.cell").output().unwrap();
+        assert!(!run.status.success());
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert!(stderr.contains(args[0]), "unexpected stderr {stderr}");
+        assert!(!stderr.contains("No such file"), "unexpected file access {stderr}");
+    }
 }
 
 #[test]
@@ -4670,12 +4679,13 @@ fn inspection_fixtures_use_the_current_schemas_and_reject_retired_build_selectio
     let graph: cellscript::package::inspection::ResolveGraph =
         serde_json::from_str(include_str!("../fixtures/resolve_graph_v1.json")).unwrap();
     let plan: cellscript::package::inspection::BuildPlan =
-        serde_json::from_str(include_str!("../fixtures/build_plan_v2.json")).unwrap();
+        serde_json::from_str(include_str!("../fixtures/build_plan_v3.json")).unwrap();
     let upgrade: cellscript::package::upgrade::UpgradePlan =
         serde_json::from_str(include_str!("../fixtures/upgrade_plan_v2.json")).unwrap();
     assert_eq!(graph.schema, cellscript::package::inspection::RESOLVE_GRAPH_SCHEMA);
     assert_eq!(plan.schema, cellscript::package::inspection::BUILD_PLAN_SCHEMA);
-    assert_eq!(plan.schema_version, 2);
+    assert_eq!(plan.schema_version, 3);
+    assert!(serde_json::from_str::<cellscript::package::inspection::BuildPlan>(include_str!("../fixtures/build_plan_v2.json")).is_err());
     assert!(
         serde_json::from_str::<cellscript::package::inspection::BuildPlan>(include_str!("../fixtures/build_plan_v1.json")).is_err()
     );
@@ -4721,9 +4731,9 @@ fn cellc_update_plan_is_deterministic_read_only_and_applies_only_explicitly() {
     assert_eq!(plan["schema"], "cellscript-upgrade-plan-v2");
     assert_eq!(plan["schema_version"], 2);
     assert_eq!(plan["resolve_graph_schema"], "cellscript-resolve-graph-v1");
-    assert_eq!(plan["build_plan_schema"], "cellscript-build-plan-v2");
+    assert_eq!(plan["build_plan_schema"], "cellscript-build-plan-v3");
     assert_eq!(plan["apply_status"], "ready");
-    assert_eq!(plan["reverse_dependents"][0]["build_unit_schema"], "cellscript-build-plan-v2");
+    assert_eq!(plan["reverse_dependents"][0]["build_unit_schema"], "cellscript-build-plan-v3");
     assert!(plan["reverse_dependents"][0]["old_build_unit_id"].as_str().unwrap().starts_with("build-unit:"));
     assert!(plan["reverse_dependents"][0]["new_build_unit_id"].as_str().unwrap().starts_with("build-unit:"));
     assert_eq!(plan["reverse_dependents"][0]["old_build_unit"]["id"], plan["reverse_dependents"][0]["old_build_unit_id"]);

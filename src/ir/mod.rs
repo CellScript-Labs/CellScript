@@ -521,8 +521,6 @@ pub struct IrProtocolRoleCandidate {
 /// but simplified for codegen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IrDestructionPolicy {
-    /// Bare `destroy` — legacy v0.14, same as SingletonType
-    Default,
     /// `destroy_singleton_type` — proves absence of same-TypeHash output
     SingletonType,
     /// `destroy_unique` — uses TYPE_ID to identify cell
@@ -834,7 +832,7 @@ fn source_absence_policy(policy: &DestructionPolicy) -> String {
         DestructionPolicy::SingletonType => "same-type-hash-output-absent".to_string(),
         DestructionPolicy::Unique { .. } => "same-ckb-type-id-output-absent".to_string(),
         DestructionPolicy::Instance { identity_field } => format!("same-field-identity-output-absent:{identity_field}"),
-        DestructionPolicy::Default | DestructionPolicy::BurnAmount { .. } => {
+        DestructionPolicy::BurnAmount { .. } => {
             unreachable!("native retirement requires an exact absence policy")
         }
     }

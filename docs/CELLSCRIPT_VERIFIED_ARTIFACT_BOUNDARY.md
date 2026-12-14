@@ -9,7 +9,7 @@ class-wide machine-semantics proof.
 is recorded separately in the exact-candidate production receipt.
 
 **Schemas**: `cellscript-verified-lowering-record-v16`,
-`cellscript-typed-semantics-v18`,
+`cellscript-typed-semantics-v19`,
 `cellscript-semantic-foundation-v8`,
 `cellscript-value-provenance-dag-v1`,
 `cellscript-source-artifact-map-v4`, and
@@ -74,7 +74,7 @@ Entry selection retains nominal type evidence referenced only by specialization
 identities, without granting runtime Cell roles to phantom parameters.
 Private template layout/phantom-use projection, universal template admission
 and full compatible-open receipts remain pending. The nested schema advances independently
-of metadata schema 81 and lowering record v16; v8 records are not silently upgraded.
+of metadata schema 82 and lowering record v16; v8 records are not silently upgraded.
 
 Every CKB RISC-V ELF build now emits two canonical sidecars in addition to the
 artifact and compile metadata:

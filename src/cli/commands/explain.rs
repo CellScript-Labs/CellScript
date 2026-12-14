@@ -80,7 +80,7 @@ impl CommandExecutor {
                 debug: false,
                 target: args.target,
                 target_profile: args.target_profile,
-                primitive_compat: None,
+                primitive_assurance: None,
             },
         )?;
         let proof_plan = result.metadata.runtime.proof_plan;
@@ -124,7 +124,7 @@ impl CommandExecutor {
                 debug: false,
                 target: args.target,
                 target_profile: args.target_profile,
-                primitive_compat: None,
+                primitive_assurance: None,
             },
         )?;
         let assumptions = result.metadata.runtime.builder_assumptions.clone();
@@ -172,7 +172,7 @@ impl CommandExecutor {
                 debug: false,
                 target: args.target,
                 target_profile: args.target_profile,
-                primitive_compat: None,
+                primitive_assurance: None,
             },
         )?;
         let report = profile_report_json(&result.metadata, args.entry.as_deref());
@@ -207,7 +207,7 @@ impl CommandExecutor {
                 debug: false,
                 target: args.target,
                 target_profile: args.target_profile,
-                primitive_compat: None,
+                primitive_assurance: None,
             },
         )?;
         let output = args.output.unwrap_or_else(|| PathBuf::from("target/cellscript-audit-bundle"));
@@ -253,7 +253,7 @@ impl CommandExecutor {
                 debug: false,
                 target: args.target,
                 target_profile: args.target_profile,
-                primitive_compat: None,
+                primitive_assurance: None,
             },
         )?;
         let value_instantiations = result.metadata.generic_instantiations;
@@ -368,7 +368,7 @@ impl CommandExecutor {
                 debug: false,
                 target: args.target,
                 target_profile: args.target_profile,
-                primitive_compat: None,
+                primitive_assurance: None,
             },
         )?;
         let graph = protocol_graph_json(&result.metadata);

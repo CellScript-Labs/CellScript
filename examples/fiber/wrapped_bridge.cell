@@ -63,5 +63,5 @@ pub action redeem(input bridge_before: BridgePolicy, input wrapped: WrappedAsset
     "wrapped supply mismatch";
     require bridge_after.event_nonce == bridge_before.event_nonce + 1,
     "bridge nonce mismatch";
-    destroy wrapped;
+    destroy_singleton_type(wrapped);
 }

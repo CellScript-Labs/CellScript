@@ -665,7 +665,10 @@ impl Parser<'_> {
                 self.current().span,
             )),
             TokenKind::Preserve => self.parse_preserve(),
-            TokenKind::DestroyKw => self.parse_destroy(),
+            TokenKind::DestroyKw => Err(crate::error::SourceDiagnosticCode::RemovedAuthoringSpelling.error(
+                "select an explicit destruction policy with destroy_singleton_type, destroy_unique, destroy_instance or burn_amount",
+                self.current().span,
+            )),
             TokenKind::Launch => Err(CompileError::new(
                 "launch is reserved for a post-v1 transaction builder and is not part of the executable language core; use explicit action roles with fresh, replace, pool or retire for Cell lifecycle checks",
                 self.current().span,

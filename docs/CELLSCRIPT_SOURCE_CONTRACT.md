@@ -5,7 +5,15 @@ sets `edition = "2027"`; unknown or missing values are errors. Standalone native
 and language-service defaults use the same contract, and browser callers pass
 it explicitly.
 
-Source semantics are `cellscript-source-semantics-2027-0.33-authoring-v16`.
+Source semantics are `cellscript-source-semantics-2027-0.33-authoring-v17`.
+The capability registry and operation entailment both use version 2.
+A destruction operation requires both `consume` and `burn`. Every such
+operation identifies its policy explicitly. Native callers use
+`CompileOptions::primitive_assurance`. The CLI accepts
+`--primitive-strict 0.16` for ProofPlan assurance and
+`--primitive-strict 0.18` for CKB source assurance. Neither changes
+the grammar. Retired profile identifiers fail validation.
+
 Consumers of [mapped requirements](CELLSCRIPT_AUTHORING_GRAMMAR.md#failure-abi)
 also check the language contract's `failure_abi` field for
 `cellscript-failure-abi-v1`. This field identifies the optional syntax
@@ -47,10 +55,10 @@ depth and the original domain-specific limits remain checked. See the
 
 ## Artifact and interface contract
 
-The native convergence candidate uses metadata 81, typed semantics v18 and lowering
+The native convergence candidate uses metadata 82, typed semantics v19 and lowering
 records v16, semantic foundation v8 and package interface v9. Native,
-editor and canonical distributed WASM consumers must agree on the authoring-v16
-identity. The [source grammar pairing gate](CELLSCRIPT_GATE_POLICY.md#source-grammar-pairing-for-authoring-v16)
+editor and canonical distributed WASM consumers must agree on the authoring-v17
+identity. The [source grammar pairing gate](CELLSCRIPT_GATE_POLICY.md#source-grammar-pairing-for-authoring-v17)
 checks the current consumers.
 Verified Type group entry
 contracts record the selected binding and coverage policies. For fixed

@@ -324,15 +324,15 @@ pub enum Flag {
     Off,
 }
 
-pub resource Token has destroy {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
 pub action burn(input token: Token, witness flag: Flag) {
 
         match flag {
-            Flag::On => { destroy token; },
-            Flag::Off => { destroy token; }
+            Flag::On => { destroy_singleton_type(token); },
+            Flag::Off => { destroy_singleton_type(token); }
         }
 }
 "#;
@@ -345,14 +345,14 @@ pub enum Flag {
     Off,
 }
 
-pub resource Token has destroy {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
 pub action bad(input token: Token, witness flag: Flag) {
 
         match flag {
-            Flag::On => { destroy token; },
+            Flag::On => { destroy_singleton_type(token); },
             Flag::Off => { (); }
         }
 }
@@ -462,7 +462,7 @@ pub resource Bad {
 
 pub action run(input value: Bad) -> u64 {
 
-        destroy value;
+        destroy_singleton_type(value);
         return 0;
 }
 "#;

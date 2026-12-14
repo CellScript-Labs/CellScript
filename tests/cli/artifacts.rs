@@ -2033,11 +2033,11 @@ pub action owned(witness owner: Address) -> u64 {
 fn cellc_inspection_rejects_unknown_schema_versions() {
     let dir = tempfile::tempdir().unwrap();
     let package = write_workspace_member(dir.path(), "app", "app", &[]);
-    for command in ["resolve-graph", "build-plan"] {
-        let output = cellc_command().current_dir(&package).args([command, "--schema-version", "3", "--json"]).output().unwrap();
+    for (command, version) in [("resolve-graph", "3"), ("build-plan", "2"), ("build-plan", "4")] {
+        let output = cellc_command().current_dir(&package).args([command, "--schema-version", version, "--json"]).output().unwrap();
         assert!(!output.status.success());
         let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert!(report["diagnostics"][0]["message"].as_str().unwrap().contains("schema version 3"));
+        assert!(report["diagnostics"][0]["message"].as_str().unwrap().contains(&format!("schema version {version}")));
     }
 }
 

@@ -248,36 +248,19 @@ pub struct CompileOptions {
     pub target: Option<String>,
     /// Target chain/profile. Only CKB is supported.
     pub target_profile: Option<String>,
-    /// Primitive compatibility mode.
-    /// - `None`: default (compat) behaviour
-    /// - `Some("0.14")`: accept v0.14 syntax, emit migration hints
-    /// - `Some("0.15")`: require v0.15 syntax, reject legacy forms
-    /// - `Some("0.16")`: require v0.15 syntax plus v0.16 ProofPlan soundness
-    /// - `Some("0.17")`: require v0.15 syntax plus v0.17 CKB source/ProofPlan gates
-    /// - `Some("0.18")`: require v0.17 CKB source gates plus v0.18 ScriptRef/ScriptArgs surface
-    pub primitive_compat: Option<String>,
+    /// Optional proof assurance profile. Source syntax is fixed by the edition.
+    pub primitive_assurance: Option<String>,
 }
 
 impl CompileOptions {
-    /// Returns true when running in v0.15 strict primitive mode.
-    pub fn is_primitive_strict_015(&self) -> bool {
-        matches!(self.primitive_compat.as_deref(), Some("0.15" | "0.16" | "0.17" | "0.18"))
-    }
-
     /// Returns true when running in v0.16 strict assurance mode.
     pub fn is_assurance_strict_016(&self) -> bool {
-        self.primitive_compat.as_deref() == Some("0.16")
+        self.primitive_assurance.as_deref() == Some("0.16")
     }
 
-    /// Returns true when running in v0.17 strict CKB source mode.
-    pub fn is_ckb_source_strict_017(&self) -> bool {
-        matches!(self.primitive_compat.as_deref(), Some("0.17" | "0.18"))
-    }
-
-    /// Returns true when running in v0.14 compat mode (the default when
-    /// no explicit flag is given, or when `--primitive-compat=0.14` is set).
-    pub fn is_primitive_compat_014(&self) -> bool {
-        !matches!(self.primitive_compat.as_deref(), Some("0.15" | "0.16" | "0.17" | "0.18"))
+    /// Returns true when running in v0.18 strict CKB source mode.
+    pub fn is_ckb_source_strict_018(&self) -> bool {
+        matches!(self.primitive_assurance.as_deref(), Some("0.18"))
     }
 }
 
@@ -288,12 +271,12 @@ fn validate_compile_options(options: &CompileOptions) -> Result<()> {
             "source declaration contracts require the native compiler; the browser summary does not emit interface evidence",
         ));
     }
-    if let Some(mode) = options.primitive_compat.as_deref() {
+    if let Some(mode) = options.primitive_assurance.as_deref() {
         match mode {
-            "0.14" | "0.15" | "0.16" | "0.17" | "0.18" => {}
+            "0.16" | "0.18" => {}
             other => {
                 return Err(CompileError::without_span(format!(
-                    "unsupported primitive compatibility mode '{}'; expected 0.14, 0.15, 0.16, 0.17, or 0.18",
+                    "unsupported primitive assurance profile '{}'; expected 0.16 or 0.18",
                     other
                 )));
             }
@@ -302,7 +285,7 @@ fn validate_compile_options(options: &CompileOptions) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn validate_primitive_strict_017_metadata(metadata: &CompileMetadata) -> Result<()> {
+pub(crate) fn validate_primitive_strict_018_metadata(metadata: &CompileMetadata) -> Result<()> {
     let gaps = metadata
         .runtime
         .proof_plan
@@ -315,14 +298,14 @@ pub(crate) fn validate_primitive_strict_017_metadata(metadata: &CompileMetadata)
             let rejects_missing_runtime_helper = plan.codegen_coverage_status == "gap:runtime-helper-required";
             if rejects_metadata_only || rejects_missing_runtime_helper {
                 let detail = if rejects_missing_runtime_helper {
-                    let required = strict_017_required_runtime_helpers(plan);
+                    let required = strict_018_required_runtime_helpers(plan);
                     if required.is_empty() {
-                        "0.17 strict mode requires matching runtime-helper-required coverage in generated runtime accesses".to_string()
+                        "0.18 strict mode requires matching runtime-helper-required coverage in generated runtime accesses".to_string()
                     } else {
-                        format!("0.17 strict mode requires matching {} coverage in generated runtime accesses", required.join(", "))
+                        format!("0.18 strict mode requires matching {} coverage in generated runtime accesses", required.join(", "))
                     }
                 } else {
-                    "0.17 strict mode rejects metadata-only declared/aggregate invariant gaps".to_string()
+                    "0.18 strict mode rejects metadata-only declared/aggregate invariant gaps".to_string()
                 };
                 Some(format!("PP0170 {}:{} - {}", plan.origin, plan.feature, detail))
             } else {
@@ -333,11 +316,11 @@ pub(crate) fn validate_primitive_strict_017_metadata(metadata: &CompileMetadata)
     if gaps.is_empty() {
         Ok(())
     } else {
-        Err(CompileError::without_span(format!("0.17 CKB source strict check failed:\n  - {}", gaps.join("\n  - "))))
+        Err(CompileError::without_span(format!("0.18 CKB source strict check failed:\n  - {}", gaps.join("\n  - "))))
     }
 }
 
-fn strict_017_required_runtime_helpers(plan: &ProofPlanMetadata) -> Vec<String> {
+fn strict_018_required_runtime_helpers(plan: &ProofPlanMetadata) -> Vec<String> {
     let mut helpers = BTreeSet::new();
     for coverage in &plan.coverage {
         if let Some(helper) = coverage.strip_prefix("runtime_helper:") {
@@ -350,38 +333,6 @@ fn strict_017_required_runtime_helpers(plan: &ProofPlanMetadata) -> Vec<String> 
         }
     }
     helpers.into_iter().collect()
-}
-
-/// In `--primitive-strict=0.15` or newer strict mode, reject v0.14 protocol verbs (`destroy`)
-/// in capability declarations. They must be replaced by their kernel-effect equivalents.
-fn check_primitive_strict_015(module: &ast::Module) -> Result<()> {
-    use crate::error::MigrationDiagnostic;
-    for item in &module.items {
-        let (capabilities, type_name, span) = match item {
-            ast::Item::Resource(r) => (&r.capabilities, r.name.as_str(), r.span),
-            _ => continue,
-        };
-        for cap in capabilities {
-            if cap.is_protocol_verb() {
-                let diag = MigrationDiagnostic::Cs0151;
-                return Err(CompileError::new(
-                    format!(
-                        "{}: type '{}' declares legacy capability '{}', which is not allowed in primitive strict mode; use kernel effects '{}'",
-                        diag.full_message(),
-                        type_name,
-                        strict_capability_name(*cap),
-                        cap.kernel_effects().iter().map(|c| strict_capability_name(*c)).collect::<Vec<_>>().join(", "),
-                    ),
-                    span,
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
-fn strict_capability_name(capability: ast::Capability) -> &'static str {
-    capability.as_str()
 }
 
 const DEFAULT_TARGET: &str = "riscv64-asm";
@@ -699,11 +650,10 @@ pub struct CapabilityRegistryMetadata {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct CapabilityOperationRuleMetadata {
     pub operation: String,
     pub required: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub legacy_alternatives: Vec<String>,
     pub identity_preservation_required: bool,
 }
 
@@ -2994,7 +2944,7 @@ pub fn compile_sources_metadata_with_diagnostics(
     };
     let target_profile = TargetProfile::Ckb;
 
-    let mut diagnostics = project_frontend_diagnostics(&project, &options, true);
+    let mut diagnostics = project_frontend_diagnostics(&project, true);
     if diagnostics.iter().any(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error) {
         return CompileMetadataDiagnosticReport { metadata: None, diagnostics };
     }
@@ -3097,19 +3047,13 @@ fn attach_file_if_missing(error: CompileError, path: &Utf8Path) -> CompileError 
     }
 }
 
-fn project_frontend_diagnostics(project: &LoadedProject, options: &CompileOptions, check_all_modules: bool) -> Vec<CompileError> {
+fn project_frontend_diagnostics(project: &LoadedProject, check_all_modules: bool) -> Vec<CompileError> {
     let mut diagnostics = Vec::new();
     for (index, module) in project.modules.iter().enumerate() {
         if !check_all_modules && index != project.entry_index {
             continue;
         }
         let module_error_start = diagnostics.len();
-
-        if options.is_primitive_strict_015()
-            && let Err(error) = check_primitive_strict_015(&module.ast)
-        {
-            diagnostics.push(attach_file_if_missing(error, &module.path));
-        }
 
         diagnostics.extend(
             frontend::legacy_temporal_migration_diagnostics(&module.source)
@@ -3460,7 +3404,7 @@ fn compile_file_with_entry_scope_inner<P: AsRef<Utf8Path>>(
     }
 
     let project = load_project_for_entry(&path, None, manifest.as_ref().and_then(|m| m.deploy.ckb.as_ref()))?;
-    let diagnostics = project_frontend_diagnostics(&project, &options, manifest.is_some());
+    let diagnostics = project_frontend_diagnostics(&project, manifest.is_some());
     if diagnostics.iter().any(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error) {
         return Err(diagnostics_to_compile_error(diagnostics));
     }

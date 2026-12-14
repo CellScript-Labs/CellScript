@@ -146,7 +146,7 @@ module test;
 
 pub lock bad() {
 
-        destroy token;
+        destroy_singleton_type(token);
         return true;
 }
 "#;
@@ -215,7 +215,7 @@ pub resource Token has store {
 
 pub action burn(input token: Token) {
 
-        destroy token;
+        destroy_singleton_type(token);
 }
 "#;
 

@@ -21,7 +21,6 @@ pub enum TokenKind {
     Verification, // verification
     Has,          // has
     Store,        // store
-    Destroy,      // destroy (capability context)
     If,           // if
     Else,         // else
     For,          // for
@@ -131,7 +130,6 @@ impl fmt::Display for TokenKind {
             TokenKind::Verification => write!(f, "'verification'"),
             TokenKind::Has => write!(f, "'has'"),
             TokenKind::Store => write!(f, "'store'"),
-            TokenKind::Destroy => write!(f, "'destroy'"),
             TokenKind::If => write!(f, "'if'"),
             TokenKind::Else => write!(f, "'else'"),
             TokenKind::For => write!(f, "'for'"),

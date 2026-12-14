@@ -3,10 +3,10 @@ use super::super::certification::CertifyArgs;
 use super::super::output::json_output;
 use super::{
     auth_capability_args_from_matches, auth_capability_revoke_args_from_matches, auth_capability_submit_args_from_matches,
-    auth_namespace_claim_args_from_matches, auth_reproducer_create_args_from_matches, resolve_primitive_compat,
-    update_plan_args_from_matches, warn_legacy_alias, AbiArgs, ActionBuildArgs, AddArgs, AuditBundleArgs, BuildArgs, BuildPlanArgs,
-    CheckArgs, CkbHashArgs, CkbStdCompatArgs, CleanArgs, CliParser, Command, ConstraintsArgs, DeployPlanArgs, DiffDeployArgs, DocArgs,
-    EntryWitnessArgs, ExpandArgs, ExplainArgs, ExplainAssumptionsArgs, ExplainCollectionsArgs, ExplainGenericsArgs, ExplainGraphArgs,
+    auth_namespace_claim_args_from_matches, auth_reproducer_create_args_from_matches, update_plan_args_from_matches,
+    warn_legacy_alias, AbiArgs, ActionBuildArgs, AddArgs, AuditBundleArgs, BuildArgs, BuildPlanArgs, CheckArgs, CkbHashArgs,
+    CkbStdCompatArgs, CleanArgs, CliParser, Command, ConstraintsArgs, DeployPlanArgs, DiffDeployArgs, DocArgs, EntryWitnessArgs,
+    ExpandArgs, ExplainArgs, ExplainAssumptionsArgs, ExplainCollectionsArgs, ExplainGenericsArgs, ExplainGraphArgs,
     ExplainProfileArgs, ExplainProofArgs, FmtArgs, GenBuilderArgs, InfoArgs, InitArgs, InstallArgs, InterfaceArgs, InterfaceDiffArgs,
     LockDepsArgs, LoginArgs, MetadataArgs, NewArgs, PackageLockArgs, PackageVerifyArgs, ProfileArgs, ProofDiffArgs,
     ProtocolBundleCheckArgs, PublishArgs, ReceiptArgs, RegistryAddArgs, RegistryEditArgs, RegistryVerifyArgs, RemoveArgs,
@@ -50,10 +50,7 @@ impl CliParser {
                 deny_fail_closed: m.get_flag("deny-fail-closed"),
                 deny_ckb_runtime: m.get_flag("deny-ckb-runtime"),
                 deny_runtime_obligations: m.get_flag("deny-runtime-obligations"),
-                primitive_compat: resolve_primitive_compat(
-                    m.get_one::<String>("primitive-compat").cloned(),
-                    m.get_one::<String>("primitive-strict").cloned(),
-                ),
+                primitive_assurance: m.get_one::<String>("primitive-strict").cloned(),
                 package: m.get_one::<String>("package").cloned(),
                 workspace: m.get_flag("workspace"),
                 ..Default::default()
@@ -134,10 +131,7 @@ impl CliParser {
                 deny_fail_closed: m.get_flag("deny-fail-closed"),
                 deny_ckb_runtime: m.get_flag("deny-ckb-runtime"),
                 deny_runtime_obligations: m.get_flag("deny-runtime-obligations"),
-                primitive_compat: resolve_primitive_compat(
-                    m.get_one::<String>("primitive-compat").cloned(),
-                    m.get_one::<String>("primitive-strict").cloned(),
-                ),
+                primitive_assurance: m.get_one::<String>("primitive-strict").cloned(),
                 features: m.get_many::<String>("features").map(|values| values.cloned().collect()).unwrap_or_default(),
                 all_features: m.get_flag("all-features"),
                 no_default_features: m.get_flag("no-default-features"),
@@ -187,10 +181,7 @@ impl CliParser {
                 target_profile: m.get_one::<String>("target-profile").cloned(),
                 release: m.get_flag("release"),
                 debug: m.get_flag("debug"),
-                primitive_compat: resolve_primitive_compat(
-                    m.get_one::<String>("primitive-compat").cloned(),
-                    m.get_one::<String>("primitive-strict").cloned(),
-                ),
+                primitive_assurance: m.get_one::<String>("primitive-strict").cloned(),
                 entry_action: m.get_one::<String>("entry-action").cloned(),
                 entry_lock: m.get_one::<String>("entry-lock").cloned(),
                 artifact: m.get_one::<String>("artifact").cloned(),
@@ -587,10 +578,7 @@ impl CliParser {
                 deny_fail_closed: m.get_flag("deny-fail-closed"),
                 deny_ckb_runtime: m.get_flag("deny-ckb-runtime"),
                 deny_runtime_obligations: m.get_flag("deny-runtime-obligations"),
-                primitive_compat: resolve_primitive_compat(
-                    m.get_one::<String>("primitive-compat").cloned(),
-                    m.get_one::<String>("primitive-strict").cloned(),
-                ),
+                primitive_assurance: m.get_one::<String>("primitive-strict").cloned(),
             }),
             Some(("run", m)) => Command::Run(RunArgs {
                 args: m.get_many::<String>("args").map(|values| values.cloned().collect()).unwrap_or_default(),

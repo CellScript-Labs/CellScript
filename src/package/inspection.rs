@@ -13,9 +13,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub const RESOLVE_GRAPH_SCHEMA: &str = "cellscript-resolve-graph-v1";
-pub const BUILD_PLAN_SCHEMA: &str = "cellscript-build-plan-v2";
+pub const BUILD_PLAN_SCHEMA: &str = "cellscript-build-plan-v3";
 pub const INSPECTION_SCHEMA_VERSION: u32 = 1;
-pub const BUILD_PLAN_SCHEMA_VERSION: u32 = 2;
+pub const BUILD_PLAN_SCHEMA_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -141,7 +141,7 @@ pub struct BuildPlanSelection {
     pub compilation_policy: String,
     pub debug: bool,
     pub release: bool,
-    pub primitive_compat: Option<String>,
+    pub primitive_assurance: Option<String>,
     pub entry_action: Option<String>,
     pub entry_lock: Option<String>,
     pub artifact: Option<String>,
@@ -218,7 +218,7 @@ pub struct BuildPlanOptions {
     pub target_profile: Option<String>,
     pub release: bool,
     pub debug: bool,
-    pub primitive_compat: Option<String>,
+    pub primitive_assurance: Option<String>,
     pub entry_action: Option<String>,
     pub entry_lock: Option<String>,
     pub artifact: Option<String>,
@@ -502,7 +502,7 @@ pub fn build_plan(graph: &ResolveGraph, options: &BuildPlanOptions) -> Result<Bu
         let target_profile_kind = TargetProfile::from_name(&target_profile)?;
         let (entry, dispatch) = selected_entry(&manifest, options)?;
         let mut compatibility_profile =
-            resolve_compatibility_profile(manifest.package.edition, &target_profile, options.primitive_compat.as_deref());
+            resolve_compatibility_profile(manifest.package.edition, &target_profile, options.primitive_assurance.as_deref());
         if dispatch == ArtifactDispatch::PolicyWitnessV1 {
             crate::edition::set_entry_compatibility_profile(
                 &mut compatibility_profile,
@@ -521,7 +521,7 @@ pub fn build_plan(graph: &ResolveGraph, options: &BuildPlanOptions) -> Result<Bu
             debug: options.debug,
             target: options.target.clone(),
             target_profile: options.target_profile.clone(),
-            primitive_compat: options.primitive_compat.clone(),
+            primitive_assurance: options.primitive_assurance.clone(),
         };
         let identity_options =
             CompileOptions { target: Some(target.clone()), target_profile: Some(target_profile.clone()), ..cache_options.clone() };
@@ -634,7 +634,7 @@ pub fn build_plan(graph: &ResolveGraph, options: &BuildPlanOptions) -> Result<Bu
         compilation_policy: crate::COMPILATION_POLICY.into(),
         debug: options.debug,
         release: options.release,
-        primitive_compat: options.primitive_compat.clone(),
+        primitive_assurance: options.primitive_assurance.clone(),
         entry_action: options.entry_action.clone(),
         entry_lock: options.entry_lock.clone(),
         artifact: options.artifact.clone(),
@@ -851,7 +851,7 @@ fn build_unit_id(
             "debug": compile_options.debug,
             "target": compile_options.target,
             "target_profile": compile_options.target_profile,
-            "primitive_compat": compile_options.primitive_compat,
+            "primitive_assurance": compile_options.primitive_assurance,
         },
         "dependency_selection": dependency_selection,
         "outputs": outputs,

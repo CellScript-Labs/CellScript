@@ -196,7 +196,7 @@ deployment evidence, and chain commitment remain separate states.
 ## Typed Semantics Relationship
 
 The public interface answers “what can a dependency rely on?” The
-`cellscript-typed-semantics-v18` record answers “what typed operations and
+`cellscript-typed-semantics-v19` record answers “what typed operations and
 control-flow facts were lowered?” Its embedded
 `cellscript-semantic-foundation-v8` additionally answers where values came
 from, which transaction roles they bind, how Cells are disposed, where claims

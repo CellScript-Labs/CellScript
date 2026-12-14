@@ -179,7 +179,7 @@ Declarations are exact and closed:
 ## Evidence and checker boundary
 
 The trusted-external record was introduced in metadata schema 66 and remains
-unchanged in current schema 81. `cellscript-typed-semantics-v18` carries the canonical
+unchanged in current schema 82. `cellscript-typed-semantics-v19` carries the canonical
 trusted-verifier record in runtime metadata, CKB constraints, typed semantics,
 and the verified lowering bundle. The copies must agree exactly. Its fixed
 fields include:

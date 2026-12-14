@@ -206,14 +206,14 @@ pub action burn(input token: Token, witness flag: bool) {
 const CONSUME_DESTROY_PROGRAM: &str = r#"
 module test;
 
-pub resource Token has destroy {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
 pub action burn(input a: Token, input b: Token) {
 
         consume a;
-        destroy b;
+        destroy_singleton_type(b);
 }
 "#;
 

@@ -635,13 +635,13 @@ pub action mint(witness amount: u64,  output token: Token) {
         let source = r#"
 module scoped_ckb;
 
-pub resource Token has destroy {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
 pub action burn(input token: Token) {
 
-        destroy token;
+        destroy_singleton_type(token);
 
 }
 pub action unsupported_timepoint() -> u64 {
@@ -1018,23 +1018,23 @@ pub action owned(witness owner: Address) -> u64 {
         let program = r#"
 module vm::entry_abi;
 
-pub resource A has store, destroy {
+pub resource A has store, consume, burn {
     value: u64,
 }
 
-pub resource B has store, destroy {
+pub resource B has store, consume, burn {
     value: u64,
 }
 
-pub resource C has store, destroy {
+pub resource C has store, consume, burn {
     value: u64,
 }
 
 pub action stack_arg(input a: A, input b: B, input c: C, witness owner: Address, witness required: u64) -> u64 {
 
-        destroy a;
-        destroy b;
-        destroy c;
+        destroy_singleton_type(a);
+        destroy_singleton_type(b);
+        destroy_singleton_type(c);
         return required;
 }
 "#;

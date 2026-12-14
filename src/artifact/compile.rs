@@ -121,7 +121,8 @@ pub fn compile_path_artifact_metadata<P: AsRef<camino::Utf8Path>>(
 }
 
 fn validate_project(project: &crate::LoadedProject, options: &CompileOptions) -> Result<()> {
-    let diagnostics = crate::project_frontend_diagnostics(project, options, true);
+    crate::validate_compile_options(options)?;
+    let diagnostics = crate::project_frontend_diagnostics(project, true);
     if diagnostics.iter().any(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error) {
         return Err(crate::diagnostics_to_compile_error(diagnostics));
     }

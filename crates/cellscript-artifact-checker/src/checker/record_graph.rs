@@ -36,6 +36,9 @@ pub(super) fn validate_record_schema(record: &VerifiedLoweringRecord) -> Result<
         "2027" => Some(crate::SOURCE_SEMANTICS_2027),
         _ => None,
     };
+    if !matches!(record.compatibility_profile.primitive_assurance.as_str(), "default" | "0.16" | "0.18") {
+        return Err(CheckerError::new(CheckerRejectionCode::V2403UnsupportedSchema, "unsupported primitive assurance profile"));
+    }
     if source_semantics != Some(record.compatibility_profile.source_semantics.as_str()) {
         return Err(CheckerError::new(
             CheckerRejectionCode::V2403UnsupportedSchema,

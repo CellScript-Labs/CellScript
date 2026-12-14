@@ -803,7 +803,6 @@ impl Formatter {
             }
             Expr::Consume(consume) => format!("consume {}", self.format_expr(&consume.expr)),
             Expr::Destroy(destroy) => match &destroy.policy {
-                DestructionPolicy::Default => format!("destroy {}", self.format_expr(&destroy.expr)),
                 DestructionPolicy::SingletonType => format!("destroy_singleton_type({})", self.format_expr(&destroy.expr)),
                 DestructionPolicy::Unique { identity } => {
                     format!("destroy_unique({}, identity = {})", self.format_expr(&destroy.expr), identity)
@@ -1032,7 +1031,7 @@ fn format_next_absence_policy(policy: &DestructionPolicy) -> String {
         DestructionPolicy::SingletonType => "singleton_type".to_string(),
         DestructionPolicy::Unique { .. } => "ckb_type_id".to_string(),
         DestructionPolicy::Instance { identity_field } => format!("field({identity_field})"),
-        DestructionPolicy::Default | DestructionPolicy::BurnAmount { .. } => {
+        DestructionPolicy::BurnAmount { .. } => {
             unreachable!("Edition 2027 retire accepts only explicit absence policies")
         }
     }

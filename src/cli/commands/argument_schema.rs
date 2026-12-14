@@ -96,18 +96,11 @@ impl CliParser {
                             .help("Reject runtime-required verifier obligations before writing artifacts"),
                     )
                     .arg(
-                        Arg::new("primitive-compat")
-                            .long("primitive-compat")
-                            .value_name("VERSION")
-                            .conflicts_with("primitive-strict")
-                            .help("Accept primitive syntax from a previous version (e.g. 0.14) with migration hints"),
-                    )
-                    .arg(
                         Arg::new("primitive-strict")
                             .long("primitive-strict")
                             .value_name("VERSION")
-                            .conflicts_with("primitive-compat")
-                            .help("Require primitive syntax from a specific version (e.g. 0.15, 0.16, 0.17, or 0.18), reject legacy forms"),
+                            .value_parser(["0.16", "0.18"])
+                            .help("Select ProofPlan assurance (0.16) or CKB source assurance (0.18)"),
                     )
                     .arg(
                         Arg::new("package")
@@ -296,18 +289,11 @@ impl CliParser {
                             .help("Reject runtime-required verifier obligations"),
                     )
                     .arg(
-                        Arg::new("primitive-compat")
-                            .long("primitive-compat")
-                            .value_name("VERSION")
-                            .conflicts_with("primitive-strict")
-                            .help("Accept primitive syntax from a previous version (e.g. 0.14) with migration hints"),
-                    )
-                    .arg(
                         Arg::new("primitive-strict")
                             .long("primitive-strict")
                             .value_name("VERSION")
-                            .conflicts_with("primitive-compat")
-                            .help("Require primitive syntax from a specific version (e.g. 0.15, 0.16, 0.17, or 0.18), reject legacy forms"),
+                            .value_parser(["0.16", "0.18"])
+                            .help("Select ProofPlan assurance (0.16) or CKB source assurance (0.18)"),
                     )
                     .arg(
                         Arg::new("package")
@@ -362,7 +348,7 @@ impl CliParser {
                     .arg(Arg::new("no-default-features").long("no-default-features").action(ArgAction::SetTrue).help("Do not activate the default feature"))
                     .arg(Arg::new("environment").long("environment").value_name("NAME").help("Select an explicitly declared CKB dependency environment"))
                     .arg(Arg::new("offline").long("offline").action(ArgAction::SetTrue).help("Declare that the query must use only local locked sources; inspection is always read-only and effectively offline"))
-                    .arg(Arg::new("schema-version").long("schema-version").value_name("N").default_value("2").value_parser(clap::value_parser!(u32)).help("Requested inspection JSON schema version"))
+                    .arg(Arg::new("schema-version").long("schema-version").value_name("N").default_value("3").value_parser(clap::value_parser!(u32)).help("Requested inspection JSON schema version"))
                     .arg(Arg::new("target").long("target").short('t').value_name("TARGET").help("Target architecture"))
                     .arg(Arg::new("target-profile").long("target-profile").value_name("PROFILE").help("Target profile: ckb or ckb-type-hash"))
                     .arg(Arg::new("release").long("release").short('r').action(ArgAction::SetTrue).help("Plan release output with the normal compilation strategy"))
@@ -370,8 +356,7 @@ impl CliParser {
                     .arg(Arg::new("entry-action").long("entry-action").value_name("ACTION").help("Plan one action entrypoint"))
                     .arg(Arg::new("entry-lock").long("entry-lock").value_name("LOCK").conflicts_with("entry-action").help("Plan one lock entrypoint"))
                     .arg(Arg::new("artifact").long("artifact").value_name("NAME").conflicts_with_all(["entry-action", "entry-lock"]).help("Plan one named artifact"))
-                    .arg(Arg::new("primitive-compat").long("primitive-compat").value_name("VERSION").conflicts_with("primitive-strict").help("Select an older primitive compatibility profile"))
-                    .arg(Arg::new("primitive-strict").long("primitive-strict").value_name("VERSION").conflicts_with("primitive-compat").help("Select a strict primitive compatibility profile"))
+                    .arg(Arg::new("primitive-strict").long("primitive-strict").value_name("VERSION").value_parser(["0.16", "0.18"]).help("Select ProofPlan assurance (0.16) or CKB source assurance (0.18)"))
                     .arg(Arg::new("production").long("production").action(ArgAction::SetTrue).help("Include the production policy requirement"))
                     .arg(Arg::new("deny-fail-closed").long("deny-fail-closed").action(ArgAction::SetTrue).help("Include the fail-closed denial requirement"))
                     .arg(Arg::new("deny-ckb-runtime").long("deny-ckb-runtime").action(ArgAction::SetTrue).help("Include the CKB-runtime denial requirement"))
@@ -1050,18 +1035,11 @@ impl CliParser {
                             .help("Reject runtime-required verifier obligations"),
                     )
                     .arg(
-                        Arg::new("primitive-compat")
-                            .long("primitive-compat")
-                            .value_name("VERSION")
-                            .conflicts_with("primitive-strict")
-                            .help("Accept primitive syntax from a previous version (e.g. 0.14) with migration hints"),
-                    )
-                    .arg(
                         Arg::new("primitive-strict")
                             .long("primitive-strict")
                             .value_name("VERSION")
-                            .conflicts_with("primitive-compat")
-                            .help("Require primitive syntax from a specific version (e.g. 0.15, 0.16, 0.17, or 0.18), reject legacy forms"),
+                            .value_parser(["0.16", "0.18"])
+                            .help("Select ProofPlan assurance (0.16) or CKB source assurance (0.18)"),
                     ),
             )
             .subcommand(

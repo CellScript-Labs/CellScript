@@ -33,5 +33,5 @@ pub action transfer(input before: Nft, witness recipient: Address) {
 
 pub action burn(input before: Nft) {
 
-    destroy before;
+    destroy_singleton_type(before);
 }

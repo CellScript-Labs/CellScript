@@ -218,7 +218,7 @@ fn instantiate(batch: &Batch) -> u64 {{ let a = scoped::<u64>(1, batch);\nlet b 
     fn named_nested_helpers_reject_effect_bound_and_escape_changes() {
         let source = include_str!("../../tests/syntax_combo/seeds/named-nested-helpers.cell");
         for (changed, expected) in [
-            (format!("{}\nresource EffectToken has create, destroy {{ amount: u64 }}\naction change() {{ let token = create EffectToken {{ amount: 1 }}; destroy token; }}", source.replace("let alias = messages;", "change();\nlet alias = messages;")), "observation-only"),
+            (format!("{}\nresource EffectToken has create, consume, burn {{ amount: u64 }}\naction change() {{ let token = create EffectToken {{ amount: 1 }}; destroy_singleton_type(token); }}", source.replace("let alias = messages;", "change();\nlet alias = messages;")), "observation-only"),
             (source.replace("fn message_total(values:", "fn message_total(mut values:"), "immutable"),
             (source.replace("fn message_total(values: Messages)", "fn message_total(values: &Messages)"), "immutable"),
             (source.replace("fn message_total(values: Messages) -> u64", "fn message_total(values: Messages) -> Messages"), "escape"),
@@ -262,7 +262,7 @@ fn instantiate(batch: &Batch) -> u64 {{ let a = scoped::<u64>(1, batch);\nlet b 
             (source.replace("Entries::Payload", "Entries::Missing"), "Shape::Item"),
             (source.replace("payload: Entries::Payload", "mut payload: Entries::Payload"), "immutable"),
             (source.replace("payload: Entries::Payload", "payload: &Entries::Payload"), "immutable"),
-            (format!("{}\nresource EffectToken has create, destroy {{ amount: u64 }}\naction change() {{ let token = create EffectToken {{ amount: 1 }}; destroy token; }}", source.replacen("let mut total = 0;", "change();\nlet mut total = 0;", 1)), "observation-only"),
+            (format!("{}\nresource EffectToken has create, consume, burn {{ amount: u64 }}\naction change() {{ let token = create EffectToken {{ amount: 1 }}; destroy_singleton_type(token); }}", source.replacen("let mut total = 0;", "change();\nlet mut total = 0;", 1)), "observation-only"),
             (source.replace("witness messages: Messages", "witness messages: Messages::Item"), "only complete NestedValues"),
             (
                 source.replace(

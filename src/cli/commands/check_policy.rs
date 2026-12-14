@@ -29,7 +29,7 @@ pub(super) fn effective_build_check_args(args: &BuildArgs) -> Result<CheckArgs> 
         deny_fail_closed: args.deny_fail_closed,
         deny_ckb_runtime: args.deny_ckb_runtime,
         deny_runtime_obligations: args.deny_runtime_obligations,
-        primitive_compat: args.primitive_compat.clone(),
+        primitive_assurance: args.primitive_assurance.clone(),
         package: None,
         workspace: false,
     })
@@ -84,12 +84,12 @@ pub(super) fn validate_expected_target_profile(actual: &str, expected: Option<&s
 pub(super) fn validate_check_policy(metadata: &crate::CompileMetadata, args: &CheckArgs) -> Result<()> {
     let mut violations = Vec::new();
 
-    if args.primitive_compat.as_deref() == Some("0.16") {
+    if args.primitive_assurance.as_deref() == Some("0.16") {
         if let Err(error) = crate::proof_plan::soundness::validate_metadata(metadata, true) {
             violations.push(error.into_message());
         }
-    } else if matches!(args.primitive_compat.as_deref(), Some("0.17" | "0.18")) {
-        if let Err(error) = crate::validate_primitive_strict_017_metadata(metadata) {
+    } else if matches!(args.primitive_assurance.as_deref(), Some("0.18")) {
+        if let Err(error) = crate::validate_primitive_strict_018_metadata(metadata) {
             violations.push(error.into_message());
         }
     } else if metadata.runtime.proof_plan_soundness.status == "failed" {

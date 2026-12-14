@@ -302,7 +302,7 @@ pub resource Coin has store, replace, relock, consume, burn {
 
 pub action hidden_consume(input coin: Coin) {
 
-        require (destroy coin) == 0;
+        require (destroy_singleton_type(coin)) == 0;
 }
 "#,
     );
@@ -317,7 +317,7 @@ fn require_block_rejects_lifecycle_stdlib_call() {
         r#"
 module test;
 
-pub resource Voucher has destroy {
+pub resource Voucher has consume, burn {
     amount: u64,
 }
 
@@ -649,7 +649,7 @@ pub resource Badge has store, replace, relock, consume, burn {
     amount: u64,
 }
 
-pub resource Voucher has destroy claim_to(Coin) {
+pub resource Voucher has consume, burn claim_to(Coin) {
     amount: u64,
 }
 
@@ -674,7 +674,7 @@ pub resource Coin has store, replace, relock, consume, burn {
     amount: u64,
 }
 
-pub resource Voucher has destroy {
+pub resource Voucher has consume, burn {
     amount: u64,
 }
 
@@ -699,7 +699,7 @@ pub resource Coin has store, replace, relock, consume, burn {
     amount: u64,
 }
 
-pub resource Voucher has destroy {
+pub resource Voucher has consume, burn {
     amount: u64,
     owner: Address,
 }
@@ -729,7 +729,7 @@ pub resource Coin has store, replace, relock, consume, burn {
     amount: u64,
 }
 
-pub resource Voucher has destroy claim_to(Coin) {
+pub resource Voucher has consume, burn claim_to(Coin) {
     amount: u64,
 }
 
@@ -802,7 +802,7 @@ pub resource Coin has store, replace, relock, consume, burn {
     owner: Address,
 }
 
-pub resource Voucher has destroy claim_to(Coin) {
+pub resource Voucher has consume, burn claim_to(Coin) {
     amount: u64,
     owner: Address,
 }
@@ -1193,7 +1193,7 @@ pub invariant bad {
     scope: group;
     reads: group_outputs<Token>.amount;
     forall token in group_outputs<Token> {
-        require (destroy token) > 0;
+        require (destroy_singleton_type(token)) > 0;
     }
 }
 "#,

@@ -490,7 +490,6 @@ impl SemanticEq for Capability {
     fn same_semantics(&self, other: &Self) -> bool {
         match self {
             Self::Store => matches!(other, Self::Store),
-            Self::Destroy => matches!(other, Self::Destroy),
             Self::Create => matches!(other, Self::Create),
             Self::Consume => matches!(other, Self::Consume),
             Self::Replace => matches!(other, Self::Replace),
@@ -513,11 +512,10 @@ impl SemanticEq for CapabilityOperation {
 
 impl SemanticEq for CapabilityEntailment {
     fn same_semantics(&self, other: &Self) -> bool {
-        let Self { required: _, entailed: _, missing: _, legacy_destroy: _ } = self;
+        let Self { required: _, entailed: _, missing: _ } = self;
         self.required.same_semantics(&other.required)
             && self.entailed.same_semantics(&other.entailed)
             && self.missing.same_semantics(&other.missing)
-            && self.legacy_destroy.same_semantics(&other.legacy_destroy)
     }
 }
 
@@ -1521,7 +1519,6 @@ impl SemanticEq for IdentityPolicy {
 impl SemanticEq for DestructionPolicy {
     fn same_semantics(&self, other: &Self) -> bool {
         match self {
-            Self::Default => matches!(other, Self::Default),
             Self::SingletonType => matches!(other, Self::SingletonType),
             Self::Unique { identity: a0 } => {
                 if let Self::Unique { identity: b0 } = other {

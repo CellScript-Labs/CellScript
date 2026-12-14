@@ -352,12 +352,12 @@
         let program = r#"
 module entry_read_ref;
 
-pub resource NFT has destroy {
+pub resource NFT has consume, burn {
     token_id: u64,
     owner: Address,
 }
 
-pub resource Listing has destroy {
+pub resource Listing has consume, burn {
     token_id: u64,
     seller: Address,
     price: u64,

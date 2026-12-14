@@ -107,35 +107,6 @@ impl Parser<'_> {
         }))
     }
 
-    pub(super) fn parse_destroy(&mut self) -> Result<Expr> {
-        let start_span = self.current().span;
-        self.expect(TokenKind::DestroyKw)?;
-
-        // Check for v0.15 destruction policy forms:
-        //   destroy_singleton_type(cell)
-        //   destroy_unique(cell, identity = type_id)
-        //   destroy_instance(cell, identity_field = id)
-        //   burn_amount(cell, field = amount)
-        //   bare: destroy cell  (legacy compat → Default policy)
-        let policy = if self.check(&TokenKind::LParen) {
-            return Err(CompileError::new(
-                "expected cell expression after destroy; for policy-specific forms use destroy_singleton_type, destroy_unique, destroy_instance, or burn_amount",
-                self.current().span,
-            ));
-        } else {
-            DestructionPolicy::Default
-        };
-
-        let expr = self.parse_expr()?;
-
-        let end_span = self.current().span;
-        Ok(Expr::Destroy(DestroyExpr {
-            expr: Box::new(expr),
-            policy,
-            span: Span::new(start_span.start, end_span.end, start_span.line, start_span.column),
-        }))
-    }
-
     pub(super) fn parse_destroy_singleton_type(&mut self) -> Result<Expr> {
         let start_span = self.current().span;
         // Already consumed the identifier "destroy_singleton_type"

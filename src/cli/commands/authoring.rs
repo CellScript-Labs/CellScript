@@ -52,7 +52,7 @@ impl CommandExecutor {
                 debug: false,
                 target: None,
                 target_profile: None,
-                primitive_compat: None,
+                primitive_assurance: None,
             },
         )?;
         let mut generator = DocGenerator::new(args.output_format);

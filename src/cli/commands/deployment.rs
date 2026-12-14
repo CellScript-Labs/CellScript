@@ -20,7 +20,7 @@ impl CommandExecutor {
                 debug: false,
                 target: args.target,
                 target_profile: args.target_profile,
-                primitive_compat: None,
+                primitive_assurance: None,
             },
         )?;
         let plan = deployment_plan_json(&result.metadata);
@@ -67,7 +67,7 @@ impl CommandExecutor {
                 debug: false,
                 target: args.target,
                 target_profile: args.target_profile,
-                primitive_compat: None,
+                primitive_assurance: None,
             },
         )?;
         let lock = dependency_lock_json(&result.metadata);

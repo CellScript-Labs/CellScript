@@ -144,7 +144,7 @@ pub(crate) fn verify_catalog(record: &TypedSemanticRecord) -> Result<(), Checker
             || declaration.capabilities.iter().any(|capability| {
                 !matches!(
                     capability.as_str(),
-                    "store" | "create" | "consume" | "destroy" | "replace" | "burn" | "relock" | "retarget_type" | "read_ref"
+                    "store" | "create" | "consume" | "replace" | "burn" | "relock" | "retarget_type" | "read_ref"
                 )
             })
         {

@@ -248,7 +248,7 @@ action transfer_token(input token: Token, witness to: Address,  output next_toke
 action burn(input token: Token) {
 
         require token.amount > 0, "cannot burn zero";
-        destroy token;
+        destroy_singleton_type(token);
 }
 ```
 

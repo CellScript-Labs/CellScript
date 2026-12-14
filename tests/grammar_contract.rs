@@ -412,7 +412,7 @@ fn scalar_cell_field_borrows_and_reborrows_reach_checked_elf_and_vm() {
         "borrow token.amount as view { require *view > 0; }",
         "borrow token.amount as view { borrow view as again { require *again > 0; } }",
     ] {
-        let source = format!("module field_borrow;\npub resource Token has consume, burn {{ amount: u64 }}\npub action inspect(input token: Token) -> u64 {{ {body}\ndestroy token;\nreturn 0; }}");
+        let source = format!("module field_borrow;\npub resource Token has consume, burn {{ amount: u64 }}\npub action inspect(input token: Token) -> u64 {{ {body}\ndestroy_singleton_type(token);\nreturn 0; }}");
         for program in [source.clone(), formatted(&source)] {
             let compiled = compile(&program, CompileOptions { target: Some("riscv64-elf".into()), ..Default::default() }).unwrap();
             compiled.validate().unwrap();

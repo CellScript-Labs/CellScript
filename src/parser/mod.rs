@@ -344,7 +344,7 @@ impl<'a> Parser<'a> {
             TokenKind::Verification => Some("verification".to_string()),
             TokenKind::Has => Some("has".to_string()),
             TokenKind::Store => Some("store".to_string()),
-            TokenKind::Destroy | TokenKind::DestroyKw => Some("destroy".to_string()),
+            TokenKind::DestroyKw => Some("destroy".to_string()),
             TokenKind::Launch => Some("launch".to_string()),
             TokenKind::Assert => Some("assert".to_string()),
             TokenKind::Preserve => Some("preserve".to_string()),

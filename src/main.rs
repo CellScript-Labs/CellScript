@@ -70,10 +70,8 @@ struct Cli {
     #[arg(long, value_enum)]
     artifact_assurance: Option<ArtifactAssurance>,
 
-    #[arg(long, value_name = "VERSION", conflicts_with = "primitive_strict")]
-    primitive_compat: Option<String>,
-
-    #[arg(long, value_name = "VERSION", conflicts_with = "primitive_compat")]
+    /// Select ProofPlan assurance (0.16) or CKB source assurance (0.18).
+    #[arg(long, value_name = "VERSION", value_parser = ["0.16", "0.18"])]
     primitive_strict: Option<String>,
 
     #[arg(long, value_name = "ACTION")]
@@ -300,7 +298,7 @@ fn main() {
         debug: cli.debug,
         target: cli.target,
         target_profile: cli.target_profile,
-        primitive_compat: resolve_primitive_compat(cli.primitive_compat, cli.primitive_strict),
+        primitive_assurance: cli.primitive_strict,
     };
 
     if cli.entry_action.is_some() && cli.entry_lock.is_some() {
@@ -443,14 +441,6 @@ fn routing_argument(args: &[String]) -> Option<(usize, &str)> {
         }
     }
     None
-}
-
-fn resolve_primitive_compat(compat: Option<String>, strict: Option<String>) -> Option<String> {
-    if strict.is_some() {
-        strict
-    } else {
-        compat
-    }
 }
 
 fn emit_cli_error(
@@ -834,8 +824,7 @@ fn print_top_level_help() {
     println!("      --color <WHEN>               Colour output: auto, always, or never [default: auto]");
     println!("      --entry-action <ACTION>      Compile one action as entrypoint");
     println!("      --entry-lock <LOCK>          Compile one lock as entrypoint");
-    println!("      --primitive-compat <VERSION> Accept older primitive syntax with hints");
-    println!("      --primitive-strict <VERSION> Reject legacy primitive syntax");
+    println!("      --primitive-strict <VERSION> Select ProofPlan (0.16) or CKB source (0.18) assurance");
     println!("      --lex / --parse              Stop after lexing or parsing");
     println!("      --explain <CODE>             Explain a CellScript runtime error code");
     println!("  -i, --interactive                Start the REPL");

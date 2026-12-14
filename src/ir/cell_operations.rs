@@ -154,7 +154,6 @@ impl IrGenerator<'_> {
 
     fn lower_destruction_policy(policy: &DestructionPolicy) -> IrDestructionPolicy {
         match policy {
-            DestructionPolicy::Default => IrDestructionPolicy::Default,
             DestructionPolicy::SingletonType => IrDestructionPolicy::SingletonType,
             DestructionPolicy::Unique { identity } => IrDestructionPolicy::Unique { identity: identity.clone() },
             DestructionPolicy::Instance { identity_field } => IrDestructionPolicy::Instance { identity_field: identity_field.clone() },

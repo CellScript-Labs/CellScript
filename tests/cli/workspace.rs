@@ -542,7 +542,7 @@ fn cellc_build_plan_and_build_share_the_same_unit_identity() {
     let build_output = cellc_command().current_dir(&package).args(["build", "--offline", "--json"]).output().unwrap();
     assert!(build_output.status.success(), "stdout: {}", String::from_utf8_lossy(&build_output.stdout));
     let build: serde_json::Value = serde_json::from_slice(&build_output.stdout).unwrap();
-    assert_eq!(build["build_plan_schema"], "cellscript-build-plan-v2");
+    assert_eq!(build["build_plan_schema"], "cellscript-build-plan-v3");
     assert_eq!(build["resolve_graph_digest"], plan["resolve_graph_digest"]);
     assert_eq!(build["build_unit_id"], plan["units"][0]["id"]);
 

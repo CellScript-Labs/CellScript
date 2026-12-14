@@ -23,11 +23,6 @@ pub(super) fn capability_registry_metadata() -> CapabilityRegistryMetadata {
                     .map(|capability| capability.as_str().to_string())
                     .chain(operation.requires_identity_preservation().then(|| "identity-preservation".to_string()))
                     .collect(),
-                legacy_alternatives: if operation == ast::CapabilityOperation::Destroy {
-                    vec!["destroy (legacy compatibility only)".to_string()]
-                } else {
-                    Vec::new()
-                },
                 identity_preservation_required: operation.requires_identity_preservation(),
             })
             .collect(),

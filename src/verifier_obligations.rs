@@ -388,7 +388,7 @@ fn body_static_resource_operation_checks(body: &ir::IrBody) -> Vec<StaticResourc
                         checks.push(StaticResourceOperationCheck {
                             feature: format!("destroy:{}", type_name),
                             detail: format!(
-                                "Type checker verified '{}' declares destroy capability or consume+burn kernel effects and the source value is marked destroyed; transaction-level absence of replacement outputs remains a runtime/protocol obligation",
+                                "Type checker verified '{}' declares consume and burn and the source value is marked destroyed; transaction-level absence of replacement outputs remains a runtime/protocol obligation",
                                 type_name
                             ),
                         });

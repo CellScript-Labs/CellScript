@@ -1061,7 +1061,7 @@ pub action mint(witness minted: u128, witness to: Address,  output token: Token)
             source,
             CompileOptions {
                 target_profile: Some("ckb".to_string()),
-                primitive_compat: Some("0.17".to_string()),
+                primitive_assurance: Some("0.18".to_string()),
                 target: Some("riscv64-asm".to_string()),
                 ..Default::default()
             },
@@ -1111,7 +1111,7 @@ pub action mint(witness minted: u128, witness to: Address,  output token: Token)
             &short_source,
             CompileOptions {
                 target_profile: Some("ckb".to_string()),
-                primitive_compat: Some("0.17".to_string()),
+                primitive_assurance: Some("0.18".to_string()),
                 target: Some("riscv64-asm".to_string()),
                 ..Default::default()
             },
@@ -1129,7 +1129,7 @@ pub action mint(witness minted: u128, witness to: Address,  output token: Token)
     }
 
     #[test]
-    fn compile_primitive_strict_017_rejects_xudt_conservation_without_matching_action() {
+    fn compile_primitive_strict_018_rejects_xudt_conservation_without_matching_action() {
         let source = r#"
 module test;
 
@@ -1156,7 +1156,7 @@ pub action mint(witness minted: u128, witness to: Address,  output token: Token)
             source,
             CompileOptions {
                 target_profile: Some("ckb".to_string()),
-                primitive_compat: Some("0.17".to_string()),
+                primitive_assurance: Some("0.18".to_string()),
                 ..Default::default()
             },
         )
@@ -1171,7 +1171,7 @@ pub action mint(witness minted: u128, witness to: Address,  output token: Token)
     }
 
     #[test]
-    fn compile_primitive_strict_017_rejects_xudt_group_delta_without_helper() {
+    fn compile_primitive_strict_018_rejects_xudt_group_delta_without_helper() {
         let source = r#"
 module test;
 
@@ -1196,7 +1196,7 @@ pub action run() -> u64 {
             source,
             CompileOptions {
                 target_profile: Some("ckb".to_string()),
-                primitive_compat: Some("0.17".to_string()),
+                primitive_assurance: Some("0.18".to_string()),
                 ..Default::default()
             },
         )
@@ -1211,7 +1211,7 @@ pub action run() -> u64 {
     }
 
     #[test]
-    fn primitive_strict_017_rejects_stale_xudt_runtime_helper_gap_metadata() {
+    fn primitive_strict_018_rejects_stale_xudt_runtime_helper_gap_metadata() {
         let source = r#"
 module test;
 
@@ -1245,7 +1245,7 @@ pub action run() -> u64 {
             crate::runtime_range_whole_value(),
         ));
 
-        let err = validate_primitive_strict_017_metadata(&result.metadata).unwrap_err();
+        let err = validate_primitive_strict_018_metadata(&result.metadata).unwrap_err();
 
         assert!(err.message.contains("PP0170 invariant:xudt_group_mint_delta"), "unexpected error: {}", err.message);
         assert!(
@@ -1667,7 +1667,7 @@ pub action credit(input ledger_before: Pool, witness delta: u64,  output ledger_
         let source = r#"
 	module test;
 
-pub resource NFT has store, destroy {
+pub resource NFT has store, consume, burn {
     token_id: u64,
     owner: Address,
     metadata_hash: Hash,
@@ -2379,7 +2379,7 @@ pub action lock_asset(witness asset_type: AssetType, witness amount: u64,  outpu
             source,
             CompileOptions {
                 target: Some("riscv64-elf".to_string()),
-                primitive_compat: Some("0.16".to_string()),
+                primitive_assurance: Some("0.16".to_string()),
                 ..CompileOptions::default()
             },
         )

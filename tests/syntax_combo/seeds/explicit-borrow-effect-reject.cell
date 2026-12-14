@@ -2,11 +2,11 @@
 // audit: contains=function cannot receive borrowed linear view unless it is observation-only 'incompatible'
 module cellscript::audit::seed_explicit_borrow_effect_reject;
 
-pub resource Token has create, destroy, consume {
+pub resource Token has create, consume, burn {
     amount: u64,
 }
 
-pub action change() {  let token = create Token { amount: 1, }; destroy token; }
+pub action change() {  let token = create Token { amount: 1, }; destroy_singleton_type(token); }
 
 pub fn incompatible(token: &Token) -> bool {
     change();

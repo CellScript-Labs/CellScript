@@ -46,7 +46,7 @@ fn check_path_selected(path: impl AsRef<Path>, type_name: Option<String>) -> any
     let options = CompileOptions {
         target: Some("riscv64-elf".to_string()),
         target_profile: Some("ckb".to_string()),
-        primitive_compat: Some("0.17".to_string()),
+        primitive_assurance: Some("0.18".to_string()),
         ..Default::default()
     };
     let compile_result = match type_name {

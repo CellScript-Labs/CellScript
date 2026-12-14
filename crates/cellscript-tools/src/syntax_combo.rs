@@ -586,8 +586,8 @@ fn validate_metadata(root: &Path, case: &AuditCase, metadata_path: &Path, run_di
 
     if let Some(operation) = &oracle.capability_operation {
         let registry = metadata.get("capability_registry").unwrap_or(&Value::Null);
-        if registry.get("capability_set_version").and_then(Value::as_u64) != Some(1)
-            || registry.get("entailment_version").and_then(Value::as_u64) != Some(1)
+        if registry.get("capability_set_version").and_then(Value::as_u64) != Some(2)
+            || registry.get("entailment_version").and_then(Value::as_u64) != Some(2)
         {
             push_failure(
                 &mut failures,
@@ -595,10 +595,10 @@ fn validate_metadata(root: &Path, case: &AuditCase, metadata_path: &Path, run_di
                 case,
                 run_dir,
                 "SCA-META-CAPABILITY-VERSION",
-                "capability registry versions are not set to v1",
+                "capability registry versions are not set to v2",
             )?;
         }
-        let canonical = json!(["store", "create", "consume", "destroy", "replace", "burn", "relock", "retarget_type", "read_ref"]);
+        let canonical = json!(["store", "create", "consume", "replace", "burn", "relock", "retarget_type", "read_ref"]);
         if registry.get("capabilities") != Some(&canonical) {
             push_failure(&mut failures, root, case, run_dir, "SCA-META-CAPABILITY-REGISTRY", "capability registry is not canonical")?;
         }
@@ -1119,8 +1119,6 @@ fn audit_case(root: &Path, case: &AuditCase, run_dir: &Path, cellc: &Path) -> Re
             "riscv64-asm".into(),
             "--target-profile".into(),
             "ckb".into(),
-            "--primitive-strict".into(),
-            "0.15".into(),
             "-o".into(),
             asm_path.display().to_string(),
         ],

@@ -392,7 +392,7 @@ pub resource Coin has store, replace, relock, consume, burn {
     amount: u64,
 }
 
-pub resource Voucher has destroy claim_to(Coin) {
+pub resource Voucher has consume, burn claim_to(Coin) {
     amount: u64,
     holder: Address,
 }
@@ -475,14 +475,14 @@ fn imported_function_effects_are_recomputed_transitively_from_source() {
         r#"
 module dep;
 
-pub resource Token has destroy {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
 pub action issue(witness amount: u64) -> u64 {
 
         let token = create Token { amount: amount, };
-        destroy token;
+        destroy_singleton_type(token);
         return amount;
 }
 "#,

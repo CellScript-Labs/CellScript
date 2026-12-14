@@ -57,7 +57,7 @@ impl CommandExecutor {
                     debug: false,
                     target: None,
                     target_profile: None,
-                    primitive_compat: None,
+                    primitive_assurance: None,
                 },
             )?;
             let mut human_lines = Vec::new();
@@ -111,7 +111,7 @@ impl CommandExecutor {
                     debug: false,
                     target: expectation.target.clone(),
                     target_profile: None,
-                    primitive_compat: None,
+                    primitive_assurance: None,
                 },
                 None,
                 if expectation.production || expectation.deny_fail_closed {

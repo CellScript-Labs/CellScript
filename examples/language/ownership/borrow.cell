@@ -13,6 +13,6 @@ pub action inspect_then_destroy(input token: BorrowedToken, witness expected: u6
         require amount_is(view, expected);
         require (view.amount > 0);
     }
-    destroy token;
+    destroy_singleton_type(token);
     return expected;
 }

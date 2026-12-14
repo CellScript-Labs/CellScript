@@ -192,6 +192,9 @@ pub fn validate_compile_metadata(metadata: &CompileMetadata, artifact_format: Ar
     }
     #[cfg(not(feature = "wasm"))]
     {
+        if !matches!(metadata.compatibility_profile.primitive_assurance.as_str(), "default" | "0.16" | "0.18") {
+            return Err(CompileError::without_span("unsupported primitive assurance profile"));
+        }
         let primitive_assurance = (metadata.compatibility_profile.primitive_assurance != "default")
             .then_some(metadata.compatibility_profile.primitive_assurance.as_str());
         let mut expected_compatibility_profile =

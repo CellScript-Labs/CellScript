@@ -168,7 +168,7 @@ pub action execute_proposal(read wallet: MultisigWallet, input proposal: Proposa
     "Not enough recorded approvals";
     require (proposal.wallet_id == wallet.wallet_id),
     "Wallet mismatch";
-    destroy proposal;
+    destroy_singleton_type(proposal);
     create record = ExecutionRecord {
         proposal_id: proposal.proposal_id,
         executor,
@@ -182,7 +182,7 @@ pub action cancel_proposal(read wallet: MultisigWallet, input proposal: Proposal
     "Only proposer can cancel";
     require (proposal.wallet_id == wallet.wallet_id),
     "Wallet mismatch";
-    destroy proposal;
+    destroy_singleton_type(proposal);
 }
 
 pub action propose_add_signer(input wallet_before: MultisigWallet, witness proposer: Address, witness new_signer: Address, witness reported_time: u64,  output wallet_after: MultisigWallet,

@@ -496,7 +496,7 @@ action inspect(input token: Token, witness expected: u64) -> u64 {
 
 `view` is a compiler-only `View<Token>` marker. It cannot be returned,
 assigned, stored in an aggregate or collection, passed through an
-untyped/generic slot, or used across `consume`, `destroy`, transfer, claim, or
+untyped/generic slot, or used across `consume`, destruction, transfer, claim, or
 settle of `token`. Calls that receive it must be observation-only functions
 with an explicit `&Token` parameter. The block does not replace the
 transaction's explicit consume/create lifecycle.
@@ -539,16 +539,13 @@ The current syntax inherits the 0.15 reset of `has ...` clauses from protocol
 verbs to kernel effects.
 New strict-mode declarations should use capabilities such as `create`,
 `consume`, `replace`, `burn`, `relock`, `retarget_type`, and `read_ref`.
-The older `transfer` and `destroy` capability words are accepted only through
-the `--primitive-compat=0.14` migration path; `--primitive-strict=0.16`
-includes the 0.15 kernel-effect checks and rejects them in type declarations.
+Resource declarations reject the retired transfer and destroy capabilities.
 
 The 0.22 capability algebra is deliberately closed and has no inheritance or
 shortcut syntax. Composite lifecycle forms are checked against the exact
 operand resource:
 
-- `destroy token` requires `consume + burn`; the legacy `destroy` word is only
-  a compatibility alternative and is exposed as such in metadata;
+- `destroy_singleton_type(token)` requires both `consume` and `burn`.
 - `replace_unique::<T>()` requires `replace` and derives the non-`none` identity
   from `T`. An explicit identity asserts an exact match with that declaration;
 - a container's capability set never grants authority over a different inner

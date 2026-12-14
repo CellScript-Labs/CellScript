@@ -14,6 +14,6 @@ pub resource Container has consume, burn {
 
 pub action bad(input token: Token, input container: Container) {
 
-        destroy token;
-        destroy container;
+        destroy_singleton_type(token);
+        destroy_singleton_type(container);
 }

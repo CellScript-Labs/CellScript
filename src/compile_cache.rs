@@ -1,7 +1,7 @@
 //! Persistent compile results, source-set identity, suppression and safe eviction.
 use super::*;
 
-const ARTIFACT_CACHE_VERSION: &str = "project-source-set-v390-source-scan-slots";
+const ARTIFACT_CACHE_VERSION: &str = "project-source-set-v391-kernel-capabilities";
 
 thread_local! {
     static INCREMENTAL_CACHE_SUPPRESSION_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
@@ -388,7 +388,7 @@ pub(super) fn incremental_cache_key(cache_units: &[SourceUnitMetadata], options:
     key_input.push_str(&format!("-{}", options.target_profile.as_deref().unwrap_or("default")));
     key_input.push_str(&format!("-edition-{}", options.edition));
     let target_profile = options.target_profile.as_deref().unwrap_or(DEFAULT_TARGET_PROFILE);
-    let compatibility_profile = resolve_compatibility_profile(options.edition, target_profile, options.primitive_compat.as_deref());
+    let compatibility_profile = resolve_compatibility_profile(options.edition, target_profile, options.primitive_assurance.as_deref());
     key_input.push_str(&format!("-compatibility-profile-{}", compatibility_profile.id));
     key_input.push_str(&format!("-debug{}", options.debug));
     key_input.push_str(&format!("-source-contracts{}", options.source_contracts));
@@ -396,7 +396,7 @@ pub(super) fn incremental_cache_key(cache_units: &[SourceUnitMetadata], options:
         ArtifactAssurance::Compiled => "-compiled",
         ArtifactAssurance::Independent => "-independent",
     });
-    key_input.push_str(&format!("-primitive-{}", options.primitive_compat.as_deref().unwrap_or("default")));
+    key_input.push_str(&format!("-primitive-{}", options.primitive_assurance.as_deref().unwrap_or("default")));
     hex_encode(&ckb_blake2b256(key_input.as_bytes()))
 }
 

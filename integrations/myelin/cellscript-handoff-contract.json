@@ -13,8 +13,8 @@
   },
   "compatibility_profile": {
     "schema": "cellscript-resolved-compatibility-profile-v1",
-    "source_semantics": "cellscript-source-semantics-2027-0.33-authoring-v16",
-    "metadata_schema_version": 81,
+    "source_semantics": "cellscript-source-semantics-2027-0.33-authoring-v17",
+    "metadata_schema_version": 82,
     "source_metadata_schema_version": 2,
     "artifact_metadata_schema_version": 1,
     "constraints_metadata_schema_version": 4,

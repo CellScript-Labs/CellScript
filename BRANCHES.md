@@ -2,7 +2,7 @@
 
 ## 0.40 — current development branch
 
-Current source uses authoring-v16. See the [one-way migration](tools/authoring-migration/README.md)
+Current source uses authoring-v17. See the [one-way migration](tools/authoring-migration/README.md)
 for v14 packages. Regenerate interfaces, builders and artifacts together.
 
 On 2026-12-12, the maintainer renamed `0.36` to `0.40` after integrating the

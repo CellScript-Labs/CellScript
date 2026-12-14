@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+Edition 2027 [authoring-v17](docs/CELLSCRIPT_AUTHORING_GRAMMAR.md)
+requires explicit destruction policies. Declare `consume, burn` and select
+the proof in the operation. The compiler rejects `has destroy`, bare
+`destroy value;` and `--primitive-compat`. The two assurance profiles
+select additional checks on the same grammar. Rebuild all packages and
+artifact sidecars together for metadata 82, typed semantics v19 and
+capability registry and entailment v2. The [build plan](docs/CELLSCRIPT_PACKAGE_INSPECTION.md) uses schema v3.
+
 Counted Cell scans can share stack slots across disjoint lifetimes.
 SourceView decoding for Cell reads uses one check to exclude header
 dependencies after tag validation. Exact reads share one four-way probe

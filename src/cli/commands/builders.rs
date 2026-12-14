@@ -46,7 +46,7 @@ impl CommandExecutor {
                 debug: false,
                 target: args.target,
                 target_profile: args.target_profile.or_else(|| Some("ckb".to_string())),
-                primitive_compat: None,
+                primitive_assurance: None,
             },
         )?;
 
@@ -321,7 +321,7 @@ impl CommandExecutor {
                 debug: false,
                 target: None,
                 target_profile: args.target_profile.clone().or_else(|| Some("ckb".to_string())),
-                primitive_compat: None,
+                primitive_assurance: None,
             };
             let resolution = crate::package::ResolutionOptions {
                 offline: args.frozen,

@@ -1602,7 +1602,7 @@ pub action business_transfer(input coin: Coin, witness to: Address,  output next
             source,
             CompileOptions {
                 target_profile: Some("ckb".to_string()),
-                primitive_compat: Some("0.17".to_string()),
+                primitive_assurance: Some("0.18".to_string()),
                 target: Some("riscv64-asm".to_string()),
                 ..Default::default()
             },
@@ -1758,7 +1758,7 @@ pub resource Wide {
         let err = compile(MISSING_DESTROY_CAPABILITY_PROGRAM, CompileOptions::default()).unwrap_err();
         assert!(err.message.contains("required [consume, burn]"), "unexpected error: {}", err.message);
         assert!(err.message.contains("missing [consume, burn]"), "unexpected error: {}", err.message);
-        assert!(err.message.contains("capability-set version 1"), "unexpected error: {}", err.message);
+        assert!(err.message.contains("capability-set version 2"), "unexpected error: {}", err.message);
     }
 
     #[test]
@@ -1772,11 +1772,11 @@ pub resource Token has store, consume, burn {
 
 pub action burn(input token: Token) {
 
-        destroy token;
+        destroy_singleton_type(token);
 }
 "#;
 
-        let result = compile(source, CompileOptions { primitive_compat: Some("0.15".to_string()), ..Default::default() }).unwrap();
+        let result = compile(source, CompileOptions::default()).unwrap();
         assert_eq!(result.metadata.capability_registry.capabilities, crate::ast::Capability::canonical_names());
         assert_eq!(result.metadata.capability_registry.capability_set_version, crate::ast::Capability::REGISTRY_VERSION);
         assert_eq!(result.metadata.types[0].capability_set_version, crate::ast::Capability::REGISTRY_VERSION);
@@ -1826,8 +1826,8 @@ pub resource Container has consume, burn {
 
 pub action bad(input token: Token, input container: Container) {
 
-        destroy token;
-        destroy container;
+        destroy_singleton_type(token);
+        destroy_singleton_type(container);
 }
 "#;
 
@@ -1854,7 +1854,7 @@ pub action transfer_token(input token: Token, witness to: Address,  output next_
 }
 "#;
 
-        compile(source, CompileOptions { primitive_compat: Some("0.15".to_string()), ..Default::default() }).unwrap();
+        compile(source, CompileOptions::default()).unwrap();
     }
 
     #[test]

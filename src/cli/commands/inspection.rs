@@ -23,7 +23,7 @@ impl CommandExecutor {
             debug: false,
             target: args.target,
             target_profile: args.target_profile,
-            primitive_compat: None,
+            primitive_assurance: None,
         };
         let metadata = if let Some(name) = args.artifact.as_deref() {
             crate::artifact::compile_path_artifact_metadata(input, options, name)?
@@ -85,7 +85,7 @@ impl CommandExecutor {
                 target_profile: args.target_profile,
                 release: args.release,
                 debug: args.debug,
-                primitive_compat: args.primitive_compat,
+                primitive_assurance: args.primitive_assurance,
                 entry_action: args.entry_action,
                 entry_lock: args.entry_lock,
                 artifact: args.artifact,
@@ -111,7 +111,7 @@ impl CommandExecutor {
             debug: false,
             target: args.target,
             target_profile: args.target_profile,
-            primitive_compat: None,
+            primitive_assurance: None,
         };
         let metadata = if let Some(name) = args.artifact.as_deref() {
             crate::artifact::compile_path_artifact_metadata(input, options, name)?
@@ -157,7 +157,7 @@ impl CommandExecutor {
                 debug: false,
                 target: args.target,
                 target_profile: args.target_profile,
-                primitive_compat: None,
+                primitive_assurance: None,
             },
         )?;
         let interface = &result.metadata.public_interface;

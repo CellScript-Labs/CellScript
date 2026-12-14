@@ -28,6 +28,31 @@ fn current_artifacts_record_only_the_supported_source_contract() {
 }
 
 #[test]
+fn assurance_never_selects_an_older_grammar_or_authority() {
+    let source = "module kernel; pub resource Token has consume, burn { amount: u64, }";
+    for mode in ["0.14", "0.15", "0.17", "unrecognized"] {
+        let option = CompileOptions { primitive_assurance: Some(mode.into()), ..Default::default() };
+        let error = cellscript::compile(source, option).unwrap_err();
+        assert!(error.message.contains("unsupported primitive assurance"), "{error:?}");
+    }
+    for mode in [None, Some("0.16"), Some("0.18")] {
+        let options = CompileOptions { primitive_assurance: mode.map(str::to_owned), ..Default::default() };
+        let current = cellscript::compile(source, options.clone()).unwrap();
+        let registry = &current.metadata.capability_registry;
+        assert_eq!((registry.capability_set_version, registry.entailment_version), (2, 2));
+        assert!(registry.capabilities.iter().all(|name| name != "destroy"));
+        let rule = registry.operation_rules.iter().find(|r| r.operation == "destroy").unwrap();
+        assert_eq!(rule.required, ["consume", "burn"]);
+        let mut old = serde_json::to_value(rule).unwrap();
+        old["legacy_alternatives"] = serde_json::json!(["destroy"]);
+        assert!(serde_json::from_value::<cellscript::CapabilityOperationRuleMetadata>(old).is_err());
+        let retired = source.replace("consume, burn", "destroy");
+        let error = cellscript::compile(&retired, options).unwrap_err();
+        assert!(error.message.contains("CS0151"), "{error:?}");
+    }
+}
+
+#[test]
 #[ignore = "explicit source-contract fixture export; writes only to a caller-selected directory"]
 fn export_source_contract_fixtures() {
     use sha2::{Digest, Sha256};
@@ -59,6 +84,11 @@ fn export_source_contract_fixtures() {
         case["interface"] = serde_json::to_value(result.metadata.public_interface).unwrap();
     }
     std::fs::write(output.join("effect_facts_interfaces.json"), serde_json::to_string_pretty(&effects).unwrap() + "\n").unwrap();
+    let mut policy: serde_json::Value =
+        serde_json::from_str(include_str!("../services/registry-api/test/cell-policy-interface-fixture.json")).unwrap();
+    let result = cellscript::compile(policy["source"].as_str().unwrap(), CompileOptions::default()).unwrap();
+    policy["interface"] = serde_json::to_value(result.metadata.public_interface).unwrap();
+    std::fs::write(output.join("cell-policy-interface-fixture.json"), serde_json::to_string_pretty(&policy).unwrap() + "\n").unwrap();
 }
 
 #[test]

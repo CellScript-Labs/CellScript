@@ -185,7 +185,7 @@ fn owned_collections_helpers_reject_escaping_and_invalidated_arguments() {
         "fn bad(view: &Work) -> u64 { let alias = view;\nreturn 0; }",
         "fn bad(view: &Work) -> Work { return *view; }",
         "fn bad(view: &Work) -> &Work { return view; }",
-        "resource Token has create, destroy { amount: u64, }\naction change() {  let value = create Token { amount: 1, }; destroy value; }\nfn bad(view: &Work) -> u64 { change();\nreturn view.values.len(); }",
+        "resource Token has create, consume, burn { amount: u64, }\naction change() {  let value = create Token { amount: 1, }; destroy_singleton_type(value); }\nfn bad(view: &Work) -> u64 { change();\nreturn view.values.len(); }",
         "action bad(view: &Work) -> u64 { return 0; }",
     ] {
         assert!(typed(&format!("{DECLARATION}\n{helper}")).is_err(), "accepted {helper}");
@@ -194,7 +194,7 @@ fn owned_collections_helpers_reject_escaping_and_invalidated_arguments() {
 
 #[test]
 fn owned_collections_are_not_cell_lifecycle_resources() {
-    for operation in ["consume work", "destroy work", "settle work", "claim work"] {
+    for operation in ["consume work", "destroy_singleton_type(work)", "settle work", "claim work"] {
         let source = action(&format!("let work = Work::new();\n{operation};"));
         let error = typed(&source).unwrap_err();
         assert!(error.to_string().contains("cell-backed linear value"), "{error}\n{source}");

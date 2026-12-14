@@ -127,9 +127,9 @@ output record: ReleaseRecord) {
     "Request does not match lock";
     require (request.requester == time_lock.owner),
     "Request owner mismatch";
-    destroy time_lock;
-    destroy locked_asset;
-    destroy request;
+    destroy_singleton_type(time_lock);
+    destroy_singleton_type(locked_asset);
+    destroy_singleton_type(request);
     create released_asset = Token {
         amount: locked_asset.amount,
         symbol: locked_asset.token_symbol,
@@ -190,9 +190,9 @@ witness executor: Address,  output released_asset: Token, output record: Release
     "Emergency request does not match";
     require (locked_asset.lock_id == time_lock.lock_id),
     "Asset does not match";
-    destroy time_lock;
-    destroy locked_asset;
-    destroy emergency;
+    destroy_singleton_type(time_lock);
+    destroy_singleton_type(locked_asset);
+    destroy_singleton_type(emergency);
     create released_asset = Token {
         amount: locked_asset.amount,
         symbol: locked_asset.token_symbol,

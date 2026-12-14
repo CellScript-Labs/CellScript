@@ -632,11 +632,7 @@ impl From<serde_json::Error> for CompileError {
 
 pub type Result<T> = std::result::Result<T, CompileError>;
 
-/// v0.15 migration diagnostic codes.
-///
-/// These codes are emitted in `--primitive-strict=0.15` mode when the compiler
-/// encounters v0.14-era syntax that must be migrated. In `--primitive-compat=0.14`
-/// mode they appear as warnings with migration hints instead.
+/// Diagnostics for unsupported primitive declarations and migration guidance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MigrationDiagnostic {
     /// CS0151: legacy `has destroy` capability must be expressed as kernel effects
@@ -649,7 +645,7 @@ pub enum MigrationDiagnostic {
     Cs0154,
     /// CS0155: type_id lifecycle must be explicit
     Cs0155,
-    /// CS0156: protocol capabilities are not allowed in strict mode
+    /// CS0156: protocol capabilities cannot be declared as kernel effects
     Cs0156,
     /// CS0157: schema-backed replacement requires a layout policy
     Cs0157,
@@ -682,12 +678,12 @@ impl MigrationDiagnostic {
 
     pub fn message(self) -> &'static str {
         match self {
-            Self::Cs0151 => "legacy destroy capability must use consume + burn kernel effects",
+            Self::Cs0151 => "legacy capability 'destroy' must use consume + burn kernel effects",
             Self::Cs0152 => "Address cannot be used as LockHash without a resolver",
             Self::Cs0153 => "CKB entry role must be explicit",
             Self::Cs0154 => "claim proof bindings must be explicit",
             Self::Cs0155 => "type_id lifecycle must be explicit",
-            Self::Cs0156 => "protocol capabilities are not allowed in strict mode",
+            Self::Cs0156 => "protocol capabilities cannot be declared as kernel effects",
             Self::Cs0157 => "schema-backed replacement requires a layout policy",
             Self::Cs0158 => "invariant trigger and scope must be explicit",
             Self::Cs0159 => "lock_group + transaction scope requires explicit coverage acknowledgement",
@@ -697,9 +693,7 @@ impl MigrationDiagnostic {
 
     pub fn hint(self) -> &'static str {
         match self {
-            Self::Cs0151 => {
-                "replace `has destroy` with `has consume, burn`; use a policy-specific destruction form when the proof needs one"
-            }
+            Self::Cs0151 => "replace `has destroy` with `has consume, burn` and select an explicit destruction policy",
             Self::Cs0152 => "use LockHash, LockScript, or transfer_to_lock_hash/transfer_to_lock_script explicitly",
             Self::Cs0153 => "add #[entry(lock)] or #[entry(type)] to the entry declaration",
             Self::Cs0154 => "use claim_proof(receipt, signer=..., recipient=..., amount=..., nonce=...) with explicit bindings",
@@ -717,10 +711,6 @@ impl MigrationDiagnostic {
     /// Build a full diagnostic message with code, description, and migration hint.
     pub fn full_message(self) -> String {
         format!("{}: {}\n  hint: {}", self.code(), self.message(), self.hint())
-    }
-
-    pub fn warning(self, span: Span) -> CompileError {
-        CompileError::warning(self.full_message(), span).with_code(self.diagnostic_code())
     }
 
     pub fn error(self, span: Span) -> CompileError {
@@ -849,10 +839,10 @@ mod tests {
     }
 
     #[test]
-    fn migration_diagnostic_can_build_typed_warning() {
-        let warning = MigrationDiagnostic::Cs0151.warning(Span::new(0, 3, 1, 1));
-        assert_eq!(warning.severity, DiagnosticSeverity::Warning);
-        assert_eq!(warning.code.as_deref(), Some("CS0151"));
-        assert!(warning.message.contains("legacy destroy capability"));
+    fn retired_destroy_requires_an_explicit_policy() {
+        let error = MigrationDiagnostic::Cs0151.error(Span::new(0, 3, 1, 1));
+        assert_eq!(error.severity, DiagnosticSeverity::Error);
+        assert_eq!(error.code.as_deref(), Some("CS0151"));
+        assert!(error.message.contains("explicit destruction policy"));
     }
 }

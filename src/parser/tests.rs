@@ -173,7 +173,7 @@ fn test_parse_sole_inline_capability_declaration() {
     let input = r#"
 module test;
 
-pub resource Token has store, replace, relock, destroy {
+pub resource Token has store, replace, relock, consume, burn {
     amount: u64,
 }
 "#;
@@ -187,7 +187,25 @@ pub resource Token has store, replace, relock, destroy {
     assert!(resource.capabilities.contains(&Capability::Store));
     assert!(resource.capabilities.contains(&Capability::Replace));
     assert!(resource.capabilities.contains(&Capability::Relock));
-    assert!(resource.capabilities.contains(&Capability::Destroy));
+    assert!(resource.capabilities.contains(&Capability::Consume));
+    assert!(resource.capabilities.contains(&Capability::Burn));
+}
+
+#[test]
+fn reject_destroy_as_a_declared_capability() {
+    for list in ["destroy", "store, destroy", "consume, burn, destroy"] {
+        let source = format!("module retired; pub resource Token has {list} {{ value: u64, }}");
+        let error = parse(&lex(&source).unwrap()).unwrap_err();
+        assert_eq!(error.code.as_deref(), Some("CS0151"));
+        assert!(error.message.contains("consume + burn"));
+    }
+}
+
+#[test]
+fn reject_implicit_destruction_policy() {
+    let source = "module retired; pub action retire_one(input token: Token) { destroy token; }";
+    let error = parse(&lex(source).unwrap()).unwrap_err();
+    assert!(error.message.contains("destroy_singleton_type"), "{error:?}");
 }
 
 #[test]

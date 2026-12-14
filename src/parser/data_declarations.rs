@@ -560,7 +560,13 @@ impl Parser<'_> {
         if self.check(&TokenKind::Has) {
             self.advance();
 
-            while let Some(capability) = Capability::from_source_name(&self.current().text) {
+            loop {
+                if self.current().text == "destroy" {
+                    return Err(crate::error::MigrationDiagnostic::Cs0151.error(self.current().span));
+                }
+                let Some(capability) = Capability::from_source_name(&self.current().text) else {
+                    break;
+                };
                 if caps.contains(&capability) {
                     return Err(CompileError::new("duplicate lifecycle capability", self.current().span));
                 }

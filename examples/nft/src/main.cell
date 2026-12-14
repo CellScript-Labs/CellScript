@@ -116,7 +116,7 @@ pub action create_listing(read nft: NFT, witness price: u64,  output listing: Li
 }
 
 pub action cancel_listing(input listing: Listing) {
-    destroy listing;
+    destroy_singleton_type(listing);
 }
 
 pub action buy_from_listing(input nft_before: NFT, input royalty_payment: Token, witness buyer: Address, input seller_payment: Token, input listing: Listing,  output nft_after: NFT,
@@ -156,7 +156,7 @@ output royalty_payout: Token, output seller_payout: Token) {
     require (nft_after.owner == buyer);
     consume royalty_payment;
     consume seller_payment;
-    destroy listing;
+    destroy_singleton_type(listing);
     create royalty_payout = Token {
         amount: royalty_payment.amount,
         symbol: royalty_payment.symbol,
@@ -228,7 +228,7 @@ output royalty_payout: Token, output seller_payout: Token) {
     require (nft_after.owner == offer.buyer);
     consume royalty_payment;
     consume seller_payment;
-    destroy offer;
+    destroy_singleton_type(offer);
     create royalty_payout = Token {
         amount: royalty_payment.amount,
         symbol: royalty_payment.symbol,
@@ -240,7 +240,7 @@ output royalty_payout: Token, output seller_payout: Token) {
 }
 
 pub action burn(input nft: NFT) {
-    destroy nft;
+    destroy_singleton_type(nft);
 }
 
 pub action batch_mint(input collection_before: Collection, witness recipients: [Address; 4], witness metadata_hashes: [Hash; 4],  output collection_after: Collection,

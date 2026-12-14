@@ -375,26 +375,26 @@ fn cellc_check_xudt_group_amount_conserved_lowers_to_runtime_helper() {
 }
 
 #[test]
-fn cellc_check_primitive_strict_017_rejects_stale_xudt_helper_gap() {
+fn cellc_check_primitive_strict_018_rejects_stale_xudt_helper_gap() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     write_xudt_package(root, xudt_conserved_source_without_helper_call());
 
-    // The invariant is runtime-helper-required; strict 0.17 mode must fail closed
+    // The invariant is runtime-helper-required; strict 0.18 mode must fail closed
     // because the matching runtime access is missing from generated code.
     let output = Command::new(env!("CARGO_BIN_EXE_cellc"))
         .current_dir(root)
         .arg("build")
         .arg("--primitive-strict")
-        .arg("0.17")
+        .arg("0.18")
         .output()
         .unwrap();
     assert!(!output.status.success(), "unexpected success: {}", String::from_utf8_lossy(&output.stdout));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("0.17 CKB source strict check failed"), "unexpected stderr: {stderr}");
+    assert!(stderr.contains("0.18 CKB source strict check failed"), "unexpected stderr: {stderr}");
     assert!(stderr.contains("PP0170"), "unexpected stderr: {stderr}");
     assert!(
-        stderr.contains("0.17 strict mode requires matching runtime-helper-required:xudt::require_group_amount_conserved coverage"),
+        stderr.contains("0.18 strict mode requires matching runtime-helper-required:xudt::require_group_amount_conserved coverage"),
         "unexpected stderr: {stderr}"
     );
 }

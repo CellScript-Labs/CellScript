@@ -95,7 +95,7 @@ pub action countdown(witness n: u64) -> u64 {
 const LOOP_LOCAL_LINEAR_COMPLETE_PROGRAM: &str = r#"
 module test;
 
-pub resource Token has destroy {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
@@ -105,7 +105,7 @@ pub action ok(witness n: u64) {
             let out = create Token {
                 amount: i,
             };
-            destroy out;
+            destroy_singleton_type(out);
         }
 }
 "#;
@@ -130,32 +130,32 @@ pub action bad(witness n: u64) {
 const FOR_LOOP_PARENT_LINEAR_CHANGE_PROGRAM: &str = r#"
 module test;
 
-pub resource Token has destroy {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
 pub action bad(input token: Token, witness n: u64) {
 
         for i in 0..n {
-            destroy token;
+            destroy_singleton_type(token);
         }
-        destroy token;
+        destroy_singleton_type(token);
 }
 "#;
 
 const WHILE_LOOP_PARENT_LINEAR_CHANGE_PROGRAM: &str = r#"
 module test;
 
-pub resource Token has destroy {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
 pub action bad(input token: Token, witness flag: bool) {
 
         while flag {
-            destroy token;
+            destroy_singleton_type(token);
         }
-        destroy token;
+        destroy_singleton_type(token);
 }
 "#;
 

@@ -3,7 +3,7 @@ use super::{
     compile_path, compile_path_metadata_with_diagnostics, compile_path_metadata_with_diagnostics_for_sources,
     compile_with_executable_surface_policy, decode_scheduler_witness_hex, default_output_path_for_input,
     encode_bounded_output_plan_v1, encode_entry_witness_args_for_params, incremental_cache_key, load_modules_for_input,
-    prune_incremental_cache_entries, resolve_input_path, source_unit_from_bytes, validate_primitive_strict_017_metadata,
+    prune_incremental_cache_entries, resolve_input_path, source_unit_from_bytes, validate_primitive_strict_018_metadata,
     ActionMetadata, ArtifactFormat, CellScriptEdition, CompileOptions, EntryWitnessArg, ExecutableSurfacePolicy,
     ENTRY_WITNESS_ABI_MAGIC, SCHEDULER_WITNESS_ABI_MOLECULE,
 };

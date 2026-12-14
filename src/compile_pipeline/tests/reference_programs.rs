@@ -127,7 +127,7 @@ pub action bad(pool: &mut Pool) -> u64 {
 const OWNED_LINEAR_FIELD_ASSIGN_PROGRAM: &str = r#"
 module test;
 
-pub resource Token has destroy {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
@@ -135,21 +135,21 @@ pub action bad() {
 
         let mut token = create Token { amount: 1, };
         token.amount = 2;
-        destroy token;
+        destroy_singleton_type(token);
 }
 "#;
 
 const LINEAR_LOCAL_REF_ALIAS_PROGRAM: &str = r#"
 module test;
 
-pub resource Token has destroy {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
 pub action bad(input token: Token) -> u64 {
 
         let view = &token;
-        destroy token;
+        destroy_singleton_type(token);
         return view.amount;
 }
 "#;
@@ -157,14 +157,14 @@ pub action bad(input token: Token) -> u64 {
 const LINEAR_FIELD_LOCAL_REF_ALIAS_PROGRAM: &str = r#"
 module test;
 
-pub resource Token has destroy {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
 pub action bad(input token: Token) -> u64 {
 
         let amount = &token.amount;
-        destroy token;
+        destroy_singleton_type(token);
         return 0;
 }
 "#;
@@ -172,14 +172,14 @@ pub action bad(input token: Token) -> u64 {
 const LINEAR_TUPLE_REF_ALIAS_PROGRAM: &str = r#"
 module test;
 
-pub resource Token has destroy {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
 pub action bad(input token: Token) -> u64 {
 
         let pair = (&token, 0);
-        destroy token;
+        destroy_singleton_type(token);
         return pair.0.amount;
 }
 "#;
@@ -187,14 +187,14 @@ pub action bad(input token: Token) -> u64 {
 const LINEAR_ARRAY_REF_ALIAS_PROGRAM: &str = r#"
 module test;
 
-pub resource Token has destroy {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
 pub action bad(input token: Token) -> u64 {
 
         let refs = [&token];
-        destroy token;
+        destroy_singleton_type(token);
         return refs[0].amount;
 }
 "#;
@@ -202,14 +202,14 @@ pub action bad(input token: Token) -> u64 {
 const LINEAR_IF_REF_ALIAS_PROGRAM: &str = r#"
 module test;
 
-pub resource Token has destroy {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
 pub action bad(input token: Token, witness flag: bool) -> u64 {
 
         let view = if flag { &token } else { &token };
-        destroy token;
+        destroy_singleton_type(token);
         return view.amount;
 }
 "#;
@@ -217,7 +217,7 @@ pub action bad(input token: Token, witness flag: bool) -> u64 {
 const LINEAR_ASSIGN_REF_ALIAS_PROGRAM: &str = r#"
 module test;
 
-pub resource Token has destroy {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
@@ -225,7 +225,7 @@ pub action bad(input token: Token) -> u64 {
 
         let mut view = read_ref::<Token>();
         view = &token;
-        destroy token;
+        destroy_singleton_type(token);
         return view.amount;
 }
 "#;
@@ -233,7 +233,7 @@ pub action bad(input token: Token) -> u64 {
 const LINEAR_ASSIGN_TUPLE_REF_ALIAS_PROGRAM: &str = r#"
 module test;
 
-pub resource Token has destroy {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
@@ -241,7 +241,7 @@ pub action bad(input token: Token) -> u64 {
 
         let mut pair = (read_ref::<Token>(), 0);
         pair = (&token, 0);
-        destroy token;
+        destroy_singleton_type(token);
         return pair.0.amount;
 }
 "#;
@@ -249,7 +249,7 @@ pub action bad(input token: Token) -> u64 {
 const LINEAR_ASSIGN_TUPLE_FIELD_REF_ALIAS_PROGRAM: &str = r#"
 module test;
 
-pub resource Token has destroy {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
@@ -257,7 +257,7 @@ pub action bad(input token: Token) -> u64 {
 
         let mut pair = (read_ref::<Token>(), 0);
         pair.0 = &token;
-        destroy token;
+        destroy_singleton_type(token);
         return pair.0.amount;
 }
 "#;

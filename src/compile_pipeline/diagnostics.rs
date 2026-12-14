@@ -64,7 +64,7 @@ pub(crate) fn compile_loaded_metadata_with_diagnostics(
     };
 
     let check_all_modules = manifest.is_some();
-    let mut diagnostics = project_frontend_diagnostics(project, options, check_all_modules);
+    let mut diagnostics = project_frontend_diagnostics(project, check_all_modules);
     if diagnostics.iter().any(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error) {
         return CompileMetadataDiagnosticReport { metadata: None, diagnostics };
     }
@@ -96,7 +96,7 @@ pub(crate) fn compile_loaded_metadata_with_diagnostics(
         return CompileMetadataDiagnosticReport { metadata: None, diagnostics };
     }
     let mut metadata =
-        compile_metadata_from_ir(&ir, artifact_format, target_profile, options.edition, options.primitive_compat.as_deref());
+        compile_metadata_from_ir(&ir, artifact_format, target_profile, options.edition, options.primitive_assurance.as_deref());
     if let Err(error) = bind_public_interface(&mut metadata, &entry.ast, Some(&project.resolver)) {
         diagnostics.push(error);
         return CompileMetadataDiagnosticReport { metadata: None, diagnostics };

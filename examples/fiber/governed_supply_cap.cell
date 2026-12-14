@@ -55,5 +55,5 @@ pub action redeem(input policy_before: SupplyPolicy, input asset: GovernedUsd,  
     "cap changed";
     require policy_after.issued == policy_before.issued - asset.quantity,
     "issued supply mismatch";
-    destroy asset;
+    destroy_singleton_type(asset);
 }

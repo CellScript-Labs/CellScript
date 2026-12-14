@@ -90,13 +90,13 @@ pub action bad(input left: Token, input right: Token, witness flag: bool) -> Tok
 const LINEAR_IF_EXPR_STATEFUL_BRANCHES_PROGRAM: &str = r#"
 module test;
 
-pub resource Token has destroy {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
 pub action burn(input token: Token, witness flag: bool) -> u64 {
 
-        if flag { destroy token; } else { destroy token; }
+        if flag { destroy_singleton_type(token); } else { destroy_singleton_type(token); }
         return 0;
 }
 "#;
@@ -130,14 +130,14 @@ pub action bad(input left: Token, input right: Token) {
 const LINEAR_TUPLE_DESTRUCTURE_HANDLES_ITEMS_PROGRAM: &str = r#"
 module test;
 
-pub resource Token has destroy {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
 pub action choose(input left: Token, input right: Token) -> Token {
 
         let (kept, burned) = (left, right);
-        destroy burned;
+        destroy_singleton_type(burned);
         return kept;
 }
 "#;
@@ -158,21 +158,21 @@ pub action bad(input token: Token) {
 const LINEAR_TUPLE_WILDCARD_DISCARD_PROGRAM: &str = r#"
 module test;
 
-pub resource Token has destroy {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
 pub action bad(input left: Token, input right: Token) {
 
         let (_, kept) = (left, right);
-        destroy kept;
+        destroy_singleton_type(kept);
 }
 "#;
 
 const LINEAR_TUPLE_FIELD_PROJECTION_PROGRAM: &str = r#"
 module test;
 
-pub resource Token has destroy {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
@@ -180,7 +180,7 @@ pub action bad(input left: Token, input right: Token) -> (Token, Token) {
 
         let pair = (left, right);
         let first = pair.0;
-        destroy first;
+        destroy_singleton_type(first);
         pair
 }
 "#;
@@ -188,7 +188,7 @@ pub action bad(input left: Token, input right: Token) -> (Token, Token) {
 const LINEAR_ARRAY_INDEX_PROJECTION_PROGRAM: &str = r#"
 module test;
 
-pub resource Token has destroy {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
@@ -196,7 +196,7 @@ pub action bad(input left: Token, input right: Token) {
 
         let items = [left, right];
         let first = items[0];
-        destroy first;
+        destroy_singleton_type(first);
 }
 "#;
 
@@ -234,13 +234,13 @@ pub action choose(input token: Token) -> Token {
 const LINEAR_BLOCK_EXPR_STATEFUL_PROGRAM: &str = r#"
 module test;
 
-pub resource Token has destroy {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
 pub action burn(input token: Token) -> u64 {
 
-        { destroy token; }
+        { destroy_singleton_type(token); }
         return 0;
 }
 "#;

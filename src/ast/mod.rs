@@ -386,10 +386,7 @@ pub struct FlowDef {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Capability {
-    // v0.14 compat capability (Destroy is a protocol verb, prefer consume+burn kernel effects)
     Store,
-    Destroy,
-    // v0.15 kernel effect capabilities
     Create,
     Consume,
     Replace,
@@ -401,25 +398,15 @@ pub enum Capability {
 
 impl Capability {
     /// Version of the closed CellScript capability vocabulary.
-    pub const REGISTRY_VERSION: u32 = 1;
+    pub const REGISTRY_VERSION: u32 = 2;
 
     /// Canonical capability order used by parser-facing tools and metadata.
-    pub const ALL: [Capability; 9] = [
-        Self::Store,
-        Self::Create,
-        Self::Consume,
-        Self::Destroy,
-        Self::Replace,
-        Self::Burn,
-        Self::Relock,
-        Self::RetargetType,
-        Self::ReadRef,
-    ];
+    pub const ALL: [Capability; 8] =
+        [Self::Store, Self::Create, Self::Consume, Self::Replace, Self::Burn, Self::Relock, Self::RetargetType, Self::ReadRef];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Store => "store",
-            Self::Destroy => "destroy",
             Self::Create => "create",
             Self::Consume => "consume",
             Self::Replace => "replace",
@@ -434,31 +421,16 @@ impl Capability {
         Self::ALL.into_iter().find(|capability| capability.as_str() == name)
     }
 
-    /// Returns true if this capability is a v0.14-era protocol verb
-    /// that is not allowed in `--primitive-strict=0.15` mode.
-    pub fn is_protocol_verb(self) -> bool {
-        matches!(self, Self::Destroy)
-    }
-
-    /// Map a protocol capability to its kernel effect equivalents.
-    pub fn kernel_effects(self) -> Vec<Capability> {
-        match self {
-            Self::Destroy => vec![Self::Consume, Self::Burn],
-            other => vec![other],
-        }
-    }
-
     pub const fn registry_index(self) -> usize {
         match self {
             Self::Store => 0,
             Self::Create => 1,
             Self::Consume => 2,
-            Self::Destroy => 3,
-            Self::Replace => 4,
-            Self::Burn => 5,
-            Self::Relock => 6,
-            Self::RetargetType => 7,
-            Self::ReadRef => 8,
+            Self::Replace => 3,
+            Self::Burn => 4,
+            Self::Relock => 5,
+            Self::RetargetType => 6,
+            Self::ReadRef => 7,
         }
     }
 
@@ -477,7 +449,7 @@ pub enum CapabilityOperation {
 
 impl CapabilityOperation {
     /// Version of the closed operation-to-capability entailment relation.
-    pub const ENTAILMENT_VERSION: u32 = 1;
+    pub const ENTAILMENT_VERSION: u32 = 2;
 
     pub const ALL: [CapabilityOperation; 2] = [Self::Destroy, Self::ReplaceUnique];
 
@@ -501,12 +473,10 @@ impl CapabilityOperation {
 
     pub fn evaluate(self, provided: &std::collections::HashSet<Capability>) -> CapabilityEntailment {
         let required = self.required_capabilities();
-        let legacy_destroy = self == Self::Destroy && provided.contains(&Capability::Destroy);
-        let mut entailed =
-            required.iter().copied().filter(|capability| provided.contains(capability) || legacy_destroy).collect::<Vec<_>>();
+        let mut entailed = required.iter().copied().filter(|capability| provided.contains(capability)).collect::<Vec<_>>();
         entailed.sort_by_key(|capability| capability.registry_index());
         let missing = required.iter().copied().filter(|capability| !entailed.contains(capability)).collect();
-        CapabilityEntailment { required, entailed, missing, legacy_destroy }
+        CapabilityEntailment { required, entailed, missing }
     }
 }
 
@@ -515,7 +485,6 @@ pub struct CapabilityEntailment {
     pub required: Vec<Capability>,
     pub entailed: Vec<Capability>,
     pub missing: Vec<Capability>,
-    pub legacy_destroy: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1591,13 +1560,9 @@ impl IdentityPolicy {
     }
 }
 
-/// Destruction policy for the `destroy` expression.
-/// In v0.15, bare `destroy` is deprecated in favor of explicit policies
-/// that specify how the verifier proves destruction.
+/// Explicit policy for proving destruction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DestructionPolicy {
-    /// Bare `destroy cell` — legacy v0.14 compat, same as SingletonType
-    Default,
     /// `destroy_singleton_type(cell)` — proves absence of same-TypeHash output
     SingletonType,
     /// `destroy_unique(cell, identity = type_id)` — uses TYPE_ID to identify cell

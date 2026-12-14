@@ -321,11 +321,11 @@ pub struct CkbVmFixture {
 }
 
 /// Compile a CellScript source string to RISC-V ELF bytes with a specific entry action.
-pub fn compile_cellscript_source_to_elf(source: &str, entry_action: &str, primitive_compat: Option<&str>) -> Vec<u8> {
+pub fn compile_cellscript_source_to_elf(source: &str, entry_action: &str, primitive_assurance: Option<&str>) -> Vec<u8> {
     let options = cellscript::CompileOptions {
         target: Some("riscv64-elf".to_string()),
         target_profile: Some("ckb".to_string()),
-        primitive_compat: primitive_compat.map(|s| s.to_string()),
+        primitive_assurance: primitive_assurance.map(|s| s.to_string()),
         ..cellscript::CompileOptions::default()
     };
     let result = cellscript::compile(source, options).unwrap_or_else(|err| panic!("failed to compile: {}", err.message));

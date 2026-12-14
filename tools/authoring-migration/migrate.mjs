@@ -11,15 +11,15 @@ const input = realpathSync(source);
 const output = join(realpathSync(dirname(resolve(destination))), basename(resolve(destination)));
 const old = realpathSync(process.env.OLD_CELLC);
 const reader = realpathSync(process.env.OLD_READER);
-const current = realpathSync(process.env.V16_CELLC);
-const receipt = ".authoring-v16.json";
+const current = realpathSync(process.env.V17_CELLC);
+const receipt = ".authoring-v17.json";
 const inside = (parent, file) => file === parent || file.startsWith(parent + sep);
 if (inside(input, output) || inside(output, input)) throw Error("select a separate output tree");
 const run = (exe, args, cwd, options = {}) => execFileSync(exe, args, {
   encoding: "utf8", cwd, maxBuffer: 64 * 1024 * 1024, ...options,
 });
 const epoch = exe => JSON.parse(run(exe, ["language-contract", "--json"], input)).source_semantics;
-if (!["authoring-v14", "authoring-v15"].some(suffix => epoch(old).endsWith(suffix)) || !epoch(current).endsWith("authoring-v16")) {
+if (!["authoring-v14", "authoring-v15"].some(suffix => epoch(old).endsWith(suffix)) || !epoch(current).endsWith("authoring-v17")) {
   throw Error("compiler epoch mismatch");
 }
 function files(root) {

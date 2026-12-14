@@ -1626,20 +1626,34 @@ fn ecosystem_identity_adapter_packages_compile() {
 #[test]
 fn bundled_examples_compile_to_elf() {
     for example in BUNDLED_EXAMPLES {
-        let result = compile_file(
-            example_path(example),
-            CompileOptions { target: Some("riscv64-elf".to_string()), ..CompileOptions::default() },
-        )
-        .unwrap_or_else(|e| panic!("{} should compile to ELF: {}", example, e.message));
-
-        assert!(!result.artifact_bytes.is_empty(), "ELF artifact for {} should be non-empty", example);
-        assert!(
-            result.artifact_bytes.len() <= bundled_example_elf_size_budget(example),
-            "ELF artifact for {} grew past its backend shape budget: {} > {} bytes",
-            example,
-            result.artifact_bytes.len(),
-            bundled_example_elf_size_budget(example)
-        );
+        let options = CompileOptions { target: Some("riscv64-elf".to_string()), ..CompileOptions::default() };
+        let path = example_path(example);
+        let check_size = |entry: &str, size: usize| {
+            let limit = bundled_example_elf_size_budget(example);
+            assert!((1..=limit).contains(&size), "{example} {entry} ELF size {size} outside 1..={limit}");
+        };
+        if matches!(example, "atomic_swap.cell" | "timelock.cell") {
+            // The fixed hash borrows its witness through the selected entry codec.
+            let borrower = if example == "atomic_swap.cell" { "claim_with_preimage" } else { "lock_id_commitment" };
+            let error = compile_file(&path, options.clone()).unwrap_err().to_string();
+            assert!(error.contains("V2420") && error.contains(borrower) && error.contains("no checked caller"), "{error}");
+            let metadata = compile_file(&path, CompileOptions::default()).unwrap().metadata;
+            let expected = if example == "atomic_swap.cell" { (3, 1) } else { (10, 6) };
+            assert_eq!((metadata.actions.len(), metadata.locks.len()), expected);
+            for action in metadata.actions {
+                let selected = compile_file_with_entry_action(&path, options.clone(), action.name.clone()).unwrap();
+                selected.validate().unwrap();
+                check_size(&action.name, selected.artifact_bytes.len());
+            }
+            for lock in metadata.locks {
+                let selected = compile_file_with_entry_lock(&path, options.clone(), lock.name.clone()).unwrap();
+                selected.validate().unwrap();
+                check_size(&lock.name, selected.artifact_bytes.len());
+            }
+        } else {
+            let result = compile_file(&path, options).unwrap_or_else(|e| panic!("{example} should compile to ELF: {}", e.message));
+            check_size("module", result.artifact_bytes.len());
+        }
     }
 }
 
@@ -2767,11 +2781,12 @@ fn launch_seed_pool_composition_is_scheduler_visible() {
 
 #[test]
 fn canonical_examples_compile_under_primitive_strict_015() {
-    let strict_options = CompileOptions { primitive_compat: Some("0.15".to_string()), ..CompileOptions::default() };
+    let strict_options = CompileOptions::default();
     for example in BUNDLED_EXAMPLES {
         let path = example_path(example);
-        compile_file(&path, strict_options.clone())
-            .unwrap_or_else(|err| panic!("canonical example {example} should compile under --primitive-strict=0.15: {}", err.message));
+        compile_file(&path, strict_options.clone()).unwrap_or_else(|err| {
+            panic!("canonical example {example} should compile with the current capability grammar: {}", err.message)
+        });
     }
 }
 
@@ -2802,11 +2817,8 @@ fn assert_proof_plan_invariant_record(
 
 #[test]
 fn v0_15_scoped_invariant_example_compiles_and_produces_proof_plan() {
-    let result = compile_file(
-        language_example_path("verification/scoped_invariant.cell"),
-        CompileOptions { primitive_compat: Some("0.15".to_string()), ..CompileOptions::default() },
-    )
-    .expect("v0_15_scoped_invariant should compile under --primitive-strict=0.15");
+    let result = compile_file(language_example_path("verification/scoped_invariant.cell"), CompileOptions::default())
+        .expect("v0_15_scoped_invariant should compile with the current capability grammar");
 
     let proof_plan = &result.metadata.runtime.proof_plan;
     assert!(!proof_plan.is_empty(), "scoped invariant example must emit ProofPlan records");
@@ -2884,11 +2896,8 @@ fn v0_15_scoped_invariant_example_compiles_and_produces_proof_plan() {
 
 #[test]
 fn v0_15_identity_lifecycle_example_compiles_and_produces_proof_plan() {
-    let result = compile_file(
-        language_example_path("ownership/identity_lifecycle.cell"),
-        CompileOptions { primitive_compat: Some("0.15".to_string()), ..CompileOptions::default() },
-    )
-    .expect("v0_15_identity_lifecycle should compile under --primitive-strict=0.15");
+    let result = compile_file(language_example_path("ownership/identity_lifecycle.cell"), CompileOptions::default())
+        .expect("v0_15_identity_lifecycle should compile with the current capability grammar");
 
     let proof_plan = &result.metadata.runtime.proof_plan;
     assert!(!proof_plan.is_empty(), "identity lifecycle example must emit ProofPlan records");

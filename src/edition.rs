@@ -208,7 +208,7 @@ mod tests {
 
     #[test]
     fn edition_owns_source_semantics_only() {
-        assert_eq!(CURRENT_EDITION.source_semantics(), "cellscript-source-semantics-2027-0.33-authoring-v16");
+        assert_eq!(CURRENT_EDITION.source_semantics(), "cellscript-source-semantics-2027-0.33-authoring-v17");
     }
 
     #[test]
@@ -227,7 +227,7 @@ mod tests {
         assert_eq!(profile.entry_witness_payload_abi, crate::ENTRY_WITNESS_ABI);
         assert_eq!(profile.entry_witness_placement_abi, crate::ENTRY_WITNESS_PLACEMENT_ABI);
 
-        let other_assurance = resolve_compatibility_profile(CURRENT_EDITION, "ckb", Some("0.17"));
+        let other_assurance = resolve_compatibility_profile(CURRENT_EDITION, "ckb", Some("0.18"));
         assert_ne!(profile.id, other_assurance.id);
     }
 }

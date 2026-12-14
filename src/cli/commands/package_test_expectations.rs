@@ -50,7 +50,7 @@ impl CompileTestExpectation {
             deny_fail_closed: self.deny_fail_closed,
             deny_ckb_runtime: self.deny_ckb_runtime,
             deny_runtime_obligations: self.deny_runtime_obligations,
-            primitive_compat: None,
+            primitive_assurance: None,
             package: None,
             workspace: false,
         }

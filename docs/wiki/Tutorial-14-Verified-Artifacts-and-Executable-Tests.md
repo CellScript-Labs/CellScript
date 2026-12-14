@@ -5,7 +5,7 @@ CKB ELF bundles, and package scenarios that must name and run an execution
 backend. Together they make more compiler claims independently inspectable
 without calling local execution chain evidence.
 
-The current four-file bundle carries `cellscript-typed-semantics-v18` inside
+The current four-file bundle carries `cellscript-typed-semantics-v19` inside
 lowering record v16 and semantic source mapping in source-map v4. The checker
 independently validates the IR-shaped typed record, recomputes its layout,
 identity, operation, dataflow, ownership, and borrow invariants, and checks its

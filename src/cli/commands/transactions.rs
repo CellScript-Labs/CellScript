@@ -45,7 +45,7 @@ impl CommandExecutor {
                 debug: false,
                 target: args.target,
                 target_profile: args.target_profile,
-                primitive_compat: None,
+                primitive_assurance: None,
             },
         )?;
         let template = transaction_solver_template(&result.metadata);

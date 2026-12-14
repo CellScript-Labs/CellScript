@@ -183,7 +183,7 @@ pub struct BuildArgs {
     pub deny_fail_closed: bool,
     pub deny_ckb_runtime: bool,
     pub deny_runtime_obligations: bool,
-    pub primitive_compat: Option<String>,
+    pub primitive_assurance: Option<String>,
     /// Build a specific workspace member by package name.
     pub package: Option<String>,
     /// Build all workspace members.
@@ -326,7 +326,7 @@ pub struct CheckArgs {
     pub deny_fail_closed: bool,
     pub deny_ckb_runtime: bool,
     pub deny_runtime_obligations: bool,
-    pub primitive_compat: Option<String>,
+    pub primitive_assurance: Option<String>,
     /// Check a specific workspace member by package name.
     pub package: Option<String>,
     /// Check all workspace members.
@@ -374,7 +374,7 @@ pub struct BuildPlanArgs {
     pub target_profile: Option<String>,
     pub release: bool,
     pub debug: bool,
-    pub primitive_compat: Option<String>,
+    pub primitive_assurance: Option<String>,
     pub entry_action: Option<String>,
     pub entry_lock: Option<String>,
     pub artifact: Option<String>,
@@ -699,7 +699,7 @@ pub struct VerifyArtifactArgs {
     pub deny_fail_closed: bool,
     pub deny_ckb_runtime: bool,
     pub deny_runtime_obligations: bool,
-    pub primitive_compat: Option<String>,
+    pub primitive_assurance: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -3075,7 +3075,7 @@ fn inspect_build_plan_for_build(input: &Path, args: &BuildArgs) -> Result<crate:
             target_profile: args.target_profile.clone(),
             release: args.release,
             debug: false,
-            primitive_compat: args.primitive_compat.clone(),
+            primitive_assurance: args.primitive_assurance.clone(),
             entry_action: args.entry_action.clone(),
             entry_lock: args.entry_lock.clone(),
             artifact: args.artifact.clone(),
@@ -3879,17 +3879,6 @@ impl CliParser {
             .or_else(|| matches.subcommand().and_then(|(_, subcommand)| subcommand.get_one::<String>("color").map(String::as_str)));
         crate::cli::apply_color_policy(color);
         Self::parse_matches(matches)
-    }
-}
-
-/// Resolve --primitive-compat and --primitive-strict into a single version string.
-/// --primitive-strict=X takes precedence and sets strict mode.
-/// --primitive-compat=X sets compat mode.
-fn resolve_primitive_compat(compat: Option<String>, strict: Option<String>) -> Option<String> {
-    if strict.is_some() {
-        strict
-    } else {
-        compat
     }
 }
 

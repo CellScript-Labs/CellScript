@@ -40,7 +40,7 @@ output receipt: DepositReceipt) {
 
 pub action discard_empty_receipt(input receipt: DepositReceipt) {
     require receipt.amount == 0;
-    destroy receipt;
+    destroy_singleton_type(receipt);
 }
 
 pub lock vault_owner(protected vault: Vault, lock_args owner: Address, witness claimed_owner: Address) {

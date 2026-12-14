@@ -178,7 +178,7 @@ pub action verify(input votes: Votes, witness expected: Address) -> u64 {
     require votes.flags.len() == 2;
     require votes.flags[0] == 7;
     require votes.flags[1] == 65535;
-    destroy votes;
+    destroy_singleton_type(votes);
     return 0;
 }
 "#;
@@ -252,7 +252,7 @@ fn schema_vector_timelock_approval_executes_the_recorded_cell_bytes() {
                     edition,
                     diagnostics,
                     target: Some("riscv64-elf".into()),
-                    primitive_compat: Some("0.16".into()),
+                    primitive_assurance: Some("0.16".into()),
                     ..Default::default()
                 },
                 "approve_emergency_release",

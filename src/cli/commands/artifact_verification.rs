@@ -116,7 +116,7 @@ impl CommandExecutor {
                 deny_fail_closed: args.deny_fail_closed,
                 deny_ckb_runtime: args.deny_ckb_runtime,
                 deny_runtime_obligations: args.deny_runtime_obligations,
-                primitive_compat: args.primitive_compat,
+                primitive_assurance: args.primitive_assurance,
                 ..CheckArgs::default()
             },
         )?;

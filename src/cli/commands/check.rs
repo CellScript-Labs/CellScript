@@ -21,7 +21,7 @@ use colored::Colorize;
 use std::collections::BTreeSet;
 
 fn check_artifact_assurance(args: &CheckArgs, production: bool) -> Result<ArtifactAssurance> {
-    let assurance = args.artifact_assurance.unwrap_or(if args.frozen && !production && args.primitive_compat.is_none() {
+    let assurance = args.artifact_assurance.unwrap_or(if args.frozen && !production && args.primitive_assurance.is_none() {
         ArtifactAssurance::Compiled
     } else {
         ArtifactAssurance::Independent
@@ -29,8 +29,8 @@ fn check_artifact_assurance(args: &CheckArgs, production: bool) -> Result<Artifa
     if production && assurance == ArtifactAssurance::Compiled {
         return Err(CompileError::without_span("production checks require independent artifact assurance"));
     }
-    if args.primitive_compat.is_some() && assurance == ArtifactAssurance::Compiled {
-        return Err(CompileError::without_span("primitive compatibility checks require independent artifact assurance"));
+    if args.primitive_assurance.is_some() && assurance == ArtifactAssurance::Compiled {
+        return Err(CompileError::without_span("primitive assurance checks require independent artifact assurance"));
     }
     Ok(assurance)
 }
@@ -70,7 +70,7 @@ impl CommandExecutor {
                 debug: false,
                 target: target.map(str::to_string),
                 target_profile: compile_target_profile.clone(),
-                primitive_compat: args.primitive_compat.clone(),
+                primitive_assurance: args.primitive_assurance.clone(),
             };
             let resolution_options = check_resolution_options(&args, crate::package::DependencyScope::Runtime);
             let result = match crate::package::with_resolution_options(resolution_options, || {
@@ -230,7 +230,7 @@ impl CommandExecutor {
                     debug: false,
                     target: target.map(str::to_string),
                     target_profile: compile_target_profile.clone(),
-                    primitive_compat: args.primitive_compat.clone(),
+                    primitive_assurance: args.primitive_assurance.clone(),
                 };
                 let compile_result = crate::package::with_resolution_options(resolution_options.clone(), || {
                     if let Some(name) = args.artifact.as_deref() {
@@ -313,7 +313,7 @@ impl CommandExecutor {
                     "target_profile": args.target_profile,
                     "artifact": args.artifact,
                     "all_targets": args.all_targets,
-                    "primitive_compat": args.primitive_compat,
+                    "primitive_assurance": args.primitive_assurance,
                     "production": args.production,
                 },
                 "selected_members": selected_order,
@@ -334,7 +334,7 @@ impl CommandExecutor {
                     "target_profile": args.target_profile,
                     "artifact": args.artifact,
                     "all_targets": args.all_targets,
-                    "primitive_compat": args.primitive_compat,
+                    "primitive_assurance": args.primitive_assurance,
                     "production": args.production,
                 },
                 "selected_members": selected_order,

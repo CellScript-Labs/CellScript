@@ -44,7 +44,7 @@ pub fn helper() -> u64 {
 const INDIRECT_IMPURE_FN_PROGRAM: &str = r#"
 module test;
 
-pub resource Token has destroy {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
@@ -53,7 +53,7 @@ pub action issue(witness amount: u64) -> u64 {
         let out = create Token {
             amount: amount,
         };
-        destroy out;
+        destroy_singleton_type(out);
         return amount;
 
 }

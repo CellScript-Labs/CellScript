@@ -897,7 +897,7 @@ CKB-VM execution, deployment, and chain evidence.
 
 ### 0.30 typed CKB runtime-view evidence
 
-The current compiler retains the 0.30 runtime-view contract in metadata schema 81 and binds
+The current compiler retains the 0.30 runtime-view contract in metadata schema 82 and binds
 `runtime.ckb_runtime_view_contract = cellscript-ckb-runtime-view-v1` plus
 `runtime.ckb_runtime_access_provenance_contract =
 cellscript-ckb-runtime-access-provenance-v2`. The first
@@ -947,7 +947,7 @@ The same lowering record version binds `script::hash` to its typed
 the exact 53-byte Molecule prefix and offsets, all four admitted hash types,
 the bounded Blake2b call, error 72, and hash-rebound checker mutations.
 
-Metadata schema 81 additionally binds the existing
+Metadata schema 82 additionally binds the existing
 `cellscript-ckb-sighash-all-zero-lock-v1`. Reviewers must check the current
 input Script-group scope, complete first-lock zero transform, witness order,
 `SighashAllDigest` type, and all four resolved unsigned bounds together. The standalone
@@ -1004,7 +1004,7 @@ outside this exact-line contract. See
 
 ### Semantic-foundation evidence
 
-Current metadata schema 81 binds lowering v16 and typed semantics v18, semantic
+Current metadata schema 82 binds lowering v16 and typed semantics v19, semantic
 foundation v8 and source maps v4. The foundation records a bounded provenance
 DAG, entry selection, role binding, Cell disposition, enforcement-classified
 claims, operation nodes and layered semantic IDs. The standalone checker
@@ -1039,7 +1039,7 @@ a hash boundary. Source paths and spans live only in source-map v4, while
 source bytes have a separate `SourceDigest`.
 
 Edition 2027 is the only supported source edition; that status is not a grammar
-freeze or release claim. Its `cellscript-source-semantics-2027-0.33-authoring-v16`
+freeze or release claim. Its `cellscript-source-semantics-2027-0.33-authoring-v17`
 frontend uses the shared value/declaration/statement kernel and authoring grammar.
 Entry parameters have explicit source prefixes and named Cell outputs use inline
 ports. Ordinary modules may contain multiple actions/locks; those source
@@ -1138,7 +1138,7 @@ selected type, 16-byte field, runtime helper, witness policy, the legacy
 32-byte input-Lock authority and tagged 33-byte input-Type-Script authority,
 and the unauthorised non-empty/conservation contract.
 Ordinary action compilation must not emit it.
-The current authoring-v16 candidate selects it through structured IR entry
+The current authoring-v17 candidate selects it through structured IR entry
 provenance and reports its conditional rule in `selected-profile-invariant`
 and `selected-profile-aggregate` records. Native validation rejects relabeling
 that owner-or-conservation condition as checked unconditional source equality.
@@ -1499,7 +1499,14 @@ with `cargo test --locked -p cellscript --test cli cellc_scheduler_plan -- --tes
 The [Myelin contract](CELLSCRIPT_MYELIN_HANDOFF.md) requires an independent
 consumer pin and authenticated binding before admission.
 
-## Source grammar pairing for authoring-v16
+## Source grammar pairing for authoring-v17
+
+Run the compiler, editor and browser with the same grammar identity.
+The native and browser parsers reject implicit destruction policies and
+the retired capability verb. Check explicit policies with the current
+capability registry and entailment version 2. ProofPlan assurance uses
+`--primitive-strict 0.16`. CKB source assurance uses
+`--primitive-strict 0.18`. Both use the current grammar.
 
 `cellc language-contract --json` describes the selected compiler's actual
 source semantics, edition, pinned identifier Unicode tables and source byte
@@ -1515,7 +1522,7 @@ establish this capability. Regression owners include `lock_artifacts`,
 Their VM and machine checks apply to the native compiler. The browser
 summary does not certify machine execution.
 
-The 0.40 editor and playground must use authoring-v16 snippets and reject a compiler
+The 0.40 editor and playground must use authoring-v17 snippets and reject a compiler
 with a different source contract. This does not claim target execution,
 publication, deployment or production acceptance. Component builds and focused
 behavioral checks retain their own evidence; they do not replace gates.

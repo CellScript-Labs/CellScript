@@ -36,12 +36,19 @@ deployment ABIs have separate identities. A spelling change does not implicitly
 change an entry payload or its `WitnessArgs.input_type` placement. See the
 [current source contract](CELLSCRIPT_SOURCE_CONTRACT.md).
 
-## Explicit source syntax: authoring-v16
+## Explicit source syntax: authoring-v17
 
 The current source-semantics identity is
-`cellscript-source-semantics-2027-0.33-authoring-v16`. There is one current
+`cellscript-source-semantics-2027-0.33-authoring-v17`. There is one current
 parser, with no legacy syntax switch. A source epoch is independent of the
 Cargo release version and of deployed wire/hash domains.
+
+Declare `has consume, burn` to authorize destruction. Choose
+`destroy_singleton_type(token);` for absence of any output with that
+Type hash. Use `destroy_unique` or `destroy_instance` for a particular
+identity. A `burn_amount` quantity proof remains runtime-required.
+The parser rejects `has destroy` and bare `destroy token;`.
+The default compiler and both strict assurance profiles use this grammar.
 
 Named declarations default to module-private. `pub` exports a name and
 `pub(package)` restricts access to modules of the resolved package. Explicit
@@ -157,7 +164,7 @@ the final value and an explicitly discarded value remain different AST forms.
 | Form in a callable body | Boundary and result |
 | --- | --- |
 | `let`, `return`, `break`, `continue`, assignment | Statement ending in `;`; a newline does not terminate it. |
-| `consume cell;`, `destroy cell;` | Explicit Unit disposal statement, with its own ownership and policy checks. |
+| `consume cell;`, `destroy_singleton_type(cell);` | Explicit Unit disposal statement, with its own ownership and policy checks. |
 | `require condition;`, `require condition, "message";` | Each statement checks one pure condition and ends in `;`. Separate statements retain separate evidence and failure locations. |
 | `Pattern => { require condition, "message"; true },` | The arm block has an explicit Boolean tail. A block ending with a requirement statement yields Unit. |
 | An admitted call, arithmetic expression, tuple, array or `new Type { ... }` | `;` discards the result. A final unterminated expression supplies the block's tail value, subject to return and ownership checks. |

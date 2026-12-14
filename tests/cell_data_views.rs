@@ -452,7 +452,7 @@ fn data_helpers_do_not_gain_ownership_or_erase_nominal_types() {
         base.replace("before: InputView<Token>", "mut before: InputView<Token>"),
         base.replace("before: InputView<Token>", "before: Vec<InputView<Token>>"),
         base.replace("return matches(before, after);", "change()\nreturn matches(before, after)")
-            + "\nresource Change has create, destroy { amount: u64 }\naction change() {  let value = create Change { amount: 1 }; destroy value; }",
+            + "\nresource Change has create, consume, burn { amount: u64 }\naction change() {  let value = create Change { amount: 1 }; destroy_singleton_type(value); }",
         base.replace(
             "return matches(before, after);",
             "consume before

@@ -2809,7 +2809,7 @@ pub(super) fn typed_borrow_path_type(root_type: &str, path: &[String], types: &B
 }
 
 pub(super) fn valid_destruction_policy(policy: &str) -> bool {
-    matches!(policy, "default" | "singleton-type")
+    policy == "singleton-type"
         || ["unique:", "instance:", "burn-amount:"]
             .iter()
             .any(|prefix| policy.strip_prefix(prefix).is_some_and(|value| !value.is_empty()))

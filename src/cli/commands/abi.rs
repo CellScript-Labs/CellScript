@@ -28,7 +28,7 @@ impl CommandExecutor {
             debug: false,
             target: args.target,
             target_profile: args.target_profile,
-            primitive_compat: None,
+            primitive_assurance: None,
         };
         let result = match (args.entry_action.as_deref(), args.entry_lock.as_deref()) {
             (Some(action), None) => compile_path_with_entry_action(input, options, action),
@@ -71,7 +71,7 @@ impl CommandExecutor {
                 debug: false,
                 target: args.target,
                 target_profile: args.target_profile,
-                primitive_compat: None,
+                primitive_assurance: None,
             },
         )?;
         let selected = select_entry_witness_metadata(&result.metadata, args.action.as_deref(), args.lock.as_deref())?;
@@ -178,7 +178,7 @@ impl CommandExecutor {
                 debug: false,
                 target: args.target,
                 target_profile: args.target_profile,
-                primitive_compat: None,
+                primitive_assurance: None,
             },
         )?;
 

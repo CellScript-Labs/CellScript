@@ -54,7 +54,7 @@ impl CommandExecutor {
             debug: false,
             target: args.target.clone(),
             target_profile: args.target_profile.clone(),
-            primitive_compat: args.primitive_compat.clone(),
+            primitive_assurance: args.primitive_assurance.clone(),
         };
         if args.entry_action.is_some() && args.entry_lock.is_some() {
             return Err(crate::error::CompileError::without_span("--entry-action and --entry-lock are mutually exclusive"));
@@ -245,7 +245,7 @@ impl CommandExecutor {
                 debug: false,
                 target: args.target.clone(),
                 target_profile: args.target_profile.clone(),
-                primitive_compat: args.primitive_compat.clone(),
+                primitive_assurance: args.primitive_assurance.clone(),
             };
             let cache_options = options.clone();
             let entry_scope = match (args.entry_action.as_deref(), args.entry_lock.as_deref()) {

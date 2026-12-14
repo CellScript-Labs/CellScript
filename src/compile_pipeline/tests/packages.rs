@@ -64,7 +64,7 @@
             target_profile: Some("ckb".to_string()),
             ..CompileOptions::default()
         };
-        let strict_release_elf = CompileOptions { primitive_compat: Some("0.16".to_string()), ..release_elf.clone() };
+        let strict_release_elf = CompileOptions { primitive_assurance: Some("0.16".to_string()), ..release_elf.clone() };
         let debug_release_elf = CompileOptions { debug: true, ..release_elf.clone() };
 
         let cache_units = vec![source_unit_from_bytes("<memory>", "entry", SIMPLE_PROGRAM.as_bytes())];

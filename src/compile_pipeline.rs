@@ -20,7 +20,8 @@ impl PreparedIr {
         options: &CompileOptions,
         trusted: &[package::CkbTrustedExternalVerifierConfig],
     ) -> Result<CompileMetadata> {
-        let mut metadata = compile_metadata_from_ir(&self.ir, format, profile, options.edition, options.primitive_compat.as_deref());
+        let mut metadata =
+            compile_metadata_from_ir(&self.ir, format, profile, options.edition, options.primitive_assurance.as_deref());
         apply_trusted_external_verifiers(&mut metadata, &self.ir, trusted)?;
         // The AST retains public declarations whose helper frames were erased.
         bind_public_interface(&mut metadata, ast, resolver)?;
@@ -46,11 +47,6 @@ fn prepare_compile_ir_with_arena_inlining(
     trusted: &[package::CkbTrustedExternalVerifierConfig],
     inline_owned_arenas: bool,
 ) -> Result<PreparedIr> {
-    // 2.5. Primitive compat/strict mode: reject v0.14 protocol verbs in strict mode
-    if options.is_primitive_strict_015() {
-        check_primitive_strict_015(ast)?;
-    };
-
     // 3. Type check
     if let Some((resolver, module_name)) = resolver {
         types::check_with_resolver(ast, resolver, module_name)?;
@@ -249,8 +245,8 @@ pub(super) fn compile_ast_with_build(
     if options.is_assurance_strict_016() {
         crate::proof_plan::soundness::validate_metadata(&metadata, true)?;
     }
-    if options.is_ckb_source_strict_017() {
-        validate_primitive_strict_017_metadata(&metadata)?;
+    if options.is_ckb_source_strict_018() {
+        validate_primitive_strict_018_metadata(&metadata)?;
     }
 
     let verified_artifact_draft =
@@ -309,7 +305,7 @@ pub(crate) fn compile_loaded_package_modules(
         loaded_module_package_id(&module.path)
     })
     .map_err(diagnostics_to_compile_error)?;
-    let diagnostics = project_frontend_diagnostics(&project, &options, true);
+    let diagnostics = project_frontend_diagnostics(&project, true);
     if diagnostics.iter().any(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error) {
         return Err(diagnostics_to_compile_error(diagnostics));
     }

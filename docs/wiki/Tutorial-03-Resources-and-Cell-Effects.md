@@ -12,7 +12,7 @@ place. A transaction spends Cells and creates new Cells.
 ## What You Will Learn
 
 - how linear resources move through an action;
-- why `create`, `consume`, `destroy`, and stdlib lifecycle patterns are explicit;
+- why `create`, `consume`, destruction policies, and stdlib lifecycle patterns are explicit;
 - how `action(input before: T, output after: T)` expresses the verifier core for
   input-to-output transitions;
 - how `create_unique` and `replace_unique` preserve declared identity;
@@ -32,7 +32,6 @@ place. A transaction spends Cells and creates new Cells.
 | `create output = T { ... }` | Sugar for validating a typed proposed output Cell. |
 | `read param: T` | Read dependency-backed state without consuming it. |
 | `read_ref::<T>()` | Read dependency-backed state from an expression. |
-| `destroy value` | Consume a value without a successor output, if the type allows `destroy`. |
 | `create_unique::<T>(identity = policy) { ... }` | Create a typed output, anchor its declared identity, and report full uniqueness as runtime-required. |
 | `replace_unique::<T>(identity = policy) input { ... }` | Consume one input-backed value and create a replacement that preserves identity. |
 | `destroy_singleton_type(value)` | Consume a singleton and prove no same-TypeHash output continues it. |
@@ -210,12 +209,9 @@ symmetrically. If one branch requires `output.claimable`, sibling branches must
 also constrain `output.claimable` unless it was already constrained in the
 surrounding proof scope.
 
-Bare `destroy token` remains available. In `--primitive-compat=0.14` legacy
-compatibility mode, it must be authorized by the `consume + burn` kernel effects
-instead of the legacy `destroy` attribute. Choose a policy-specific destruction
-form when reviewers need to see whether the contract proves singleton absence,
-TYPE_ID consumption,
-field-identified instance consumption, or amount burn.
+Destruction requires an explicit policy. Choose the form that proves singleton
+absence, TYPE_ID consumption, field-identified instance consumption or the
+exact amount burned. The singleton form requires both `consume` and `burn`.
 
 ## Creating Output Cells
 

@@ -12,6 +12,6 @@ pub action inspect(input token: Token) -> u64 {
                 require *again > 0;
             }
         }
-        destroy token;
+        destroy_singleton_type(token);
         return 0;
 }

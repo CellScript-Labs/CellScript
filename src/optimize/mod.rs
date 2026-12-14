@@ -1644,7 +1644,7 @@ mod tests {
                     condition: Expr::Bool(false),
                     then_branch: vec![Stmt::Expr(Expr::Destroy(DestroyExpr {
                         expr: Box::new(Expr::Identifier("token".to_string())),
-                        policy: DestructionPolicy::Default,
+                        policy: DestructionPolicy::SingletonType,
                         span: Span::default(),
                     }))],
                     else_branch: Some(vec![Stmt::Expr(Expr::Integer(1))]),

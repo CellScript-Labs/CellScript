@@ -9,5 +9,5 @@ pub resource Token has store, consume, burn {
 
 pub action burn(input token: Token) {
 
-        destroy token;
+        destroy_singleton_type(token);
 }
