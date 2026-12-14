@@ -24,6 +24,14 @@ with Node 22. Compare both reviews to the independent checker. Changing an
 omitted prior output or seal must reject the append even if the digest
 matches. Require separate signature and execution checks for raw layouts.
 
+For [CPC wallet signing](CELLSCRIPT_SIGNING_TRANSCRIPT.md#collecting-cpc-proofs-in-a-generated-wallet),
+run `cargo test --locked -p cellscript --test cli cellc_generated_builder_checks_unanimous_cpc_transitions -- --test-threads=1`
+with Node 22 and the website TypeScript dependency installed. Exercise both
+assurance modes, partial responses, changed frames and the final wallet
+digest. The CLI fixture uses a test double. Check actual signatures in
+the independent protocol harness and compare all signed bytes to the
+committed transaction.
+
 For [CPC execution review](CELLSCRIPT_SIGNING_TRANSCRIPT.md#reviewing-cpc-execution-before-dispatch),
 run `cargo test --locked -p cellscript-ckb-adapter`. Require the same
 typed message contract across all candidate sites. In downstream trials

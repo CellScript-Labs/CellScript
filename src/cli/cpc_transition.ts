@@ -143,6 +143,17 @@ function cpcMessage(tx: Uint8Array, raw: Uint8Array, identity: Uint8Array) {
   return reviewPackedTranscript(0, tx, input);
 }
 
+const cpcByteLimit = 16 * 1024 * 1024;
+
+function cpcSnapshot(packed: Uint8Array, spent: ResolvedLockCell) {
+  cpcCheck(packed instanceof Uint8Array && spent.out_point instanceof Uint8Array && spent.out_point.length === 36 &&
+    spent.output instanceof Uint8Array && spent.data instanceof Uint8Array &&
+    packed.length + spent.output.length + spent.data.length <= cpcByteLimit, "invalid or oversized input");
+  const tx = new Uint8Array(packed);
+  const cell = {out_point: new Uint8Array(spent.out_point), output: new Uint8Array(spent.output), data: new Uint8Array(spent.data)};
+  return {tx, cell};
+}
+
 /** Review the unanimous CPC policy against an independently pinned deployment.
  * Offsets are relative to the second witness Lock payload. This checks framing
  * and authority selection only. Verify signatures and all Script groups separately. */
@@ -157,11 +168,7 @@ export function reviewCpcTransition(
   const identity = cpcHashBytes(typeHash);
   if (rotation !== null) cpcShape(rotation, "from", "to");
   const rule = rotation === null ? null : {from: lockReviewWord(rotation.from), to: lockReviewWord(rotation.to)};
-  cpcCheck(packed instanceof Uint8Array && spent.out_point instanceof Uint8Array && spent.out_point.length === 36 &&
-    spent.output instanceof Uint8Array && spent.data instanceof Uint8Array &&
-    packed.length + spent.output.length + spent.data.length <= 16 * 1024 * 1024, "invalid or oversized input");
-  const tx = new Uint8Array(packed), point = new Uint8Array(spent.out_point);
-  const oldOutput = new Uint8Array(spent.output), oldData = new Uint8Array(spent.data);
+  const {tx, cell: {out_point: point, output: oldOutput, data: oldData}} = cpcSnapshot(packed, spent);
   const [raw, slots] = lockReviewTable(tx, 2);
   const [version, deps, headers, inputs, outputs, data] = lockReviewTable(raw, 6);
   cpcCheck(version.length === 4 && lockReviewU32(version) === 0, "unsupported transaction version");

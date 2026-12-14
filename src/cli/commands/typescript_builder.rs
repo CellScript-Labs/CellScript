@@ -449,6 +449,7 @@ pub(super) fn typescript_builder_index(
                 typescript_string_literal(mode)
             ));
             ts.push_str(include_str!("../cpc_transition.ts"));
+            ts.push_str(include_str!("../cpc_signing.ts"));
         }
     }
     ts.push_str(

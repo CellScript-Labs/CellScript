@@ -2279,7 +2279,7 @@ fn cellc_generated_builder_reviews_messages_without_a_guest_hash() {
     let program = r#"
 import assert from 'node:assert/strict'
 import * as sdk from './src/index.ts'
-for (const name of ['signingTranscripts','reviewSigningSite','reviewPackedTranscript','packedTranscriptDigest','reviewCpcTransition']) {
+for (const name of ['signingTranscripts','reviewSigningSite','reviewPackedTranscript','packedTranscriptDigest','reviewCpcTransition','prepareCpcSigning']) {
   assert.ok(!(name in sdk))
 }
 const input = {mode:{kind:'direct'},parts:[{frame:'u32-le',span:{offset:1,length:2}}],prefix:[7],suffix:[9]}
@@ -2322,6 +2322,7 @@ pub action verify(witness identity: Hash) {
             let run = Command::new(env!("CARGO_BIN_EXE_cellc")).args(args).current_dir(temp.path()).output().unwrap();
             assert!(run.status.success(), "{mode}: {}", String::from_utf8_lossy(&run.stderr));
         }
+        typecheck_generated_sdk(&sdk);
         std::fs::write(sdk.join("review.mjs"), include_str!("cpc_review.mjs")).unwrap();
         let run = Command::new("node")
             .args(["--experimental-strip-types", "review.mjs", mode])
@@ -2347,13 +2348,18 @@ fn cellc_generated_builder_typechecks_when_every_site_is_framed() {
         .output()
         .unwrap();
     assert!(generated.status.success(), "{}", String::from_utf8_lossy(&generated.stderr));
+    typecheck_generated_sdk(&sdk);
+}
+
+fn typecheck_generated_sdk(sdk: &std::path::Path) {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let tsc = root.join("website/node_modules/typescript/bin/tsc");
     if !tsc.is_file() {
         assert!(std::env::var_os("CELLSCRIPT_REQUIRE_TYPESCRIPT").is_none(), "local TypeScript compiler is required");
         eprintln!("TypeScript check unavailable because the website dependency is absent");
         return;
     }
-    let checked = Command::new("node").arg(tsc).args(["-p", "tsconfig.json"]).current_dir(&sdk).output().unwrap();
+    let checked = Command::new("node").arg(tsc).args(["-p", "tsconfig.json"]).current_dir(sdk).output().unwrap();
     assert!(
         checked.status.success(),
         "TypeScript: {}{}",

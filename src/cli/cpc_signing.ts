@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: MIT
+// Stateless replay of the unanimous policy followed by a standard secp Lock.
+// The caller pins the Lock and verifies each raw proof against its exact request.
+export type CpcSigningLayout = {walletLockHash: string; widths: readonly number[]};
+export type CpcSigningRequest = {
+  id: string; writer: number; context: string; descriptor: string; digest: string;
+} & ({stage: "policy"; member: CpcMember} | {stage: "wallet"; walletLockHash: string});
+export type CpcSigningResponse = {writer: number; request: string; proof: string};
+
+function cpcWord(value: number) {
+  const word = new Uint8Array(4);
+  new DataView(word.buffer).setUint32(0, lockReviewWord(value), true);
+  return word;
+}
+
+function cpcJoin(parts: readonly Uint8Array[]) {
+  const result = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let offset = 0;
+  for (const part of parts) {
+    result.set(part, offset);
+    offset += part.length;
+  }
+  return result;
+}
+
+// Both tables and nonempty dynamic vectors carry total size and field offsets.
+function cpcTable(...fields: Uint8Array[]) {
+  let size = 4 * (fields.length + 1);
+  const offsets = fields.map(field => {
+    const start = size;
+    size += field.length;
+    return cpcWord(start);
+  });
+  return cpcJoin([cpcWord(size), ...offsets, ...fields]);
+}
+
+function cpcBytes(bytes: Uint8Array) {
+  return cpcJoin([cpcWord(bytes.length), bytes]);
+}
+
+function cpcResponseBytes(hex: string, encoding: CpcEncoding) {
+  const min = encoding.kind === "fixed" ? encoding.bytes : encoding.minimum;
+  const max = encoding.kind === "fixed" ? encoding.bytes : encoding.maximum;
+  cpcCheck(typeof hex === "string" && hex.length >= 2 + 2 * min && hex.length <= 2 + 2 * max &&
+    hex.length % 2 === 0 && /^0x[0-9a-f]+$/.test(hex), "invalid raw proof or length");
+  const proof = new Uint8Array(hex.length / 2 - 1);
+  for (let i = 0; i < proof.length; i++) proof[i] = parseInt(hex.slice(2 + i*2, 4 + i*2), 16);
+  return proof;
+}
+
+/** Replay the original zero-filled proposal and any previously collected responses.
+ * Supply raw proofs as lowercase 0x hex. The callback must check the signature,
+ * signer and verifier. Assembly does not establish final Script or node acceptance. */
+export function prepareCpcSigning(
+  packed: Uint8Array, spent: ResolvedLockCell, trust: CpcDeployment,
+  decode: (data: Uint8Array) => CpcPolicy, layout: CpcSigningLayout,
+  responses: readonly CpcSigningResponse[],
+  verify: (request: CpcSigningRequest, proof: Uint8Array) => boolean
+) {
+  cpcShape(layout, "walletLockHash", "widths");
+  const walletLockHash = layout.walletLockHash;
+  const lockHash = new Uint8Array(cpcHashBytes(walletLockHash));
+  cpcCheck(Array.isArray(layout.widths) && layout.widths.length < 32, "reserve one writer for the wallet");
+  const widths = Array.from(layout.widths, lockReviewWord);
+  cpcCheck(Array.isArray(responses) && responses.length <= widths.length + 1 && typeof verify === "function",
+    "invalid response set or missing verifier");
+  const received = new Map<number, CpcSigningResponse>();
+  for (let i = 0; i < responses.length; i++) {
+    const response = responses[i];
+    cpcShape(response, "writer", "request", "proof");
+    const {writer, request, proof} = response;
+    cpcCheck(lockReviewWord(writer) <= widths.length && !received.has(writer), "unknown or repeated writer");
+    cpcCheck(writer !== widths.length || i === widths.length, "wallet response before all policy proofs");
+    received.set(writer, {writer, request, proof});
+  }
+  const {tx, cell} = cpcSnapshot(packed, spent);
+  const review = reviewCpcTransition(tx, cell, trust, decode, {kind: "reservations", widths});
+  const [raw, slots] = lockReviewTable(tx, 2);
+  const [head] = lockReviewTable(slots, 2);
+  const [wallet, inputType, outputType] = lockReviewTable(lockReviewFixed(head, 1, tx.length), 3);
+  for (const field of [inputType, outputType]) {
+    if (field.length) lockReviewFixed(field, 1, tx.length);
+  }
+  const growth = review.ranges.reduce((sum, range) => sum + range.maximum - range.length, 0);
+  cpcCheck(tx.length + growth + cell.output.length + cell.data.length <= cpcByteLimit, "oversized final proof layout");
+  const zero = lockReviewFixed(wallet, 1, 65);
+  cpcCheck(zero.length === 65 && zero.every(n => n === 0), "start with an empty 65-byte wallet seal");
+  const utf8 = new TextEncoder();
+  const hash = (bytes: Uint8Array) => "0x" + lockReviewHex(transcriptBlake2b(utf8.encode("ckb-default-hash"), [bytes]));
+  cpcCheck(hash(lockReviewCell(cell.output)) === walletLockHash, "wrong wallet Lock");
+  const proposal = hash(tx);
+  const context = review.context;
+  function requestId(writer: number, digest: string, descriptor: string) {
+    const binding = [review.mode, context, proposal, widths, walletLockHash, writer, digest, descriptor];
+    return hash(utf8.encode("cellscript-cpc-wallet-request-v1\0" + JSON.stringify(binding)));
+  }
+  const pending: CpcSigningRequest[] = [];
+  function check(request: CpcSigningRequest, encoding: CpcEncoding) {
+    const response = received.get(request.writer);
+    if (!response) {
+      pending.push(request);
+      return;
+    }
+    cpcCheck(response.request === request.id, "stale request for writer " + request.writer);
+    const proof = cpcResponseBytes(response.proof, encoding);
+    // The verifier cannot change the policy or the bytes subsequently encoded.
+    cpcCheck(verify(structuredClone(request), proof.slice()) === true, "proof rejected for writer " + request.writer);
+    return proof;
+  }
+  const seals: Uint8Array[] = [];
+  const {digest, descriptor} = review;
+  for (const [writer, member] of review.members.entries()) {
+    const id = requestId(writer, digest, descriptor);
+    const proof = check({stage: "policy", id, writer, member, digest, descriptor, context}, member.encoding);
+    if (proof) seals.push(member.encoding.kind === "fixed" ? proof : cpcBytes(proof));
+  }
+  if (pending.length) return {stage: "policy" as const, review, pending};
+  const empty = new Uint8Array();
+  const extra = cpcBytes(cpcTable(cpcBytes(cpcJoin(seals)), empty, empty));
+  const candidate = cpcTable(raw, cpcTable(head, extra));
+  const resolved = reviewCpcTransition(candidate, cell, trust, decode, {kind: "assembled"});
+  cpcCheck(resolved.context === context && resolved.digest === digest, "policy changed during assembly");
+  const message = reviewResolvedLockMessage(candidate, [cell], lockHash, {kind: "secp-sighash"});
+  const walletDigest = "0x" + lockReviewHex(Uint8Array.from(message.digest));
+  const writer = widths.length;
+  const id = requestId(writer, walletDigest, message.descriptor);
+  const seal = check({stage: "wallet", id, writer, digest: walletDigest, descriptor: message.descriptor,
+    context, walletLockHash}, {kind: "fixed", bytes: 65});
+  if (!seal) return {stage: "wallet" as const, review: resolved, pending};
+  const signedHead = cpcBytes(cpcTable(cpcBytes(seal), inputType, outputType));
+  const signed = cpcTable(raw, cpcTable(signedHead, extra));
+  const final = reviewResolvedLockMessage(signed, [cell], lockHash, {kind: "secp-sighash"});
+  cpcCheck(final.digest.every((byte, index) => byte === message.digest[index]), "wallet message changed during assembly");
+  return {stage: "assembled" as const, review: resolved, pending, packed: signed};
+}

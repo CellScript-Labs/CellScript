@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {reviewCpcTransition, reviewSigningMessage} from './src/index.ts'
+import {prepareCpcSigning, reviewCpcTransition, reviewSigningMessage} from './src/index.ts'
 
 const meta = JSON.parse(readFileSync('../review.elf.meta.json'))
 const u32 = n => { const v = Buffer.alloc(4); v.writeUInt32LE(n); return v }
@@ -76,3 +76,91 @@ for (const members of [
 }
 assert.throws(() => review(b => b[0] ? decode(b) : {...decode(b),members:[fixed,framed,{...fixed,algorithm:3,key:key(9)}]}),
               /retirement/)
+
+// The verifier below is a deterministic test double. Signed node trials
+// separately verify the DER, Schnorr and recoverable wallet signatures.
+const walletLockHash = hex(reviewSigningMessage(lock, {
+  mode:{kind:'blake2b256', personalization:[...Buffer.from('ckb-default-hash')]},
+  parts:[{frame:'raw', span:{offset:0,length:lock.length}}], prefix:[], suffix:[]
+}).message.digest)
+const walletSeal = Buffer.alloc(65, 7)
+const walletHead = seal => table(vec(seal), vec(Buffer.of(4,5)), empty)
+const candidate = (b, seal = Buffer.alloc(65)) =>
+  table(raw, table(vec(walletHead(seal)), vec(table(vec(b), empty, empty))))
+const proposalTx = candidate(Buffer.alloc(2))
+const original = Buffer.from(proposalTx)
+const layout = {walletLockHash, widths:[1,1]}
+const rawProofs = [Buffer.of(1,2), Buffer.of(3), walletSeal]
+const verify = (req, bytes) => {
+  if (req.stage === 'policy') {
+    assert.deepEqual(req.member, result.members[req.writer])
+    assert.equal(req.digest, result.digest)
+  } else {
+    assert.equal(req.walletLockHash, walletLockHash)
+    assert.equal(req.writer, 2)
+  }
+  const ok = hex(bytes) === hex(rawProofs[req.writer])
+  bytes.fill(0)
+  if (req.member) req.member.encoding.kind = 'invalid'
+  return ok
+}
+const stage = (responses=[], check=verify, tx=proposalTx, settings=layout, deployment=trust) =>
+  prepareCpcSigning(tx, spent, deployment, decode, settings, responses, check)
+const response = ({writer, id}) => ({writer, request:id, proof:hex(rawProofs[writer])})
+const initial = stage()
+assert.equal(initial.stage, 'policy')
+assert.deepEqual(initial.pending.map(p => p.writer), [0,1])
+const [first, second] = initial.pending.map(response)
+assert.notEqual(first.request, second.request)
+assert.equal(initial.packed, undefined)
+const partial = stage([second])
+assert.deepEqual(partial.pending, [initial.pending[0]])
+assert.equal(partial.packed, undefined)
+const saved = JSON.stringify([second, first])
+const wallet = stage(JSON.parse(saved))
+assert.equal(wallet.stage, 'wallet')
+assert.deepEqual(wallet.review, result)
+assert.equal(wallet.packed, undefined)
+assert.deepEqual(wallet, stage([first, second]))
+const [last] = wallet.pending.map(response)
+const complete = stage([second, first, last])
+assert.equal(complete.stage, 'assembled')
+assert.deepEqual(complete.pending, [])
+assert.deepEqual(Buffer.from(complete.packed), candidate(proofs, walletSeal))
+assert.deepEqual(proposalTx, original)
+assert.deepEqual(complete, stage(JSON.parse(JSON.stringify([first, second, last]))))
+assert.throws(() => stage([last]), /before all/)
+assert.throws(() => stage([first, last, second]), /before all/)
+assert.throws(() => stage([first, first]), /repeated/)
+assert.throws(() => stage([{...second,writer:0}]), /stale/)
+assert.throws(() => stage([{...second,writer:3}]), /unknown/)
+assert.throws(() => stage([{...first,extra:0}]), /unexpected fields/)
+for (const proof of ['0x01', '0x010203', '0x01FF', '0x010g', '0102', '0x01ff\n']) {
+  assert.throws(() => stage([{...first,proof}], () => true), /invalid raw proof/)
+}
+assert.throws(() => stage([{...second,proof:'0x0100000003'}], () => true), /invalid raw proof/)
+assert.throws(() => stage([first, second, {...last,proof:hex(Buffer.alloc(64))}]), /invalid raw proof/)
+assert.throws(() => stage([first], () => Promise.resolve(true)), /proof rejected/)
+assert.throws(() => stage([first], () => {throw Error('cancelled')}), /cancelled/)
+assert.throws(() => stage([first,second,last], () => false), /proof rejected for writer 0/)
+assert.throws(() => stage([first,second,last], ({writer}) => writer !== 2), /proof rejected for writer 2/)
+assert.throws(() => stage([first], verify, proposalTx, layout, {...trust,chainId:'x'}), /stale/)
+assert.throws(() => stage([], verify, proposalTx, {...layout,walletLockHash:key(1)}), /wrong wallet Lock/)
+assert.throws(() => stage([], verify, candidate(Buffer.alloc(2), walletSeal)), /empty 65-byte/)
+assert.throws(() => stage([], verify, proposalTx, {...layout,widths:Array(32).fill(1)}), /reserve one writer/)
+assert.throws(() => stage([first], verify, candidate(Buffer.alloc(3)), {...layout,widths:[1,2]}), /stale/)
+const alternate = {...second,proof:'0x030405'}
+const shifted = stage([first,alternate], () => true)
+assert.equal(shifted.review.digest, result.digest)
+assert.notEqual(shifted.pending[0].digest, wallet.pending[0].digest)
+assert.throws(() => stage([first,alternate,last], () => true), /stale/)
+const changed = stage([first,alternate,response(shifted.pending[0])], () => true)
+assert.deepEqual(Buffer.from(changed.packed), candidate(Buffer.of(1,2,3,0,0,0,3,4,5), walletSeal))
+assert.deepEqual(proposalTx, original)
+assert.deepEqual(wallet, stage(JSON.parse(saved)))
+const badHead = table(vec(Buffer.alloc(65)), Buffer.of(1), empty)
+assert.throws(() => stage([], verify, table(raw,table(vec(badHead),vec(table(vec(Buffer.alloc(2)),empty,empty))))), /vector|truncated/)
+const alteredHead = table(vec(Buffer.alloc(65)), vec(empty), empty)
+const alteredTx = table(raw,table(vec(alteredHead),vec(table(vec(Buffer.alloc(2)),empty,empty))))
+assert.equal(stage([],verify,alteredTx).review.digest, result.digest)
+assert.throws(() => stage([first], verify, alteredTx), /stale/)

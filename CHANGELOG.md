@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+[Generated CPC signing requests](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#collecting-cpc-proofs-in-a-generated-wallet)
+support independent member responses, JSON resume and fixed or variable
+proof lengths. A wallet supplies the proof verifier. The SDK issues the
+standard Lock request only after assembling all policy approvals.
+
 [Optional DAO rates](docs/CELLSCRIPT_BYTE_ACCESS.md#reading-a-dao-rate-once)
 let authors distinguish missing input headers from a zero rate in one
 read. A `require let` variant check accepts an optional named error for a

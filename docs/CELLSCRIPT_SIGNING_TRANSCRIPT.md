@@ -855,6 +855,65 @@ uses the resolved Lock reader's transaction and Script limits. It
 does not authenticate the decoder, verify signatures, admit a bundle,
 execute Scripts or grant a writer permission to change the transaction.
 
+### Collecting CPC proofs in a generated wallet
+
+Use `prepareCpcSigning` for the unanimous transition above with one
+independently authenticated standard secp256k1 sighash Lock. Pin the
+complete Lock Script hash and check its deployed code and owner. Start
+with a 65-byte zero Lock seal in the first WitnessArgs and one zero
+reservation per policy approval in the second. The session has at most
+31 policy writers and one wallet writer. The maximum framed result must
+fit the resolved Lock reader's byte limit.
+
+```ts
+const layout = {walletLockHash, widths}
+const responses: CpcSigningResponse[] = []
+function resume() {
+  return prepareCpcSigning(proposal, spent, deployment, decodePolicy,
+                           layout, responses, verifyProof)
+}
+let stage = resume()
+for (const request of stage.pending) {
+  const proof = await authorizeAndSign(request)
+  responses.push({writer: request.writer, request: request.id, proof})
+}
+stage = resume()
+```
+
+Only dispatch independently authorized requests. Each member signs the
+CPC digest. Use the request's algorithm, key, verifier and declared proof
+encoding. Return the raw proof as lowercase `0x` hex without its length
+header. The SDK adds the u32 little-endian header where required.
+The synchronous `verifyProof(request, bytes)` callback must authenticate
+the exact signer and signature under the selected verifier contract.
+It receives copies. Only the Boolean value `true` admits a response.
+
+Keep the original proposal and the response array for resume. The array
+is JSON serializable. Restore it only alongside independently checked
+inputs and policy. Each call rebuilds the request IDs, rechecks every
+submitted proof and returns the missing requests in approval order.
+
+- `policy` exposes the missing independent member requests. Responses
+  may arrive in either order, including for two different variable widths.
+- `wallet` exposes the last writer after the SDK has framed every proof
+  and recalculated the standard Lock digest over the actual extra witness.
+  Append this 65-byte response last and resume again.
+- `assembled` returns `packed` after checking the final Lock message.
+  Check the live input again and verify every Script group on these
+  exact bytes before submitting.
+
+The coordination ID hashes the UTF-8 domain
+`cellscript-cpc-wallet-request-v1`, a zero byte and a compact JSON array
+with CKB BLAKE2b-256. In order the array contains the assurance mode,
+CPC rotation context, packed proposal hash, ordered reservation widths,
+wallet Lock hash, writer index, signing digest and message descriptor.
+The wallet index follows the last policy member. A different mode,
+proposal or reservation partition requires a new request. Replacing
+a variable proof invalidates the wallet request when its digest changes.
+Sign the specified digest only. The ID coordinates responses and confers
+no authority. A verifier failure, duplicate writer or stale response throws
+without publishing a partially written transaction.
+
 ### Reviewing CPC execution before dispatch
 
 The [execution review](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/cpc/execution.rs)
