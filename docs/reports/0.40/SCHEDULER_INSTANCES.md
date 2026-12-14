@@ -69,3 +69,19 @@ The [website provenance generator](https://github.com/CellScript-Labs/cellscript
 reads action EffectFacts and omits the retired flag. The browser summary
 does not authorize parallel execution. Consumers still need resolved
 transaction evidence and must serialize unresolved cases.
+
+## Record kind checks awaiting execution
+
+Native and browser metadata now take their record kind from
+`IrTypeKind`. The Rust public metadata fields use that enum. JSON keeps
+the two existing string values. The fixed and nested Cell builders and
+the template generator select resources only.
+
+The [native cases](../../../tests/edition_contract.rs) reject retired
+tags and object-shaped variants in both the type catalog and Molecule
+manifest. The [independent cases](../../../tests/artifact_checker/runtime_provenance.rs)
+change one or both copies of a resource tag and rebind the outer
+sidecars. A matching pair of `Struct` labels must still fail against
+the typed resource. The [builder cases](../../../tests/fixed_cell_builder.rs)
+exercise metadata-only SDK generation. These checks cover declaration
+identity. Transaction scheduling still needs resolved instance accesses.

@@ -6,9 +6,6 @@ use crate::effect_facts::{ContextSource, EffectFacts, LifecycleOperation};
 use serde_json::Value;
 
 pub(super) fn validate(metadata: &Value) -> Result<(), CheckerError> {
-    if metadata["types"].as_array().is_some_and(|types| types.iter().any(|ty| ty.get("shared_contention").is_some())) {
-        return Err(metadata_binding_error("retired resource contention field"));
-    }
     for action in metadata["actions"].as_array().ok_or_else(|| metadata_binding_error("missing actions"))? {
         if action.get("parallelizable").is_some()
             || action.get("touches_shared").is_some()

@@ -10,6 +10,12 @@ select additional checks on the same grammar. Rebuild all packages and
 artifact sidecars together for metadata 82, typed semantics v19 and
 capability registry and entailment v2. The [build plan](docs/CELLSCRIPT_PACKAGE_INSPECTION.md) uses schema v3.
 
+The Rust type catalog and Molecule manifest now use `IrTypeKind` for
+record kinds. The serialized tags remain `Resource` and `Struct`. The
+[record kind checks](docs/reports/0.40/SCHEDULER_INSTANCES.md#record-kind-checks-awaiting-execution)
+reject retired tags and declarations that disagree with typed semantics.
+The new checks await execution.
+
 Counted Cell scans can share stack slots across disjoint lifetimes.
 SourceView decoding for Cell reads uses one check to exclude header
 dependencies after tag validation. Exact reads share one four-way probe

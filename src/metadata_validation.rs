@@ -985,9 +985,9 @@ fn validate_bounded_output_plan_contract_metadata(
         .iter()
         .find(|ty| ty.name == contract.output_ty)
         .ok_or_else(|| CompileError::without_span(format!("{prefix}.bounded_output_plan output type is missing")))?;
-    if plan_type.kind != "Struct"
+    if plan_type.kind != crate::ir::IrTypeKind::Struct
         || plan_type.encoded_size != Some(contract.element_width_bytes)
-        || output_type.kind != "Resource"
+        || output_type.kind != crate::ir::IrTypeKind::Resource
         || output_type.encoded_size != Some(contract.output_width_bytes)
         || output_type.capacity_floor_shannons != Some(contract.capacity_floor_shannons)
         || output_type.identity_policy.is_some()

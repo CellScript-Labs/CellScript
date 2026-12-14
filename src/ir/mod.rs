@@ -562,10 +562,40 @@ impl IrIdentityPolicy {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "String")]
 pub enum IrTypeKind {
     Resource,
     Struct,
+}
+
+impl IrTypeKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Resource => "Resource",
+            Self::Struct => "Struct",
+        }
+    }
+
+    pub(crate) const fn semantic_name(self) -> &'static str {
+        match self {
+            Self::Resource => "resource",
+            Self::Struct => "struct",
+        }
+    }
+}
+
+// Keep the metadata tag a string. Serde's externally tagged enum format
+// also accepts a one-key object for unit variants.
+impl TryFrom<String> for IrTypeKind {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> std::result::Result<Self, Self::Error> {
+        [Self::Resource, Self::Struct]
+            .into_iter()
+            .find(|kind| kind.as_str() == value)
+            .ok_or("metadata type kind must be Resource or Struct")
+    }
 }
 
 #[derive(Debug, Clone)]

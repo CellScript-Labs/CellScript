@@ -18,7 +18,7 @@ fn browser_type_metadata(type_def: &ir::IrTypeDef, type_defs: &BTreeMap<String, 
         capacity_floor_source: None,
         type_id_hash: None,
         ckb_type_id: None,
-        kind: format!("{:?}", type_def.kind),
+        kind: type_def.kind,
         capability_set_version: ast::Capability::REGISTRY_VERSION,
         capabilities: ast::Capability::ALL
             .into_iter()

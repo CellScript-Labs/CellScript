@@ -374,6 +374,7 @@ fn check_signing_bundle_values(
     // check is the cross-machine backstop for everything else.
     validate_ra_frame_slots(record, &elf)?;
     validate_source_map(source_map, record, artifact, &elf)?;
+    validate_record_kinds(metadata, &record.typed_semantics)?;
     scheduler::validate(metadata)?;
 
     let report = CheckerReport {

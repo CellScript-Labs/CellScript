@@ -32,7 +32,7 @@ pub(super) fn type_metadata(
         capacity_floor_source: type_def.capacity_floor_shannons.map(|_| "dsl-with_capacity_floor".to_string()),
         type_id_hash,
         ckb_type_id,
-        kind: format!("{:?}", type_def.kind),
+        kind: type_def.kind,
         capability_set_version: ast::Capability::REGISTRY_VERSION,
         capabilities: ast::Capability::ALL
             .into_iter()
@@ -195,7 +195,7 @@ pub(super) fn molecule_schema_manifest_metadata(
             let schema = ty.molecule_schema.as_ref()?;
             Some(MoleculeSchemaManifestEntryMetadata {
                 type_name: ty.name.clone(),
-                kind: ty.kind.clone(),
+                kind: ty.kind,
                 layout: schema.layout.clone(),
                 fixed_size: schema.fixed_size,
                 encoded_size: ty.encoded_size,
@@ -224,7 +224,7 @@ pub(super) fn molecule_schema_manifest_metadata(
     for entry in &entries {
         canonical.push_str(&entry.type_name);
         canonical.push('|');
-        canonical.push_str(&entry.kind);
+        canonical.push_str(entry.kind.as_str());
         canonical.push('|');
         canonical.push_str(&entry.layout);
         canonical.push('|');

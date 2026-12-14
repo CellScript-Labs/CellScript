@@ -8,7 +8,24 @@ use super::{ckb_blake2b256, hex_encode, is_canonical_hash_hex, CompileMetadata, 
 use std::path::{Path, PathBuf};
 
 pub(super) fn validate_molecule_schema_metadata(metadata: &CompileMetadata) -> Result<()> {
+    // Enum layouts have their own catalog. All other declarations must
+    // agree with the kind used when deriving the executable semantics.
+    let mut kinds = std::collections::BTreeMap::new();
+    for ty in metadata.typed_semantics.types.iter().filter(|ty| ty.kind != "enum") {
+        if kinds.insert(ty.name.as_str(), ty.kind.as_str()).is_some() {
+            return Err(CompileError::without_span("duplicate type in typed semantics"));
+        }
+    }
+    if kinds.len() != metadata.types.len() {
+        return Err(CompileError::without_span("metadata record count differs from typed semantics"));
+    }
     for ty in &metadata.types {
+        if kinds.remove(ty.name.as_str()) != Some(ty.kind.semantic_name()) {
+            return Err(CompileError::without_span(format!(
+                "metadata type '{}' has a name or kind inconsistent with typed semantics",
+                ty.name
+            )));
+        }
         let Some(schema) = &ty.molecule_schema else {
             continue;
         };

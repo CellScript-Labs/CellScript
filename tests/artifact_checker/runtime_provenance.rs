@@ -889,6 +889,38 @@ pub action inspect(witness index: u64) -> u64 {
 }
 
 #[test]
+fn checked_record_kinds_survive_sidecar_rebinding() {
+    let valid = Fixture::from_source(
+        "module records;
+         pub resource Pool has store, consume { value: u64, }
+         pub action spend(input pool: Pool) { consume pool; }",
+    );
+    let definition = "/types/0";
+    let manifest = "/molecule_schema_manifest/entries/0";
+    for path in [definition, manifest] {
+        assert_eq!(valid.metadata.pointer(path).unwrap()["kind"], "Resource");
+        for (key, value) in [
+            ("kind", Value::from("Shared")),
+            ("kind", Value::from("Receipt")),
+            ("kind", Value::from("Struct")),
+            ("shared_contention", Value::Bool(false)),
+            ("shared_contention", Value::Bool(true)),
+        ] {
+            let mut changed = valid.clone();
+            changed.metadata.pointer_mut(path).unwrap()[key] = value;
+            changed.rebind_sidecars();
+            assert_code(&changed, CheckerRejectionCode::V2410MetadataBindingMismatch);
+        }
+    }
+    let mut changed = valid.clone();
+    for path in [definition, manifest] {
+        changed.metadata.pointer_mut(path).unwrap()["kind"] = Value::from("Struct");
+    }
+    changed.rebind_sidecars();
+    assert_code(&changed, CheckerRejectionCode::V2410MetadataBindingMismatch);
+}
+
+#[test]
 fn checker_binds_scheduler_template_after_sidecar_rebinding() {
     let source = r#"
 module schedule;

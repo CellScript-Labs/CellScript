@@ -92,7 +92,7 @@ fn record_width(ty: &str, definitions: &BTreeMap<&str, &TypeMetadata>) -> Option
 
 fn struct_definitions(metadata: &CompileMetadata) -> Result<BTreeMap<&str, &TypeMetadata>> {
     let mut records = BTreeMap::new();
-    for record in metadata.types.iter().filter(|ty| ty.kind == "Struct") {
+    for record in metadata.types.iter().filter(|ty| ty.kind == crate::ir::IrTypeKind::Struct) {
         if records.insert(record.name.as_str(), record).is_some() {
             return Err(invalid("fixed struct definition is ambiguous"));
         }
@@ -107,7 +107,7 @@ pub fn fixed_cell_contracts(metadata: &CompileMetadata) -> Result<BTreeMap<Strin
     let mut names = BTreeSet::new();
     let records = struct_definitions(metadata)?;
     for definition in &metadata.types {
-        if !matches!(definition.kind.as_str(), "Resource" | "Shared" | "Receipt") {
+        if definition.kind != crate::ir::IrTypeKind::Resource {
             continue;
         }
         if !names.insert(&definition.name) {

@@ -108,10 +108,7 @@ pub(crate) fn build(module: &ir::IrModule, metadata: &CompileMetadata) -> TypedS
                     .then_with(|| (fixed_layout && left.width_bytes != Some(0)).cmp(&(fixed_layout && right.width_bytes != Some(0))))
                     .then(left.name.cmp(&right.name))
             });
-            let kind = match definition.kind {
-                ir::IrTypeKind::Resource => "resource",
-                ir::IrTypeKind::Struct => "struct",
-            };
+            let kind = definition.kind.semantic_name();
             let mut capabilities =
                 definition.capabilities.iter().map(|capability| capability.as_str().to_string()).collect::<Vec<_>>();
             capabilities.sort();

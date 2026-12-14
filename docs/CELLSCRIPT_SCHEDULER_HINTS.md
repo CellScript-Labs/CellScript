@@ -14,6 +14,13 @@ pub resource Pool has store, replace {
 
 ## Compiling a template
 
+Only `Resource` declarations supply Cell templates. The native type
+catalog and Molecule manifest use the string tags `Resource` and `Struct`.
+The independent checker matches each name and kind to its typed
+declaration. A claim uses a resource with a claim target. The retired
+`Shared` and `Receipt` tags and the `shared_contention` field are invalid.
+The browser summary reports the same two kinds without scheduler authority.
+
 ```sh
 cellc scheduler-plan examples/amm_pool.cell --target-profile ckb
 ```

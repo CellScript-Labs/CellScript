@@ -1,6 +1,55 @@
 //! Typed operation, foundation, ownership and dataflow admission.
 use super::*;
 
+/// The builder and the scheduler consume the metadata record catalog.
+/// Check it independently of the hashes binding the serialized sidecars.
+pub(super) fn validate_record_kinds(metadata: &Value, typed: &TypedSemanticRecord) -> Result<(), CheckerError> {
+    let mut expected = BTreeMap::new();
+    for ty in &typed.types {
+        let kind = match ty.kind.as_str() {
+            "struct" => "Struct",
+            "resource" => "Resource",
+            "enum" => continue,
+            _ => return Err(metadata_binding_error("unknown typed declaration kind")),
+        };
+        if expected.insert(ty.name.as_str(), kind).is_some() {
+            return Err(metadata_binding_error("duplicate typed record"));
+        }
+    }
+    let mut schemas = BTreeMap::new();
+    for ty in metadata["types"].as_array().ok_or_else(|| metadata_binding_error("missing record catalog"))? {
+        let name = ty["name"].as_str().ok_or_else(|| metadata_binding_error("missing record name"))?;
+        let kind = expected.remove(name).ok_or_else(|| metadata_binding_error("unexpected or duplicate record"))?;
+        if ty["kind"] != kind || ty.get("shared_contention").is_some() {
+            return Err(metadata_binding_error("invalid record kind or retired resource contention field"));
+        }
+        if !ty["molecule_schema"].is_null() {
+            schemas.insert(name, kind);
+        }
+    }
+    if !expected.is_empty() {
+        return Err(metadata_binding_error("metadata omits a typed record"));
+    }
+    let manifest = &metadata["molecule_schema_manifest"];
+    if manifest["type_count"].as_u64() != Some(schemas.len() as u64) {
+        return Err(metadata_binding_error("Molecule schema count differs from record catalog"));
+    }
+    // Empty manifests omit the entries array.
+    if let Some(entries) = manifest.get("entries") {
+        for entry in entries.as_array().ok_or_else(|| metadata_binding_error("invalid Molecule entries"))? {
+            let name = entry["type_name"].as_str().ok_or_else(|| metadata_binding_error("missing Molecule type name"))?;
+            let kind = schemas.remove(name).ok_or_else(|| metadata_binding_error("unexpected or duplicate Molecule record"))?;
+            if entry["kind"] != kind || entry.get("shared_contention").is_some() {
+                return Err(metadata_binding_error("invalid Molecule record kind or retired resource contention field"));
+            }
+        }
+    }
+    if !schemas.is_empty() {
+        return Err(metadata_binding_error("missing Molecule record"));
+    }
+    Ok(())
+}
+
 fn validate_entry_cells(typed: &TypedSemanticRecord) -> Result<(), CheckerError> {
     let contract = &typed.foundation.entry_contract;
     let mut fixed_entries = BTreeSet::new();

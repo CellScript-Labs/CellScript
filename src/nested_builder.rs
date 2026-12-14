@@ -36,7 +36,7 @@ pub fn nested_cell_contracts(metadata: &CompileMetadata) -> Result<BTreeMap<Stri
         if !definition.fields.iter().any(|field| matches!(nested_values::parsed(&field.ty), Some(NestedType::Values(_)))) {
             continue;
         }
-        if !matches!(definition.kind.as_str(), "Resource" | "Shared" | "Receipt") {
+        if definition.kind != crate::ir::IrTypeKind::Resource {
             return Err(invalid("nested Cell fields require a resource definition"));
         }
         let schema = definition
@@ -142,7 +142,10 @@ pub fn nested_value_contract(metadata: &CompileMetadata, ty: &str) -> Result<Nes
         let name = values.element.record_name().expect("record element");
         let mut definitions = metadata.types.iter().filter(|definition| definition.name == name);
         let definition = definitions.next().ok_or_else(|| invalid("nested record definition is missing"))?;
-        if definitions.next().is_some() || definition.kind != "Struct" || !(2..=9).contains(&definition.fields.len()) {
+        if definitions.next().is_some()
+            || definition.kind != crate::ir::IrTypeKind::Struct
+            || !(2..=9).contains(&definition.fields.len())
+        {
             return Err(invalid("nested record requires one unambiguous ordinary struct with 2..=9 fields"));
         }
         let (payload, fields) = definition.fields.split_last().expect("bounded nonempty fields");

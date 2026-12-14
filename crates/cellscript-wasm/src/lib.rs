@@ -525,6 +525,21 @@ mod tests {
     }
 
     #[test]
+    fn browser_record_kinds_match_the_native_catalog() {
+        let source = "module records;
+            pub resource Pool has store { amount: u64, }
+            pub struct Quote has fixed, serializable { amount: u64, }
+            pub action observe(read pool: Pool) { require pool.amount > 0; }";
+        let result: serde_json::Value = serde_json::from_str(&compile_metadata_json(source, "2027", None)).unwrap();
+        let types = result["types"].as_array().unwrap();
+        for (name, kind) in [("Pool", "Resource"), ("Quote", "Struct")] {
+            let ty = types.iter().find(|ty| ty["name"] == name).unwrap();
+            assert_eq!(ty["kind"], kind);
+            assert!(ty.get("shared_contention").is_none());
+        }
+    }
+
+    #[test]
     fn wasm_success_returns_bounded_browser_summary() {
         let source = "module demo;\n\npub fn answer() -> u64 { return 42; }\n";
         let result: serde_json::Value = serde_json::from_str(&compile_metadata_json(source, "2027", None)).unwrap();

@@ -349,6 +349,9 @@ impl CommandExecutor {
             return Err(CompileError::without_span(
                 "select a single-entry artifact from its source package or omit --artifact with its metadata",
             ));
+        } else if args.metadata.is_some() {
+            crate::schema_metadata_validation::validate_molecule_schema_metadata(&metadata)?;
+            crate::schema_metadata_validation::validate_molecule_schema_manifest_metadata(&metadata)?;
         }
 
         let metadata_hash = hash_json_value("metadata", &metadata)?;

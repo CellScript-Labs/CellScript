@@ -1830,7 +1830,7 @@ pub action batch(input collection_before: Collection, witness recipients: [Addre
         assert_eq!(action.params[0].ty, "Snapshot");
         assert!(action.params[0].schema_pointer_abi);
         assert!(action.params[0].schema_length_abi);
-        assert_eq!(snapshot.kind, "Struct");
+        assert_eq!(snapshot.kind, crate::ir::IrTypeKind::Struct);
         assert_eq!(snapshot.encoded_size, Some(8));
         let molecule_schema = snapshot.molecule_schema.as_ref().expect("Snapshot molecule schema metadata");
         assert_eq!(molecule_schema.abi, "molecule");

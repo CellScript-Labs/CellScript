@@ -727,10 +727,11 @@ pub struct MoleculeSchemaManifestMetadata {
     pub manifest_hash: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MoleculeSchemaManifestEntryMetadata {
     pub type_name: String,
-    pub kind: String,
+    pub kind: ir::IrTypeKind,
     pub layout: String,
     pub fixed_size: usize,
     pub encoded_size: Option<usize>,
@@ -2070,7 +2071,7 @@ pub struct TypeMetadata {
     pub type_id_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ckb_type_id: Option<CkbTypeIdMetadata>,
-    pub kind: String,
+    pub kind: ir::IrTypeKind,
     #[serde(default)]
     pub capability_set_version: u32,
     pub capabilities: Vec<String>,

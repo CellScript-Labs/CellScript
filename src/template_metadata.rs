@@ -6,11 +6,8 @@ use super::{
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn template_layout_metadata(types: &[TypeMetadata]) -> Vec<TemplateLayoutMetadata> {
-    let mut layouts = types
-        .iter()
-        .filter(|ty| matches!(ty.kind.as_str(), "Resource" | "Shared" | "Receipt"))
-        .filter_map(template_layout_for_type)
-        .collect::<Vec<_>>();
+    let mut layouts =
+        types.iter().filter(|ty| ty.kind == crate::ir::IrTypeKind::Resource).filter_map(template_layout_for_type).collect::<Vec<_>>();
     layouts.sort_by(|left, right| left.type_name.cmp(&right.type_name));
     layouts
 }

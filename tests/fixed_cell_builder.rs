@@ -51,6 +51,35 @@ pub action inspect(witness terms: Terms) -> u64 { return terms.amount; }
 }
 
 #[test]
+fn generated_catalogs_reject_retagged_resources_before_emitting_typescript() {
+    let program = cellscript::compile(SOURCE, cellscript::CompileOptions::default()).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let metadata = temp.path().join("records.json");
+    for tag in ["Shared", "Receipt", "Struct"] {
+        let mut changed = serde_json::to_value(&program.metadata).unwrap();
+        for (path, key) in [("/types", "name"), ("/molecule_schema_manifest/entries", "type_name")] {
+            let rows = changed.pointer_mut(path).unwrap().as_array_mut().unwrap();
+            let packet = rows.iter_mut().find(|row| row[key] == "Packet").unwrap();
+            packet["kind"] = tag.into();
+        }
+        std::fs::write(&metadata, serde_json::to_vec(&changed).unwrap()).unwrap();
+        let sdk = temp.path().join(tag);
+        let generated = Command::new(env!("CARGO_BIN_EXE_cellc"))
+            .args(["gen-builder", "--target", "typescript", "--metadata"])
+            .arg(&metadata)
+            .arg("--output")
+            .arg(&sdk)
+            .output()
+            .unwrap();
+        assert!(!generated.status.success(), "generated SDK for {tag}");
+        let message = String::from_utf8_lossy(&generated.stderr);
+        let expected = if tag == "Struct" { "inconsistent with typed semantics" } else { "metadata type kind" };
+        assert!(message.contains(expected), "{tag}: {message}");
+        assert!(!sdk.join("src/index.ts").exists());
+    }
+}
+
+#[test]
 fn fixed_cell_codecs_match_source_order_and_reject_noncanonical_or_unsupported_inputs() {
     let metadata = cellscript::compile_metadata(SOURCE, cellscript::CellScriptEdition::Edition2027, None).unwrap();
     let fields = BTreeMap::from([

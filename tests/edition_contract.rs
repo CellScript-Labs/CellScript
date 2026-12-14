@@ -109,6 +109,41 @@ fn removed_declarations_are_not_accepted_as_aliases() {
 }
 
 #[test]
+fn record_kinds_are_closed_in_native_metadata_and_the_schema_manifest() {
+    use cellscript::ir::IrTypeKind;
+    let result = cellscript::compile(
+        "module records;
+         pub resource Pool has store { amount: u64, }
+         pub struct Quote has fixed, serializable { amount: u64, }
+         pub action observe(read pool: Pool) { require pool.amount > 0; }",
+        CompileOptions::default(),
+    )
+    .unwrap();
+    result.validate().unwrap();
+    let metadata = serde_json::to_value(&result.metadata).unwrap();
+    for (catalog, key) in [("types", "name"), ("molecule_schema_manifest/entries", "type_name")] {
+        let rows = metadata.pointer(&format!("/{catalog}")).unwrap().as_array().unwrap();
+        let pool = rows.iter().position(|row| row[key] == "Pool").unwrap();
+        assert_eq!(rows[pool]["kind"], "Resource");
+        assert!(rows.iter().any(|row| row[key] == "Quote" && row["kind"] == "Struct"));
+        for tag in [
+            serde_json::json!("Shared"),
+            serde_json::json!("Receipt"),
+            serde_json::json!("resource"),
+            serde_json::json!({"Resource":null}),
+        ] {
+            let mut stale = metadata.clone();
+            *stale.pointer_mut(&format!("/{catalog}/{pool}/kind")).unwrap() = tag;
+            assert!(serde_json::from_value::<cellscript::CompileMetadata>(stale).is_err());
+        }
+    }
+    let mut changed = result.metadata.clone();
+    changed.types.iter_mut().find(|ty| ty.name == "Pool").unwrap().kind = IrTypeKind::Struct;
+    changed.molecule_schema_manifest.entries.iter_mut().find(|ty| ty.type_name == "Pool").unwrap().kind = IrTypeKind::Struct;
+    assert!(cellscript::validate_compile_metadata(&changed, result.artifact_format).is_err());
+}
+
+#[test]
 fn resource_policy_and_visibility_have_independent_contracts() {
     let source = r#"module modern;
         pub resource Token has store { amount:u64, }
