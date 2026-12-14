@@ -654,6 +654,60 @@ that selects signers by proof requires its own execution evidence.
 Multiple nested decisions, discovery of unlisted writers and imports
 between conditional sessions are outside this interface.
 
+#### Execution review after the first proof
+
+[`ProofSession::review_type`](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/proof/execution.rs)
+checks a Type with one packed hash followed by one hex4 verifier call
+per member, in writer order. An optional final standard secp256k1
+wallet must cover every policy seal in extra witnesses. The existing
+unanimous CPC transition has a different call sequence and retains its
+own execution review.
+
+The application supplies an authenticated Type Script, its loaded code,
+the independently admitted program and the prepared bundle's signing
+sites. Resolve a `ProofCall` for each Type writer using the verified
+proof and the deployed policy. The first member identifies the key
+that supplied the common proof. Later members must match the individual
+writer identities. The observer cannot choose the sites. The SDK
+repeats the decision after observation.
+
+* `Approval` checks a ready policy writer after an exact prefix of
+  approvals. Its fixed zero placeholder must reach the expected child
+  and the group must return the predetermined rejection code. A
+  variable-length seal needs its own protocol-specific probe.
+* `Wallet` checks the successful Type on the candidate about to be
+  signed by the wallet.
+* `Signed` checks the successful Type on the complete candidate.
+  Call `finish()` to verify all active Script groups. A Type trace
+  alone conveys no authorization, chain inclusion or finality.
+
+Feed every root instruction to `ProofTrace::step` and every successful
+child load to `ProofTrace::child` with the actual ELF and unmodified
+loader arguments. The observer must identify the deployed group, cover
+the entire VM execution and compare with the ordinary Script verifier.
+The SDK checks the verifier hash and exact lower-case hex encodings of
+the algorithm byte, decoded seal, digest and 20-byte key identifier.
+Child loads must follow each completed hash in sequence. Ignoring an
+observer error, dropping a call or retaining the trace fails review.
+
+The [fixture](../tests/support/proof_routes.rs) builds a separate
+[policy Type](../tests/support/proof_routes.cell.in). Its 288-byte
+packet contains three 96-byte BIP340 slots. The first key selects
+the approval domain and whether a third signature is mandatory.
+The single-approval branch requires the unused slot to be zero.
+The fixture compares final transaction bytes across both builder
+modes and swaps extra witnesses under a stale wallet signature.
+An isolated Type replay checks the last slot independently of the
+wallet. These are pending controls, with no new execution result.
+
+The VM case uses the [pinned Co-Build child](https://github.com/CellScript-Labs/cellscript-cobuild/tree/8ddf689c29bc03e29772634fa0f367fe4e5c139d/research/framed-cpc/verifier).
+Set `CELLSCRIPT_CPC_VERIFIER_ELF` to the release `cpc-verifier` built
+for `riscv64imac-unknown-none-elf` with the locked manifest and Rust
+1.97.1. The fixture pins the CKB data hash
+`1f55dc1cee96cfee4022a0ce9a6808c4d6056c460625b6f009a529d3c872f1f3`.
+The focused case is selected by
+`cargo test --locked -p cellscript --test frozen_interface proof_routes:: -- --include-ignored`.
+
 ### Resolved Lock writers
 
 Session identity uses `cellscript-signing-session-v7`. Rebuild preparations

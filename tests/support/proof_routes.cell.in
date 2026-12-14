@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: MIT
+// The test binds these key identities and the verifier before compilation.
+module app;
+
+error PolicyError {
+    Layout = 111,
+    Owner = 112,
+    Signature = 113,
+    Unused = 114,
+}
+
+struct Approval has fixed, serializable {
+    public_key: Hash,
+    r: Hash,
+    s: Hash,
+}
+struct Packet has fixed, serializable {
+    proof: Approval,
+    approval: Approval,
+    joint: Approval,
+}
+const WIDTH: u64 = encoded_size::<Approval>();
+const TOTAL: u64 = encoded_size::<Packet>();
+
+fn authenticate(seal: Approval, message: Hash, owner: Hash) -> bool {
+    let mut payload: Vec<u8> = Vec::new();
+    payload.push(7 as u8);
+    payload.extend_from_slice(seal.public_key.0);
+    payload.extend_from_slice(seal.r.0);
+    payload.extend_from_slice(seal.s.0);
+    payload.extend_from_slice(message.0);
+    let id = owner.0;
+    for i in 0..20 { payload.push(id[i]); }
+    require ckb::trusted_spawn_wait_cell_dep_hex4(1, VERIFIER, payload, 1, WIDTH, 32, 20)
+        else PolicyError::Signature;
+    return true;
+}
+
+pub action verify() {
+    let slot = source::input(1);
+    require witness::count() == 2 && witness::size(slot) == TOTAL + 20 else PolicyError::Layout;
+    let field = witness::bounded_lock(slot, TOTAL);
+    require field.size == TOTAL else PolicyError::Layout;
+
+    let first = witness::view_at::<Packet>(field, 0).proof;
+    let root = first.public_key;
+    let joint = root == JOINT_KEY;
+    require joint || root == SINGLE_KEY else PolicyError::Owner;
+    let proof = ckb::transaction_blake2b_personalized(
+        [(12, ckb::transaction_u32_le(8) - 12)], b"", b"", b"proof-v1",
+    );
+    let signer = if joint { JOINT_OWNER } else { SINGLE_OWNER };
+    require authenticate(first, proof, signer);
+    let start = ckb::transaction_u32_le(0) - TOTAL;
+    if joint {
+        let approval = ckb::transaction_blake2b_personalized(
+            [(12, ckb::transaction_u32_le(8) - 12), (start, 96)], b"", b"", b"joint-v1",
+        );
+        require authenticate(witness::view_at::<Packet>(field, 0).approval, approval, APPROVER);
+        let extra = ckb::transaction_blake2b_personalized(
+            [(12, ckb::transaction_u32_le(8) - 12), (start, 96), (start + 96, 96)], b"", b"", b"extra-v1",
+        );
+        require authenticate(witness::view_at::<Packet>(field, 0).joint, extra, COSIGNER);
+    } else {
+        let unused = witness::view_at::<Packet>(field, 0).joint;
+        require unused.public_key == Hash::zero() && unused.r == Hash::zero() && unused.s == Hash::zero()
+            else PolicyError::Unused;
+        let approval = ckb::transaction_blake2b_personalized(
+            [(12, ckb::transaction_u32_le(8) - 12), (start, 96)], b"", b"", b"single-v1",
+        );
+        require authenticate(witness::view_at::<Packet>(field, 0).approval, approval, APPROVER);
+    }
+}

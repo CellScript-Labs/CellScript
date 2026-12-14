@@ -227,6 +227,16 @@ impl Capture {
         Ok(())
     }
 
+    /// A verifier load must occur between complete hash operations. This
+    /// count establishes event order only. Finish still checks every input,
+    /// call site, digest and transaction byte.
+    pub fn completed_at_boundary(&self) -> Result<usize, CheckerError> {
+        if self.failed || self.pending.is_some() {
+            return Err(mismatch("verifier invocation outside a signing operation boundary"));
+        }
+        Ok(self.completed.len())
+    }
+
     /// Require exact SDK operation order, input identity and independently
     /// reconstructed digests. No empty or interrupted observation can pass.
     pub fn finish(self, packed: &[u8], expected: &[Expected<'_>]) -> Result<Review, CheckerError> {

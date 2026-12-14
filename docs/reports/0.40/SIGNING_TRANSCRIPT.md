@@ -740,5 +740,9 @@ separate execution review. The two-caller trial held both fixed.
 The [proof-dependent host coordinator](../../CELLSCRIPT_SIGNING_TRANSCRIPT.md#proof-dependent-signing)
 adds a single decision over preauthorized plans. Its ECDSA controls
 await execution and do not expand the CPC deployment evidence.
+The separate [conditional Type fixture](../../CELLSCRIPT_SIGNING_TRANSCRIPT.md#execution-review-after-the-first-proof)
+targets two BIP340 paths and an ordinary wallet. Its independent VM,
+child argument and signed-byte comparisons are pending. It supplies
+no pinned-node result.
 Repeat the assurance checks whenever a deployment's executable changes.
 Full backend acceptance and ABI approval remain open.

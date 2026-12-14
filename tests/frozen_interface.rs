@@ -7,6 +7,8 @@ mod common;
 mod instance_document;
 #[path = "support/instance_pool.rs"]
 mod instance_pool;
+#[path = "support/proof_routes.rs"]
+mod proof_routes;
 use camino::Utf8Path;
 use cellscript::package::frozen_interface::{
     compile_module, compile_ordinary_module, freeze_module_catalog, EntrySelection, FrozenPackageModule,
@@ -237,19 +239,57 @@ fn frozen_context_limits_the_selected_environment_closure() {
     }
 }
 
-#[test]
-fn compiled_and_independent_bundles_produce_the_same_signed_transaction() {
-    use ckb_sdk::{
-        traits::{OffchainTransactionDependencyProvider, SecpCkbRawKeySigner},
-        types::ScriptId,
-        unlock::{ScriptUnlocker, SecpSighashScriptSigner, SecpSighashUnlocker},
-        SECP256K1,
-    };
-    use ckb_testtool::ckb_types::{bytes::Bytes, core::ScriptHashType, packed, prelude::*};
+struct WalletBundles {
+    context: ckb_testtool::context::Context,
+    source: cellscript::package::frozen_interface::FrozenCompiledModule,
+    checked: FrozenPackageModule,
+    app_dep: ckb_types::packed::OutPoint,
+    input: ckb_types::packed::OutPoint,
+    input_cell: ckb_types::packed::CellOutput,
+    tx: ckb_types::core::TransactionView,
+    evidence: cellscript_ckb_adapter::ProtocolBundleMaterializationEvidence,
+    independent_tx: ckb_types::core::TransactionView,
+    independent_evidence: cellscript_ckb_adapter::ProtocolBundleMaterializationEvidence,
+    report: Value,
+    independent_manifest: Value,
+}
 
-    let directory = tempfile::tempdir().unwrap();
-    let root = directory.path();
-    package(&root.join("app"), "app", "module app; pub action verify() { require true; }", "");
+impl WalletBundles {
+    fn ready(
+        &self,
+        tx: &ckb_types::core::TransactionView,
+        evidence: &cellscript_ckb_adapter::ProtocolBundleMaterializationEvidence,
+    ) -> cellscript_ckb_adapter::ProtocolBundleReadyToSignEvidence {
+        use ckb_types::bytes::Bytes;
+        let (chain_id, genesis_hash) = self.source.deployment_network();
+        let live_cells = [(self.input_cell.clone(), Bytes::new())];
+        let live = cellscript_ckb_adapter::protocol_bundle_live_resolution_evidence(tx, evidence, chain_id, genesis_hash, &live_cells)
+            .unwrap();
+        let (code_output, code_data) = self.context.get_cell(&self.app_dep).unwrap();
+        let resolved = cellscript_ckb_adapter::protocol_bundle_dependency_resolution_evidence(
+            tx,
+            evidence,
+            &live,
+            &[cellscript_ckb_adapter::ProtocolBundleCellDepObservation {
+                transaction_cell_dep_index: 0,
+                root: cellscript_ckb_adapter::ProtocolBundleLiveCellObservation {
+                    out_point: self.app_dep.clone(),
+                    output: code_output,
+                    data: code_data,
+                },
+                dep_group_members: vec![],
+            }],
+        )
+        .unwrap();
+        cellscript_ckb_adapter::protocol_bundle_ready_to_sign_evidence(tx, evidence, &live, &resolved).unwrap()
+    }
+}
+
+fn wallet_bundles(root: &Path, app: &str, child: Option<&[u8]>) -> WalletBundles {
+    use ckb_sdk::SECP256K1;
+    use ckb_types::{bytes::Bytes, core::ScriptHashType, packed, prelude::*};
+
+    package(&root.join("app"), "app", app, "");
     lock(&root.join("app"));
     let source = compile_ordinary_module(
         Utf8Path::from_path(&root.join("app")).unwrap(),
@@ -298,7 +338,7 @@ fn compiled_and_independent_bundles_produce_the_same_signed_transaction() {
     let input = context.create_cell(input_cell.clone(), Bytes::new());
     let dep = |point_value: &packed::OutPoint| serde_json::json!({"out_point":point(point_value),"dep_type":"code"});
     let lock_bytes = [0u8; 65];
-    let manifest = serde_json::json!({
+    let mut manifest = serde_json::json!({
         "schema":"cellscript-protocol-bundle-input-v1","network":network,
         "artifacts":[{
             "id":"app","package_coordinate":source.package_coordinate(),"lock_node_id":source.lock_node_identity(),
@@ -320,6 +360,14 @@ fn compiled_and_independent_bundles_produce_the_same_signed_transaction() {
             "fee_policy_hash":format!("0x{}","02".repeat(32)),"change_policy_hash":format!("0x{}","03".repeat(32))
         }
     });
+    if let Some(child) = child {
+        let child_dep = context.deploy_cell(Bytes::copy_from_slice(child));
+        manifest["transaction"]["cell_deps"].as_array_mut().unwrap().insert(1, dep(&child_dep));
+        let reserved = [0u8; 288];
+        manifest["transaction"]["witnesses"].as_array_mut().unwrap().push(serde_json::json!({
+            "lock":hex(&cellscript::ckb_blake2b256(&reserved)), "lock_bytes":hex(&reserved),
+        }));
+    }
     let path = root.join("bundle.json");
     std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
     assert!(cellscript::protocol_bundle::check_protocol_bundle_file(&path).is_err());
@@ -376,7 +424,46 @@ fn compiled_and_independent_bundles_produce_the_same_signed_transaction() {
         cellscript_ckb_adapter::materialize_protocol_bundle_report(&serde_json::to_vec(&independent_report).unwrap()).unwrap();
     assert_eq!(independent_evidence.artifact_assurance, "independent");
     assert_eq!(tx.data().as_slice(), independent_tx.data().as_slice());
+    WalletBundles {
+        context,
+        source,
+        checked: independent,
+        app_dep,
+        input,
+        input_cell,
+        tx,
+        evidence,
+        independent_tx,
+        independent_evidence,
+        report,
+        independent_manifest,
+    }
+}
 
+#[test]
+fn compiled_and_independent_bundles_produce_the_same_signed_transaction() {
+    use ckb_sdk::{
+        traits::{OffchainTransactionDependencyProvider, SecpCkbRawKeySigner},
+        types::ScriptId,
+        unlock::{ScriptUnlocker, SecpSighashScriptSigner, SecpSighashUnlocker},
+    };
+    use ckb_testtool::ckb_types::{bytes::Bytes, core::ScriptHashType, prelude::*};
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let bundle = wallet_bundles(root, "module app; pub action verify() { require true; }", None);
+    let path = root.join("bundle.json");
+    let hex = |bytes: &[u8]| format!("0x{}", cellscript_artifact_checker::hex_encode(bytes));
+    let metadata = serde_json::to_vec(bundle.source.metadata()).unwrap();
+    let report = bundle.report.clone();
+    let expected_hash = report["bundle_hash"].as_str().unwrap();
+    let independent_manifest = &bundle.independent_manifest;
+    let input = &bundle.input;
+    let input_cell = &bundle.input_cell;
+    let lock_script = input_cell.lock();
+    let context = &bundle.context;
+    let tx = &bundle.tx;
+    let secret = secp256k1::SecretKey::from_slice(&[0x37; 32]).unwrap();
     let provider = OffchainTransactionDependencyProvider {
         tx_tip_num_map: Default::default(),
         txs: Default::default(),
@@ -389,34 +476,15 @@ fn compiled_and_independent_bundles_produce_the_same_signed_transaction() {
     )]);
     let sign = |tx: &ckb_testtool::ckb_types::core::TransactionView,
                 evidence: &cellscript_ckb_adapter::ProtocolBundleMaterializationEvidence| {
-        let live_cells = [(input_cell.clone(), Bytes::new())];
-        let live = cellscript_ckb_adapter::protocol_bundle_live_resolution_evidence(tx, evidence, chain_id, genesis_hash, &live_cells)
-            .unwrap();
-        let (code_output, code_data) = context.get_cell(&app_dep).unwrap();
-        let resolved = cellscript_ckb_adapter::protocol_bundle_dependency_resolution_evidence(
-            tx,
-            evidence,
-            &live,
-            &[cellscript_ckb_adapter::ProtocolBundleCellDepObservation {
-                transaction_cell_dep_index: 0,
-                root: cellscript_ckb_adapter::ProtocolBundleLiveCellObservation {
-                    out_point: app_dep.clone(),
-                    output: code_output,
-                    data: code_data,
-                },
-                dep_group_members: vec![],
-            }],
-        )
-        .unwrap();
-        let ready = cellscript_ckb_adapter::protocol_bundle_ready_to_sign_evidence(tx, evidence, &live, &resolved).unwrap();
+        let ready = bundle.ready(tx, evidence);
         cellscript_ckb_adapter::unlock_protocol_bundle_transaction(tx, &ready, &provider, &unlockers).unwrap()
     };
-    let (signed, signing) = sign(&tx, &evidence);
-    let (independent_signed, independent_signing) = sign(&independent_tx, &independent_evidence);
+    let (signed, signing) = sign(tx, &bundle.evidence);
+    let (independent_signed, independent_signing) = sign(&bundle.independent_tx, &bundle.independent_evidence);
     assert_eq!(signing.artifact_assurance, "compiled-source");
     assert_eq!(independent_signing.artifact_assurance, "independent");
     assert_eq!(signed.data().as_slice(), independent_signed.data().as_slice());
-    assert!(context.verify_tx(&tx, 3_000_000).is_err());
+    assert!(context.verify_tx(tx, 3_000_000).is_err());
     let cycles = context.verify_tx(&signed, 3_000_000).unwrap();
     assert!(cycles > 0);
     assert_eq!(context.verify_tx(&independent_signed, 3_000_000).unwrap(), cycles);

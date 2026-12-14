@@ -9,6 +9,9 @@ use anyhow::{ensure, Context, Result};
 use ckb_types::{core::TransactionView, prelude::*};
 use std::collections::BTreeSet;
 
+mod execution;
+pub use execution::{ProofCall, ProofDeployment, ProofExecution, ProofStage, ProofTrace};
+
 const PROOF_DOMAIN: &str = "cellscript-signing-proof-routes-v1";
 const ROUTE_DOMAIN: &str = "cellscript-signing-selected-route-v1";
 const MAX_ROUTES: usize = 32;

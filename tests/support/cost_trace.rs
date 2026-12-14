@@ -139,7 +139,17 @@ impl DefaultMachineRunner for ObservedMachine {
         metadata: &ProgramMetadata,
         args: impl ExactSizeIterator<Item = Result<Bytes, Error>>,
     ) -> Result<u64, Error> {
+        let observe_child = self.id != 0 && CHILD_OBSERVER.with(|slot| slot.borrow().is_some());
+        let mut argv = Vec::new();
+        let args = args.inspect(|arg| {
+            if observe_child && let Ok(bytes) = arg {
+                argv.push(bytes.clone());
+            }
+        });
         let bytes = self.machine.load_program_with_metadata(program, metadata, args)?;
+        if observe_child {
+            CHILD_OBSERVER.with(|slot| slot.borrow_mut().as_mut().expect("installed child observer")(program, &argv));
+        }
         if self.loaded || self.traces.lock().unwrap().contains_key(&(self.id, self.generation)) {
             self.generation += 1;
         }
@@ -221,8 +231,28 @@ impl DefaultMachineRunner for ObservedMachine {
 }
 
 type RootObserver = Box<dyn FnMut(&mut DefaultMachine<Core>, u64)>;
+type ChildObserver = Box<dyn FnMut(&[u8], &[Bytes])>;
 thread_local! {
     static ROOT_OBSERVER: RefCell<Option<RootObserver>> = const { RefCell::new(None) };
+    static CHILD_OBSERVER: RefCell<Option<ChildObserver>> = const { RefCell::new(None) };
+}
+
+/// Observe actual child loads and unmodified loader arguments on the same
+/// thread as root instruction replay. Do not substitute a planned argv.
+#[allow(dead_code)]
+pub(super) fn with_child_observer<T>(observer: ChildObserver, replay: impl FnOnce() -> T) -> T {
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            CHILD_OBSERVER.with(|slot| slot.take());
+        }
+    }
+    CHILD_OBSERVER.with(|slot| {
+        assert!(slot.borrow().is_none());
+        slot.replace(Some(observer));
+    });
+    let _clear = Clear;
+    replay()
 }
 
 /// The hook only sees the original root generation. Callers must also
