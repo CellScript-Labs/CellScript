@@ -1,0 +1,70 @@
+# Batch witness acceptance on Authoring v17
+
+Issues #149, #150 and #155 share one [executable comparison](../../../tests/support/finance_batch_wire.rs).
+**Execution is pending.** The [finance reader](../../../examples/finance/concentrated-batch/src/lib.cell)
+and the business entry points remain unchanged. Migration requires a
+successful comparison of both layouts and a review of the measured costs.
+
+## Layout and interpretation
+
+The [Ordered encoder](../../../examples/finance_client/concentrated_ordered_batch.rs)
+and [Multi encoder](../../../examples/finance_client/concentrated_multi_batch.rs)
+supply the donation rows. A third fixture gives each word a distinct
+value with its high bit set. The reader starts three bytes into the
+witness so a mistaken absolute offset or alignment assumption is visible.
+
+| Field | Offset in row | Encoded bytes | Business value |
+| --- | ---: | ---: | --- |
+| kind, owner, selector, recipient | 0, 8, 16, 24 | 8 each | u64 |
+| amount, bound | 32, 40 | 8 each | explicit widening to u128 |
+| price_limit | 48 | 16 | u128, low word first |
+| closing_tick, steps, gross, payout | 64, 72, 80, 88 | 8 each | u64 |
+| pool in Multi only | 96 | 8 | u64 |
+
+The two compile-time widths must agree with 96 and 104 and the SDK row
+constants. A dynamic collection or borrowed witness has no static packed
+extent. The [grammar](../../CELLSCRIPT_AUTHORING_GRAMMAR.md#packed-witness-fields)
+defines the fixed record boundary and the explicit length guard.
+
+## First failure
+
+Use an invalid first word and vary only the length. The expected outcomes
+below belong to the fixture. Error 112 identifies the business predicate.
+A short word terminates inside the reader with `SyscallFailed`. Offsets
+in the table are relative to the row.
+
+| Available bytes | Select kind | Select operation | Decode Multi |
+| ---: | --- | --- | --- |
+| 8 | 112 | short at 8 | short at 8 |
+| 48 | 112 | short at 48 | short at 48 |
+| 56 | 112 | short at 56 | short at 56 |
+| 96 | 112 | 112 | short at 96 |
+| 104 | 112 | 112 | 112 |
+
+A separate guarded path maps an insufficient amount or price extent to
+111. At 40 bytes an invalid amount must still return 112 before the price
+guard. A complete following WitnessArgs field cannot extend a short lock.
+
+## Required observations
+
+Run the focused suite with `cargo test --locked -p cellscript --test finance_concentrated_pool finance_batch_wire -- --nocapture`.
+Inspect the independently checked bundle and the Type VM replay for both
+normal compilation and disabled optimizations.
+
+* Compare each actual witness load's source, index, offset, length reply,
+  status and copied bytes against the input. Cache prefetch may include
+  bytes beyond the selected field. Match every returned word to a prior
+  window and the original witness bytes.
+* Truncate each word to zero and seven available bytes. Require the
+  expected successful prefix and exactly one additional attempted word.
+  At VM exit, that word must still be pending and the last load must have
+  returned fewer than eight bytes at its offset.
+* Match the transaction exit to the selected group's exit and the stepped
+  cycle total to the ordinary group measurement. The handwritten wire
+  control requires equal cycles, instructions, peak stack, load windows
+  and ELF length. Against the existing finance helper, normal compilation
+  must preserve logical reads and first failure without increasing cycles,
+  instructions, peak stack, witness loads or copied bytes.
+
+These checks concern the isolated operation reader. They cannot establish
+the cost or behavior of an entire settlement transaction.

@@ -41,6 +41,8 @@ same field path on `wire::fits_at::<T>(size, base)` and
 `witness::view_at::<T>(view, base)` to map a short field before its
 exact read. A later field can be checked after earlier business rules.
 Use `witness::decode_at::<T>(view, base)` for an ordered full decode.
+The [Batch acceptance cases](reports/0.40/BATCH_WIRE.md) distinguish
+field reads, nested record reads and full decodes on short inputs.
 
 ### Reading a DAO rate once
 

@@ -4,7 +4,10 @@ use super::{
     concentrated_multi_batch as multi, concentrated_ordered_batch as ordered, price_at_tick, FundingChange, PoolBalances,
     RangeLiquidityChange, TickIndex, TickRange,
 };
-use cellscript::{CompileOptions, CompileResult, CompilerDiagnostics, ExecutableSurfacePolicy};
+use cellscript::{
+    ckb_abi::syscall, runtime_errors::CellScriptRuntimeError, CompileOptions, CompileResult, CompilerDiagnostics,
+    ExecutableSurfacePolicy,
+};
 use ckb_testtool::{
     ckb_script::ScriptGroupType,
     ckb_types::{bytes::Bytes, packed, prelude::*},
@@ -168,6 +171,9 @@ struct Reads {
     words: Vec<u64>,
     requests: usize,
     windows: Vec<WitnessWindow>,
+    // EXIT while a reader is active distinguishes an exact read failure
+    // from a later policy check with the same numeric status.
+    termination: Option<(i8, Option<u64>)>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -187,7 +193,29 @@ impl WitnessWindow {
     }
 }
 
-fn observe(result: &CompileResult, row: &[u8], offsets: &[u64]) -> (Reads, u64, u64, u64) {
+#[derive(Clone, Copy)]
+enum Outcome {
+    Returned(i8),
+    ShortWord(u64),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct PathObservation {
+    reads: Reads,
+    cycles: u64,
+    instructions: u64,
+    stack: u64,
+}
+
+fn observe(result: &CompileResult, row: &[u8], offsets: &[u64]) -> PathObservation {
+    observe_path(result, row, offsets, Outcome::Returned(0))
+}
+
+fn observe_path(result: &CompileResult, row: &[u8], offsets: &[u64], outcome: Outcome) -> PathObservation {
+    let (exit, failed) = match outcome {
+        Outcome::Returned(status) => (status, None),
+        Outcome::ShortWord(offset) => (i8::try_from(CellScriptRuntimeError::SyscallFailed.code()).unwrap(), Some(offset)),
+    };
     let entry = result
         .verified_lowering_record
         .as_ref()
@@ -220,7 +248,7 @@ fn observe(result: &CompileResult, row: &[u8], offsets: &[u64]) -> (Reads, u64, 
                         let bytes = vm.memory_mut().load_bytes(length, 8).unwrap();
                         let remaining = u64::from_le_bytes(bytes.as_ref().try_into().unwrap());
                         let start_index = usize::try_from(start).unwrap();
-                        let tail = &witness[start_index..];
+                        let tail = &witness[start_index.min(witness.len())..];
                         assert_eq!(remaining, tail.len() as u64);
                         let window = WitnessWindow { start, requested, remaining };
                         if window.copied() > 0 {
@@ -245,7 +273,14 @@ fn observe(result: &CompileResult, row: &[u8], offsets: &[u64]) -> (Reads, u64, 
                         assert!(pending_word.replace((regs[1], regs[11])).is_none());
                         log.borrow_mut().offsets.push(regs[11]);
                     }
-                    if regs[17] == 2074 && vm.memory_mut().load_bytes(pc, 4).unwrap().as_ref() == 0x73u32.to_le_bytes() {
+                    if matches!(regs[17], syscall::LOAD_WITNESS | syscall::EXIT)
+                        && vm.memory_mut().load_bytes(pc, 4).unwrap().as_ref() == 0x73u32.to_le_bytes()
+                    {
+                        if regs[17] == syscall::EXIT {
+                            let termination = (regs[10] as i8, pending_word.map(|(_, offset)| offset));
+                            assert!(log.borrow_mut().termination.replace(termination).is_none());
+                            return;
+                        }
                         assert_eq!((regs[14], regs[13]), (1, 0), "absolute input zero");
                         let bytes = vm.memory_mut().load_bytes(regs[11], 8).unwrap();
                         let count = u64::from_le_bytes(bytes.as_ref().try_into().unwrap());
@@ -257,19 +292,71 @@ fn observe(result: &CompileResult, row: &[u8], offsets: &[u64]) -> (Reads, u64, 
             )
         },
     );
-    assert_eq!(execution.exit_code, 0);
+    assert_eq!(execution.exit_code, i64::from(exit));
     assert_eq!(trace.status, "measured", "{:?}", trace.unavailable_reason);
-    assert_eq!(trace.exit_code, Some(0));
+    assert_eq!(trace.exit_code, Some(exit));
     assert_eq!(trace.authoritative_cycles, trace.stepped_cycles);
     assert_eq!(trace.vms.len(), 1);
     let root = &trace.vms[0];
     assert_eq!(root.program_sha256, hex::encode(Sha256::digest(&result.artifact_bytes)));
     let reads = Rc::into_inner(reads).unwrap().into_inner();
-    assert_eq!(reads.offsets, offsets);
+    assert_eq!(reads.termination, Some((exit, failed)));
+    assert!(reads.offsets.iter().copied().eq(offsets.iter().copied().chain(failed)), "{reads:?}");
     assert_eq!(reads.words.len(), offsets.len());
     assert!(!reads.windows.is_empty());
+    if let Some(start) = failed {
+        let window = reads.windows.last().expect("short word requires an attempted load");
+        assert_eq!(window.start, start);
+        assert!(window.requested >= 8 && window.remaining < 8);
+        assert!(!reads.windows.iter().any(|window| window.covers_word(start)));
+    }
     assert_eq!(reads.requests, reads.windows.len());
-    (reads, trace.authoritative_cycles.unwrap(), root.instructions.values().sum(), root.observed_stack_bytes)
+    assert_eq!(root.syscalls.get(&syscall::LOAD_WITNESS).copied().unwrap_or_default(), reads.requests as u64);
+    assert_eq!(root.syscalls.get(&syscall::EXIT), Some(&1));
+    PathObservation {
+        reads,
+        cycles: trace.authoritative_cycles.unwrap(),
+        instructions: root.instructions.values().sum(),
+        stack: root.observed_stack_bytes,
+    }
+}
+
+// The finance helper has an extra call for the two price limbs. A direct
+// projection can eliminate it. Compare returned values and logical order
+// exactly, and allow fewer loads and lower cost in the shipping compiler.
+fn compare_business(before: &PathObservation, after: &PathObservation, diagnostics: CompilerDiagnostics) {
+    assert_eq!(before.reads.offsets, after.reads.offsets);
+    assert_eq!(before.reads.words, after.reads.words);
+    assert_eq!(before.reads.termination, after.reads.termination);
+    if diagnostics == CompilerDiagnostics::default() {
+        let bytes = |reads: &Reads| reads.windows.iter().map(WitnessWindow::copied).sum::<u64>();
+        assert!(
+            after.reads.requests <= before.reads.requests
+                && bytes(&after.reads) <= bytes(&before.reads)
+                && after.cycles <= before.cycles
+                && after.instructions <= before.instructions
+                && after.stack <= before.stack,
+            "finance {before:?}, projected {after:?}"
+        );
+    }
+}
+
+fn compare_short_words(
+    original: &CompileResult,
+    typed: &CompileResult,
+    row: &[u8],
+    offsets: &[u64],
+    compare: impl Fn(&PathObservation, &PathObservation),
+) {
+    for (index, offset) in offsets.iter().copied().enumerate() {
+        // Exactly absent and one byte short. In particular, a complete
+        // Ordered record is missing precisely the final Multi pool word.
+        for available in [0, 7] {
+            let prefix = &row[..index * 8 + available];
+            let read = |result| observe_path(result, prefix, &offsets[..index], Outcome::ShortWord(offset));
+            compare(&read(original), &read(typed));
+        }
+    }
 }
 
 fn check_row(row: &[u8], manual: bool) -> String {
@@ -388,18 +475,16 @@ fn business_conversion_matches_the_finance_reader() {
             let projected = business_reader(&row, true, diagnostics);
             let before = observe(&original, &row, &offsets);
             let after = observe(&projected, &row, &offsets);
-            assert_eq!(before.0, after.0);
+            compare_business(&before, &after, diagnostics);
             eprintln!(
                 "wire {} bytes {diagnostics}, finance vs projected (reads, cycles, instructions, stack) {before:?} {after:?}, ELF {} {}",
                 row.len(),
                 original.artifact_bytes.len(),
                 projected.artifact_bytes.len(),
             );
-            for end in (7..row.len()).step_by(8) {
-                let first = exit(&original, &row[..end]);
-                assert_ne!(first, 0);
-                assert_eq!(first, exit(&projected, &row[..end]), "length {end}");
-            }
+            compare_short_words(&original, &projected, &row, &offsets, |before, after| {
+                compare_business(before, after, diagnostics);
+            });
         }
     }
 }
@@ -420,11 +505,7 @@ fn wire_rows_match_sdk_and_handwritten_machine_reads() {
             let typed = compile(&check_row(&row, false), diagnostics);
             assert_eq!(hand.artifact_bytes.len(), typed.artifact_bytes.len(), "wire ELF size for {} bytes", row.len());
             assert_eq!(observe(&hand, &row, &offsets), observe(&typed, &row, &offsets));
-            for end in (7..row.len()).step_by(8) {
-                let original = exit(&hand, &row[..end]);
-                assert_ne!(original, 0);
-                assert_eq!(original, exit(&typed, &row[..end]), "length {end}");
-            }
+            compare_short_words(&hand, &typed, &row, &offsets, |before, after| assert_eq!(before, after));
         }
     }
 }
@@ -440,10 +521,13 @@ fn wire_projection_skips_unrequested_fields_and_preserves_first_failure() {
         );
         let manual = compile("let n = witness::u64_le(tape, base + 32); require n == 0;", diagnostics);
         assert_eq!(observe(&first, &row[..40], &[35]), observe(&manual, &row[..40], &[35]));
-        assert_ne!(exit(&first, &row[..39]), 0);
+        for end in [0, 32, 39] {
+            let read = |result| observe_path(result, &row[..end], &[], Outcome::ShortWord(35));
+            assert_eq!(read(&first), read(&manual));
+        }
         let pool = compile("require witness::view_at::<MultiBatchOperationWire>(tape, base).pool == 0;", diagnostics);
         observe(&pool, &row, &[99]);
-        assert_ne!(exit(&pool, &row[..96]), 0);
+        observe_path(&pool, &row[..96], &[], Outcome::ShortWord(99));
         let guarded = compile(
             "require witness::view_at::<MultiBatchOperationWire>(tape, base).operation.kind == 0 else Decode::First;
              require wire::fits_at::<MultiBatchOperationWire>(witness::size(tape), base) else Decode::Short;
@@ -451,10 +535,45 @@ fn wire_projection_skips_unrequested_fields_and_preserves_first_failure() {
             diagnostics,
         );
         assert_eq!(exit(&guarded, &row), 0);
-        assert_eq!(exit(&guarded, &row[..96]), 111);
-        assert_eq!(exit(&guarded, &[1; 8]), 112);
+        observe_path(&guarded, &row[..96], &[3], Outcome::Returned(111));
+        observe_path(&guarded, &[1; 8], &[3], Outcome::Returned(112));
         let raw = compile("require witness::u64_le(tape, base) == 0 else Decode::First;", diagnostics);
         assert_eq!(exit(&guarded, &[1; 7]), exit(&raw, &[1; 7]));
+    }
+}
+
+#[test]
+fn selected_word_record_and_full_decode_stop_at_different_boundaries() {
+    // An invalid kind must not implicitly ask for the next byte. A
+    // materialized enclosing record does ask for the rest of that record
+    // even if the program subsequently inspects only the first field.
+    let mut row = [0u8; 104];
+    row[0] = 1;
+    let offsets: Vec<u64> = (3..107).step_by(8).collect();
+    for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+        let scalar = compile(
+            "let kind = witness::view_at::<MultiBatchOperationWire>(tape, base).operation.kind;
+             require kind == 0 else Decode::First;",
+            diagnostics,
+        );
+        let record = compile(
+            "let op = witness::view_at::<MultiBatchOperationWire>(tape, base).operation;
+             require op.kind == 0 else Decode::First;",
+            diagnostics,
+        );
+        let full = compile(
+            "let op = witness::decode_at::<MultiBatchOperationWire>(tape, base);
+             require op.operation.kind == 0 else Decode::First;",
+            diagnostics,
+        );
+        for end in [8, 48, 56, 96, 104] {
+            let prefix = &row[..end];
+            for (reader, words) in [(&scalar, 1usize), (&record, 12), (&full, 13)] {
+                let completed = words.min(end / 8);
+                let stop = if completed == words { Outcome::Returned(112) } else { Outcome::ShortWord(offsets[completed]) };
+                observe_path(reader, prefix, &offsets[..completed], stop);
+            }
+        }
     }
 }
 
@@ -492,12 +611,10 @@ fn projected_guards_map_only_the_selected_end_before_reading() {
             (23, 104, 0),
         ] {
             row[32] = amount;
-            assert_eq!(exit(&manual, &row[..end]), expected);
-            assert_eq!(exit(&typed, &row[..end]), expected, "amount {amount}, length {end}");
+            let offsets: &[u64] = if end < 40 { &[] } else { &[35] };
+            let check = |result| observe_path(result, &row[..end], offsets, Outcome::Returned(expected));
+            assert_eq!(check(&manual).reads, check(&typed).reads, "amount {amount}, length {end}");
         }
-        // A size query may issue its own syscall. Only the amount is
-        // decoded, even when the field guard selects a two-word price.
-        observe(&typed, &row[..64], &[35]);
     }
 }
 
