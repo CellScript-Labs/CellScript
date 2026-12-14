@@ -22,6 +22,14 @@ absolute witness two after two decoys, return the quoted tick and fill,
 and stop logical reads at the proof boundary. The physical cache window
 may contain part of the proof.
 
+The linked comparison runs the original finance helper, individual
+projections and the decoded conversion at those same offsets. It keeps
+both decoys complete while truncating only the selected tape. Each path
+must accept either the complete tape or the exact row end. A missing
+byte in either limb of the price or the payout prevents the operation
+from returning. A complete operation with zero or seven pool bytes
+returns the business value first and then fails the Multi pool read.
+
 | Field | Offset in row | Encoded bytes | Business value |
 | --- | ---: | ---: | --- |
 | kind, owner, selector, recipient | 0, 8, 16, 24 | 8 each | u64 |
@@ -89,6 +97,28 @@ reference or an unhandled use keeps the snapshot. The pass leaves reader
 calls and arithmetic in place.
 
 ## First failure
+
+The [field comparison](../../../tests/support/finance_batch_wire_failures.rs)
+assigns separate test errors for a short field and a wrong value at each
+of the 11 Ordered fields and 12 Multi fields. It checks 46 rejecting
+prefixes and two complete rows per compiler configuration. For each
+field, one prefix ends a byte early. Another ends exactly at that field
+and changes its final byte. The value failure must take precedence over
+every missing later field. These test codes stay local to the fixture.
+
+The observer looks up the executed instruction in the checked failure
+exits and follows its machine block to the typed protocol error. It
+compares module, declaration, variant and signed exit with the expected
+assignment. A reader exit with the same numeric code cannot satisfy this
+comparison. The handwritten and projected readers must agree on each
+logical read and physical window. The normal build must also meet the
+cost limits below. Execution is pending.
+
+The transaction harness reads the signed byte from CKB's typed
+`ScriptError::ValidationFailure`. Other verification failures have
+no script exit and use `NO_SCRIPT_EXIT` outside the signed byte range.
+The first short-field case deliberately expects `-1`. Exhausting the
+cycle budget must never satisfy that expectation.
 
 Use an invalid first word and vary only the length. The expected outcomes
 below belong to the fixture. Error 112 identifies the business predicate.

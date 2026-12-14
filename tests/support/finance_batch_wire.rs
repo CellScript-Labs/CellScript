@@ -9,6 +9,7 @@ use cellscript::{
     runtime_errors::CellScriptRuntimeError,
     CompileOptions, CompileResult, CompilerDiagnostics, ExecutableSurfacePolicy,
 };
+use cellscript_artifact_checker::ProtocolFailureIdentity;
 use ckb_testtool::{
     ckb_script::ScriptGroupType,
     ckb_types::{bytes::Bytes, packed, prelude::*},
@@ -26,6 +27,8 @@ mod cost_measurement;
 #[allow(dead_code)]
 #[path = "cost_trace.rs"]
 mod cost_trace;
+#[path = "finance_batch_wire_failures.rs"]
+mod failures;
 #[path = "finance_batch_wire_sdk.rs"]
 mod sdk;
 
@@ -186,6 +189,7 @@ struct Reads {
     windows: Vec<WitnessWindow>,
     // Bounded readers return the status before the caller propagates it.
     rejected: Option<(u64, u64)>,
+    protocol_exit: Option<ProtocolFailureIdentity>,
     // EXIT while a reader is active distinguishes an exact read failure
     // from a later policy check with the same numeric status.
     termination: Option<(i8, Option<u64>)>,
@@ -302,6 +306,20 @@ fn observe_witness(
         Outcome::RejectedWord(offset, error) => (i8::try_from(error.code()).unwrap(), None, Some((offset, error.code()))),
     };
     let record = result.verified_lowering_record.as_ref().unwrap();
+    // Resolve machine locations through the checked owner and typed block.
+    // A numeric exit can also originate in a reader or runtime check.
+    let protocol_exits = record
+        .verifier_failure_exits
+        .iter()
+        .filter_map(|exit| {
+            let block = record.blocks.iter().find(|b| b.id == exit.block_id)?;
+            let owner = record.typed_semantics.entries.iter().find(|e| e.id == block.owner_entry)?;
+            let typed = owner.blocks.iter().find(|b| Some(b.id) == block.lowering_block_id)?;
+            let identity = typed.runtime_error.as_ref()?.protocol.as_ref()?;
+            assert_eq!(exit.code, i32::from(identity.exit as u8));
+            Some((exit.address, identity.clone()))
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
     let entry = record.blocks.iter().filter(|block| block.owner_entry == reader.entry()).map(|block| block.range.start).min().unwrap();
     // The independent artifact checker has verified the call, restored sp
     // and buffer extent. Observe the result before the caller projects it.
@@ -335,6 +353,9 @@ fn observe_witness(
             cost_trace::with_root_observer(
                 Box::new(move |vm, pc| {
                     let regs: [u64; 32] = vm.registers().try_into().unwrap();
+                    if let Some(identity) = protocol_exits.get(&pc) {
+                        assert!(log.borrow_mut().protocol_exit.replace(identity.clone()).is_none());
+                    }
                     for &(receive, offset, width) in &returns {
                         if pc == receive {
                             assert_eq!(regs[10], 0, "fixed record return status");
@@ -420,6 +441,9 @@ fn observe_witness(
     assert_eq!(root.program_sha256, hex::encode(Sha256::digest(&result.artifact_bytes)));
     let reads = Rc::into_inner(reads).unwrap().into_inner();
     assert_eq!(reads.termination, Some((exit, failed)));
+    if let Some(identity) = &reads.protocol_exit {
+        assert_eq!(identity.exit, exit);
+    }
     assert_eq!(reads.rejected, rejected);
     let attempted = failed.or(rejected.map(|(offset, _)| offset));
     assert!(reads.offsets.iter().copied().eq(offsets.iter().copied().chain(attempted)), "{reads:?}");
@@ -531,7 +555,7 @@ enum BusinessReader {
 // Compare the real business reader (including its Q64 helper and u128
 // amounts) with two ways of producing the same business type.
 // Keep the separate raw wire control above to isolate abstraction cost.
-fn business_reader(row: &[u8], reader: BusinessReader, diagnostics: CompilerDiagnostics) -> CompileResult {
+fn business_reader(row: &[u8], reader: BusinessReader, diagnostics: CompilerDiagnostics, index: usize, base: usize) -> CompileResult {
     let root = tempfile::tempdir().unwrap();
     let finance = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/finance");
     for (module, file) in [
@@ -543,7 +567,7 @@ fn business_reader(row: &[u8], reader: BusinessReader, diagnostics: CompilerDiag
     }
     let (imports, helper, read, pool) = match reader {
         BusinessReader::Finance => {
-            ("read_batch_operation", "", "read_batch_operation", "witness::u64_le(source::input(0), base + 96)")
+            ("read_batch_operation", "", "read_batch_operation", "witness::u64_le(source::input(proof_index), base + 96)")
         }
         BusinessReader::Decoded => (
             "BatchOperation",
@@ -565,7 +589,7 @@ fn business_reader(row: &[u8], reader: BusinessReader, diagnostics: CompilerDiag
                 };
             }"#,
             "convert",
-            "witness::view_at::<MultiBatchOperationWire>(source::input(0), base).pool",
+            "witness::view_at::<MultiBatchOperationWire>(source::input(proof_index), base).pool",
         ),
         BusinessReader::Projected => (
             "BatchOperation",
@@ -586,10 +610,10 @@ fn business_reader(row: &[u8], reader: BusinessReader, diagnostics: CompilerDiag
                 };
             }"#,
             "project",
-            "witness::view_at::<MultiBatchOperationWire>(source::input(0), base).pool",
+            "witness::view_at::<MultiBatchOperationWire>(source::input(proof_index), base).pool",
         ),
     };
-    let mut body = format!("let operation = {read}(0, base);\n");
+    let mut body = format!("let proof_index: u64 = {index}; let operation = {read}(proof_index, base);\n");
     if row.len() == 104 {
         body.push_str(&format!("let selected = {pool}; require selected == {};\n", word(row, 96)));
     }
@@ -602,7 +626,7 @@ fn business_reader(row: &[u8], reader: BusinessReader, diagnostics: CompilerDiag
              use finance_concentrated_batch::{imports};
              {WIRE}
              {helper}
-             pub action verify() {{ let base: u64 = 3; {body} }}"
+             pub action verify() {{ let base: u64 = {base}; {body} }}"
         ),
     )
     .unwrap();
@@ -658,11 +682,11 @@ fn business_conversion_matches_the_finance_reader() {
     for row in [ordered, multi, high] {
         let offsets: Vec<_> = (3..3 + row.len() as u64).step_by(8).collect();
         for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
-            let original = business_reader(&row, BusinessReader::Finance, diagnostics);
+            let original = business_reader(&row, BusinessReader::Finance, diagnostics, 0, 3);
             let before = observe(&original, &row, &offsets);
             check_business_return(&original, &before, &row, diagnostics);
             for reader in [BusinessReader::Projected, BusinessReader::Decoded] {
-                let typed = business_reader(&row, reader, diagnostics);
+                let typed = business_reader(&row, reader, diagnostics, 0, 3);
                 let after = observe(&typed, &row, &offsets);
                 check_business_return(&typed, &after, &row, diagnostics);
                 compare_business(&before, &after, diagnostics);
@@ -807,6 +831,41 @@ fn second_swap_in_full_sdk_tapes_uses_the_trailing_witness_and_stops_before_proo
                 (reader.artifact_bytes.len(), path)
             };
             assert_eq!(measure(true), measure(false), "full {width}-byte row at {base} {diagnostics}");
+            compare_swap_business(&fixture, row, base, &offsets, diagnostics);
+        }
+    }
+}
+
+// Match the business ABI on the actual second swap. Keep the two complete
+// decoy witnesses while cutting the real one inside the price and at the
+// last byte of each record. A short pool must follow the common return.
+fn compare_swap_business(
+    fixture: &ckb_script_runner::CkbVmFixture,
+    row: &[u8],
+    base: usize,
+    offsets: &[u64],
+    diagnostics: CompilerDiagnostics,
+) {
+    let readers = [BusinessReader::Finance, BusinessReader::Projected, BusinessReader::Decoded]
+        .map(|reader| business_reader(row, reader, diagnostics, 2, base));
+    let tape = &fixture.witnesses[2];
+    let mut ends = vec![tape.len(), base + row.len(), base + 55, base + 63, base + 95];
+    if row.len() == multi::ROW_BYTES {
+        ends.extend([base + 96, base + 103]);
+    }
+    for end in ends {
+        let mut input = fixture.clone();
+        input.witnesses[2] = tape.slice(..end);
+        let count = ((end - base) / 8).min(offsets.len());
+        let outcome = offsets.get(count).map_or(Outcome::Returned(0), |&at| Outcome::ShortWord(at));
+        let run = |program: &CompileResult| {
+            let path = observe_witness(program, &input, Coordinate::Input(2), WordReader::Raw, &offsets[..count], outcome);
+            check_business_return(program, &path, row, diagnostics);
+            path
+        };
+        let before = run(&readers[0]);
+        for program in &readers[1..] {
+            compare_business(&before, &run(program), diagnostics);
         }
     }
 }

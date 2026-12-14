@@ -427,6 +427,9 @@ status and returned value of every logical word, including cache hits,
 against the bytes already loaded. At retained helper boundaries it also
 compares the returned record in VM memory with the SDK row or its
 [explicitly widened business value](reports/0.40/BATCH_WIRE.md#returned-bytes).
+The [field controls](reports/0.40/BATCH_WIRE.md#first-failure) also
+compare the executed failure site and its declared identity at every
+Ordered and Multi field boundary.
 Additional cases put a short Lock
 field before a long sibling and use different absolute and group inputs
 to check the owner and coordinate across helper calls.
