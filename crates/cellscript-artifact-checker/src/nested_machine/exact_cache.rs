@@ -2,6 +2,7 @@
 //! cache. Lifetime analysis separately proves initialization, caller ownership,
 //! protected storage and the invariant of retained pointers before every call.
 use super::*;
+mod context;
 
 pub(super) const ENTRY_BYTES: i64 = 312;
 pub(super) const WAYS: i64 = 4;
@@ -9,6 +10,7 @@ pub(super) const WAYS: i64 = 4;
 pub(super) struct Checked {
     pub hot: bool,
     pub wrappers: BTreeSet<String>,
+    pub ambient: BTreeSet<String>,
 }
 
 impl Checked {
@@ -73,13 +75,27 @@ pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf, abort: 
     let mut c = Decoder { pc: start, words: &words, targets: &targets, labels: BTreeMap::new(), branches: Vec::new() };
     c.cache_body(hot, abort)?;
     finish(&c, elf, start, end)?;
-    let mut checked = Checked { hot, wrappers: BTreeSet::new() };
+    let mut checked = Checked { hot, wrappers: BTreeSet::new(), ambient: BTreeSet::new() };
     for (entry, (width, kind)) in wrappers {
         let (begin, end) = extent(record, &entry.id)?;
         let mut c = Decoder { pc: begin, words: &words, targets: &targets, labels: BTreeMap::new(), branches: Vec::new() };
         c.cache_wrapper(width, kind, hot, start)?;
         finish(&c, elf, begin, end)?;
         checked.wrappers.insert(entry.id.clone());
+    }
+    for entry in &record.entries {
+        let Some(helper) = context::Helper::for_entry(&entry.id) else { continue };
+        let (begin, end) = extent(record, &entry.id)?;
+        // Dispatch only. Both choices must match a complete instruction
+        // contract, including when an edited body no longer refers to s11.
+        let ambient = words.range(begin..end).any(|(_, word)| word & 0xfffff == (27 << 15) | (16 << 7) | 0x13);
+        let mut c = Decoder { pc: begin, words: &words, targets: &targets, labels: BTreeMap::new(), branches: Vec::new() };
+        c.context_helper(helper, hot, ambient, abort)
+            .and_then(|()| finish(&c, elf, begin, end))
+            .map_err(|err| invalid(format!("context helper {} at {:#x}: {err}", entry.id, c.pc)))?;
+        if ambient {
+            checked.ambient.insert(entry.id.clone());
+        }
     }
     Ok(Some(checked))
 }
@@ -275,18 +291,16 @@ impl Decoder<'_> {
         self.cache_label(13);
         self.immediate(3, 4, 10, 5, 0)?;
         self.cache_jump(19)?;
-        for (label, width) in [(14, 4), (15, 8)] {
-            self.cache_label(label);
-            self.li(10, 0)?;
-            for byte in 0..width {
-                self.immediate(3, 4, 6, 5, byte)?;
-                if byte != 0 {
-                    self.immediate(0x13, 1, 6, 6, byte * 8)?;
-                }
-                self.register(6, 0, 10, 10, 6)?;
-            }
-            self.cache_jump(19)?;
+        self.cache_label(14);
+        self.immediate(3, 4, 10, 5, 0)?;
+        for byte in 1..4 {
+            self.immediate(3, 4, 6, 5, byte)?;
+            self.immediate(0x13, 1, 6, 6, byte * 8)?;
+            self.register(6, 0, 10, 10, 6)?;
         }
+        self.cache_jump(19)?;
+        self.cache_label(15);
+        self.cache_load(10, 5, 0)?;
         self.cache_label(19);
         self.li(11, 0)?;
         self.exact(0x00008067)?;

@@ -290,14 +290,19 @@ pub action verify() {
     assert_eq!(callee.fixed_result_abi.as_ref().unwrap().hidden_argument_index, 2);
     let elf = parse_elf(&valid.artifact, CheckerBudgets::default().instructions).unwrap();
     let reject = |changed: &Fixture| {
-        check_bundle_values(&changed.artifact, &changed.metadata, &changed.record, &changed.source_map, &CheckerBudgets::default()).unwrap_err()
+        check_bundle_values(&changed.artifact, &changed.metadata, &changed.record, &changed.source_map, &CheckerBudgets::default())
+            .unwrap_err()
     };
     for incoming in [10, 11] {
-        let spill = elf.instructions.iter().find(|instruction| {
-            valid.record.blocks.iter().any(|block| block.owner_entry == callee.id && block.range.contains(instruction.address))
-                && instruction.word & 0x707f == 0x3023
-                && instruction.word >> 20 & 31 == incoming
-        }).unwrap();
+        let spill = elf
+            .instructions
+            .iter()
+            .find(|instruction| {
+                valid.record.blocks.iter().any(|block| block.owner_entry == callee.id && block.range.contains(instruction.address))
+                    && instruction.word & 0x707f == 0x3023
+                    && instruction.word >> 20 & 31 == incoming
+            })
+            .unwrap();
         // Swap just this spill's source register. Both registers contain a
         // well-formed coordinate, but only one belongs to the typed argument.
         let mut changed = valid.clone();
@@ -904,5 +909,58 @@ fn record_migration_helpers_reject_rebound_paired_payload_substitution() {
             changed.replace_machine_word(target.address, replace_i_immediate(target.word, (substitute.word as i32) >> 20));
         }
         assert_code(&changed, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
+    }
+}
+
+#[test]
+fn context_read_publication_binds_source_length_status_and_private_cache_extent() {
+    for hot in [false, true] {
+        let repeated = "require ckb::cell_data_u8(first, 1) == 0;\n".repeat(if hot { 48 } else { 1 });
+        let source = format!(
+            r#"
+module context_proof;
+pub action verify() -> u64 {{
+    let first = source::input(0);
+    require ckb::cell_count(first) > 0;
+    require ckb::cell_capacity(first) > 0;
+    require ckb::cell_has_type(first);
+    require ckb::cell_type_hash(first) != Hash::zero();
+    require ckb::cell_lock_size(first) > 53;
+    require ckb::cell_lock_u8(first, 53) == 42;
+    require ckb::cell_data_size(first) >= 16;
+    require ckb::cell_data_u64_le(first, 8) == 0;
+    {repeated}
+    return 0;
+}}
+"#
+        );
+        let valid = Fixture::from_result(
+            compile(
+                &source,
+                CompileOptions { target: Some("riscv64-elf".into()), target_profile: Some("ckb".into()), ..Default::default() },
+            )
+            .unwrap(),
+        );
+        valid.check().unwrap();
+        let elf = parse_elf(&valid.artifact, CheckerBudgets::default().instructions).unwrap();
+        for name in ["lock_size", "data_size", "has_type", "count", "capacity"] {
+            let owner = format!("runtime:__ckb_cell_{name}");
+            let blocks = valid.record.blocks.iter().filter(|block| block.owner_entry == owner).collect::<Vec<_>>();
+            let words = elf
+                .instructions
+                .iter()
+                .filter(|word| blocks.iter().any(|block| block.range.contains(word.address)))
+                .collect::<Vec<_>>();
+            let address = words.iter().find(|word| word.word & 0xfffff == (27 << 15) | (16 << 7) | 0x13).unwrap();
+            let syscall = words.iter().find(|word| word.word == 0x73).unwrap();
+            let status = words.iter().find(|word| word.address > syscall.address && word.word & 0x7f == 0x63).unwrap();
+            let publish =
+                words.iter().rev().find(|word| matches!(word.word & 0x7f, 0x03 | 0x23) && (word.word >> 15) & 31 == 16).unwrap();
+            for (site, mask) in [(address, 8 << 20), (address, 1 << 15), (syscall, 1 << 20), (status, 1 << 12), (publish, 1 << 20)] {
+                let mut changed = valid.clone();
+                changed.replace_machine_word(site.address, site.word ^ mask);
+                assert!(changed.check().is_err(), "changed {name} at {:#x}, hot={hot}", site.address);
+            }
+        }
     }
 }

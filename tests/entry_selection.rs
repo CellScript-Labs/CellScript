@@ -107,7 +107,8 @@ pub action main(witness left: u128, witness right: u128, witness expected: u128,
     let asm = compile(source, options("riscv64-asm")).unwrap();
     let body = std::str::from_utf8(&asm.artifact_bytes).unwrap().split_once("\nmain:\n").unwrap().1;
     assert!(body.contains("call main\n"));
-    assert!(body.contains("lbu t6, 0(t5)"), "ordinary callers do not pass the wrapper's alignment proof");
+    assert!(body.contains("ld t2, 0(t5)") && body.contains("ld t3, 8(t5)"), "ordinary callers provide exactly 16 bytes");
+    assert!(!body.contains("ld t6, 16(t5)"), "ordinary calls cannot use the wrapper's following word");
     let elf = compile(source, options("riscv64-elf")).unwrap();
     assert_contract(&elf, "action", "main");
     let left = (1 << 90) + 3;

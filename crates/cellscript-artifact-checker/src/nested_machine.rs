@@ -122,6 +122,12 @@ pub(crate) fn validate(
         && selections.uses.is_empty()
         && selections.data.is_empty()
     {
+        // Plain SourceView programs can also have cache producers. Bind
+        // their full instruction bodies even without nested caller effects.
+        if record.entries.iter().any(|entry| entry.id == "runtime:__cellscript_exact_read_cached") {
+            let sink = terminal_sink.and_then(|id| record.blocks.iter().find(|block| block.id == id)).map(|block| block.range.start);
+            exact_cache::validate(record, elf, sink)?;
+        }
         return Ok(BTreeMap::new());
     }
     let normalized = crate::policy_machine::normalize_relaxed_branches_with_addresses(record, elf).map_err(invalid)?;

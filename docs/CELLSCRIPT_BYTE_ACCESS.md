@@ -150,6 +150,42 @@ Use `ckb::cell_has_type` first when absence should yield a business error.
 See the [cost and failure comparisons](reports/0.40/SCRIPT_ARGUMENT_COST.md)
 for two rewrites with signed local trials.
 
+## Reusing transaction reads
+
+The 0.40 context read optimization works on resolved IR. The compiler
+examines the selected entry and its retained helpers for matching
+producers and consumers. A module with an existing exact-read cache can
+reuse its four windows during a single invocation. No cached value
+survives an invocation. Source checks, declared runtime accesses and
+ProofPlan obligations are unchanged.
+
+| Producer | What a later read can reuse |
+| --- | --- |
+| Lock or Type Script size | Up to 256 bytes from the beginning of the serialized Script, including its header |
+| Cell data size with a leading word reader | Up to 16 bytes of data, with the full reported length returned to the caller |
+| Type presence | The complete 32-byte Type hash after a successful width check |
+| Complete Cell count | Capacity of up to the first four Cells per source after reaching the end of the source |
+
+These are optimization limits. Longer Scripts, Cells and scans retain
+their original bounds. The count always probes the end of the source.
+Its capacity entries share space with the Type Script window and are
+disabled when that window is planned. Typed properties with dedicated
+machine contracts retain their own reads. A missing Type invalidates the
+presence slot. It cannot produce a zero or stale hash.
+
+Reads compare field kind and the full tagged coordinate. For example,
+group input zero and transaction input zero are different keys. A
+canonical fixed-array comparison or eight-byte reverse radix-256 loop
+can use a window after proving the entire interval fits. A cache miss,
+short prefix or unproved offset executes the scalar loop. Thus a mismatch
+in the first available byte can still return false before a later
+out-of-range read. Layout arithmetic, decoding and protocol errors stay
+in source order. Programs should never rely on a cache hit.
+
+The machine checker verifies the runtime helper bodies, including the
+copy limits, success branches, tag decoding and slot publication. A
+reissued executable still needs its own verification and runtime tests.
+
 ## Fallible source reads
 
 Import the [checked byte module](../examples/checked-bytes/checked.cell)

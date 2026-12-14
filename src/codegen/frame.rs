@@ -1953,6 +1953,15 @@ impl CodeGenerator {
             }
             return true;
         }
+        if let ExpectedFixedByteSource::PointerBytes { var_id, width: 16 } = &source {
+            // A fixed-width pointer already denotes the complete value. CKB-VM
+            // reads both little-endian limbs without touching adjacent bytes,
+            // including for a borrowed value with an unaligned address.
+            self.emit_stack_load_with_avoid(base_reg, self.scalar_slot_offset(var_id), &[low_reg, high_reg, "t0", "t1"]);
+            self.emit_load(LoadOp::Double, low_reg, base_reg, 0);
+            self.emit_load(LoadOp::Double, high_reg, base_reg, 8);
+            return true;
+        }
         if let ExpectedFixedByteSource::Const(bytes) = &source
             && let Ok(bytes) = <[u8; 16]>::try_from(bytes.as_slice())
         {
@@ -1982,7 +1991,7 @@ impl CodeGenerator {
     pub(super) fn u128_operand_has_direct_load(&self, operand: &IrOperand) -> bool {
         self.expected_u128_source(operand).is_some_and(|source| {
             matches!(source, ExpectedFixedByteSource::Const(_))
-                || self.aligned_u128_slot(&source).is_some()
+                || matches!(source, ExpectedFixedByteSource::PointerBytes { width: 16, .. })
                 || self.entry_witness_u128_words(&source).is_some()
         })
     }
@@ -2151,7 +2160,7 @@ mod verifier_failure_tests {
                 terminator: IrTerminator::Return(Some(operand)),
                 failure: Some(CellScriptRuntimeError::AssertionFailed.into()),
             };
-            codegen.generate_block(&block, None, true).unwrap();
+            codegen.generate_block(&block, None, true, None).unwrap();
             let assembly = codegen.assembly.join("\n");
             assert!(assembly.contains("li a0, 5\n    j __cellscript_abort"));
             assert!(!assembly.contains("epilogue"));

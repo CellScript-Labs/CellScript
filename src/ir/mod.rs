@@ -36,6 +36,7 @@ mod scalar_liveness;
 pub(crate) use scalar_liveness::eliminate_dead_literal_writes;
 mod enum_dispatch;
 pub(crate) use enum_dispatch::fuse_constructor_dispatch;
+pub(crate) mod context_reads;
 mod control_flow;
 mod data_declarations;
 mod entries;

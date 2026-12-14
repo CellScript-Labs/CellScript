@@ -1,4 +1,7 @@
-use super::super::{align_frame, CKB_CELL_FIELD_LOCK, CKB_CELL_FIELD_TYPE, CKB_CELL_FIELD_TYPE_HASH, CKB_ITEM_MISSING};
+use super::super::{
+    align_frame, CKB_CELL_FIELD_LOCK, CKB_CELL_FIELD_TYPE, CKB_CELL_FIELD_TYPE_HASH, CKB_ITEM_MISSING, CONTEXT_TYPE_HASH_KIND,
+    CONTEXT_TYPE_HASH_WAY,
+};
 use super::super::{
     cell_scan, CellScriptRuntimeError, CodeGenerator, LoadOp, StoreOp, CKB_CELL_FIELD_DATA_HASH, CKB_CELL_FIELD_OCCUPIED_CAPACITY,
     CKB_INDEX_OUT_OF_BOUND, CKB_LENGTH_NOT_ENOUGH, CKB_ROLE_UNKNOWN, CKB_SOURCE_CELL_DEP, CKB_SOURCE_GROUP_FLAG, CKB_SOURCE_INPUT,
@@ -226,10 +229,14 @@ impl CodeGenerator {
         self.emit_stack_store("t1", INDEX);
         self.emit_label(&scan);
         let size = 32;
-        self.emit(format!("li t0, {size}"));
-        self.emit_stack_store("t0", LENGTH);
-        self.emit_add_immediate("a0", "sp", BUFFER);
-        self.emit_add_immediate("a1", "sp", LENGTH);
+        if self.context_reads.type_hash {
+            self.begin_context_prefix(CONTEXT_TYPE_HASH_WAY, CONTEXT_TYPE_HASH_KIND, size);
+        } else {
+            self.emit(format!("li t0, {size}"));
+            self.emit_stack_store("t0", LENGTH);
+            self.emit_add_immediate("a0", "sp", BUFFER);
+            self.emit_add_immediate("a1", "sp", LENGTH);
+        }
         self.emit("li a2, 0");
         self.emit_stack_load("a3", INDEX);
         self.emit_stack_load("a4", SOURCE);
@@ -239,10 +246,17 @@ impl CodeGenerator {
         self.emit(format!("li t0, {CKB_ITEM_MISSING}"));
         self.emit(format!("beq a0, t0, {absent}"));
         self.emit(format!("bnez a0, {invalid}"));
-        self.emit_stack_load("t0", LENGTH);
+        if self.context_reads.type_hash {
+            self.emit_load(LoadOp::Double, "t0", "a6", 16);
+        } else {
+            self.emit_stack_load("t0", LENGTH);
+        }
         self.emit(format!("li t1, {size}"));
         self.emit(format!("bne t0, t1, {invalid}"));
         self.emit("li a0, 1");
+        if self.context_reads.type_hash {
+            self.emit_store(StoreOp::Double, "a0", "a6", 24);
+        }
         self.emit(format!("j {success}"));
         self.emit_label(&absent);
         self.emit("li a0, 0");
@@ -274,10 +288,15 @@ impl CodeGenerator {
         self.emit_stack_adjustment(-STACK_FRAME_BYTES);
         self.emit_stack_store("ra", 24);
         self.emit_decode_source_view_to_t1_t2(&invalid);
-        self.emit("li t0, 0");
-        self.emit_stack_store("t0", 8);
-        self.emit_sp_addi("a0", 16);
-        self.emit_sp_addi("a1", 8);
+        const PREFIX: usize = 16;
+        if self.context_reads.data_prefix {
+            self.begin_context_prefix(2, 0, PREFIX);
+        } else {
+            self.emit("li t0, 0");
+            self.emit_stack_store("t0", 8);
+            self.emit_sp_addi("a0", 16);
+            self.emit_sp_addi("a1", 8);
+        }
         self.emit("li a2, 0");
         self.emit_add_immediate("a3", "t1", 0);
         self.emit_add_immediate("a4", "t2", 0);
@@ -289,7 +308,11 @@ impl CodeGenerator {
         self.emit(format!("beqz a0, {}", status_ok));
         self.emit(format!("j {}", failed));
         self.emit_label(&status_ok);
-        self.emit_stack_load("a0", 8);
+        if self.context_reads.data_prefix {
+            self.finish_context_prefix(PREFIX);
+        } else {
+            self.emit_stack_load("a0", 8);
+        }
         self.emit("li a1, 0");
         self.emit(format!("j {}", done));
         self.emit_label(&invalid);

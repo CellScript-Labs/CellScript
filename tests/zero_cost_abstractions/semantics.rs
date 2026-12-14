@@ -1116,7 +1116,8 @@ fn wide_witness_helper_calls_match_handwritten_arithmetic_and_reject_bad_payload
         .unwrap();
         let assembly = std::str::from_utf8(&asm.artifact_bytes).unwrap();
         let body = assembly.split_once("\nverify:\n").unwrap().1;
-        assert_eq!(body.contains("lbu t6, 0(t5)"), prefix.is_some(), "u128 right load in {name}");
+        assert!(body.contains("ld t2, 0(t5)") && body.contains("ld t3, 8(t5)"), "u128 right load in {name}");
+        assert!(!body.contains("lbu t6, 0(t5)"), "{name}");
         let payload = compiled.metadata.actions[0].entry_witness_args(&case.inputs[0].arguments).unwrap();
         let mut trailing = payload.clone();
         trailing.push(0);
@@ -1184,7 +1185,8 @@ fn indexed_wide_witness_arrays_use_the_validated_word_span() {
             assert!(asm.contains(&format!("ld t2, {}(t5)", -displacement)), "{name}");
             assert!(!asm.contains("lbu t6, 0(t5)"), "{name}");
         } else {
-            assert!(asm.contains("lbu t6, 0(t5)"), "{name}");
+            assert!(asm.contains("ld t2, 0(t5)") && asm.contains("ld t3, 8(t5)"), "{name}");
+            assert!(!asm.contains("ld t6, 15(t5)"), "no following word at the payload end");
         }
         let mut truncated = elf.metadata.actions[0].entry_witness_args(&args(0, key ^ values[0])).unwrap();
         truncated.pop();

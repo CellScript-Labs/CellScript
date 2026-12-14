@@ -1338,8 +1338,31 @@ impl CodeGenerator {
         if !matches!(helper, RuntimeHelper::CkbHeaderDepHash | RuntimeHelper::CkbCellCreationHeaderHash) {
             self.emit_sp_addi("a2", size_offset);
         }
-        self.emit(format!("call {}", func));
         let ok_label = self.fresh_label("script_ref_hash_ok");
+        if helper == RuntimeHelper::CkbCellTypeHash && self.context_reads.type_hash && dest.ty == IrType::Hash {
+            // The presence probe verifies the complete field before publication.
+            // Keep the ordinary helper on every miss, including absent Type.
+            let miss = self.fresh_label("context_type_hash_miss");
+            self.emit_add_immediate(
+                "t0",
+                "s11",
+                self.exact_read_cache_header_size() + CONTEXT_TYPE_HASH_WAY * RUNTIME_EXACT_READ_CACHE_ENTRY_SIZE,
+            );
+            self.emit_load(LoadOp::Double, "t1", "t0", 24);
+            self.emit(format!("beqz t1, {miss}"));
+            self.emit_load(LoadOp::Double, "t1", "t0", 0);
+            self.emit(format!("bne t1, a0, {miss}"));
+            self.emit_load(LoadOp::Double, "t1", "t0", 32);
+            self.emit(format!("li t2, {CONTEXT_TYPE_HASH_KIND}"));
+            self.emit(format!("bne t1, t2, {miss}"));
+            for offset in (0..32).step_by(8) {
+                self.emit_load(LoadOp::Double, "t1", "t0", 56 + offset);
+                self.emit_store(StoreOp::Double, "t1", "a1", offset);
+            }
+            self.emit(format!("j {ok_label}"));
+            self.emit_label(&miss);
+        }
+        self.emit(format!("call {}", func));
         self.emit(format!("beqz a0, {}", ok_label));
         self.emit_process_failure_status();
         self.emit_label(&ok_label);

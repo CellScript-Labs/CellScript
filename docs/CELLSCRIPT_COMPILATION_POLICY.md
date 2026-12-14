@@ -191,8 +191,12 @@ slots. The compiler can keep the left value in registers across a literal or
 owned right operand. The entry codec validates the exact width of fixed
 witness values. A read-only `u128` in the aligned prefix of its stack payload
 can load two words directly when the callable is entered only through those
-codecs. Offsets after a dynamic segment or at unaligned positions retain
-byte loads. An ordinary caller preserves the ordinary parameter path.
+codecs. A validated fixed 16-byte pointer also permits two little-endian
+CKB-VM loads at offsets zero and eight, even when unaligned. An ordinary
+call or an element ending at the payload boundary needs no readable word
+beyond that value. Schema-dependent addresses retain their layout checks.
+The [context read plan](CELLSCRIPT_BYTE_ACCESS.md#reusing-transaction-reads)
+applies the same full-extent rule to cached source ranges.
 Wide bitwise expressions write both limbs into owned storage. Equality
 combines the differences between the two limbs, and ordering uses the
 borrow from full-width subtraction. Neither comparison needs a branch

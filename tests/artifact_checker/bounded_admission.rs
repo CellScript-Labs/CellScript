@@ -45,9 +45,15 @@ fn bounded_cell_read_helpers_reject_rebound_capacity_length_and_pointer_mutation
                 (syscall.address, 0x00000013),
             ];
             if name == "__ckb_cell_data_hash_field" {
-                for (before, after) in [(0x00100793, 0x00300793), (0x02000393, 0x02100393), (0x00400f13, 0x00500f13)] {
+                // Check the field selector, last word's source extent and source tag.
+                for (before, after) in [(0x00100793, 0x00300793), (0x02013f03, 0x02813f03), (0x00400f13, 0x00500f13)] {
                     let instruction = words.iter().find(|word| word.word == before).unwrap();
                     mutations.push((instruction.address, after));
+                }
+                let copies = words.iter().filter(|word| word.word & 0x01ff_f07f == 0x01ef_b023).collect::<Vec<_>>();
+                assert_eq!(copies.len(), 4);
+                for copy in copies {
+                    mutations.push((copy.address, copy.word ^ (8 << 7)));
                 }
             }
             for (address, word) in mutations {

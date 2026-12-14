@@ -18,6 +18,7 @@ mod cell_ops;
 mod cell_scan;
 mod cell_selection;
 mod collections;
+mod context_window;
 mod emission;
 mod expr;
 mod frame;
@@ -129,6 +130,8 @@ const RUNTIME_SCRATCH_SIZE: usize = RUNTIME_SCRATCH_SLOT_SIZE * 2;
 const RUNTIME_EXACT_READ_CACHE_CAPACITY: usize = 256;
 const RUNTIME_EXACT_READ_CACHE_ENTRY_SIZE: usize = 56 + RUNTIME_EXACT_READ_CACHE_CAPACITY;
 const RUNTIME_EXACT_READ_CACHE_WAYS: usize = 4;
+const CONTEXT_TYPE_HASH_WAY: usize = 3;
+const CONTEXT_TYPE_HASH_KIND: u64 = 4;
 // Base header: round-robin word, last-entry pointer and saved s11. The hot
 // header additionally saves s10/s9/s8/s7/s6/s5 for a register-resident
 // most-recent window.
@@ -718,6 +721,7 @@ pub struct CodeGenerator {
     current_function: Option<String>,
     current_function_owns_exact_read_cache: bool,
     module_uses_exact_read_cache: bool,
+    context_reads: crate::ir::context_reads::ContextReadPlan,
     module_uses_exact_read_hot_cache: bool,
     next_virtual_output: usize,
     allocated_owner_frames: HashMap<usize, usize>,
@@ -991,6 +995,7 @@ impl CodeGenerator {
             current_function: None,
             current_function_owns_exact_read_cache: false,
             module_uses_exact_read_cache: false,
+            context_reads: Default::default(),
             module_uses_exact_read_hot_cache: false,
             next_virtual_output: 0,
             allocated_owner_frames: HashMap::new(),
@@ -1201,6 +1206,14 @@ impl CodeGenerator {
             .filter(|instruction| matches!(instruction, IrInstruction::Call { func, .. } if func.runtime_helper().is_some_and(is_cached_exact_read_helper)))
             .count();
         self.module_uses_exact_read_cache = exact_read_sites > 0;
+        self.context_reads = if has_entrypoint
+            && self.module_uses_exact_read_cache
+            && self.options.diagnostics.enabled(crate::OptimizationPass::ExactReadHotCache)
+        {
+            crate::ir::context_reads::ContextReadPlan::analyze(ir)
+        } else {
+            Default::default()
+        };
         self.module_uses_exact_read_hot_cache = self.options.diagnostics.enabled(crate::OptimizationPass::ExactReadHotCache)
             && exact_read_sites >= RUNTIME_EXACT_READ_HOT_SITE_THRESHOLD;
         self.auto_aggregate_runtime_helpers_by_action = auto_lowered_aggregate_runtime_helpers_by_action(ir);
@@ -2533,9 +2546,15 @@ impl CodeGenerator {
             self.generate_mutate_replacement(pattern)?;
         }
 
+        let window = self
+            .options
+            .diagnostics
+            .enabled(crate::OptimizationPass::SourceByteEquality)
+            .then(|| self.context_reads.window(body))
+            .flatten();
         for (index, block) in body.blocks.iter().enumerate() {
             let fallthrough = body.blocks.get(index + 1).map(|next| next.id);
-            self.generate_block(block, fallthrough, reachable.contains(&block.id))?;
+            self.generate_block(block, fallthrough, reachable.contains(&block.id), window.as_ref().filter(|_| index == 0))?;
         }
 
         Ok(())
@@ -2858,7 +2877,13 @@ impl CodeGenerator {
         self.emit_stack_store("t0", self.scalar_slot_offset(var_id));
     }
 
-    fn generate_block(&mut self, block: &IrBlock, fallthrough: Option<BlockId>, reachable: bool) -> Result<()> {
+    fn generate_block(
+        &mut self,
+        block: &IrBlock,
+        fallthrough: Option<BlockId>,
+        reachable: bool,
+        window: Option<&context_reads::Window<'_>>,
+    ) -> Result<()> {
         self.block_schema_exact_sizes.clear();
         self.block_schema_min_sizes.clear();
         self.emit_label(&self.block_label(block.id));
@@ -2926,6 +2951,9 @@ impl CodeGenerator {
             }
         }
 
+        if let Some(window) = window {
+            self.emit_context_window(window);
+        }
         if let Some(error) = &block.failure {
             match error {
                 crate::ir::IrFailure::Runtime(error) => self.emit_process_failure(*error),

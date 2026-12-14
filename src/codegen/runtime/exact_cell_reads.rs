@@ -256,18 +256,18 @@ impl CodeGenerator {
         self.emit_label(&load1);
         self.emit_load(LoadOp::ByteUnsigned, "a0", "t0", 0);
         self.emit(format!("j {success}"));
-        for (label, width) in [(&load4, 4usize), (&load8, 8usize)] {
-            self.emit_label(label);
-            self.emit("li a0, 0");
-            for byte in 0..width {
-                self.emit_load(LoadOp::ByteUnsigned, "t1", "t0", byte);
-                if byte != 0 {
-                    self.emit(format!("slli t1, t1, {}", byte * 8));
-                }
-                self.emit("or a0, a0, t1");
-            }
-            self.emit(format!("j {success}"));
+        self.emit_label(&load4);
+        self.emit_load(LoadOp::ByteUnsigned, "a0", "t0", 0);
+        for byte in 1..4 {
+            self.emit_load(LoadOp::ByteUnsigned, "t1", "t0", byte);
+            self.emit(format!("slli t1, t1, {}", byte * 8));
+            self.emit("or a0, a0, t1");
         }
+        self.emit(format!("j {success}"));
+        self.emit_label(&load8);
+        // CKB-VM permits an unaligned little-endian read. Both the hit
+        // and miss paths have checked all eight bytes against the window.
+        self.emit_load(LoadOp::Double, "a0", "t0", 0);
         self.emit_label(&success);
         self.emit("li a1, 0");
         self.emit("ret");
@@ -496,9 +496,56 @@ impl CodeGenerator {
         }
     }
 
+    /// a0 is the validated SourceView, t1/t2 are its live index/source.
+    /// a6 selects an entry for this invocation only. It stays live over ECALL,
+    /// as in the exact-read miss path. Never publish an unverified length.
+    pub(super) fn begin_context_prefix(&mut self, way: usize, kind: u64, capacity: usize) {
+        debug_assert!(self.module_uses_exact_read_cache && way < RUNTIME_EXACT_READ_CACHE_WAYS);
+        debug_assert!(capacity <= RUNTIME_EXACT_READ_CACHE_CAPACITY);
+        self.emit_add_immediate("a6", "s11", self.exact_read_cache_header_size() + way * RUNTIME_EXACT_READ_CACHE_ENTRY_SIZE);
+        if self.module_uses_exact_read_hot_cache && kind == super::super::CONTEXT_TYPE_HASH_KIND {
+            // Even ITEM_MISSING returns normally. A mirrored byte window
+            // must never outlive an overwrite of its backing entry.
+            let keep = self.fresh_label("context_keep_hot");
+            self.emit(format!("bne s10, a6, {keep}"));
+            self.emit("li s10, 0");
+            self.emit_label(&keep);
+        }
+        self.emit_store(StoreOp::Double, "zero", "a6", 24);
+        self.emit_store(StoreOp::Double, "a0", "a6", 0);
+        self.emit_store(StoreOp::Double, "zero", "a6", 8);
+        self.emit(format!("li t0, {kind}"));
+        self.emit_store(StoreOp::Double, "t0", "a6", 32);
+        self.emit(format!("li t0, {capacity}"));
+        self.emit_store(StoreOp::Double, "t0", "a6", 16);
+        self.emit_add_immediate("a0", "a6", 56);
+        self.emit_add_immediate("a1", "a6", 16);
+    }
+
+    /// Keep the full remaining size in a0. A prefix can satisfy an exact
+    /// read only up to the smaller of that size and the requested bound.
+    pub(super) fn finish_context_prefix(&mut self, capacity: usize) {
+        let ready = self.fresh_label("context_prefix_length");
+        self.emit_load(LoadOp::Double, "a0", "a6", 16);
+        self.emit(format!("li t0, {capacity}"));
+        self.emit(format!("bgeu t0, a0, {ready}"));
+        self.emit_store(StoreOp::Double, "t0", "a6", 16);
+        self.emit_label(&ready);
+        self.emit("li t0, 1");
+        self.emit_store(StoreOp::Double, "t0", "a6", 24);
+        self.emit_store(StoreOp::Double, "a6", "s11", 8);
+        if self.module_uses_exact_read_hot_cache {
+            self.emit("mv s10, a6");
+            self.emit_load(LoadOp::Double, "s9", "a6", 0);
+            self.emit_load(LoadOp::Double, "s8", "a6", 32);
+            self.emit_load(LoadOp::Double, "s7", "a6", 8);
+            self.emit_load(LoadOp::Double, "s6", "a6", 16);
+            self.emit_add_immediate("s5", "a6", 56);
+        }
+    }
+
     /// a0=SourceView; byte reads additionally take a1=offset. a0=value,
-    /// a1=status. Only caller-saved registers are touched; the private frame
-    /// preserves offset across SourceView decoding (which clobbers t0..t6).
+    /// a1=status. Preserve offset across SourceView decoding (clobbers t0..t6).
     /// An absent Type Script is a read failure, not an empty Script.
     pub(super) fn emit_runtime_cell_script_read(&mut self, symbol: &str, field: u64, byte: bool, enabled: bool) {
         debug_assert!(matches!(field, CKB_CELL_FIELD_LOCK | CKB_CELL_FIELD_TYPE));
@@ -536,10 +583,19 @@ impl CodeGenerator {
         }
         self.emit(format!("j {invalid}"));
         self.emit_label(&ready);
-        self.emit(format!("li t0, {}", u8::from(byte)));
-        self.emit_stack_store("t0", SIZE);
-        self.emit_sp_addi("a0", BUFFER);
-        self.emit_sp_addi("a1", SIZE);
+        let prefix = match field {
+            CKB_CELL_FIELD_LOCK if !byte && self.context_reads.lock_prefix => Some((0, 2)),
+            CKB_CELL_FIELD_TYPE if !byte && self.context_reads.type_prefix => Some((1, 3)),
+            _ => None,
+        };
+        if let Some((way, kind)) = prefix {
+            self.begin_context_prefix(way, kind, RUNTIME_EXACT_READ_CACHE_CAPACITY);
+        } else {
+            self.emit(format!("li t0, {}", u8::from(byte)));
+            self.emit_stack_store("t0", SIZE);
+            self.emit_sp_addi("a0", BUFFER);
+            self.emit_sp_addi("a1", SIZE);
+        }
         if byte {
             self.emit_stack_load("a2", OFFSET);
         } else {
@@ -551,7 +607,11 @@ impl CodeGenerator {
         self.emit(format!("li a7, {}", self.runtime_abi().load_cell_by_field));
         self.emit("ecall");
         self.emit(format!("bnez a0, {failed}"));
-        self.emit_stack_load("a0", SIZE);
+        if prefix.is_some() {
+            self.finish_context_prefix(RUNTIME_EXACT_READ_CACHE_CAPACITY);
+        } else {
+            self.emit_stack_load("a0", SIZE);
+        }
         if byte {
             // The syscall reports full remaining length, not bytes copied.
             // Offset at/beyond EOF clamps to an empty read and must fail.

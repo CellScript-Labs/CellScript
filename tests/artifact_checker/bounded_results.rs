@@ -46,7 +46,7 @@ pub action inspect() -> u64 {{
                 .instructions
                 .iter()
                 .rfind(|instruction| {
-                    instruction.word & 0x707f == 0x6033
+                    instruction.word & 0x707f == if ty == "u128" { 0x3003 } else { 0x6033 }
                         && instruction.word >> 7 & 31 == if ty == "u128" { 11 } else { 10 }
                         && valid
                             .record
@@ -79,7 +79,14 @@ pub action inspect() -> u64 {{
             let load = elf
                 .instructions
                 .iter()
-                .find(|instruction| (begin..combine.address).contains(&instruction.address) && instruction.word & 0x707f == 0x4003)
+                .find(|instruction| {
+                    (begin..combine.address).contains(&instruction.address)
+                        && if ty == "u128" {
+                            instruction.word == 0x000eb503 // ld a0, 0(t4)
+                        } else {
+                            instruction.word & 0x707f == 0x4003
+                        }
+                })
                 .unwrap();
             let mut wrong_byte = valid.clone();
             wrong_byte.replace_machine_word(load.address, load.word ^ (1 << 20));

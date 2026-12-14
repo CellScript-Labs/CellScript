@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+The [context read optimizer](docs/CELLSCRIPT_BYTE_ACCESS.md#reusing-transaction-reads)
+can retain Script and Cell data prefixes, Type hashes and capacities in the
+entry's existing read cache. A complete cached range can serve fixed byte
+comparisons and little-endian word loops across helpers. The independent
+checker binds the cache-producing runtime bodies. Rebuild the ELF, its
+sidecars and any deployment or signing inputs that depend on its hash.
+
 Byte literals keep their fixed length through indexing and helper inlining.
 An in-range constant index selects a byte directly. A dynamic index uses
 the same bounds check as a named byte array. A [fixed byte helper](docs/CELLSCRIPT_AUTHORING_GRAMMAR.md#fixed-byte-construction)

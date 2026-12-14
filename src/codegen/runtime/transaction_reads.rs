@@ -162,6 +162,9 @@ impl CodeGenerator {
             self.emit("ret");
             return;
         }
+        if self.context_reads.capacities && field_id == super::super::CKB_CELL_FIELD_CAPACITY {
+            self.emit_scanned_capacity_hit();
+        }
         let invalid = self.fresh_label("source_view_invalid");
         let done = self.fresh_label("cell_field_done");
         let failed = self.fresh_label("cell_field_failed");
@@ -221,8 +224,6 @@ impl CodeGenerator {
         let invalid = self.fresh_label("cell_hash_source_invalid");
         let bad_output = self.fresh_label("cell_hash_output_invalid");
         let failed = self.fresh_label("cell_hash_load_failed");
-        let copy_loop = self.fresh_label("cell_hash_copy");
-        let copy_done = self.fresh_label("cell_hash_copy_done");
         let done = self.fresh_label("cell_hash_done");
         let abi = self.runtime_abi();
 
@@ -250,21 +251,14 @@ impl CodeGenerator {
         self.emit("sub t2, t0, t1");
         self.emit(format!("bnez t2, {}", failed));
 
-        self.emit("li t1, 0");
-        self.emit_label(&copy_loop);
-        self.emit("li t2, 32");
-        self.emit("sltu t3, t1, t2");
-        self.emit(format!("beqz t3, {}", copy_done));
-        self.emit_sp_addi("t6", BUFFER_OFFSET);
-        self.emit("add t6, t6, t1");
-        self.emit_load(LoadOp::ByteUnsigned, "t5", "t6", 0);
+        // The caller owns exactly 32 writable bytes. Publish four words
+        // only after both the status and complete field width were checked.
         self.emit_stack_load("t6", OUT_PTR_OFFSET);
-        self.emit("add t6, t6, t1");
-        self.emit_store(StoreOp::Byte, "t5", "t6", 0);
-        self.emit_add_immediate("t1", "t1", 1);
-        self.emit(format!("j {}", copy_loop));
+        for offset in (0..32).step_by(8) {
+            self.emit_stack_load("t5", BUFFER_OFFSET + offset);
+            self.emit_store(StoreOp::Double, "t5", "t6", offset);
+        }
 
-        self.emit_label(&copy_done);
         self.emit_stack_load("t6", SIZE_PTR_OFFSET);
         self.emit("li t0, 32");
         self.emit_store(StoreOp::Double, "t0", "t6", 0);

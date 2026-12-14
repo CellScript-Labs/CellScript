@@ -74,20 +74,11 @@ pub(crate) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf, owner: 
     c.li(6, 32)?;
     c.sub(7, 5, 6)?;
     c.branch(1, 7, 0, HashFailed)?;
-    c.li(6, 0)?;
-    c.label(HashCopy);
-    c.li(7, 32)?;
-    c.register(3, 0, 28, 6, 7)?;
-    c.branch(0, 28, 0, HashCopied)?;
-    c.addi(31, 2, 8)?;
-    c.add(31, 31, 6)?;
-    c.immediate(3, 4, 30, 31, 0)?;
     c.immediate(3, 3, 31, 2, 40)?;
-    c.add(31, 31, 6)?;
-    c.hash_store(30, 31, 0, true)?;
-    c.addi(6, 6, 1)?;
-    c.hash_jump(HashCopy)?;
-    c.label(HashCopied);
+    for offset in [0, 8, 16, 24] {
+        c.immediate(3, 3, 30, 2, 8 + offset)?;
+        c.hash_store(30, 31, offset as u32, false)?;
+    }
     c.immediate(3, 3, 31, 2, 48)?;
     c.li(5, 32)?;
     c.hash_store(5, 31, 0, false)?;

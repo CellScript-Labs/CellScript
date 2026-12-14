@@ -1215,8 +1215,10 @@ impl Proof<'_> {
                                 return Err(invalid("Cell property argument has no live checked coordinate source"));
                             }
                         }
-                        if self.cache.as_ref().is_some_and(|cache| cache.wrappers.contains(&callee)) {
-                            let pointer = state.registers[12];
+                        if let Some(cache) =
+                            self.cache.as_ref().filter(|cache| cache.wrappers.contains(&callee) || cache.ambient.contains(&callee))
+                        {
+                            let pointer = state.registers[if cache.ambient.contains(&callee) { 27 } else { 12 }];
                             if self.cache_call(&mut state, pointer, frame, &non_cache_protected, pc)? {
                                 self.cache_borrowers.insert(owner.to_string());
                             }

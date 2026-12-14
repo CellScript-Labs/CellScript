@@ -44,8 +44,8 @@ pub(crate) fn validate_all(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> 
         if entry.id == witness_bounded_bytes::OWNER {
             witness_bounded_bytes::validate(record, elf)?;
         }
-        if entry.id == "runtime:__ckb_cell_data_hash_field" {
-            hash_fields::validate(record, elf, &entry.id, 1)?;
+        if let Some(field) = hash_fields::field(&entry.id) {
+            hash_fields::validate(record, elf, &entry.id, field)?;
         }
     }
     if record.entries.iter().any(|entry| entry.id == SLICE) {

@@ -22,16 +22,8 @@ fn copied_return(
     let offset = slot(local, frame)?;
     if width == 16 {
         c.stack_load(29, offset)?; // t4: copied value pointer
-        for (register, start) in [(10, 0), (11, 8)] {
-            c.constant(register, 0)?;
-            for byte in 0..8 {
-                c.load(31, 29, start + byte, true)?;
-                if byte != 0 {
-                    c.immediate(0x13, 1, 31, 31, byte as i32 * 8)?;
-                }
-                c.bit_or(register, register, 31)?;
-            }
-        }
+        c.load(10, 29, 0, false)?;
+        c.load(11, 29, 8, false)?;
     } else {
         c.constant(10, 0)?;
         for byte in 0..width {

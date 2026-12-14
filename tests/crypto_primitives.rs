@@ -375,3 +375,118 @@ fn assert_byte_loop_trap_preserved(source: &str) {
     assert_eq!(exits[0], 20, "division by zero must retain its stable runtime error");
     assert_eq!(exits[0], exits[1], "standard optimization removed an observable failure");
 }
+
+fn context_variants(source: &str) -> [Vec<u8>; 2] {
+    [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()].map(|diagnostics| {
+        let program = cellscript::compile(
+            source,
+            cellscript::CompileOptions {
+                diagnostics,
+                target: Some("riscv64-elf".into()),
+                target_profile: Some("ckb".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        cellscript::strip_vm_abi_trailer(&program.artifact_bytes).to_vec()
+    })
+}
+
+#[test]
+fn context_window_only_skips_complete_reads_and_preserves_the_first_failure() {
+    let variants = context_variants(
+        r#"
+module checked_type_window;
+
+fn equal_at(offset: u64, candidate: Hash) -> bool {
+    let bytes = candidate.0;
+    let out = source::output(0);
+    for i in 0..32 {
+        if ckb::cell_type_u8(out, 53 + offset + i) != bytes[i] as u64 { return false; }
+    }
+    return true;
+}
+
+fn word_at(offset: u64) -> u64 {
+    let out = source::output(0);
+    let mut word: u64 = 0;
+    for i in 0..8 {
+        word = word * 256 + ckb::cell_type_u8(out, 53 + offset + 7 - i);
+    }
+    return word;
+}
+
+pub action verify() -> u64 {
+    let size = ckb::cell_type_size(source::output(0));
+    require size >= 53;
+    require equal_at(0, Hash::zero());
+    require word_at(32) == 578437695752307201;
+    if size > 256 {
+        require equal_at(202, Hash::zero());
+    }
+    return 0;
+}
+"#,
+    );
+    let mut valid = vec![0; 32];
+    valid.extend(1u8..=8);
+    let mut long = valid.clone();
+    long.resize(234, 0);
+    let mut last = long.clone();
+    last[233] = 1;
+    // On a one-byte input the mismatch precedes EOF. If the first byte
+    // matches, byte 1 instead produces the original syscall failure.
+    for (args, expected) in [(valid, 0), (vec![1], 5), (vec![0], 1), (vec![0; 32], 1), (long, 0), (last, 5)] {
+        let fixture = build_simple_fixture(Bytes::from(args), 1, 1);
+        let runs = variants.each_ref().map(|elf| execute_cellscript_script(elf, &fixture));
+        assert_eq!([runs[0].exit_code, runs[1].exit_code], [expected; 2], "args={:?}", fixture.script_args);
+        if expected == 0 && fixture.script_args.len() == 40 {
+            assert!(runs[0].cycles < runs[1].cycles);
+        }
+    }
+}
+
+#[test]
+fn context_probes_bind_full_views_publish_only_success_and_retain_the_complete_count() {
+    let variants = context_variants(
+        r#"
+module checked_probes;
+
+pub action verify() -> u64 {
+    let input = source::input(0);
+    let out = source::output(0);
+    require ckb::cell_count(input) == 6;
+    require ckb::cell_count(out) == 1;
+    require ckb::cell_capacity(input) == 100000000100;
+    require ckb::cell_capacity(out) == 100000000200;
+    require ckb::cell_capacity(source::input(5)) == 100000000300;
+    require ckb::cell_has_type(out);
+    let expected = ckb::cell_type_hash(out);
+    require !ckb::cell_has_type(input);
+    require ckb::cell_type_hash(out) == expected;
+    require ckb::cell_data_size(input) == 280;
+    require ckb::cell_data_u64_le(input, 1) == 578437695752307201;
+    require ckb::cell_data_u64_le(input, 8) == 1084818905618843912;
+    require ckb::cell_data_size(out) == 7;
+    require ckb::cell_data_u64_le(input, 15) == 1591200115485380623;
+    require ckb::cell_data_u64_le(out, 0) == 0;
+    return 0;
+}
+"#,
+    );
+    let mut fixture = build_simple_fixture(Bytes::new(), 6, 1);
+    fixture.inputs[0].capacity += 100;
+    fixture.outputs[0].capacity += 200;
+    fixture.inputs[5].capacity += 300;
+    fixture.inputs[0].data = Bytes::from((0..280).map(|i| i as u8).collect::<Vec<_>>());
+    fixture.outputs[0].data = Bytes::from(vec![0; 7]);
+    for elf in variants {
+        let run = execute_cellscript_script(&elf, &fixture);
+        assert_eq!(
+            run.exit_code,
+            cellscript::runtime_errors::CellScriptRuntimeError::CellLoadFailed as i64,
+            "{:?}",
+            run.captured_debug
+        );
+    }
+}
