@@ -24,6 +24,16 @@ pub fn script_args_exact(total: u64, width: u64) -> bool {
     return width <= MAX_ARGS && total == SCRIPT_HEADER + width;
 }
 
+// Exact terminal byte reads, relative to the argument payload. The
+// underlying reader checks the end of the same Script on each access.
+pub fn lock_arg_byte(cell: SourceView, offset: u64) -> u64 {
+    return ckb::cell_lock_u8(cell, SCRIPT_HEADER + offset);
+}
+
+pub fn type_arg_byte(cell: SourceView, offset: u64) -> u64 {
+    return ckb::cell_type_u8(cell, SCRIPT_HEADER + offset);
+}
+
 fn exact_args(total: u64, expected: u64) -> ByteStatus {
     if total < SCRIPT_HEADER { return ByteStatus::Malformed; }
     let length = total - SCRIPT_HEADER;
@@ -90,20 +100,36 @@ pub fn same_present_type_args(left: SourceView, right: SourceView) -> bool {
 const TX_HASH_BYTES: u64 = 32;
 const INDEX_BYTES: u64 = 4;
 const OUT_POINT_BYTES: u64 = TX_HASH_BYTES + INDEX_BYTES;
-const LAST_INDEX_BYTE: u64 = SCRIPT_HEADER + OUT_POINT_BYTES - 1;
+
+fn same_tx_hash(cell: SourceView, tx_hash: [u8; 32]) -> bool {
+    for i in 0..TX_HASH_BYTES {
+        if type_arg_byte(cell, i) != tx_hash[i] as u64 { return false; }
+    }
+    return true;
+}
+
+fn same_index(cell: SourceView, index: u32) -> bool {
+    let value = index as u64;
+    for i in 0..INDEX_BYTES {
+        if type_arg_byte(cell, TX_HASH_BYTES + i) != ((value >> (8 * i)) & 255) { return false; }
+    }
+    return true;
+}
 
 // A packed OutPoint is a transaction hash and a little-endian Uint32.
-// Check the entire argument length before reading either field.
 pub fn present_type_args_out_point(cell: SourceView, tx_hash: [u8; 32], index: u32) -> bool {
+    return script_args_exact(ckb::cell_type_size(cell), OUT_POINT_BYTES)
+        && same_tx_hash(cell, tx_hash) && same_index(cell, index);
+}
+
+// Keep the absolute input reads behind their respective guards. Evaluating
+// both as call arguments would read the index even after a hash mismatch.
+pub fn present_type_args_match_input(cell: SourceView, input_index: u64) -> bool {
     if !script_args_exact(ckb::cell_type_size(cell), OUT_POINT_BYTES) { return false; }
-    for i in 0..TX_HASH_BYTES {
-        if ckb::cell_type_u8(cell, SCRIPT_HEADER + i) != tx_hash[i] as u64 { return false; }
-    }
-    let mut value: u64 = 0;
-    for i in 0..INDEX_BYTES {
-        value = value * 256 + ckb::cell_type_u8(cell, LAST_INDEX_BYTE - i);
-    }
-    return value == index as u64;
+    let input = source::input(input_index);
+    let hash = ckb::input_out_point_tx_hash(input);
+    if !same_tx_hash(cell, hash.0) { return false; }
+    return same_index(cell, ckb::input_out_point_index(input));
 }
 
 // A range is relative to one freshly resolved field. It contains no pointer

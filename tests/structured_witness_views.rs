@@ -962,7 +962,7 @@ fn type_argument_comparisons_keep_group_and_absolute_coordinates_distinct() {
     std::fs::write(
         &entry,
         r#"module inspect;
-use cellscript::checked_bytes::{same_present_type_args, present_type_args_out_point};
+use cellscript::checked_bytes::{same_present_type_args, present_type_args_out_point, present_type_args_match_input, script_args_exact};
 fn current(slot: SourceView) -> bool {
     return ckb::cell_type_hash(slot) == ckb::current_script_hash()
         && ckb::cell_lock_hash(slot) == ckb::cell_lock_hash(source::input(0));
@@ -972,10 +972,17 @@ pub action verify() -> u64 {
     let first = source::output_view(0);
     if !current(own) || current(first) { return 10; }
     if !same_present_type_args(first, own) { return 11; }
+    if !script_args_exact(ckb::cell_type_size(own), 36) {
+        // There is no input 1. Even binding its hash before the length
+        // guard would turn this ordinary mismatch into a runtime failure.
+        if present_type_args_match_input(own, 1) { return 13; }
+    }
     if ckb::cell_type_args_empty(own) { return 0; }
     let input = source::input(0);
     let hash = ckb::input_out_point_tx_hash(input);
-    if !present_type_args_out_point(own, hash.0, ckb::input_out_point_index(input)) { return 12; }
+    let matched = present_type_args_match_input(own, 0);
+    if matched != present_type_args_out_point(own, hash.0, ckb::input_out_point_index(input)) { return 14; }
+    if !matched { return 12; }
     return 0;
 }"#,
     )

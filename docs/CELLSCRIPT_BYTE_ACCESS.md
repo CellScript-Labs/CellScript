@@ -124,6 +124,12 @@ header size. Both predicates assume a canonical Script. A size cannot
 establish the presence or identity of a Script. Read the payload from
 the same source and field. The getter retains its own failure behavior.
 
+`lock_arg_byte(cell, offset)` and `type_arg_byte(cell, offset)` use
+payload-relative offsets. These are terminal reads. Offset addition is
+checked, and a missing byte still fails in the underlying reader. Use a
+prior length guard on the same field when a short argument must map to
+a business error.
+
 For a Type Script that might be absent, use `type_args(cell, width)` to
 distinguish `Absent`, `Empty`, `WrongLength` and `Ready`, or
 `type_args_equal(cell, digest, width)` for a Boolean match. When a prior
@@ -160,7 +166,13 @@ pub action verify() {
 }
 ```
 
-Both helpers require the caller to establish Type Script presence before
+When the OutPoint comes from an absolute input, use
+`present_type_args_match_input(out, input_index)` to check the argument
+extent before loading the input hash. A hash mismatch returns false
+before the input index field is read. Both comparisons check each index
+byte in wire order and stop at the first mismatch.
+
+These helpers require the caller to establish Type Script presence before
 reading sizes. A missing Type Script on a queried Cell stops execution.
 Use `ckb::cell_has_type` first when absence should yield a business error.
 
