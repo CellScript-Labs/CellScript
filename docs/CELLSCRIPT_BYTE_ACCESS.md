@@ -515,6 +515,15 @@ Returning the tagged bytes inside a record increased cycles and stack.
 The [ML-DSA projection](https://github.com/CellScript-Labs/cellscript-mldsa-falcon/tree/e7b5bbb7e26f060a0d223dc91e13004b4eb9594d/research/checked-bytes-v17)
 and [Spore reader](https://github.com/CellScript-Labs/cellscript-spore/tree/787799ec6bfd379875935d5595b2be2c7c9d8c3a/research/checked-bytes-v17)
 passed their fixed-input cost checks.
+The [Force Bridge study](https://github.com/CellScript-Labs/cellscript-force-bridge-eth/tree/8d2960c047592b93983204e06839cf013e5fa56e/research/checked-bytes-v17)
+reused a checked witness offset and reduced total cycles by 46,639 across
+101 fixed comparisons with identical child observations. These studies
+use compiler revision `1cc0aca7`.
+
+When a `match` produces the boolean used by `require`, its decision
+records every distinct definition of that local. The checker reconstructs
+the same ordered set before verifying the enforcement claim. A named
+failure inside an arm still precedes any failure of the joined predicate.
 
 ## Checked boundaries
 

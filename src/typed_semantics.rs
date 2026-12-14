@@ -594,6 +594,8 @@ fn build_provenance_graph(
     let mut bindings = Vec::new();
     let mut condition_nodes = BTreeMap::new();
     for entry in entries {
+        let first_binding = bindings.len();
+        let mut branch_locals = Vec::new();
         let mut local_nodes = BTreeMap::<u32, String>::new();
         let mut named_nodes = BTreeMap::<String, String>::new();
         for param in &entry.params {
@@ -619,6 +621,10 @@ fn build_provenance_graph(
                             input_nodes.push(node);
                             continue;
                         }
+                    }
+                    // A local branch condition is bound after collecting definitions.
+                    if operation.opcode == "branch-condition" && operand.local.is_some() {
+                        continue;
                     }
                     let declaration = operand
                         .constant
@@ -650,10 +656,14 @@ fn build_provenance_graph(
                     named_nodes.insert(name.clone(), node_id);
                     continue;
                 }
-                if operation.opcode == "branch-condition"
-                    && let Some(condition_node) = input_nodes.first()
-                {
-                    condition_nodes.insert((entry.id.clone(), block.id), condition_node.clone());
+                if operation.opcode == "branch-condition" {
+                    if let Some(local) = operation.operands.first().and_then(|operand| operand.local) {
+                        // A match join can precede both arms in block order.
+                        // Bind it only once every arm's definition is known.
+                        branch_locals.push((block.id, local));
+                    } else if let Some(condition_node) = input_nodes.first() {
+                        condition_nodes.insert((entry.id.clone(), block.id), condition_node.clone());
+                    }
                 }
                 if operation.opcode == "read-ref" {
                     for destination in &operation.destinations {
@@ -681,6 +691,21 @@ fn build_provenance_graph(
                     bindings.push(ProvenanceBinding { entry_id: entry.id.clone(), local_id: *destination, node_id });
                 }
             }
+        }
+        let mut definitions = branch_locals.iter().map(|&(_, local)| (local, BTreeSet::new())).collect::<BTreeMap<_, _>>();
+        for binding in &bindings[first_binding..] {
+            if let Some(inputs) = definitions.get_mut(&binding.local_id) {
+                inputs.insert(binding.node_id.as_str());
+            }
+        }
+        for (block, local) in branch_locals {
+            let inputs = definitions[&local].iter().map(|id| id.to_string()).collect::<Vec<_>>();
+            let node = match inputs.as_slice() {
+                [] => continue,
+                [only] => only.clone(),
+                _ => insert_provenance_node(&mut nodes, ValueProvenance::Derived { operation: "branch-condition".into(), inputs }),
+            };
+            condition_nodes.insert((entry.id.clone(), block), node);
         }
     }
     let mut graph = ProvenanceGraph {

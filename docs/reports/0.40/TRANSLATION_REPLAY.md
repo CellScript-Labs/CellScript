@@ -55,9 +55,9 @@ or establish new cost measurements for every protocol.
 
 Separate runs cover [fresh CPC deployments](SIGNING_TRANSCRIPT.md#authoring-v17-acceptance),
 [Session Kit VM costs](CONTEXT_READS.md#authoring-v17-acceptance)
-and the [Force Bridge trial](https://github.com/CellScript-Labs/cellscript-force-bridge-eth/tree/c5749299027740f39345ac10af18dd1f324dbb57/research/checked-bytes-v17).
-The Force Bridge overlay failed its cost gate and remains outside the
-default application measured here.
+and the [Force Bridge trial](https://github.com/CellScript-Labs/cellscript-force-bridge-eth/tree/8d2960c047592b93983204e06839cf013e5fa56e/research/checked-bytes-v17).
+The revised Force Bridge overlay passed all 101 fixed cost comparisons.
+The default application measured here still uses its original source.
 
 ## Fresh signed transactions
 

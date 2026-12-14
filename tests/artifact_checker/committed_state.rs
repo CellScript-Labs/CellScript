@@ -10,7 +10,8 @@ fn allocated_values_keep_structured_contract_after_admission_and_rebinding() {
                 target: Some("riscv64-elf".into()),
                 ..Default::default()
             },
-        ).unwrap(),
+        )
+        .unwrap(),
     );
     valid.check().unwrap();
     assert_bounded_admitted(&valid);
@@ -389,6 +390,75 @@ fn verified_artifact_sidecars_are_deterministic_and_canonical() {
     assert!(foundation.provenance.nodes.iter().all(|node| mapped.contains(node.id.as_str())));
 }
 
+fn rebind_claim(changed: &mut Fixture, statement: &str) {
+    let claim = changed.record.typed_semantics.foundation.claims.iter_mut().find(|claim| claim.statement == statement).unwrap();
+    let previous = claim.semantic_node_id.clone();
+    claim.semantic_node_id = canonical_hash(
+        "cellscript-semantic-node-claim-v1",
+        &(
+            claim.id.as_str(),
+            claim.entry_id.as_str(),
+            claim.category.as_str(),
+            claim.statement.as_str(),
+            claim.enforcement.as_str(),
+            claim.on_chain_checked,
+            claim.evidence_reference.as_str(),
+            &claim.execution,
+        ),
+    )
+    .unwrap();
+    for mapping in &mut changed.source_map.semantic_mappings {
+        if mapping.semantic_node_id == previous {
+            mapping.semantic_node_id.clone_from(&claim.semantic_node_id);
+        }
+    }
+    changed.rebind_layered_identities();
+}
+
+#[test]
+fn require_after_match_binds_all_branches_of_the_returned_predicate() {
+    let source = "module returned_predicate;
+error FundsError { NoArgs = 19, WrongLength = 13, NotFound = 77, }
+enum Read { Error(u64), Value(u128), }
+fn read(size: u64) -> Read {
+    if size != 32 { return Read::Error(size); }
+    return Read::Value(42);
+}
+lock unlock() {
+    let ok: bool = match read(ckb::cell_lock_size(source::group_input(0))) {
+        Read::Error(size) => {
+            require size != 0 else FundsError::NoArgs;
+            require false else FundsError::WrongLength;
+            false
+        },
+        Read::Value(raw) => { raw == 42 },
+    };
+    require ok else FundsError::NotFound;
+    true
+}";
+    for diagnostics in ordinary_call_variants() {
+        let valid = Fixture::from_source_with_diagnostics(source, diagnostics);
+        valid.check().unwrap();
+        let foundation = &valid.record.typed_semantics.foundation;
+        let claim = foundation.claims.iter().find(|claim| claim.statement == "require ok").unwrap();
+        let id = &claim.execution.as_ref().unwrap().condition_node_id;
+        let condition = foundation.provenance.nodes.iter().find(|node| &node.id == id).unwrap();
+        let cellscript_artifact_checker::ValueProvenance::Derived { operation, inputs } = &condition.provenance else {
+            panic!("missing predicate join");
+        };
+        assert_eq!(operation, "branch-condition");
+        assert_eq!(inputs.len(), 2);
+        for arm in inputs {
+            let mut changed = valid.clone();
+            let claim =
+                changed.record.typed_semantics.foundation.claims.iter_mut().find(|claim| claim.statement == "require ok").unwrap();
+            claim.execution.as_mut().unwrap().condition_node_id.clone_from(arm);
+            rebind_claim(&mut changed, "require ok");
+            assert_code(&changed, CheckerRejectionCode::V2419TypedSemanticsInvalid);
+        }
+    }
+}
+
 #[test]
 fn short_circuit_claim_binds_every_decision_after_semantic_ids_are_rebound() {
     let source = "module decided_claim;
@@ -402,12 +472,15 @@ action verify(witness a: bool, witness b: bool, witness c: bool, witness d: bool
     valid.check().unwrap();
     for mutation in 0..5 {
         let mut changed = valid.clone();
-        let claim = changed.record.typed_semantics.foundation.claims.iter_mut().find(|claim| claim.statement == "require ready").unwrap();
+        let claim =
+            changed.record.typed_semantics.foundation.claims.iter_mut().find(|claim| claim.statement == "require ready").unwrap();
         let execution = claim.execution.as_mut().unwrap();
         assert_eq!(execution.following_conditions.len(), 2);
         match mutation {
             0 => execution.following_conditions.clear(),
-            1 => { execution.following_conditions.pop(); }
+            1 => {
+                execution.following_conditions.pop();
+            }
             2 => execution.following_conditions[0].node_id.clone_from(&execution.condition_node_id),
             3 => execution.following_conditions.swap(0, 1),
             _ => {
@@ -417,27 +490,7 @@ action verify(witness a: bool, witness b: bool, witness c: bool, witness d: bool
                 claim.evidence_reference = format!("typed-entry:{}:block:{}:branch-condition", claim.entry_id, nested.block);
             }
         }
-        let previous = claim.semantic_node_id.clone();
-        claim.semantic_node_id = canonical_hash(
-            "cellscript-semantic-node-claim-v1",
-            &(
-                claim.id.as_str(),
-                claim.entry_id.as_str(),
-                claim.category.as_str(),
-                claim.statement.as_str(),
-                claim.enforcement.as_str(),
-                claim.on_chain_checked,
-                claim.evidence_reference.as_str(),
-                &claim.execution,
-            ),
-        )
-        .unwrap();
-        for mapping in &mut changed.source_map.semantic_mappings {
-            if mapping.semantic_node_id == previous {
-                mapping.semantic_node_id.clone_from(&claim.semantic_node_id);
-            }
-        }
-        changed.rebind_layered_identities();
+        rebind_claim(&mut changed, "require ready");
         assert_code(&changed, CheckerRejectionCode::V2419TypedSemanticsInvalid);
     }
 }
@@ -809,9 +862,14 @@ pub action main() -> u64 {
         )
         .unwrap(),
     );
-    for failure in
-        [None, Some(cellscript_artifact_checker::TypedSemanticRuntimeError { protocol:None,code: 86, name: "since-constraints-unsupported".into() })]
-    {
+    for failure in [
+        None,
+        Some(cellscript_artifact_checker::TypedSemanticRuntimeError {
+            protocol: None,
+            code: 86,
+            name: "since-constraints-unsupported".into(),
+        }),
+    ] {
         let mut changed = fixture.clone();
         let call = changed
             .record

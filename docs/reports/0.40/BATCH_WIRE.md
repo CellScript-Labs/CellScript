@@ -138,17 +138,23 @@ The handwritten and projected paths must agree on costs in both builds.
 Two protocol drivers use the same [bounded payload API](../../CELLSCRIPT_BYTE_ACCESS.md#selecting-the-payload-from-serialized-witnesses).
 [CPC](https://github.com/CellScript-Labs/cellscript-cobuild/tree/612225ad26b308a9763f026ab1078b03a11b2723/research/verifier-exits-v17)
 checks proof ranges in the second witness at compiler `1cc0aca7`.
-[Force Bridge](https://github.com/CellScript-Labs/cellscript-force-bridge-eth/tree/c5749299027740f39345ac10af18dd1f324dbb57/research/checked-bytes-v17)
+[Force Bridge](https://github.com/CellScript-Labs/cellscript-force-bridge-eth/tree/8d2960c047592b93983204e06839cf013e5fa56e/research/checked-bytes-v17)
 compares the first witness in the measured and instrumented runs at compiler `1cc0aca7`.
 Neither protocol uses the Batch operation layout.
 
 Both witness comparisons passed. The Force Bridge overlay preserved the
 packed transaction, resolved inputs and child measurements for all 101
-fixed cases. In the separate Data2 series, 29 Lock arguments committed
-to the changed Light image. The fixture recomputed the expected bytes
-for each build. The [cost gate](https://github.com/CellScript-Labs/cellscript-force-bridge-eth/blob/c5749299027740f39345ac10af18dd1f324dbb57/research/checked-bytes-v17/cost.json)
-rejected the overlay. Cycles increased for 63 fixed cases, including
-18 Bridge Type cases. The default packages retain their original readers.
+fixed cases. In the separate Data2 series the fixture recomputes the
+expected arguments bound to the Light image. The Light ELF matched
+the control after the revision.
+
+The [initial overlay](https://github.com/CellScript-Labs/cellscript-force-bridge-eth/blob/c5749299027740f39345ac10af18dd1f324dbb57/research/checked-bytes-v17/cost.json)
+increased cycles for 63 fixed cases. The [revised reader](https://github.com/CellScript-Labs/cellscript-force-bridge-eth/blob/8d2960c047592b93983204e06839cf013e5fa56e/research/checked-bytes-v17/cost.json)
+keeps the checked indices offset and reuses the group witness. The
+comparison includes changes to RLP traversal and amount construction.
+Group cycles fell from 14,657,723 to 14,611,084. No fixed case increased
+under the original or revised comparison. The default packages retain
+their original readers.
 
 ## Returned bytes
 

@@ -1235,11 +1235,24 @@ fn claim_condition_matches(block: &TypedSemanticBlock, node: &str, entry_id: &st
         return false;
     };
     let node_matches = if let Some(local_id) = condition.local {
-        foundation
-            .provenance
-            .bindings
+        // Bind all definitions of a joined predicate. The binding list
+        // has already been checked for unique, canonical node order.
+        let bindings = &foundation.provenance.bindings;
+        let first = bindings.partition_point(|b| (b.entry_id.as_str(), b.local_id) < (entry_id, local_id));
+        let inputs = bindings[first..]
             .iter()
-            .any(|binding| binding.entry_id == entry_id && binding.local_id == local_id && binding.node_id == node)
+            .take_while(|binding| binding.entry_id == entry_id && binding.local_id == local_id)
+            .map(|binding| binding.node_id.clone())
+            .collect::<Vec<_>>();
+        match inputs.as_slice() {
+            [] => false,
+            [only] => only == node,
+            _ => canonical_hash(
+                "cellscript-value-provenance-node-v1",
+                &ValueProvenance::Derived { operation: "branch-condition".into(), inputs },
+            )
+            .is_ok_and(|id| id == node),
+        }
     } else if let Some(constant) = &condition.constant {
         canonical_hash("cellscript-value-provenance-node-v1", &ValueProvenance::Constant { declaration: format!("{constant:?}") })
             .is_ok_and(|node_id| node_id == node)
