@@ -3,11 +3,12 @@
 //! and invokes one hex4 verifier per policy writer, in policy order.
 use super::{ProofAuthority, ProofSession};
 use crate::signing::{coverage::Profile, cpc::Member, Request, Response, Session, SigningPlan, SigningSites};
+use crate::signing::{verifier::Child, ProofRejection, VerifierTrace};
 use anyhow::{ensure, Context, Result};
-use cellscript_artifact_checker::transcript::execution::{Capture, Expected, Program, Review};
+use cellscript_artifact_checker::transcript::execution::{Expected, Program, Review};
 use ckb_hash::blake2b_256;
-use ckb_types::{bytes::Bytes, core::TransactionView, packed::Script, prelude::*};
-use std::{cell::RefCell, num::NonZeroI8, rc::Rc, sync::Arc};
+use ckb_types::{core::TransactionView, packed::Script, prelude::*};
+use std::sync::Arc;
 
 /// The application authenticates the program, its deployment and the
 /// policy decision independently of the observer's execution report.
@@ -25,13 +26,6 @@ pub struct ProofDeployment<'a> {
 pub struct ProofCall {
     pub site: usize,
     pub member: Member,
-}
-
-/// A verifier rejection and the Type's mapping are distinct outcomes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ProofRejection {
-    pub verifier: NonZeroI8,
-    pub policy: NonZeroI8,
 }
 
 /// The authenticated policy provides one control per route in policy
@@ -59,69 +53,6 @@ pub struct ProofExecution {
     pub script_hash: [u8; 32],
     pub executable: [u8; 32],
     pub exit: i8,
-}
-
-struct Child {
-    executable: [u8; 32],
-    args: [String; 4],
-    exit: i8,
-}
-
-struct Trace {
-    capture: Capture,
-    children: Vec<Child>,
-    active: Option<u64>,
-    seen: std::collections::BTreeSet<u64>,
-    next: usize,
-    failed: bool,
-}
-
-/// Feed every pre-instruction state of the root Type and every successful
-/// child program load and exit. Clones share one observation and must all be dropped
-/// before returning. Failed events invalidate the entire observation.
-#[derive(Clone)]
-pub struct ProofTrace(Rc<RefCell<Trace>>);
-
-impl ProofTrace {
-    pub fn step(&self, pc: u64, registers: &[u64], read: impl FnMut(u64, &mut [u8]) -> bool) -> Result<()> {
-        self.0.borrow_mut().capture.step(pc, registers, read)?;
-        Ok(())
-    }
-
-    /// Use the bytes and argv supplied to the child VM loader, before
-    /// parsing or re-encoding any argument.
-    pub fn child(&self, vm: u64, loaded: &[u8], argv: &[Bytes]) -> Result<()> {
-        let mut trace = self.0.borrow_mut();
-        ensure!(!trace.failed, "failed proof execution");
-        trace.failed = true;
-        ensure!(vm != 0 && trace.active.is_none() && trace.seen.insert(vm), "invalid or overlapping verifier process");
-        let index = trace.next;
-        let child = trace.children.get(index).context("unplanned proof verifier")?;
-        ensure!(trace.capture.completed_at_boundary()? == index + 1, "proof verifier out of order");
-        ensure!(blake2b_256(loaded) == child.executable, "proof verifier deployment changed");
-        ensure!(
-            argv.iter().map(|arg| arg.as_ref()).eq(child.args.iter().map(String::as_bytes)),
-            "proof verifier arguments differ from the signed request"
-        );
-        trace.active = Some(vm);
-        trace.failed = false;
-        Ok(())
-    }
-
-    /// Report a normal exit of the same verifier process. Suspension,
-    /// transport failure and a missing WAIT result cannot supply an exit.
-    pub fn child_exit(&self, vm: u64, exit: i8) -> Result<()> {
-        let mut trace = self.0.borrow_mut();
-        ensure!(!trace.failed, "failed proof execution");
-        trace.failed = true;
-        ensure!(trace.active == Some(vm), "missing or different proof verifier process");
-        ensure!(trace.capture.completed_at_boundary()? == trace.next + 1, "verifier exit out of order");
-        ensure!(trace.children[trace.next].exit == exit, "wrong proof verifier exit");
-        trace.active = None;
-        trace.next += 1;
-        trace.failed = false;
-        Ok(())
-    }
 }
 
 impl ProofDeployment<'_> {
@@ -162,12 +93,10 @@ impl ProofDeployment<'_> {
                     && writer.interface == interface
                     && writer.verifier == member.verifier
                     && (index == 0 || writer.owner == member.key)
-                    && member.key[..20] != [0; 20]
-                    && member.key[20..] == [0; 12]
                     && member.encoding.encoded_bounds()? == (writer.seal.minimum, writer.seal.maximum),
                 "proof writer differs from the deployed member"
             );
-            u8::try_from(member.algorithm)?;
+            Child::selector(member)?;
         }
         Ok(sites)
     }
@@ -177,7 +106,7 @@ impl ProofDeployment<'_> {
         session: &Session<'_, A>,
         calls: &[ProofCall],
         pending: Option<(&Request, &[u8], ProofRejection)>,
-        observe: impl FnOnce(&TransactionView, &Script, ProofTrace) -> Result<ProofExecution>,
+        observe: impl FnOnce(&TransactionView, &Script, VerifierTrace) -> Result<ProofExecution>,
     ) -> Result<Review> {
         let sites = self.validate_route(session, calls)?;
         let identity: [u8; 32] = self.script.calc_script_hash().unpack();
@@ -203,7 +132,6 @@ impl ProofDeployment<'_> {
         for (index, call) in calls.iter().take(limit).enumerate() {
             let site = sites[call.site];
             let member = &call.member;
-            let algorithm = u8::try_from(member.algorithm)?;
             let (request, seal, exit) = if let Some(response) = session.response(index) {
                 (&response.request, response.seal.as_slice(), 0)
             } else {
@@ -212,23 +140,13 @@ impl ProofDeployment<'_> {
             };
             request.check_packed_site(site, candidate)?;
             expected.push(Expected::Packed { site: call.site, transcript: request.packed_transcript()? });
-            children.push(Child {
-                exit,
-                executable: member.verifier,
-                args: [
-                    hex::encode([algorithm]),
-                    hex::encode(member.encoding.decode(seal)?),
-                    hex::encode(request.message.digest()?),
-                    hex::encode(&member.key[..20]),
-                ],
-            });
+            children.push(Child::hex4(index + 1, member, member.encoding.decode(seal)?, request.message.digest()?, exit)?);
         }
         let group = crate::ScriptRef { role: crate::ScriptRole::Type, script: self.script.clone() };
         let capture = self.sites.capture_execution(self.program, &group, self.loaded, candidate, limit)?;
-        let state = Rc::new(RefCell::new(Trace { capture, children, active: None, seen: Default::default(), next: 0, failed: false }));
-        let execution = observe(candidate, self.script, ProofTrace(state.clone()))?;
-        let trace = Rc::into_inner(state).context("observer retained proof trace")?.into_inner();
-        ensure!(!trace.failed && trace.active.is_none() && trace.next == limit, "missing or invalid proof verifier calls");
+        let trace = VerifierTrace::new(capture, children);
+        let execution = observe(candidate, self.script, trace.clone())?;
+        let capture = trace.finish()?;
         ensure!(
             execution.packed_hash == blake2b_256(candidate.data().as_slice())
                 && execution.script_hash == identity
@@ -236,7 +154,7 @@ impl ProofDeployment<'_> {
                 && execution.exit == pending.map_or(0, |(_, _, rejection)| rejection.policy.get()),
             "wrong policy execution context or exit"
         );
-        Ok(trace.capture.finish(candidate.data().as_slice(), &expected)?)
+        Ok(capture.finish(candidate.data().as_slice(), &expected)?)
     }
 }
 
@@ -249,7 +167,7 @@ impl<A: ProofAuthority> ProofSession<'_, A> {
         deployment: &ProofDeployment<'_>,
         request: &Request,
         resolve: impl Fn(&TransactionView) -> Result<Vec<ProofProbe>>,
-        mut observe: impl FnMut(&TransactionView, &Script, ProofTrace) -> Result<ProofExecution>,
+        mut observe: impl FnMut(&TransactionView, &Script, VerifierTrace) -> Result<ProofExecution>,
     ) -> Result<Vec<Review>> {
         ensure!(self.selected.is_none(), "proof already accepted");
         let ready = self.ready()?;
@@ -282,7 +200,7 @@ impl<A: ProofAuthority> ProofSession<'_, A> {
         deployment: &ProofDeployment<'_>,
         stage: ProofStage<'_>,
         resolve: impl Fn(&TransactionView, &super::Response) -> Result<Vec<ProofCall>>,
-        observe: impl FnOnce(&TransactionView, &Script, ProofTrace) -> Result<ProofExecution>,
+        observe: impl FnOnce(&TransactionView, &Script, VerifierTrace) -> Result<ProofExecution>,
     ) -> Result<Review> {
         ensure!(self.selected.is_some(), "verify the common proof before reviewing its branch");
         let ready = self.ready()?;

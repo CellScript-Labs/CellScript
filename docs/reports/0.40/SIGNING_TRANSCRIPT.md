@@ -364,6 +364,12 @@ Predicting the active branch before signing remains a separate obligation.
 
 ### Checks before signer dispatch
 
+The current CPC review requires VM load and exit events for each verifier
+under one shared signing hash. The proof-selected review requires a new
+hash for each member. Both use the [same observer](../../../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/verifier.rs).
+The new requirements await replay. Earlier measurements below cover the
+observers and compiler revisions identified in each study.
+
 The [CPC driver](https://github.com/CellScript-Labs/cellscript-cobuild/tree/be005c0a5c9168fa2ccebb67463dede5164136f8/research/preflight-cpc)
 at `4b653752c` ran the deployed Type on a local copy before each response.
 It preserved verified approvals, supplied correctly framed zero proofs

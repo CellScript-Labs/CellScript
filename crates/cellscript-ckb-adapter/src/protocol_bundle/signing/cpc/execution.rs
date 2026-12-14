@@ -2,17 +2,17 @@
 //! Compare a trusted local execution of a CPC Type with the current session.
 //! The observer must derive its report from actual execution. This read-only
 //! check never installs a probe witness or supplies signature or chain evidence.
-use super::super::{Authority, Request, RequestTranscript, Session, SigningPlan};
+use super::super::{verifier::Child, Authority, ProofRejection, Request, RequestTranscript, Session, SigningPlan, VerifierTrace};
 use super::*;
 use cellscript_artifact_checker::{
     code_origin::SuppliedInputCell,
     transcript::{
-        execution::{Capture, Expected, Invocation, Program},
+        execution::{Expected, Invocation, Program},
         resolved,
     },
 };
 use ckb_types::bytes::Bytes;
-use std::{cell::RefCell, num::NonZeroI8, rc::Rc, sync::Arc};
+use std::sync::Arc;
 
 /// Select from the authenticated program using the actual probe bytes,
 /// before the observer runs. Recompute the index after every seal change.
@@ -22,22 +22,10 @@ pub struct PolicySite<'a> {
     pub index: usize,
 }
 
-/// Feed the parent Type's pre-instruction states from one trusted VM
-/// generation. Drop the trace when the observer returns. The SDK owns
-/// completion, so the observer cannot substitute a different capture.
-pub struct PolicyTrace(Rc<RefCell<Capture>>);
-
-impl PolicyTrace {
-    pub fn step(&mut self, pc: u64, registers: &[u64], read: impl FnMut(u64, &mut [u8]) -> bool) -> Result<()> {
-        self.0.borrow_mut().step(pc, registers, read)?;
-        Ok(())
-    }
-}
-
 /// A serial execution probe follows the Type's verifier order even when the
-/// underlying signatures are independent. Pin the rejection code locally.
+/// underlying signatures are independent. Pin both rejection codes locally.
 pub enum ReviewStage<'a> {
-    Approval { request: &'a Request, rejection: NonZeroI8 },
+    Approval { request: &'a Request, rejection: ProofRejection },
     SecpWallet(&'a Request),
     Signed,
 }
@@ -70,17 +58,17 @@ pub struct TypeExecution {
 impl Transition<'_> {
     /// Re-resolve the deployed plan, recheck every accepted seal, then
     /// observe exactly one disposable probe or the complete candidate.
-    /// The caller authenticates the observer, rejection code, decoder,
-    /// verifier deployments, and the standard input Lock.
+    /// The caller authenticates the observer, rejection codes, decoder,
+    /// hex4 verifier deployments, and the standard input Lock.
     pub fn review_execution<'p, A: Authority>(
         &self,
         session: &Session<'_, A>,
         stage: ReviewStage<'_>,
         decode: impl Fn(&[u8]) -> Result<Policy>,
         select: impl FnOnce(&TransactionView) -> Result<PolicySite<'p>>,
-        observe: impl FnOnce(&TransactionView, &Script, PolicyTrace) -> Result<TypeExecution>,
+        observe: impl FnOnce(&TransactionView, &Script, VerifierTrace) -> Result<TypeExecution>,
     ) -> Result<Invocation> {
-        let plan = self.resolve(session.preparation(), session.unsigned(), decode)?;
+        let plan = self.resolve(session.preparation(), session.unsigned(), &decode)?;
         let count = plan.approvals.len();
         let [wallet] = session.writers().strip_prefix(plan.writers.as_slice()).context("CPC writer plan changed")? else {
             anyhow::bail!("expected one CPC wallet after the policy writers")
@@ -102,18 +90,18 @@ impl Transition<'_> {
         );
 
         let ready = session.ready()?;
-        let (approved, exit, wallet_request) = match stage {
+        let (approved, rejection, wallet_request) = match stage {
             ReviewStage::Approval { request, rejection } => {
                 ensure!(request.writer < count && ready.contains(request), "stale CPC approval request");
-                (request.writer, rejection.get(), None)
+                (request.writer, Some(rejection), None)
             }
             ReviewStage::SecpWallet(request) => {
                 ensure!(request.writer == count && ready.contains(request), "stale CPC wallet request");
-                (count, 0, Some(request))
+                (count, None, Some(request))
             }
             ReviewStage::Signed => {
                 ensure!(session.responses().len() == count + 1 && ready.is_empty(), "incomplete signed CPC candidate");
-                (count, 0, Some(&session.response(count).context("missing CPC wallet")?.request))
+                (count, None, Some(&session.response(count).context("missing CPC wallet")?.request))
             }
         };
         let approvals = (0..count).map(|i| session.response(i).map(|r| r.seal.as_slice()));
@@ -144,10 +132,11 @@ impl Transition<'_> {
         request.check_packed_site(site, &probe)?;
         let group = crate::ScriptRef { role: crate::ScriptRole::Type, script: self.policy_type.clone() };
         let capture = self.signing_sites.capture_execution(program, &group, loaded, &probe, 1)?;
-        let shared = Rc::new(RefCell::new(capture));
-        let observed = observe(&probe, self.policy_type, PolicyTrace(shared.clone()))?;
-        observed.check(&probe, self.policy_type, &plan, approved, exit)?;
-        let capture = Rc::into_inner(shared).context("CPC observer retained the execution trace")?.into_inner();
+        let children = verifier_plan(&plan, &probe, request.message.digest()?, approved, rejection)?;
+        let trace = VerifierTrace::new(capture, children);
+        let observed = observe(&probe, self.policy_type, trace.clone())?;
+        observed.check(&probe, self.policy_type, &plan, approved, rejection.map_or(0, |r| r.policy.get()))?;
+        let capture = trace.finish()?;
         let review =
             capture.finish(probe.data().as_slice(), &[Expected::Packed { site: index, transcript: request.packed_transcript()? }])?;
         let mut calls = review.calls.into_iter();
@@ -156,8 +145,37 @@ impl Transition<'_> {
             calls.next().is_none() && call.site == index && call.descriptor == request.descriptor && call.digest == observed.digest,
             "CPC execution differs from the policy request"
         );
+        ensure!(
+            self.resolve(session.preparation(), session.unsigned(), decode)? == plan && session.ready()? == ready,
+            "CPC plan or signing authority changed during execution"
+        );
         Ok(call)
     }
+}
+
+// One shared hash precedes all approvals. A rejected probe only runs the
+// approved prefix and its first outstanding member. Validate the entire
+// framing before selecting the payloads that reach the child VMs.
+fn verifier_plan(
+    plan: &Plan,
+    probe: &TransactionView,
+    digest: [u8; 32],
+    approved: usize,
+    rejection: Option<ProofRejection>,
+) -> Result<Vec<Child>> {
+    let (_, lock) = lock_at(probe, 1)?;
+    let proofs = plan.proofs(&lock)?;
+    ensure!(approved <= proofs.len() && rejection.is_some() == (approved < proofs.len()), "invalid CPC rejection position");
+    let mut children = Vec::with_capacity(approved + usize::from(rejection.is_some()));
+    for (i, (member, payload)) in plan.approvals.iter().zip(proofs).enumerate() {
+        if i > approved {
+            Child::selector(member)?;
+            continue;
+        }
+        let exit = if i == approved { rejection.context("missing CPC rejection")?.verifier.get() } else { 0 };
+        children.push(Child::hex4(1, member, payload, digest, exit)?);
+    }
+    Ok(children)
 }
 
 /// Build the ordinary secp256k1 transcript for the single-input CPC profile.

@@ -154,3 +154,25 @@ fn observed_execution_requires_the_exact_probe_site_and_each_child_in_order() {
     assert!(execution.check(&tx, &script, &plan, 0, 48).is_err());
     assert!(execution.check(&tx, &script, &plan, 2, 0).is_err());
 }
+
+#[test]
+fn the_prefix_ends_at_the_pending_member_and_the_entire_route_must_fit_hex4() {
+    let mut plan = rotation();
+    for member in &mut plan.approvals {
+        member.key[20..].fill(0);
+    }
+    let reject =
+        Some(ProofRejection { verifier: std::num::NonZeroI8::new(1).unwrap(), policy: std::num::NonZeroI8::new(48).unwrap() });
+    let tx = transaction(&[1, 0, 0, 0, 77, 0, 0]);
+    let children = |plan: &Plan, n, rejection| verifier_plan(plan, &tx, [9; 32], n, rejection);
+    assert_eq!(children(&plan, 0, reject).unwrap().len(), 1);
+    assert_eq!(children(&plan, 1, reject).unwrap().len(), 2);
+    assert_eq!(children(&plan, 2, None).unwrap().len(), 2);
+    assert!(children(&plan, 2, reject).is_err());
+    assert!(children(&plan, 1, None).is_err());
+    plan.approvals[1].key[31] = 1;
+    assert!(children(&plan, 0, reject).is_err());
+    plan.approvals[1].key[31] = 0;
+    plan.approvals[1].algorithm = 256;
+    assert!(children(&plan, 0, reject).is_err());
+}

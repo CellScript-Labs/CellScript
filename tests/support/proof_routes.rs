@@ -12,7 +12,7 @@ use cellscript_ckb_adapter::{
     signing::{
         cpc::{secp_wallet_plan, Member, SealEncoding},
         Authority, Frame, Mode, ProofAuthority, ProofCall, ProofDeployment, ProofExecution, ProofProbe, ProofRejection, ProofSession,
-        ProofStage, ProofTrace, Read, Request, Response, Seal, SealField, SigningPlan, Transcript, Writer,
+        ProofStage, Read, Request, Response, Seal, SealField, SigningPlan, Transcript, VerifierTrace, Writer,
     },
     ProtocolBundleLiveCellObservation as Cell, ProtocolBundleReadyToSignEvidence as Preparation,
 };
@@ -307,7 +307,13 @@ enum Observation {
 }
 
 impl Policy<'_> {
-    fn observe(&self, tx: &TransactionView, script: &packed::Script, trace: ProofTrace, case: Observation) -> Result<ProofExecution> {
+    fn observe(
+        &self,
+        tx: &TransactionView,
+        script: &packed::Script,
+        trace: VerifierTrace,
+        case: Observation,
+    ) -> Result<ProofExecution> {
         let children = trace.clone();
         let loads = Rc::new(RefCell::new(0));
         let count = loads.clone();

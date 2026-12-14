@@ -21,7 +21,7 @@ use std::collections::BTreeSet;
 mod encoding;
 mod execution;
 pub use encoding::SealEncoding;
-pub use execution::{secp_wallet_plan, PolicySite, PolicyTrace, ReviewStage, TypeExecution, VerifierCall};
+pub use execution::{secp_wallet_plan, PolicySite, ReviewStage, TypeExecution, VerifierCall};
 
 pub const DOMAIN: &[u8] = b"cs-cpc-auth-v1";
 

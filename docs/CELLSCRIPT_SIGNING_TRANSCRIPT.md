@@ -709,10 +709,10 @@ repeats the decision after observation.
   Call `finish()` to verify all active Script groups. A Type trace
   alone conveys no authorization, chain inclusion or finality.
 
-Feed every root instruction to `ProofTrace::step` and every successful
-child load to `ProofTrace::child` with the process ID, actual ELF
+Feed every root instruction to `VerifierTrace::step` and every successful
+child load to `VerifierTrace::child` with the process ID, actual ELF
 and unmodified loader arguments. Report each normal child exit to
-`ProofTrace::child_exit` with the same ID. A suspended child has no
+`VerifierTrace::child_exit` with the same ID. A suspended child has no
 exit yet. This sequential profile requires a fresh nonzero process ID
 and one matching exit before the next hash. Every approved verifier
 must exit zero. Only the pending verifier can return the prescribed
@@ -1138,7 +1138,7 @@ unchanged. Stop dispatch on any error.
 
 | ReviewStage | Execution required |
 |---|---|
-| `Approval { request, rejection }` | Prior approvals must be present in verifier order. On a private copy, preserve those seals and encode each outstanding proof as zeros at its maximum width, including any length header. The Type must call the expected verifiers through the requested position and stop there with the locally pinned nonzero exit. |
+| `Approval { request, rejection }` | Preserve prior approvals in verifier order on a private copy. Fill each outstanding proof with zeros at its maximum width and encode the length header where applicable. Supply `ProofRejection { verifier, policy }` with the independently pinned nonzero exits. Earlier children must succeed. The pending child must exit with `verifier` and the Type with `policy`. |
 | `SecpWallet(request)` | Require every approval and match its encoded bytes to the actual candidate. Independently reconstruct the standard wallet digest from the resolved input and current witnesses. The complete Type must accept before wallet dispatch. |
 | `Signed` | Require every response, including the wallet. Repeat the wallet check, execute the Type on these exact signed bytes and require success before calling `finish`. Accepted responses may have been restored in any dependency-valid order. |
 
@@ -1152,14 +1152,29 @@ must select again after a response, restoration or extension. Two callers
 can produce the same digest, so a digest match cannot select the caller.
 
 The trusted observer receives that transaction, Type Script and a
-`PolicyTrace`. Run the selected group with the authentic dependencies.
+`VerifierTrace`. Run the selected group with the authentic dependencies.
 Feed `trace.step(pc, registers, read)` every parent VM instruction before
 execution, following the [observation contract](#checking-which-signing-operations-ran).
-Drop the trace before returning the `TypeExecution` report. The SDK
+Feed each successful load to `trace.child(vm, loaded, argv)` and each
+normal exit to `trace.child_exit(vm, status)`. The CPC Type computes
+one shared digest before the first child. Each invocation uses a fresh
+nonzero VM ID and must finish before the next. For wallet and signed
+reviews every child must exit with zero.
+
+This execution review accepts the hex4 ABI only. In order, the four
+lowercase hexadecimal arguments encode the one-byte algorithm, unframed
+proof, 32-byte digest and 20-byte key. The policy stores the key with
+twelve trailing zero bytes. Review rejects an unrepresentable member
+even when the probe would stop earlier. Obtain the child program bytes
+and raw arguments from the loader. A missing exit, an interrupted VM or
+a report reconstructed from the parent exit cannot complete a review.
+
+Drop every trace clone before returning the `TypeExecution` report. The SDK
 finishes the capture against the first policy writer's actual request,
 including at the wallet and signed stages. It returns the single checked
-`Invocation`. Missing steps at the selected call, an unreturned helper,
-an extra call or a different caller invalidate the review.
+`Invocation` after rechecking the policy and ready requests. Missing
+steps at the selected call, an unreturned helper, an extra call or a
+different caller invalidate the review.
 
 Report the full packed transaction hash, Type Script hash, executable data hash,
 one executed packed hash operation with its original arguments and result,

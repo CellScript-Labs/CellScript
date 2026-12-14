@@ -10,7 +10,7 @@ use ckb_types::{core::TransactionView, prelude::*};
 use std::collections::BTreeSet;
 
 mod execution;
-pub use execution::{ProofCall, ProofDeployment, ProofExecution, ProofProbe, ProofRejection, ProofStage, ProofTrace};
+pub use execution::{ProofCall, ProofDeployment, ProofExecution, ProofProbe, ProofStage};
 
 const PROOF_DOMAIN: &str = "cellscript-signing-proof-routes-v1";
 const ROUTE_DOMAIN: &str = "cellscript-signing-selected-route-v1";
