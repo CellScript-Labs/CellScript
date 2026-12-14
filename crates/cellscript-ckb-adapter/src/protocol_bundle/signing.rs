@@ -32,6 +32,7 @@ mod node;
 #[cfg(test)]
 pub(crate) use node::SigningNode;
 pub use node::{Executed, PoolAccepted};
+mod parallel;
 mod proof;
 mod verifier;
 pub use proof::{
@@ -188,6 +189,11 @@ impl SealField {
 impl Seal {
     fn can_resize(&self) -> bool {
         self.minimum != self.placeholder || self.maximum != self.placeholder
+    }
+
+    fn check_length(&self, bytes: &[u8]) -> Result<()> {
+        ensure!((self.minimum as usize..=self.maximum as usize).contains(&bytes.len()), "seal length outside bounds");
+        Ok(())
     }
 }
 
@@ -483,8 +489,7 @@ impl<'a, A: Authority> Session<'a, A> {
         let i = response.request.writer;
         ensure!(self.response(i).is_none(), "writer already filled");
         ensure!(self.request(i, &self.candidate)? == response.request, "stale signing request");
-        let seal = &self.writers[i].seal;
-        ensure!((seal.minimum as usize..=seal.maximum as usize).contains(&response.seal.len()), "seal length outside bounds");
+        self.writers[i].seal.check_length(&response.seal)?;
         let next = self.rebuild(response)?;
         for r in self.accepted.iter().chain([response]) {
             self.recheck(&next, r)?;

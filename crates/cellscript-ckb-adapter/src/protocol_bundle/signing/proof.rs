@@ -184,6 +184,24 @@ impl<'a, A: ProofAuthority> ProofSession<'a, A> {
         Ok(())
     }
 
+    /// Accept a subset of the current ready set as one operation. Until
+    /// the proof is verified the only possible batch is that proof alone.
+    /// Re-evaluate the chosen route on each intermediate candidate.
+    pub fn submit_parallel(&mut self, mut responses: Vec<Response>) -> Result<()> {
+        let Some(index) = self.selected else {
+            ensure!(responses.len() == 1, "the common proof must be submitted alone");
+            return self.submit(responses.remove(0));
+        };
+        let ready = self.ready()?;
+        let staged = self.active().stage_parallel(&ready, responses, |candidate| {
+            self.check_routes()?;
+            self.resolve(candidate, &self.active().accepted[0])?;
+            Ok(())
+        })?;
+        self.routes[index] = staged;
+        Ok(())
+    }
+
     /// A checkpoint binds a selected route. Prior to the proof there are
     /// no approvals to persist and no such route.
     pub fn checkpoint(&self) -> Result<Checkpoint> {

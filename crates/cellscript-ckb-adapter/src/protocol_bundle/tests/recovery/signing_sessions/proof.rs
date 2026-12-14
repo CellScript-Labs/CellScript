@@ -12,6 +12,7 @@ struct Policy {
     supplied: Option<Vec<Vec<Writer>>>,
     change: Cell<Option<usize>>,
     after_write: Cell<bool>,
+    transient: Cell<bool>,
     reverse: Cell<bool>,
     reject_final: Cell<bool>,
 }
@@ -106,6 +107,13 @@ impl ProofAuthority for Policy {
         let start = lock_start(tx) as usize;
         if self.after_write.get() && tx.data().as_slice()[start + 64..start + 128] != [0; 64] {
             return Ok(1 - initial);
+        }
+        if self.transient.get() {
+            let data = tx.data();
+            let slots = &data.as_slice()[start + 64..start + 192];
+            if (slots[..64] == [0; 64]) != (slots[64..] == [0; 64]) {
+                return Ok(1 - initial);
+            }
         }
         Ok(self.change.get().unwrap_or(initial))
     }
@@ -210,6 +218,45 @@ fn actual_proof_selects_signer_count_and_changes_each_downstream_message() {
     assert_eq!(selected.proof_session, short.receipt().selection.as_ref().unwrap().proof_session);
     assert_ne!(long.receipt().session, short.receipt().session);
     assert_ne!(long.receipt().commitment().unwrap(), short.receipt().commitment().unwrap());
+}
+
+#[test]
+fn parallel_approvals_cannot_skip_the_proof_or_change_routes_at_an_intermediate_write() {
+    let policy = Policy::default();
+    let (tx, prep) = prepared(None);
+    let start = || ProofSession::new(&policy, &prep, &tx, &[]).unwrap();
+    let mut live = start();
+    let first = proof(live.ready().unwrap().remove(0), 1);
+    live.submit_parallel(vec![first.clone()]).unwrap();
+    let [one, two]: [Request; 2] = live.ready().unwrap().try_into().unwrap();
+    let replies = vec![sign(two), sign(one)];
+    let mut fresh = start();
+    assert!(fresh.submit_parallel(vec![first, replies[0].clone()]).is_err());
+    assert!(fresh.responses().is_empty());
+    assert_eq!(fresh.candidate().data().as_slice(), tx.data().as_slice());
+    let saved = live.checkpoint().unwrap();
+    let mut resumed = start().resume(&saved.bytes, &saved.commitment).unwrap();
+
+    // Both the initial and final candidates select the long route. A
+    // single approval in either slot would temporarily select the short one.
+    policy.transient.set(true);
+    for batch in [replies.clone(), replies.iter().rev().cloned().collect()] {
+        assert!(resumed.submit_parallel(batch).is_err());
+        assert_eq!(resumed.checkpoint().unwrap(), saved);
+    }
+    policy.transient.set(false);
+    let mut invalid = replies.clone();
+    invalid[1].seal.fill(0);
+    assert!(resumed.submit_parallel(invalid).is_err());
+    assert_eq!(resumed.checkpoint().unwrap(), saved);
+    resumed.submit_parallel(replies.clone()).unwrap();
+    let complete = resumed.checkpoint().unwrap();
+    let signed = start().resume(&complete.bytes, &complete.commitment).unwrap().finish().unwrap();
+    for response in replies {
+        live.submit(response).unwrap();
+    }
+    assert_eq!(signed.receipt().selection.as_ref().unwrap().route, 1);
+    assert_eq!(signed.receipt(), live.finish().unwrap().receipt());
 }
 
 #[test]

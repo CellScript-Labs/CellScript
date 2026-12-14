@@ -509,6 +509,31 @@ Use external construction and explicit verification for opaque signers,
 unreserved writes and unsupported operations. The adapter has no implicit
 authority provider.
 
+### Collecting independent responses together
+
+Use [`Session::submit_parallel`](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/parallel.rs)
+when the application wants a set of replies to take effect together.
+Collect any nonempty subset of `ready()` in any order. The adapter checks
+the complete set against the live requests before writing. A repeated
+writer, stale request or invalid length rejects the set. Two independent
+writers can be ready at the same time even if their earliest scheduled
+waves differ. A writer unlocked by a response in this set must wait
+for a subsequent submission.
+
+The adapter stages each edit in delivery order on a private candidate,
+including any changes to framing and prior seal positions. It rechecks
+the earlier approvals at every step. A failed check discards the staged
+candidate and leaves the previous responses and checkpoint intact.
+Callback side effects outside the session are the application's
+responsibility. Store the new checkpoint only after successful return.
+
+`ProofSession::submit_parallel` requires the common proof alone before
+selection. Later sets must preserve the selected route at every
+intermediate edit. For CPC, the policy members can return together.
+Obtain the wallet request from the resulting transaction, then submit
+its response separately. Final application verification and node
+admission still require their own steps.
+
 ### Raw witness reservations
 
 An ordinary SDK unlocker keeps every raw slot frozen. A signing session
