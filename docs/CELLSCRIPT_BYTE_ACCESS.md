@@ -193,6 +193,10 @@ The machine checker verifies the runtime helper bodies, including the
 copy limits, success branches, tag decoding and slot publication. A
 reissued executable still needs its own verification and runtime tests.
 
+The [context read measurements](reports/0.40/CONTEXT_READS.md) compare
+the Session Lock against Rust and record two sets of compiler and SDK
+checks across twenty independent projects.
+
 ## Fallible source reads
 
 Import the [checked byte module](../examples/checked-bytes/checked.cell)
