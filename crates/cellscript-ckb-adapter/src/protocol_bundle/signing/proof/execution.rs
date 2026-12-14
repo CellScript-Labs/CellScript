@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 /// The application authenticates the program, its deployment and the
 /// policy decision independently of the observer's execution report.
+#[derive(Clone, Copy)]
 pub struct ProofDeployment<'a> {
     pub sites: &'a SigningSites,
     pub program: &'a Arc<Program>,
@@ -36,6 +37,28 @@ pub struct ProofProbe {
     pub calls: Vec<ProofCall>,
     pub seal: Vec<u8>,
     pub rejection: ProofRejection,
+}
+
+/// Local first-request review. Keep the admitted deployment and ordered
+/// policy alternatives together with the exact common request. A list of
+/// VM reports alone cannot authorize a later branch or a different bundle.
+#[must_use = "retain the preflight for every subsequent Type review"]
+pub struct ProofPreflight<'a> {
+    deployment: ProofDeployment<'a>,
+    request: Request,
+    routes: Vec<Vec<ProofCall>>,
+    reviews: Vec<Review>,
+}
+
+impl ProofPreflight<'_> {
+    pub fn request(&self) -> &Request {
+        &self.request
+    }
+
+    /// One rejected control per admitted route, in policy order.
+    pub fn reviews(&self) -> &[Review] {
+        &self.reviews
+    }
 }
 
 /// The pending seal is an explicitly encoded, invalid control, including
@@ -162,13 +185,13 @@ impl<A: ProofAuthority> ProofSession<'_, A> {
     /// Review the identical first request on every authorized alternative.
     /// The application resolves the controls independently of the observer.
     /// A rejected probe cannot select a route or supply an approval.
-    pub fn review_first(
+    pub fn review_first<'a>(
         &self,
-        deployment: &ProofDeployment<'_>,
+        deployment: &ProofDeployment<'a>,
         request: &Request,
         resolve: impl Fn(&TransactionView) -> Result<Vec<ProofProbe>>,
         mut observe: impl FnMut(&TransactionView, &Script, VerifierTrace) -> Result<ProofExecution>,
-    ) -> Result<Vec<Review>> {
+    ) -> Result<ProofPreflight<'a>> {
         ensure!(self.selected.is_none(), "proof already accepted");
         let ready = self.ready()?;
         ensure!(request.writer == 0 && ready.as_slice() == std::slice::from_ref(request), "stale common proof request");
@@ -177,6 +200,13 @@ impl<A: ProofAuthority> ProofSession<'_, A> {
         let mut distinct = std::collections::BTreeSet::new();
         for (route, control) in self.routes.iter().zip(&controls) {
             let sites = deployment.validate_route(route, &control.calls)?;
+            // Future requests cannot be issued until their predecessors
+            // have signed. Their local bytes and framing are already fixed.
+            for (call, writer) in control.calls.iter().zip(route.writers()).skip(1) {
+                let SigningPlan::Packed(plan) = &writer.transcript else { anyhow::bail!("expected a packed proof writer") };
+                let initial = plan.initial(&route.unsigned().data(), route.writers())?;
+                sites[call.site].check_signing_shape(&initial)?;
+            }
             let first = &control.calls[0];
             first.member.encoding.decode(&control.seal)?;
             ensure!(distinct.insert(control.seal.as_slice()), "duplicate first proof control");
@@ -190,23 +220,36 @@ impl<A: ProofAuthority> ProofSession<'_, A> {
             self.ready()? == ready && resolve(self.candidate())? == controls,
             "proof authority or controls changed during execution"
         );
-        Ok(reviews)
+        Ok(ProofPreflight {
+            deployment: *deployment,
+            request: request.clone(),
+            routes: controls.into_iter().map(|control| control.calls).collect(),
+            reviews,
+        })
     }
 
-    /// Resolve the expected ordered sites and members from authenticated
-    /// policy and the verified proof before observing the chosen branch.
+    /// Check the application decision against the preflight on both the
+    /// live transaction and the exact bytes supplied to the Type VM.
     pub fn review_type(
         &self,
-        deployment: &ProofDeployment<'_>,
+        preflight: &ProofPreflight<'_>,
         stage: ProofStage<'_>,
         resolve: impl Fn(&TransactionView, &super::Response) -> Result<Vec<ProofCall>>,
         observe: impl FnOnce(&TransactionView, &Script, VerifierTrace) -> Result<ProofExecution>,
     ) -> Result<Review> {
-        ensure!(self.selected.is_some(), "verify the common proof before reviewing its branch");
+        let route = self.selected.context("verify the common proof before reviewing its branch")?;
         let ready = self.ready()?;
         let session = self.active();
         let candidate = session.candidate();
-        let calls = resolve(candidate, &session.accepted[0])?;
+        let proof = &session.accepted[0];
+        ensure!(proof.request == preflight.request, "preflight belongs to another common signing request");
+        let calls = preflight.routes.get(route).context("missing preflight route")?;
+        let check_decision = |tx: &TransactionView| -> Result<()> {
+            self.resolve(tx, proof)?;
+            ensure!(resolve(tx, proof)? == *calls, "proof execution differs from the preflight route");
+            Ok(())
+        };
+        check_decision(candidate)?;
         let count = calls.len();
         let pending = match stage {
             ProofStage::Approval { request, seal, rejection } => {
@@ -223,12 +266,20 @@ impl<A: ProofAuthority> ProofSession<'_, A> {
                 None
             }
         };
-        let review = deployment.replay(session, &calls, pending, observe)?;
-        // A callback cannot change the route while its observation is used.
-        ensure!(
-            self.ready()? == ready && resolve(candidate, &session.accepted[0])? == calls,
-            "signing authority or execution path changed during execution"
-        );
+        let review = preflight.deployment.replay(session, calls, pending, |tx, script, trace| {
+            // A variable-width control can change the frame, length and
+            // bytes inspected by the selector without changing the digest.
+            if pending.is_some() {
+                check_decision(tx)?;
+            }
+            let observed = observe(tx, script, trace)?;
+            if pending.is_some() {
+                check_decision(tx)?;
+            }
+            Ok(observed)
+        })?;
+        ensure!(self.ready()? == ready, "signing authority changed during execution");
+        check_decision(candidate)?;
         Ok(review)
     }
 }

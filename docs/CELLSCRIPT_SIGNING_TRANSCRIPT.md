@@ -710,13 +710,26 @@ with separate nonzero verifier and policy exits. Choose a control that reaches t
 verifier with a recognized key and an invalid signature.
 
 The adapter checks every route's writer identities, bounds, operation
-sites and first request before calling the observer. For each control
+sites and first request before calling the observer. The independent
+checker's `Site::check_signing_shape` also checks each later writer's
+hash profile, frame order, and available typed constraints on the domain,
+prefix, suffix and span count. This step uses the reserved widths and
+does not compute an approval digest. Actual offsets, lengths and dynamic
+locals still need a check on the candidate at each stage. For each control
 it inserts the first seal into a disposable copy of the transaction,
 resolves the request again, and requires one matching hash and child
 load followed by the predicted Type rejection. The policy is queried
 again after observation. A partial set of results is never returned.
 Neither the selector nor a signer receives the controls. The original
 candidate and approvals stay unchanged.
+
+Keep the returned `ProofPreflight` locally. Its `request()` identifies
+the common request and `reviews()` exposes the ordered VM reports. It
+retains the admitted deployment and the complete call list of each
+alternative. A report or a saved checkpoint cannot recreate this value.
+After a restart, run the common review on the fresh session before
+resuming the checkpoint. A new preparation requires a new preflight,
+even if the common message digest and the selected keys are unchanged.
 
 These observations cover the common request on the supplied controls.
 They cannot establish which route an actual signature will select or
@@ -732,18 +745,22 @@ wallet must cover every policy seal in extra witnesses. The existing
 unanimous CPC transition has a different call sequence and retains its
 own execution review.
 
-The application supplies an authenticated Type Script, its loaded code,
-the independently admitted program and the prepared bundle's signing
-sites. Resolve a `ProofCall` for each Type writer using the verified
-proof and the deployed policy. The first member identifies the key
-that supplied the common proof. Later members must match the individual
-writer identities. The observer cannot choose the sites. The SDK
-repeats the decision after observation.
+Pass the retained `ProofPreflight` to `review_type`. The selected
+session's verified first request must match the request in the preflight.
+Resolve one `ProofCall` for every Type writer using the verified proof
+and the deployed policy. The first member identifies the key that
+supplied the common proof. Later members must match the individual
+writer identities. The entire sequence of sites, keys, algorithms,
+encodings and verifiers must match the selected alternative, including
+calls beyond the current execution prefix. The observer cannot choose
+the sites. The SDK repeats the decision after observation.
 
 * `Approval` takes a ready request, its complete encoded probe seal
   and the expected pair of exits. The adapter replaces the reservation,
   rebuilds the enclosing lengths, rechecks prior approvals and derives
-  the pending request again. An invalid frame fails before observation.
+  the pending request again. The policy must select the same route and
+  calls on the live candidate and on the actual probe before and after
+  observation. An invalid frame fails before observation.
   The exact prefix of approved members must reach the next verifier,
   which receives the decoded proof without its framing.
 * `Wallet` checks the successful Type on the candidate about to be

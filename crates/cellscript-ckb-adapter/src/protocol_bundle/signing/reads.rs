@@ -35,6 +35,10 @@ fn span(tx: &Transaction, data: &[u8]) -> Result<Span> {
 }
 
 impl Transcript {
+    pub(super) fn initial(&self, tx: &Transaction, writers: &[Writer]) -> Result<SigningTranscript> {
+        self.resolve(tx, writers, |i| Ok(writers[i].seal.placeholder as usize))
+    }
+
     /// At admission every writer has its placeholder width. At dispatch every
     /// width that can affect this request must be known from a predecessor.
     pub(super) fn resolve(

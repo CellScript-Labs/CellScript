@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 
 mod execution;
 mod import;
-pub use execution::{ProofCall, ProofDeployment, ProofExecution, ProofProbe, ProofStage};
+pub use execution::{ProofCall, ProofDeployment, ProofExecution, ProofPreflight, ProofProbe, ProofStage};
 pub use import::ProofExtensionPlan;
 
 const PROOF_DOMAIN: &str = "cellscript-signing-proof-routes-v1";

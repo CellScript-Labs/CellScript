@@ -2,7 +2,7 @@
 //! Recover a bounded subset of call arguments from typed operations. Only
 //! track vectors created in this block. Discard a vector at the first
 //! escape or unrecognized use, including passing it through a helper.
-use super::{invalid, CheckerError, PackedTranscript, MAX_LOCAL_BYTES, MAX_SPANS};
+use super::{invalid, CheckerError, Span, MAX_LOCAL_BYTES, MAX_SPANS};
 use crate::{
     TypedSemanticConstant as Constant, TypedSemanticOperand as Operand, TypedSemanticOperation as Operation,
     TypedSemanticOperationDetail as Detail,
@@ -73,6 +73,13 @@ impl Coordinate {
 }
 
 impl ColumnConstraint {
+    fn admits_count(&self, count: usize) -> bool {
+        match self {
+            Self::Dynamic => true,
+            Self::Ordered { values } => values.len() == count && !values.contains(&Coordinate::OutOfRange),
+        }
+    }
+
     fn accepts(&self, input: impl ExactSizeIterator<Item = u32>, packed: &[u8]) -> bool {
         match self {
             Self::Dynamic => true,
@@ -84,13 +91,24 @@ impl ColumnConstraint {
 }
 
 impl Constraints {
-    pub(super) fn check(&self, input: &PackedTranscript, packed: &[u8]) -> Result<(), CheckerError> {
-        if !self.personalization.accepts(&input.personalization)
-            || !self.prefix.accepts(&input.prefix)
-            || !self.suffix.accepts(&input.suffix)
-            || !self.offsets.accepts(input.spans.iter().map(|s| s.offset), packed)
-            || !self.lengths.accepts(input.spans.iter().map(|s| s.length), packed)
+    pub(super) fn check_shape(&self, personalization: &[u8], prefix: &[u8], suffix: &[u8], count: usize) -> Result<(), CheckerError> {
+        if !self.personalization.accepts(personalization)
+            || !self.prefix.accepts(prefix)
+            || !self.suffix.accepts(suffix)
+            || !self.offsets.admits_count(count)
+            || !self.lengths.admits_count(count)
         {
+            return Err(invalid("signing argument shape differs from the typed hash operation"));
+        }
+        Ok(())
+    }
+
+    pub(super) fn check_spans<'a>(
+        &self,
+        spans: impl ExactSizeIterator<Item = &'a Span> + Clone,
+        packed: &[u8],
+    ) -> Result<(), CheckerError> {
+        if !self.offsets.accepts(spans.clone().map(|s| s.offset), packed) || !self.lengths.accepts(spans.map(|s| s.length), packed) {
             return Err(invalid("resolved transcript arguments differ from the typed hash operation"));
         }
         Ok(())

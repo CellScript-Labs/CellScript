@@ -755,6 +755,9 @@ after resizing and final wallet coverage. The
 exercise policy changes, shifted seal reads and a same-width wallet
 edit on both builder paths. They require a fresh wallet signature,
 replay of the selected policy and complete transaction verification.
+Both fixtures carry the original preflight into each later Type review.
+They challenge a different first key, a later signing site, a different
+algorithm, a probe-only decision and reuse across preparations.
 Execution and pinned-node comparisons remain pending.
 Repeat the assurance checks whenever a deployment's executable changes.
 Full backend acceptance and ABI approval remain open.

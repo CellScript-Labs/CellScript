@@ -1333,6 +1333,27 @@ pub action verify(witness expected: Hash) {
         let site = runtime.signing_transcripts[0].packed().unwrap();
         assert_eq!(site.profile, FRAMED_PROFILE);
         assert_eq!(site.frames, [Frame::U32Le, Frame::Raw, Frame::U64Le, Frame::U32Le]);
+        site.check_signing_shape(&plan).unwrap();
+        for change in ["direct", "domain", "prefix", "suffix", "frames", "count"] {
+            let mut bad = plan.clone();
+            match change {
+                "direct" => bad.mode = Mode::Direct {},
+                "domain" => bad.mode = Mode::Blake2b256 { personalization: b"CellScript-v1\0".to_vec() },
+                "prefix" => bad.prefix.push(0),
+                "suffix" => bad.suffix.clear(),
+                "frames" => bad.parts.swap(0, 2),
+                _ => {
+                    bad.parts.pop();
+                }
+            }
+            assert!(site.check_signing_shape(&bad).is_err(), "{change}");
+        }
+        // Coordinates still require the actual transaction and earlier
+        // seals. Preflight cannot substitute for a concrete digest check.
+        let mut moved = plan.clone();
+        moved.parts[0].span.offset += 1;
+        site.check_signing_shape(&moved).unwrap();
+        assert!(site.signing_digest(&moved, &[0; 256]).is_err());
         assert!(runtime.proof_plan.iter().any(|p| p.feature == FRAMED_PROFILE));
         let mut changed = result.metadata.clone();
         packed_operation_mut(&mut changed.runtime.signing_transcripts[0]).frames.swap(0, 2);

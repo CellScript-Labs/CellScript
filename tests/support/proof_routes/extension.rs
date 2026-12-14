@@ -73,7 +73,7 @@ pub(super) fn both_routes(dir: &Path, bundle: &WalletBundles, sdk: &str, base: &
     assert!(blank
         .review_first(&source.deployment, &first, |tx| dest.controls(tx), |_, _, _| panic!("wrong builder binding reached VM"))
         .is_err());
-    blank
+    let next_preflight = blank
         .review_first(
             &dest.deployment,
             &first,
@@ -81,6 +81,17 @@ pub(super) fn both_routes(dir: &Path, bundle: &WalletBundles, sdk: &str, base: &
             |tx, script, trace| dest.observe(tx, script, trace, Observation::Actual),
         )
         .unwrap();
+    let original = ProofSession::new(&source, &before.prep, &before.tx, cells).unwrap();
+    let prior_preflight = original
+        .review_first(
+            &source.deployment,
+            &original.ready().unwrap().remove(0),
+            |tx| source.controls(tx),
+            |tx, script, trace| source.observe(tx, script, trace, Observation::Actual),
+        )
+        .unwrap();
+    assert_eq!(prior_preflight.request().message, next_preflight.request().message);
+    assert_ne!(prior_preflight.request().session, next_preflight.request().session);
     [SINGLE, JOINT].map(|root| {
         let mut prior = ProofSession::new(&source, &before.prep, &before.tx, cells).unwrap();
         let count = members(root).len();
@@ -91,7 +102,7 @@ pub(super) fn both_routes(dir: &Path, bundle: &WalletBundles, sdk: &str, base: &
         bundle.context.verify_tx(prior.candidate(), MAX_CYCLES).unwrap();
         let old = prior
             .review_type(
-                &source.deployment,
+                &prior_preflight,
                 ProofStage::Signed,
                 |tx, proof| source.calls(tx, proof),
                 |tx, script, trace| source.observe(tx, script, trace, Observation::Actual),
@@ -123,9 +134,17 @@ pub(super) fn both_routes(dir: &Path, bundle: &WalletBundles, sdk: &str, base: &
         assert_ne!(stale.request.message, wallet.message);
         assert!(resumed.submit(Response { request: wallet.clone(), seal: stale.seal.clone() }).is_err());
         assert_eq!(resumed.checkpoint().unwrap(), saved);
+        assert!(resumed
+            .review_type(
+                &prior_preflight,
+                ProofStage::Wallet(&wallet),
+                |_, _| panic!("another preparation reached the policy resolver"),
+                |_, _, _| panic!("another preparation reached the VM"),
+            )
+            .is_err());
         let policy = resumed
             .review_type(
-                &dest.deployment,
+                &next_preflight,
                 ProofStage::Wallet(&wallet),
                 |tx, proof| dest.calls(tx, proof),
                 |tx, script, trace| dest.observe(tx, script, trace, Observation::Actual),
@@ -136,7 +155,7 @@ pub(super) fn both_routes(dir: &Path, bundle: &WalletBundles, sdk: &str, base: &
         resumed.submit(sign(base.packet, wallet, WALLET)).unwrap();
         let final_review = resumed
             .review_type(
-                &dest.deployment,
+                &next_preflight,
                 ProofStage::Signed,
                 |tx, proof| dest.calls(tx, proof),
                 |tx, script, trace| dest.observe(tx, script, trace, Observation::Actual),

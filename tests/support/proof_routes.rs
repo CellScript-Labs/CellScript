@@ -436,7 +436,7 @@ fn exercise(policy: &Policy<'_>, prep: &Preparation, tx: &TransactionView, input
     let mut session = start();
     let common = session.ready().unwrap().remove(0);
     assert_eq!(common.message.digest().unwrap(), policy_digest(tx, b"proof-v1", &[]));
-    let reviewed = session
+    let preflight = session
         .review_first(
             &policy.deployment,
             &common,
@@ -444,15 +444,17 @@ fn exercise(policy: &Policy<'_>, prep: &Preparation, tx: &TransactionView, input
             |tx, script, trace| policy.observe(tx, script, trace, Observation::Actual),
         )
         .unwrap();
+    assert_eq!(preflight.request(), &common);
+    let reviewed = preflight.reviews();
     assert_eq!(reviewed.len(), 2);
     assert_ne!(reviewed[0].packed_hash, reviewed[1].packed_hash);
-    for review in &reviewed {
+    for review in reviewed {
         let [call] = review.calls.as_slice() else { panic!("expected exactly one common proof hash") };
         assert_eq!(call.descriptor, common.descriptor);
         assert_eq!(call.digest, common.message.digest().unwrap());
     }
     if root == SINGLE {
-        for case in ["missing", "duplicate", "order", "width", "future", "site"] {
+        for case in ["missing", "duplicate", "order", "width", "future", "domain", "site"] {
             let mut controls = policy.controls(tx).unwrap();
             match case {
                 "missing" => {
@@ -464,6 +466,8 @@ fn exercise(policy: &Policy<'_>, prep: &Preparation, tx: &TransactionView, input
                     controls[1].seal.pop();
                 }
                 "future" => controls[1].calls[2].member.key = owner(SINGLE),
+                // Valid index and span count, wrong personalization.
+                "domain" => controls[1].calls[1].site = controls[0].calls[1].site,
                 _ => controls[1].calls[0].site = usize::MAX,
             }
             assert!(
@@ -533,21 +537,64 @@ fn exercise(policy: &Policy<'_>, prep: &Preparation, tx: &TransactionView, input
         }
         assert_eq!(request.message.digest().unwrap(), policy_digest(tx, domain, &chunks));
         let control = policy.packet.probe(id);
+        // Neither the flexible common owner nor an unexecuted future
+        // member can be rebound to a different key, algorithm or site.
+        for case in ["proof", "algorithm", "site"] {
+            assert!(session
+                .review_type(
+                    &preflight,
+                    ProofStage::Approval { request: &request, seal: &control, rejection: rejected_signature() },
+                    |tx, proof| {
+                        let mut calls = policy.calls(tx, proof)?;
+                        match case {
+                            "proof" => calls[0].member.key = owner(if root == JOINT { SINGLE } else { JOINT }),
+                            "algorithm" => calls.last_mut().unwrap().member.algorithm ^= 1,
+                            _ => calls.last_mut().unwrap().site = calls[0].site,
+                        }
+                        Ok(calls)
+                    },
+                    |_, _, _| panic!("changed {case} reached the observer")
+                )
+                .is_err());
+        }
         if policy.packet.ecdsa(id) {
             let mut broken = control.clone();
             broken[0] ^= 1;
             assert!(session
                 .review_type(
-                    &policy.deployment,
+                    &preflight,
                     ProofStage::Approval { request: &request, seal: &broken, rejection: rejected_signature() },
                     |tx, proof| policy.calls(tx, proof),
                     |_, _, _| panic!("invalid frame reached the observer"),
                 )
                 .is_err());
+            // The selector looks unchanged on the live candidate but
+            // changes on the resized control. Check on both sides of the VM.
+            for before in [true, false] {
+                let observed = std::cell::Cell::new(false);
+                let review = session.review_type(
+                    &preflight,
+                    ProofStage::Approval { request: &request, seal: &control, rejection: rejected_signature() },
+                    |tx, proof| {
+                        let mut calls = policy.calls(tx, proof)?;
+                        if extra_lock(tx).len() != prior.len() && (before || observed.get()) {
+                            calls[0].member.algorithm ^= 1;
+                        }
+                        Ok(calls)
+                    },
+                    |tx, script, trace| {
+                        observed.set(true);
+                        policy.observe(tx, script, trace, Observation::Actual)
+                    },
+                );
+                assert!(review.is_err());
+                assert_eq!(observed.get(), !before);
+                assert_eq!(extra_lock(session.candidate()), prior);
+            }
         }
         let review = session
             .review_type(
-                &policy.deployment,
+                &preflight,
                 ProofStage::Approval { request: &request, seal: &control, rejection: rejected_signature() },
                 |tx, proof| policy.calls(tx, proof),
                 |probe, script, trace| {
@@ -585,7 +632,7 @@ fn exercise(policy: &Policy<'_>, prep: &Preparation, tx: &TransactionView, input
     assert_eq!(wallet.message.digest().unwrap(), wallet_digest(session.candidate()));
     let before = session
         .review_type(
-            &policy.deployment,
+            &preflight,
             ProofStage::Wallet(&wallet),
             |tx, proof| policy.calls(tx, proof),
             |tx, script, trace| policy.observe(tx, script, trace, Observation::Actual),
@@ -594,7 +641,7 @@ fn exercise(policy: &Policy<'_>, prep: &Preparation, tx: &TransactionView, input
     session.submit(sign(wallet, WALLET)).unwrap();
     let review = |case| {
         session.review_type(
-            &policy.deployment,
+            &preflight,
             ProofStage::Signed,
             |tx, proof| policy.calls(tx, proof),
             |tx, script, trace| policy.observe(tx, script, trace, case),

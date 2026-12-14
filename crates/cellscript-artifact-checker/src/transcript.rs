@@ -110,43 +110,49 @@ pub struct Site {
 }
 
 impl Site {
-    /// Check the site constraint before evaluating already resolved bytes.
-    /// Callers still establish the values of dynamic locals.
-    pub fn digest(&self, input: &PackedTranscript, packed: &[u8]) -> Result<[u8; 32], CheckerError> {
+    fn check_plain(&self, personalization: &[u8]) -> Result<(), CheckerError> {
         if !self.frames.is_empty()
             || self.profile != PROFILE
-            || (self.personalization == Personalization::CkbDefaultHash && input.personalization != b"ckb-default-hash")
+            || (self.personalization == Personalization::CkbDefaultHash && personalization != b"ckb-default-hash")
         {
             return Err(invalid("incorrect packed transcript profile or fixed domain"));
         }
-        self.constraints.check(input, packed)?;
+        Ok(())
+    }
+
+    /// Check the site constraint before evaluating already resolved bytes.
+    /// Callers still establish the values of dynamic locals.
+    pub fn digest(&self, input: &PackedTranscript, packed: &[u8]) -> Result<[u8; 32], CheckerError> {
+        self.check_plain(&input.personalization)?;
+        self.constraints.check_shape(&input.personalization, &input.prefix, &input.suffix, input.spans.len())?;
+        self.constraints.check_spans(input.spans.iter(), packed)?;
         input.digest(packed)
     }
 
-    /// Match both the resolved bytes and the interleaving specified by the
-    /// admitted operation. Empty and repeated spans have independent frames.
-    pub fn signing_digest(&self, input: &message::SigningTranscript, packed: &[u8]) -> Result<[u8; 32], CheckerError> {
-        if let Some(plain) = input.packed()? {
-            return self.digest(&plain, packed);
-        }
+    /// Check invariant arguments before earlier writers supply their seals.
+    /// The span coordinates can still move. This check neither authenticates
+    /// their values nor constructs a digest for an unsigned placeholder.
+    pub fn check_signing_shape(&self, input: &message::SigningTranscript) -> Result<(), CheckerError> {
+        input.validate()?;
         let message::Mode::Blake2b256 { personalization } = &input.mode else {
             return Err(invalid("direct message cannot match a hash operation"));
         };
-        if self.profile != FRAMED_PROFILE
+        if input.parts.iter().all(|part| part.frame == message::Frame::Raw) {
+            self.check_plain(personalization)?;
+        } else if self.profile != FRAMED_PROFILE
             || !matches!(self.personalization, Personalization::Local { .. })
             || !self.frames.iter().copied().eq(input.parts.iter().map(|part| part.frame))
         {
             return Err(invalid("signing frames differ from the typed hash operation"));
         }
-        self.constraints.check(
-            &PackedTranscript {
-                personalization: personalization.clone(),
-                prefix: input.prefix.clone(),
-                suffix: input.suffix.clone(),
-                spans: input.parts.iter().map(|part| part.span.clone()).collect(),
-            },
-            packed,
-        )?;
+        self.constraints.check_shape(personalization, &input.prefix, &input.suffix, input.parts.len())
+    }
+
+    /// Match both the resolved bytes and the interleaving specified by the
+    /// admitted operation. Empty and repeated spans have independent frames.
+    pub fn signing_digest(&self, input: &message::SigningTranscript, packed: &[u8]) -> Result<[u8; 32], CheckerError> {
+        self.check_signing_shape(input)?;
+        self.constraints.check_spans(input.parts.iter().map(|part| &part.span), packed)?;
         input.evaluate(packed)?.digest()
     }
 }

@@ -58,7 +58,7 @@ impl SigningMessage {
 }
 
 impl SigningTranscript {
-    fn validate(&self) -> Result<(), CheckerError> {
+    pub(super) fn validate(&self) -> Result<(), CheckerError> {
         if self.parts.len() > MAX_SPANS || self.prefix.len() > MAX_LOCAL_BYTES || self.suffix.len() > MAX_LOCAL_BYTES {
             return Err(invalid("signing message exceeds part or local byte limits"));
         }

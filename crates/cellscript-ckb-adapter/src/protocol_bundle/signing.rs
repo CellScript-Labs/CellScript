@@ -28,7 +28,8 @@ mod lock;
 mod proof;
 mod verifier;
 pub use proof::{
-    ProofAuthority, ProofCall, ProofDeployment, ProofExecution, ProofExtensionPlan, ProofProbe, ProofSession, ProofStage,
+    ProofAuthority, ProofCall, ProofDeployment, ProofExecution, ProofExtensionPlan, ProofPreflight, ProofProbe, ProofSession,
+    ProofStage,
 };
 pub use verifier::{ProofRejection, VerifierTrace};
 mod raw;
@@ -253,7 +254,7 @@ fn dependencies(
             }
             SigningPlan::Packed(transcript) => transcript,
         };
-        let initial = transcript.resolve(&packed, writers, |i| Ok(writers[i].seal.placeholder as usize))?;
+        let initial = transcript.initial(&packed, writers)?;
         for (read, part) in transcript.reads.iter().zip(&initial.parts) {
             let span = &part.span;
             let range = span.offset as usize..span.offset as usize + span.length as usize;

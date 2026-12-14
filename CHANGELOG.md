@@ -99,6 +99,12 @@ to `ProofSession`. A reusable proof must verify on the destination
 and select the same route under the same ordered policy. Applications
 authorize the retained subset and verify the final candidate separately.
 
+For [proof-selected Type execution](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#reviewing-the-common-request),
+`review_first` returns a local `ProofPreflight`. Pass this value to
+`review_type` at every later stage. The deployment and the ordered
+verifier calls must agree with the original review even after resizing
+a proof. Rebuild the preflight before resuming a saved session.
+
 [CPC signing reviews](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#reviewing-cpc-execution-before-dispatch)
 now select a caller from the concrete probe or signed transaction before
 execution. The adapter checks a shared message contract across all sites
