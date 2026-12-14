@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+[Type argument comparisons](docs/CELLSCRIPT_BYTE_ACCESS.md#checking-script-arguments)
+can match two complete payloads or one packed OutPoint. Helpers that take
+a `SourceView` can also read the full Lock and Type Script hashes without
+reconstructing the source coordinate.
+
 [CPC reservation changes](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#resizing-cpc-approval-reservations)
 let wallets preview which proofs can transfer, select a subset and
 verify those proofs again under the new request IDs. A moved reservation

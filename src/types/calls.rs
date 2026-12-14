@@ -778,10 +778,10 @@ impl TypeChecker<'_> {
                         }
                         ("ckb", getter @ ("cell_lock_hash" | "cell_type_hash")) => {
                             self.validate_builtin_arity(name, 1, arg_types, call.span)?;
-                            if arg_types[0] != Type::U64 {
+                            if arg_types[0] != Type::U64 && arg_types[0].as_context_view() != Some(crate::ast::ContextView::Source) {
                                 let field = getter.strip_prefix("cell_").expect("known Cell hash getter");
                                 return Err(CompileError::new(
-                                    format!("{name} expects a raw source from source::*; use .{field} on a typed Cell view to read a ScriptHash"),
+                                    format!("{name} expects a raw source from source::* or a SourceView, use .{field} on a typed Cell view to read a ScriptHash"),
                                     call.span,
                                 ));
                             }

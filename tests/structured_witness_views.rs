@@ -662,3 +662,83 @@ pub action verify() {
         }
     }
 }
+
+#[test]
+fn type_argument_comparisons_keep_group_and_absolute_coordinates_distinct() {
+    use ckb_testtool::{
+        builtin::ALWAYS_SUCCESS,
+        ckb_types::core::{ScriptHashType, TransactionBuilder},
+        context::Context,
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("checked.cell"), include_str!("../examples/checked-bytes/checked.cell")).unwrap();
+    let entry = root.path().join("main.cell");
+    std::fs::write(
+        &entry,
+        r#"module inspect;
+use cellscript::checked_bytes::{same_present_type_args, present_type_args_out_point};
+fn current(slot: SourceView) -> bool {
+    return ckb::cell_type_hash(slot) == ckb::current_script_hash()
+        && ckb::cell_lock_hash(slot) == ckb::cell_lock_hash(source::input(0));
+}
+pub action verify() -> u64 {
+    let own = source::group_output_view(0);
+    let first = source::output_view(0);
+    if !current(own) || current(first) { return 10; }
+    if !same_present_type_args(first, own) { return 11; }
+    if ckb::cell_type_args_empty(own) { return 0; }
+    let input = source::input(0);
+    let hash = ckb::input_out_point_tx_hash(input);
+    if !present_type_args_out_point(own, hash.0, ckb::input_out_point_index(input)) { return 12; }
+    return 0;
+}"#,
+    )
+    .unwrap();
+    for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+        let options = CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() };
+        let result = cellscript::compile_file(entry.to_str().unwrap(), options).unwrap();
+        result.validate().unwrap();
+        let mut context = Context::new_with_deterministic_rng();
+        let code = context.deploy_cell(Bytes::copy_from_slice(&result.artifact_bytes));
+        let success = context.deploy_cell(ALWAYS_SUCCESS.clone());
+        let lock = context.build_script(&success, Bytes::new()).unwrap();
+        let cell = packed::CellOutput::new_builder().capacity(100_000_000_000u64).lock(lock).build();
+        let point = packed::OutPoint::new([0x37; 32].pack(), 0x8765_4321);
+        context.create_cell_with_out_point(point.clone(), cell.clone(), Bytes::new());
+        let mut run = |first: Bytes, own: Bytes, expected: i8| {
+            let other = context.build_script(&success, first).unwrap();
+            let script = context.build_script_with_hash_type(&code, ScriptHashType::Data2, own).unwrap();
+            let tx = TransactionBuilder::default()
+                .input(packed::CellInput::new_builder().previous_output(point.clone()).build())
+                .outputs([other, script].map(|ty| cell.clone().as_builder().type_(Some(ty).pack()).build()))
+                .outputs_data([Bytes::new().pack(), Bytes::new().pack()])
+                .build();
+            let tx = context.complete_tx(tx);
+            let verified = context.verify_tx(&tx, 10_000_000);
+            if expected == 0 {
+                verified.unwrap();
+            } else {
+                let err = format!("{:?}", verified.unwrap_err());
+                assert!(err.contains(&format!("error code {expected}")) || err.contains(&format!("error code: {expected}")), "{err}");
+            }
+        };
+        let packed = point.as_bytes();
+        run(Bytes::new(), Bytes::new(), 0);
+        run(packed.clone(), packed.clone(), 0);
+        for offset in [0, 31, 32, 33, 34, 35] {
+            let mut changed = packed.to_vec();
+            changed[offset] ^= 1;
+            let changed = Bytes::from(changed);
+            run(changed.clone(), packed.clone(), 11);
+            run(changed.clone(), changed, 12);
+        }
+        for width in [1, 35, 37] {
+            let mut changed = packed.to_vec();
+            changed.resize(width, 0);
+            let changed = Bytes::from(changed);
+            run(packed.clone(), changed.clone(), 11);
+            run(changed.clone(), changed, 12);
+        }
+    }
+}

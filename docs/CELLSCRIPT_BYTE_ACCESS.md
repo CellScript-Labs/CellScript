@@ -124,6 +124,29 @@ check has already established presence at the same coordinate,
 size first, so a missing Type Script stops with `CellLoadFailed` even for an
 invalid width. Both comparisons require exactly 1 to 32 argument bytes
 and compare them to the corresponding prefix of a 32-byte array.
+
+For two known Type Scripts, `same_present_type_args(left, right)` compares
+the complete arguments, including the empty case. It ignores both code
+hashes and hash types. To bind the arguments to an OutPoint, pass the
+transaction hash bytes and index separately. The helper requires exactly
+36 bytes and reads the final four in little-endian order.
+
+```cellscript
+module origin;
+use cellscript::checked_bytes::present_type_args_out_point;
+
+pub action verify() {
+    let first = source::input(0);
+    let out = source::group_output_view(0);
+    let hash = ckb::input_out_point_tx_hash(first);
+    require present_type_args_out_point(out, hash.0, ckb::input_out_point_index(first));
+}
+```
+
+Both helpers require the caller to establish Type Script presence before
+reading sizes. A missing Type Script on a queried Cell stops execution.
+Use `ckb::cell_has_type` first when absence should yield a business error.
+
 See the [cost and failure comparisons](reports/0.40/SCRIPT_ARGUMENT_COST.md)
 for two rewrites with signed local trials.
 
@@ -217,6 +240,10 @@ independent checker reconstructs the word index for each view argument and
 any following fixed result pointer. Source tags, group coordinates and
 access permissions remain part of the original typed contract. This rule
 applies only to `SourceView`. Schema-bearing loans keep their own ABI.
+
+`ckb::cell_lock_hash` and `ckb::cell_type_hash` accept a `SourceView` and
+return the complete Script digest as a `Hash`. For a schema-bearing Cell
+view, use the nominal `.lock_hash` and `.type_hash` properties instead.
 
 The standalone checker binds the admitted raw, consensus-field, exact-witness,
 Script-argument and scalar-status helpers to their decoded machine contracts.

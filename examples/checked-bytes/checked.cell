@@ -62,6 +62,36 @@ pub fn present_type_args_equal(cell: SourceView, digest: [u8; 32], width: u64) -
     return true;
 }
 
+// Both Type Scripts must be present. Compare just their arguments, including
+// the empty case. This predicate does not authenticate either Script.
+pub fn same_present_type_args(left: SourceView, right: SourceView) -> bool {
+    let total = ckb::cell_type_size(left);
+    if total < SCRIPT_HEADER || ckb::cell_type_size(right) != total { return false; }
+    for i in SCRIPT_HEADER..total {
+        if ckb::cell_type_u8(left, i) != ckb::cell_type_u8(right, i) { return false; }
+    }
+    return true;
+}
+
+const TX_HASH_BYTES: u64 = 32;
+const INDEX_BYTES: u64 = 4;
+const OUT_POINT_BYTES: u64 = TX_HASH_BYTES + INDEX_BYTES;
+const LAST_INDEX_BYTE: u64 = SCRIPT_HEADER + OUT_POINT_BYTES - 1;
+
+// A packed OutPoint is a transaction hash and a little-endian Uint32.
+// Check the entire argument length before reading either field.
+pub fn present_type_args_out_point(cell: SourceView, tx_hash: [u8; 32], index: u32) -> bool {
+    if !script_args_exact(ckb::cell_type_size(cell), OUT_POINT_BYTES) { return false; }
+    for i in 0..TX_HASH_BYTES {
+        if ckb::cell_type_u8(cell, SCRIPT_HEADER + i) != tx_hash[i] as u64 { return false; }
+    }
+    let mut value: u64 = 0;
+    for i in 0..INDEX_BYTES {
+        value = value * 256 + ckb::cell_type_u8(cell, LAST_INDEX_BYTE - i);
+    }
+    return value == index as u64;
+}
+
 // A range is relative to one freshly resolved field. It contains no pointer
 // or source token and never establishes the identity of the Cell.
 pub enum ByteField {
