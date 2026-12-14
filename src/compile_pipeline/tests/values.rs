@@ -2880,6 +2880,40 @@ pub action discard(input input: Token) {
     }
 
     #[test]
+    fn wide_payload_enum_requires_caller_owned_return_metadata() {
+        let source = r#"
+module payload::quantity;
+enum QuantityQuote { Rejected, Accepted(u128), }
+fn quote(amount: u128) -> QuantityQuote {
+    if amount == 0 { return QuantityQuote::Rejected; }
+    return QuantityQuote::Accepted(amount);
+}
+action verify(witness amount: u128) {
+    let valid = match quote(amount) {
+        QuantityQuote::Rejected => amount == 0,
+        QuantityQuote::Accepted(value) => value == amount,
+    };
+    require valid;
+}
+"#;
+        let mut result = compile(
+            source,
+            CompileOptions {
+                diagnostics: crate::CompilerDiagnostics::default().without(crate::OptimizationPass::Inlining),
+                target: Some("riscv64-elf".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        result.validate().unwrap();
+        let layout = &mut result.metadata.enum_layouts[0];
+        assert_eq!(layout.encoded_size_bytes, 17);
+        assert_eq!(layout.abi, "fixed-bytes-pointer-v1+caller-owned-return-v1");
+        layout.abi = "fixed-bytes-pointer-v1".into();
+        assert!(result.validate().unwrap_err().message.contains("layout/ABI/storage contract"));
+    }
+
+    #[test]
     fn compile_result_validation_rejects_tampered_payload_enum_layout() {
         let source = r#"
 module payload::tamper;

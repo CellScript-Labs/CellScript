@@ -173,6 +173,16 @@ directions and reject an absent required value. Annotated entry values retain
 their existing behavior; an ordinary function's hidden result argument is not
 automatically added to an entry wrapper.
 
+For an owned payload enum the encoded width is one tag byte plus the
+largest packed variant. Tags follow declaration order starting at zero.
+Each variant starts its fields at byte one and zeroes the inactive suffix.
+The width of the whole enum selects the return transport for every branch.
+Through 16 bytes a pure helper uses the register pair. Above that boundary
+it receives a hidden destination after its ordinary arguments, copies the
+complete encoding before frame teardown and leaves storage with the caller.
+The receiving local cannot overlap a second live result. Linear payloads
+remain local. See the [linked result cases](reports/0.40/FIXED_SUM_RESULTS.md).
+
 Equal transport width also does not merge argument objects. For example, the
 current `FixedAggregate` and `FixedBytes` classifications each occupy two
 words but retain their distinct meaning and established emitted descriptions.

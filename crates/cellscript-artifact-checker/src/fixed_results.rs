@@ -1,4 +1,4 @@
-//! Independent validation of caller-owned results for fixed records, wide tuples and bounded bytes.
+//! Independent validation of caller-owned results for fixed records, wide sums, tuples and bounded bytes.
 //! This verifies placement, lifetime, bounded copies and frame ownership. It
 //! does not turn the bundle's structural claim into source equivalence.
 use std::collections::{BTreeMap, BTreeSet};
@@ -47,7 +47,8 @@ fn result_width<'a>(record: &'a VerifiedLoweringRecord, entry: &'a TypedSemantic
         return (width > 8).then_some((name, width));
     }
     let ty = record.typed_semantics.types.iter().find(|ty| canonical_abi_type(&ty.name) == canonical_abi_type(&entry.return_type))?;
-    (ty.kind == "struct").then_some((ty.name.as_str(), ty.encoded_size?))
+    let width = ty.encoded_size?;
+    (ty.kind == "struct" || (ty.kind == "enum" && width > 16)).then_some((ty.name.as_str(), width))
 }
 
 fn commitment_type(ty: &str) -> bool {
@@ -141,6 +142,15 @@ pub(crate) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Resu
             (None, None) => {}
             (Some((name, width)), Some(abi)) => {
                 let typed = typed.expect("fixed result has a typed helper");
+                if let Some(sum) = record.typed_semantics.types.iter().find(|ty| ty.kind == "enum" && ty.name == name) {
+                    for field in sum.variants.iter().flat_map(|variant| &variant.fields) {
+                        require(
+                            !field.linear
+                                && fixed_value_width(&field.ty, &record.typed_semantics.types) == Some(u64::from(field.width_bytes)),
+                            "fixed sum payload must have the independently derived owned width",
+                        )?;
+                    }
+                }
                 validate_owned_frame(record, elf, entry, abi.owned_frame_bytes)?;
                 require(
                     abi.schema == FIXED_RESULT_ABI_SCHEMA

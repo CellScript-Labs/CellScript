@@ -436,7 +436,8 @@ field's start and the window's displacement. Script arguments,
 big-endian reads and other widths use individual bytes.
 
 The fixed record transports the complete tagged result in caller-owned
-storage. The direct enum return width limit is unchanged. Compare each
+storage. A [wide enum](reports/0.40/FIXED_SUM_RESULTS.md) returned directly
+by a pure helper also uses caller-owned storage. Compare each
 protocol's generated code and VM costs before replacing a specialized
 reader. The general range and status checks can add work.
 
@@ -507,7 +508,13 @@ terminal decoder should retain that order.
 
 The [comparison cases](../tests/structured_witness_views.rs) cover the
 seven field selectors, tagged payloads, the two Perun length exits and a
-separate last-byte comparison. Execution and cost comparison are pending.
+separate last-byte comparison. On the pinned protocol inputs the
+[Perun comparison](https://github.com/CellScript-Labs/cellscript-perun/tree/def16a795c9cbc63ede5a590c43c55b8e59c4c94/research/checked-bytes-v17)
+preserved all 13 exits. Named extent guards matched the manual image.
+Returning the tagged bytes inside a record increased cycles and stack.
+The [ML-DSA projection](https://github.com/CellScript-Labs/cellscript-mldsa-falcon/tree/e7b5bbb7e26f060a0d223dc91e13004b4eb9594d/research/checked-bytes-v17)
+and [Spore reader](https://github.com/CellScript-Labs/cellscript-spore/tree/787799ec6bfd379875935d5595b2be2c7c9d8c3a/research/checked-bytes-v17)
+passed their fixed-input cost checks.
 
 ## Checked boundaries
 

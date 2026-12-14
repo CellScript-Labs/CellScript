@@ -469,10 +469,12 @@ fn validate_payload_enum_layout_metadata(metadata: &CompileMetadata) -> Result<(
         }
         let has_payload = layout.variants.iter().any(|variant| !variant.fields.is_empty());
         let expected_layout = if has_payload { "packed-tagged-union-v1" } else { "u8-discriminant-v1" };
-        let expected_abi = if has_payload && layout.encoded_size_bytes <= 16 {
+        let expected_abi = if layout.contains_linear_payload {
+            "fixed-bytes-pointer-v1"
+        } else if has_payload && layout.encoded_size_bytes <= 16 {
             "fixed-bytes-pointer-v1+register-pair-return-v1"
         } else if has_payload {
-            "fixed-bytes-pointer-v1"
+            "fixed-bytes-pointer-v1+caller-owned-return-v1"
         } else {
             "scalar-u8-v1"
         };

@@ -542,7 +542,7 @@ fn exercise(
     assert_eq!(session.candidate().data().as_slice(), tx.data().as_slice());
     assert!(session.responses().is_empty());
     assert!(session.checkpoint().is_err());
-    assert_eq!(session.ready().unwrap(), [common.clone()]);
+    assert_eq!(session.ready().unwrap(), std::slice::from_ref(&common));
     let mut invalid = sign(common.clone(), root);
     invalid.seal[95] ^= 1;
     assert!(session.submit(invalid).is_err());

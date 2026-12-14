@@ -1166,8 +1166,12 @@ that owner-or-conservation condition as checked unconditional source equality.
 
 Concrete payload enum evidence is top-level under `enum_layouts`. Every record
 pins the one-byte tag, packed variant field offsets, encoded width, storage
-class, ownership, and ABI. Non-linear values use fixed bytes; pure-helper
-returns up to 16 bytes use the `a0`/`a1` register-pair ABI. Enums containing a
+class, ownership, and ABI. Non-linear values use fixed bytes. Pure-helper
+returns up to 16 bytes use the `a0`/`a1` register-pair ABI. Wider payloads use
+the [caller-owned result buffer](reports/0.40/FIXED_SUM_RESULTS.md) for the
+entire tagged encoding. The independent checker compares the metadata
+catalog with typed declarations and verifies return and receive copies.
+Enums containing a
 Cell payload are local-only linear handles and cannot cross storage or entry
 ABI boundaries. Dynamic, recursive, and generic payload ADTs fail before IR.
 Quick syntax coverage pins exhaustive matching, dynamic rejection, and

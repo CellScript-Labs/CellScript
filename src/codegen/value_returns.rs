@@ -76,6 +76,11 @@ impl CodeGenerator {
             _ => {}
         }
         let IrType::Named(name) = ty else { return None };
+        // Above two XLEN words the caller owns the complete encoded
+        // variant, including its tag and the inactive payload suffix.
+        if let Some(width) = self.payload_enum_width(ty) {
+            return (width > 16).then_some(width);
+        }
         if self.cell_type_names.contains(name) || self.enum_fixed_sizes.contains_key(name) || !self.type_layouts.contains_key(name) {
             return None;
         }

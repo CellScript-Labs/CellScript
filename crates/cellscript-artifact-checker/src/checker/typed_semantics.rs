@@ -4,6 +4,7 @@ use super::*;
 /// The builder and the scheduler consume the metadata record catalog.
 /// Check it independently of the hashes binding the serialized sidecars.
 pub(super) fn validate_record_kinds(metadata: &Value, typed: &TypedSemanticRecord) -> Result<(), CheckerError> {
+    validate_enum_catalog(metadata, typed)?;
     let mut expected = BTreeMap::new();
     for ty in &typed.types {
         let kind = match ty.kind.as_str() {
@@ -46,6 +47,70 @@ pub(super) fn validate_record_kinds(metadata: &Value, typed: &TypedSemanticRecor
     }
     if !schemas.is_empty() {
         return Err(metadata_binding_error("missing Molecule record"));
+    }
+    Ok(())
+}
+
+// The ABI visible to a caller must describe the same packed bytes as the
+// independently validated typed declarations, including inactive variants.
+fn validate_enum_catalog(metadata: &Value, typed: &TypedSemanticRecord) -> Result<(), CheckerError> {
+    let mut enums = typed.types.iter().filter(|ty| ty.kind == "enum");
+    if let Some(layouts) = metadata.get("enum_layouts") {
+        for layout in layouts.as_array().ok_or_else(|| metadata_binding_error("invalid enum catalog"))? {
+            let ty = enums.next().ok_or_else(|| metadata_binding_error("unexpected enum layout"))?;
+            let width = ty.encoded_size.ok_or_else(|| metadata_binding_error("enum lacks encoded width"))?;
+            let has_payload = ty.variants.iter().any(|variant| !variant.fields.is_empty());
+            let linear = ty.variants.iter().flat_map(|variant| &variant.fields).any(|field| field.linear);
+            let abi = match (has_payload, linear, width) {
+                (false, _, _) => "scalar-u8-v1",
+                (_, true, _) => "fixed-bytes-pointer-v1",
+                (_, _, 0..=16) => "fixed-bytes-pointer-v1+register-pair-return-v1",
+                _ => "fixed-bytes-pointer-v1+caller-owned-return-v1",
+            };
+            let storage = if linear { "local-linear-handle-v1" } else { "serializable-fixed-width" };
+            let representation = if has_payload { "packed-tagged-union-v1" } else { "u8-discriminant-v1" };
+            if layout["name"] != ty.name
+                || layout["abi"] != abi
+                || layout["generic"] != false
+                || layout["storage"] != storage
+                || layout["layout"] != representation
+                || layout["tag_width_bytes"] != 1
+                || layout["encoded_size_bytes"] != width
+                || layout["contains_linear_payload"] != linear
+            {
+                return Err(metadata_binding_error(format!("enum '{}' differs from its typed ABI", ty.name)));
+            }
+            let variants = layout["variants"]
+                .as_array()
+                .filter(|v| v.len() == ty.variants.len())
+                .ok_or_else(|| metadata_binding_error("enum variant count differs from typed layout"))?;
+            for (variant, expected) in variants.iter().zip(&ty.variants) {
+                if variant["name"] != expected.name
+                    || variant["tag"] != expected.tag
+                    || variant["payload_width_bytes"] != expected.payload_width_bytes
+                {
+                    return Err(metadata_binding_error("enum variant differs from typed layout"));
+                }
+                let fields = variant["fields"]
+                    .as_array()
+                    .filter(|v| v.len() == expected.fields.len())
+                    .ok_or_else(|| metadata_binding_error("enum field count differs from typed layout"))?;
+                for (field, packed) in fields.iter().zip(&expected.fields) {
+                    let ownership = if packed.linear { "linear-cell-handle" } else { "owned-fixed-width" };
+                    if field["index"] != packed.index
+                        || field["ownership"] != ownership
+                        || field["offset_bytes"] != packed.offset
+                        || field["width_bytes"] != packed.width_bytes
+                        || field["type"].as_str().is_none_or(|name| canonical_abi_type(name) != canonical_abi_type(&packed.ty))
+                    {
+                        return Err(metadata_binding_error("enum field differs from typed layout"));
+                    }
+                }
+            }
+        }
+    }
+    if enums.next().is_some() {
+        return Err(metadata_binding_error("metadata omits a typed enum"));
     }
     Ok(())
 }
@@ -1318,24 +1383,37 @@ pub(super) fn validate_typed_type(ty: &TypedSemanticType) -> Result<(), CheckerE
     }
 
     if ty.kind == "enum" {
-        if !ty.fields.is_empty() || ty.tag_width_bytes.is_none_or(|width| width == 0) || ty.variants.is_empty() {
+        if !ty.fields.is_empty() || ty.tag_width_bytes != Some(1) || ty.variants.is_empty() || ty.variants.len() > 256 {
             return typed_error(format!("typed enum '{}' has an incomplete tagged layout", ty.name));
         }
         let mut names = BTreeSet::new();
-        let mut tags = BTreeSet::new();
-        for variant in &ty.variants {
-            if variant.name.is_empty() || !names.insert(variant.name.as_str()) || !tags.insert(variant.tag) {
-                return typed_error(format!("typed enum '{}' has duplicate or empty variants", ty.name));
+        let mut widest = 1u32;
+        for (tag, variant) in ty.variants.iter().enumerate() {
+            if variant.name.is_empty() || !names.insert(variant.name.as_str()) || variant.tag as usize != tag {
+                return typed_error(format!("typed enum '{}' has noncanonical names or tags", ty.name));
             }
+            let mut end = 1u32;
             for (index, field) in variant.fields.iter().enumerate() {
                 if field.index != u32::try_from(index).unwrap_or(u32::MAX)
                     || field.ty.is_empty()
                     || field.width_bytes == 0
-                    || ty.encoded_size.is_none_or(|size| field.offset.saturating_add(field.width_bytes) > size)
+                    || field.offset != end
+                    || (field.linear && field.width_bytes != 8)
                 {
                     return typed_error(format!("typed enum '{}::{}' has an invalid payload layout", ty.name, variant.name));
                 }
+                let Some(next) = end.checked_add(field.width_bytes) else {
+                    return typed_error(format!("typed enum '{}' payload extent overflows", ty.name));
+                };
+                end = next;
             }
+            if variant.payload_width_bytes != end - 1 {
+                return typed_error(format!("typed enum '{}::{}' payload width differs from its fields", ty.name, variant.name));
+            }
+            widest = widest.max(end);
+        }
+        if ty.encoded_size != Some(widest) {
+            return typed_error(format!("typed enum '{}' encoded size differs from the largest variant", ty.name));
         }
     } else {
         if ty.tag_width_bytes.is_some() || !ty.variants.is_empty() {

@@ -75,18 +75,9 @@ impl TypeChecker<'_> {
                 ));
             }
             if has_payload {
-                let width = self.payload_type_runtime_width(return_type, &mut HashSet::new()).ok_or_else(|| {
+                self.payload_type_runtime_width(return_type, &mut HashSet::new()).ok_or_else(|| {
                     CompileError::new(format!("function '{}' payload enum return has no fixed-width ABI layout", callable_name), span)
                 })?;
-                if width > 16 {
-                    return Err(CompileError::new(
-                        format!(
-                            "function '{}' payload enum return is {} bytes; 0.22 register-pair return ABI supports at most 16 bytes",
-                            callable_name, width
-                        ),
-                        span,
-                    ));
-                }
             }
         }
         Ok(())

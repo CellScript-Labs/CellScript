@@ -10,6 +10,12 @@ select additional checks on the same grammar. Rebuild all packages and
 artifact sidecars together for metadata 82, typed semantics v19 and
 capability registry and entailment v2. The [build plan](docs/CELLSCRIPT_PACKAGE_INSPECTION.md) uses schema v3.
 
+Pure helpers can return [owned payload enums wider than 16 bytes](docs/reports/0.40/FIXED_SUM_RESULTS.md).
+The caller supplies the destination for the full tagged encoding. Rebuild
+the producer and consumer together. The independent checker binds the enum
+catalog to typed declarations and verifies the result copy and lifetime.
+Linear payloads stay local and entry return restrictions still apply.
+
 The Rust type catalog and Molecule manifest now use `IrTypeKind` for
 record kinds. The serialized tags remain `Resource` and `Struct`. The
 [record kind checks](docs/reports/0.40/SCHEDULER_INSTANCES.md#record-kind-checks)

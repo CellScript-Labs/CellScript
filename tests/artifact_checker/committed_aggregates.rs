@@ -1,6 +1,119 @@
 use super::*;
 
 #[test]
+fn wide_sum_results_bind_the_tagged_extent_and_owned_destination() {
+    for width in [17, 33, 66] {
+        let size = width - 1;
+        let payload = "x".repeat(size);
+        let source = format!(
+            r#"module quote_result;
+enum Quote {{ Empty, Accepted([u8; {size}]), }}
+fn make(amount: u64) -> Quote {{
+    if amount == 0 {{ return Quote::Empty; }}
+    return Quote::Accepted(b"{payload}");
+}}
+action verify(witness amount: u64) {{
+    let quote = make(amount);
+    let valid = match quote {{
+        Quote::Empty => amount == 0,
+        Quote::Accepted(raw) => raw[{last}] == 120,
+    }};
+    require valid;
+}}"#,
+            last = size - 1
+        );
+        for diagnostics in ordinary_call_variants() {
+            let valid = Fixture::from_result(
+                compile(&source, CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() }).unwrap(),
+            );
+            valid.check().unwrap();
+            let abi = valid.record.entries.iter().find(|entry| entry.name == "make").unwrap().fixed_result_abi.as_ref().unwrap();
+            assert_eq!(abi.width_bytes as usize, width);
+            for mutation in 0..5 {
+                let mut changed = valid.clone();
+                let layout = &mut changed.metadata["enum_layouts"][0];
+                match mutation {
+                    0 => layout["abi"] = "fixed-bytes-pointer-v1".into(),
+                    1 => layout["variants"][1]["tag"] = 2.into(),
+                    2 => layout["variants"][1]["fields"][0]["offset_bytes"] = 2.into(),
+                    3 => layout["variants"][1]["fields"][0]["ownership"] = "linear-cell-handle".into(),
+                    _ => changed.metadata["enum_layouts"] = Value::Array(Vec::new()),
+                }
+                assert_code(&changed, CheckerRejectionCode::V2410MetadataBindingMismatch);
+            }
+            // Read the discriminant before the caller has received the result.
+            let mut early = valid.clone();
+            let caller = early.record.typed_semantics.entries.iter_mut().find(|entry| entry.name == "verify").unwrap();
+            let block = caller.blocks.iter_mut().find(|block| block.id == caller.entry_block).unwrap();
+            let ops = &mut block.operations;
+            assert_eq!((ops[0].opcode.as_str(), ops[1].opcode.as_str()), ("call", "enum-tag"));
+            assert_eq!(ops[1].operands[0].local, Some(ops[0].destinations[0]));
+            ops.swap(0, 1);
+            ops[0].index = 0;
+            ops[1].index = 1;
+            early.rebind_layered_identities();
+            assert_code(&early, CheckerRejectionCode::V2419TypedSemanticsInvalid);
+
+            // Increase the actual memcpy length by one byte on each return.
+            let elf = parse_elf(&valid.artifact, CheckerBudgets::default().instructions).unwrap();
+            for range in &abi.copy_ranges {
+                let extent = elf
+                    .instructions
+                    .iter()
+                    .find(|instruction| range.contains(instruction.address) && instruction.word == ((width as u32) << 20 | 0x613))
+                    .unwrap();
+                let mut changed = valid.clone();
+                changed.replace_machine_word(extent.address, extent.word + (1 << 20));
+                assert_code(&changed, CheckerRejectionCode::V2407AbiOrStackInvalid);
+            }
+            for mutation in 0..5 {
+                let mut changed = valid.clone();
+                let sum = changed.record.typed_semantics.types.iter_mut().find(|ty| ty.kind == "enum").unwrap();
+                match mutation {
+                    0 => sum.variants[1].tag = 3,
+                    1 => sum.variants[1].fields[0].offset = 0,
+                    2 => sum.variants[0].payload_width_bytes = 1,
+                    3 => sum.tag_width_bytes = Some(2),
+                    _ => sum.encoded_size = Some(width as u32 + 1),
+                }
+                sum.layout_hash = canonical_hash(
+                    "cellscript-typed-layout-v2",
+                    &(
+                        sum.kind.as_str(),
+                        sum.encoded_size,
+                        &sum.fields,
+                        sum.tag_width_bytes,
+                        &sum.variants,
+                        &sum.capabilities,
+                        &sum.identity_policy,
+                    ),
+                )
+                .unwrap();
+                changed.rebind_layered_identities();
+                assert_code(&changed, CheckerRejectionCode::V2419TypedSemanticsInvalid);
+            }
+            for mutation in 0..6 {
+                let mut changed = valid.clone();
+                let callee = changed.record.entries.iter_mut().find(|entry| entry.name == "make").unwrap();
+                match mutation {
+                    0 => callee.fixed_result_abi = None,
+                    1 => callee.fixed_result_abi.as_mut().unwrap().width_bytes -= 1,
+                    2 => callee.fixed_result_abi.as_mut().unwrap().copy_sources.clear(),
+                    3 => callee.fixed_result_abi.as_mut().unwrap().type_name = format!("[u8; {width}]"),
+                    4 => callee.fixed_result_abi.as_mut().unwrap().copy_sources[0].field_offset = 1,
+                    _ => {
+                        let caller = changed.record.entries.iter_mut().find(|entry| entry.name == "verify").unwrap();
+                        caller.fixed_result_calls[0].buffer_offset += 1;
+                    }
+                }
+                changed.rebind_sidecars();
+                assert_code(&changed, CheckerRejectionCode::V2407AbiOrStackInvalid);
+            }
+        }
+    }
+}
+
+#[test]
 fn wide_tuple_results_bind_copy_extent_and_caller_buffer_type() {
     let source = "module tuple_result;
 fn make(value: u64) -> (u64, bool, i32, u8, u16, u32, u64, u64, (u64, u128)) {

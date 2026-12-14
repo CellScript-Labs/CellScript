@@ -7,6 +7,9 @@ mod ckb_script_runner;
 #[path = "zero_cost_abstractions/semantics.rs"]
 mod semantics;
 
+#[path = "zero_cost_abstractions/sum_results.rs"]
+mod sum_results;
+
 use cellscript::runtime_errors::CellScriptRuntimeError;
 use cellscript::{
     compile_with_executable_surface_policy, CompileOptions, CompileResult, CompilerDiagnostics, EntryWitnessArg as Arg,
