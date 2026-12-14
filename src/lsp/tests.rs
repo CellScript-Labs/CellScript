@@ -28,6 +28,9 @@ fn batch_members_report_the_selected_extent_and_the_kind_of_access() {
         let position = offset_to_position(&source, at + 1);
         let hover = server.hover(uri, position).unwrap();
         assert_eq!(hover.range.unwrap().start, offset_to_position(&source, at));
+        let definition = server.goto_definition(uri, position).unwrap();
+        let declared = source.find(&format!("{name}: u64")).unwrap();
+        assert_eq!(definition.range.start, offset_to_position(&source, declared));
         for part in [format!("{name} → {ty}"), format!("offset {offset}"), behavior.to_owned()] {
             assert!(hover.contents.contains(&part), "{hover:?}");
         }
@@ -35,6 +38,11 @@ fn batch_members_report_the_selected_extent_and_the_kind_of_access() {
     // The ordinary local is unrelated to the packed field of the same name.
     let local = offset_to_position(&source, source.rfind("amount;").unwrap() + 1);
     assert!(server.wire_members(uri, local).is_none());
+    let missing = source.replace(").pool == 1", ").amount == 1");
+    server.update_document(uri.into(), missing.clone());
+    let site = offset_to_position(&missing, missing.rfind(".amount").unwrap() + 2);
+    assert!(server.goto_definition(uri, site).is_none());
+    assert!(server.hover(uri, site).is_none());
     // Change the unsaved wire width. The nested amount moves and the pool
     // shifts by the same delta, while the expression's literal base stays 3.
     let edited = source.replace("recipient: u64", "recipient: u32");

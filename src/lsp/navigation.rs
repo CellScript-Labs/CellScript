@@ -6,6 +6,9 @@ use crate::ast::{BindingPattern, Item, Stmt};
 impl LspServer {
     pub fn goto_definition(&self, uri: &str, position: Position) -> Option<Location> {
         let symbol = self.symbol_at_position(uri, position)?;
+        if let Some(members) = self.wire_members(uri, position) {
+            return Some(Location { uri: uri.into(), range: span_to_range(self.documents.get(uri)?, members.declaration?) });
+        }
         if let Some((source, _, declaration)) = self.named_parameter_at(uri, position, &symbol) {
             return Some(Location { uri: uri.into(), range: span_to_range(source, declaration) });
         }

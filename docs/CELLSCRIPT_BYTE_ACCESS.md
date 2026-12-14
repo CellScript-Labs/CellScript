@@ -50,7 +50,9 @@ example, the Multi operation's `amount` starts at 32 and spans eight
 bytes. Its `fits_at` guard needs 40 bytes from the base and returns a
 boolean. Its `view_at` projection reads eight bytes. Selecting the same
 field after `decode_at` still decodes all 104 bytes. These are layout
-hints. The caller supplies the witness coordinate and base at runtime.
+hints. Go to Definition follows the nested declaration, even when a
+local variable has the same name. The caller supplies the witness
+coordinate and base at runtime.
 
 ### Encoding fixed witness records in the SDK
 

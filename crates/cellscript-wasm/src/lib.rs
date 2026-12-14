@@ -378,6 +378,56 @@ mod tests {
     use super::*;
 
     #[test]
+    fn batch_widths_and_direct_field_access_share_the_browser_schema() {
+        let declarations = include_str!("../../../tests/support/finance_batch_wire_schema.inc");
+        let source = format!(
+            "module browser_batch;
+             {declarations}
+             pub action verify() {{
+                 let tape = source::input(0);
+                 let amount: u64 = 17;
+                 require BASE == 96 && EXTENDED == 104;
+                 require wire::fits_at::<MultiBatchOperationWire>(witness::size(tape), 3).operation.amount;
+                 require witness::view_at::<MultiBatchOperationWire>(tape, 3).operation.amount == amount;
+                 require witness::decode_at::<MultiBatchOperationWire>(tape, 3).pool == 1;
+             }}"
+        );
+        let report: serde_json::Value = serde_json::from_str(&compile_metadata_json_diagnostics(&source, "2027", None)).unwrap();
+        assert_eq!(report["error_count"], 0, "{report}");
+        let summary = &report["metadata"];
+        assert!(summary.get("typed_semantics").is_none());
+        let types = summary["types"].as_array().unwrap();
+        for (name, width) in [("BatchOperationWire", 96), ("MultiBatchOperationWire", 104)] {
+            let record = types.iter().find(|ty| ty["name"] == name).unwrap();
+            assert_eq!(record["encoded_size"], width);
+        }
+        #[cfg(feature = "language-service")]
+        {
+            let position = |offset| {
+                let prefix: &str = &source[..offset];
+                let line = prefix.bytes().filter(|byte| *byte == b'\n').count() as u32;
+                let character = prefix.rsplit('\n').next().unwrap().encode_utf16().count() as u32;
+                (line, character)
+            };
+            for (suffix, name, behavior) in [
+                (".amount;", "amount", "40 bytes fit"),
+                (".amount ==", "amount", "only its encoded bytes"),
+                (".pool ==", "pool", "all 104 bytes"),
+            ] {
+                let (line, character) = position(source.find(suffix).unwrap() + 2);
+                let result: serde_json::Value =
+                    serde_json::from_str(&language_service_json_for_edition(&source, "2027", line, character)).unwrap();
+                assert!(result["hover"]["contents"].as_str().unwrap().contains(behavior), "{result}");
+                let (line, character) = position(source.find(&format!("{name}: u64")).unwrap());
+                assert_eq!(result["definition"]["range"]["start"], serde_json::json!({"line": line, "character": character}));
+                let items = result["completions"].as_array().unwrap();
+                assert!(items.iter().any(|item| item["label"] == name));
+                assert_eq!(items.iter().any(|item| item["label"] == "pool"), name == "pool");
+            }
+        }
+    }
+
+    #[test]
     fn wasm_named_unsigned_bounds_share_native_resolution_without_native_records() {
         let source = include_str!("../../../tests/syntax_combo/authoring/named-unsigned-bounds.cell");
         let result: serde_json::Value = serde_json::from_str(&compile_metadata_json_diagnostics(source, "2027", None)).unwrap();

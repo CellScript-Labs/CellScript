@@ -34,8 +34,14 @@ impl Access {
     }
 }
 
+pub(super) struct Members {
+    pub(super) span: Span,
+    pub(super) declaration: Option<Span>,
+    pub(super) items: Vec<CompletionItem>,
+}
+
 impl LspServer {
-    pub(super) fn wire_members(&self, uri: &str, position: Position) -> Option<(Span, Vec<CompletionItem>)> {
+    pub(super) fn wire_members(&self, uri: &str, position: Position) -> Option<Members> {
         let source = self.documents.get(uri)?;
         let offset = position_to_offset(source, position)?;
         let start = source[..offset].trim_end_matches(is_ident_char).len();
@@ -49,6 +55,8 @@ impl LspServer {
         // lookup, which may find a same-named type from another module.
         let members =
             wire::members(index.local_records(), access.operation, &access.root, &access.parents, access.span).unwrap_or_default();
+        let spelling = source.get(access.span.start..access.span.end)?;
+        let declaration = members.iter().find(|member| member.field.name == spelling).map(|member| member.field.span);
         let mut owner = type_to_string(&access.root);
         for field in &access.parents {
             owner.push('.');
@@ -80,6 +88,6 @@ impl LspServer {
                 }
             })
             .collect();
-        Some((access.span, items))
+        Some(Members { span: access.span, declaration, items })
     }
 }
