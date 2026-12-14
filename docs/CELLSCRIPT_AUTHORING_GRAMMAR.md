@@ -471,6 +471,12 @@ as a value. The original source or bounded Witness owner determines
 the coordinate and bounds. A runtime cache may fetch additional bytes
 without requiring them to be present.
 
+An immediately widened `u8`, `u16` or `u32` projection such as
+`witness::view_at::<Header>(tape, base).count as u64` can use the
+zero-extended reader result directly. This applies only to the selected
+field. Materialized records keep their declared field types. Narrowing
+a wide value or adding an intermediate cast retains the ordinary checks.
+
 `witness::decode_at::<T>(tape, offset)` materializes all fields in
 declaration order, starting at the supplied offset. It neither probes the
 whole extent first nor rejects trailing bytes. A `u128` reads the low word

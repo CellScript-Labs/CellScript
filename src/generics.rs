@@ -1740,12 +1740,16 @@ impl<'bounds> Monomorphizer<'bounds> {
     }
 
     fn rewrite_expr(&mut self, expr: Expr, substitution: &HashMap<String, Type>, context: &mut RewriteContext) -> Result<Expr> {
-        if matches!(expr, Expr::FieldAccess(_))
-            && let Some((operation, call, path)) = crate::wire::projection(&expr)
+        let (projected, widen) = match &expr {
+            Expr::Cast(cast) if cast.ty == Type::U64 => (cast.expr.as_ref(), Some(cast.span)),
+            other => (other, None),
+        };
+        if matches!(projected, Expr::FieldAccess(_))
+            && let Some((operation, call, path)) = crate::wire::projection(projected)
         {
             let mut call = call.clone();
             self.rewrite_call_arguments(&mut call, substitution, context)?;
-            return self.wire.expand(operation, call, &path);
+            return self.wire.expand(operation, call, &path, widen);
         }
         match expr {
             Expr::Integer(_) | Expr::Bool(_) | Expr::String(_) | Expr::ByteString(_) | Expr::Identifier(_) => Ok(expr),
@@ -1770,7 +1774,7 @@ impl<'bounds> Monomorphizer<'bounds> {
                 if matches!(path.as_str(), crate::wire::VIEW | crate::wire::DECODE | crate::wire::FITS)
                     || (path == crate::wire::SIZE && !self.wire.local_size && !call.type_args.is_empty())
                 {
-                    return self.wire.expand(&path, call, &[]);
+                    return self.wire.expand(&path, call, &[], None);
                 }
                 if path == "dao::try_input_accumulated_rate" {
                     // A direct match may be the only mention of Option in this callable.

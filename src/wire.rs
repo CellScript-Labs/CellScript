@@ -163,7 +163,7 @@ impl<'a> Schemas<'a> {
         }
     }
 
-    pub(crate) fn expand(&mut self, name: &str, call: CallExpr, path: &[String]) -> Result<Expr> {
+    pub(crate) fn expand(&mut self, name: &str, call: CallExpr, path: &[String], as_u64: Option<Span>) -> Result<Expr> {
         let span = call.span;
         let [ty] = call.type_args.as_slice() else {
             return Err(CompileError::new(format!("{name} requires exactly one explicit wire type"), span));
@@ -224,6 +224,16 @@ impl<'a> Schemas<'a> {
             reader.binary(BinaryOp::And, room, within)
         } else {
             reader.read(selected, start)?
+        };
+        // Only the reader's own small unsigned conversions are redundant
+        // under a direct widening. Exact byte/u32 reads already produce
+        // zero-extended u64, and the two-byte assembly is at most 65535.
+        // Never remove a user cast, a wide narrowing check or a cast of
+        // the boolean extent predicate. Leave those to the type checker.
+        let result = match (as_u64, name, selected, result) {
+            (Some(_), VIEW, Layout::Scalar(Type::U8 | Type::U16 | Type::U32, _), Expr::Cast(inner)) => *inner.expr,
+            (Some(span), _, _, value) => Expr::Cast(CastExpr { expr: Box::new(value), ty: Type::U64, span }),
+            (None, _, _, value) => value,
         };
         if prefix.is_empty() {
             return Ok(result);

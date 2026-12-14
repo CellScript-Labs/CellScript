@@ -670,6 +670,65 @@ pub action verify() {
 }
 
 #[test]
+fn widened_wire_words_reuse_exact_readers_without_removing_other_checks() {
+    use cellscript::runtime_errors::CellScriptRuntimeError;
+
+    let source = |body: &str| {
+        format!(
+            r#"module packed_words;
+struct Fields has fixed, serializable {{ tag: u8, half: u16, count: u32, amount: u128, }}
+struct Header has fixed, serializable {{ fields: Fields, }}
+pub action verify() {{
+    let tape = source::input_view(0);
+    let base: u64 = 1;
+    {body}
+}}"#
+        )
+    };
+    let projected = source(
+        "require (witness::view_at::<Header>(tape, base).fields.tag as u64) == 255;
+         require (witness::view_at::<Header>(tape, base).fields.half as u64) == 65535;
+         require (witness::view_at::<Header>(tape, base).fields.count as u64) == 4294967295;",
+    );
+    let manual = source(
+        "require witness::byte(tape, base) == 255;
+         require witness::byte(tape, base + 1) + witness::byte(tape, base + 2) * 256 == 65535;
+         require witness::u32_le(tape, base + 3) == 4294967295;",
+    );
+    for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+        let compile = |text: &str| {
+            let program = cellscript::compile_with_executable_surface_policy(
+                text,
+                CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() },
+                ExecutableSurfacePolicy::DenyFailClosed,
+            )
+            .unwrap();
+            program.validate().unwrap();
+            program
+        };
+        let actual = compile(&projected);
+        let expected = compile(&manual);
+        assert_eq!(actual.artifact_bytes, expected.artifact_bytes);
+        let run = |program: &cellscript::CompileResult, bytes: Vec<u8>| {
+            let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+            fixture.witnesses = vec![Bytes::from(bytes)];
+            ckb_script_runner::execute_cellscript_script(&program.artifact_bytes, &fixture).exit_code
+        };
+        assert_eq!(run(&actual, vec![255; 8]), 0);
+        for n in 1..8 {
+            assert_eq!(run(&actual, vec![255; n]), CellScriptRuntimeError::SyscallFailed as i64);
+        }
+        let wide = compile(&source("require (witness::view_at::<Header>(tape, base).fields.amount as u64) == 0;"));
+        let mut row = vec![0; 24];
+        assert_eq!(run(&wide, row.clone()), 0);
+        row[16] = 1;
+        assert_eq!(run(&wide, row), CellScriptRuntimeError::NumericOrDiscriminantInvalid as i64);
+        let narrow = compile(&source("require ((witness::view_at::<Header>(tape, base).fields.count as u8) as u64) == 255;"));
+        assert_eq!(run(&narrow, vec![255; 8]), CellScriptRuntimeError::NumericOrDiscriminantInvalid as i64);
+    }
+}
+
+#[test]
 fn known_type_prefix_and_exact_extent_keep_distinct_suffix_rules() {
     use cellscript::runtime_errors::CellScriptRuntimeError;
 
