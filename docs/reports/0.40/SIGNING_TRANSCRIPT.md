@@ -28,11 +28,9 @@ main Type image hash and size for five signed transitions on each of
 the two recorded deployments. The signed transactions belong to the
 control. The typed source produced the same executable.
 
-To repeat, set `CELLSCRIPT_CPC_VERIFIER_ELF` to the built child with CKB
-data hash `1f55dc1cee96cfee4022a0ce9a6808c4d6056c460625b6f009a529d3c872f1f3`
-and run `cargo test --locked -p cellscript --test frozen_interface proof_routes:: -- --include-ignored`.
-The default run skips the transaction test. These conditional fixtures
-ran in CKB-VM. The separate CPC rotation driver exercises a local node.
+The [reproduction instructions](../../CELLSCRIPT_SIGNING_TRANSCRIPT.md#reviewing-the-common-request)
+cover the pinned verifier, VM tests and conditional node tests. Ordinary
+test runs skip the cases that need the verifier ELF or a node.
 
 The [CPC receipts](https://github.com/CellScript-Labs/cellscript-cobuild/tree/612225ad26b308a9763f026ab1078b03a11b2723/research/verifier-exits-v17)
 cover two fresh local deployments and an offline replay at the same
@@ -53,6 +51,55 @@ The [seven-entry Co-Build driver](https://github.com/CellScript-Labs/cellscript-
 now uses this verifier replay. Both the archived and fresh runs passed.
 The fresh pair is part of the [20-project node comparison](TRANSLATION_REPLAY.md#fresh-signed-transactions).
 Only the CPC entry of these seven ran on those two nodes.
+
+## Conditional signing on local nodes
+
+The [conditional signing tests](../../../tests/support/proof_routes/node.rs)
+use the [26e10420 compiler and SDK](https://github.com/CellScript-Labs/CellScript/commit/26e10420668a6bcc2bee9643d41eee0b70e41510),
+Rust 1.97.1, Node.js 22.23.2, ckb-sdk-rust v5.1.0 and
+[CKB 0.207.0](../../../scripts/ckb_acceptance_pin.json). Each of two fresh
+integration nodes deployed a policy Type and the pinned Co-Build verifier.
+Both used the genesis secp256k1 sighash code and data. The fixture checked
+the live bytes of each dependency before signing.
+
+The first proof selects the next message domain and whether a cosigner
+is required. Both routes finish with an ordinary wallet signature. Each
+row below uses the same raw transaction for both routes. The compiled
+and independently checked builders agreed on the complete signed bytes
+for each route. The node cycle estimate and pool test agreed for all
+16 distinct signed candidates. These are whole-transaction measurements.
+
+| Packet | Proposal | Single approval cycles | Joint approval cycles | Committed route |
+| --- | --- | ---: | ---: | --- |
+| Fixed | Create | 8,836,548 | 12,377,954 | Single |
+| Fixed | Spend | 8,798,721 | 12,397,675 | Single |
+| Fixed | Before extension | 8,799,382 | 12,387,183 | Neither |
+| Fixed | After extension | 8,835,023 | 12,381,951 | Joint |
+| Framed | Create | 9,415,387 | 12,983,749 | Single |
+| Framed | Spend | 9,419,850 | 12,990,598 | Single |
+| Framed | Before extension | 9,402,064 | 12,981,973 | Neither |
+| Framed | After extension | 9,436,975 | 12,980,299 | Joint |
+
+Each chain committed three consecutive transactions after deployment.
+The native signer created the Type on an output. The generated wallet
+rejected that initial untyped input and replayed the later spends.
+The [extension](../../../tests/support/proof_routes/extension.rs) changed
+the head witness's `input_type` from `left` to `next`. Replaying a
+checkpoint retained the Type approvals in the extra witness. Only the
+wallet signed again. Each submission used the signed session adapter.
+After two confirmations the test fetched the canonical block, compared
+the packed transaction including witnesses and checked input consumption
+and output contents.
+
+The nodes rejected 25 altered candidates during estimation. Ten stale
+wallet signatures failed in the Lock with exit −31. The fixture signed
+the other 15 candidates with a fresh wallet so the Type could run.
+Six nonzero unused slots returned 114, six altered cosignatures returned
+113 and three malformed length words returned 111. Each check required
+the expected group and code hash. These local trials use fixture keys
+and a single decision among preauthorized plans. They establish no
+production equivalence or absolute finality. They are counted separately
+from CPC rotation and the 20-project comparison.
 
 ## Evidence by layer
 
@@ -811,7 +858,7 @@ seven-byte reservation of the new proposal.
 Verify resolution and ordered reads inside the guest for every supported
 legacy profile. Extend the observed branch and bounded iteration checks
 to the remaining production candidates. Extend the checked builder binding to the remaining
-signer policies. The conditional VM cases cover one proof selecting
+signer policies. The conditional VM and [node cases](#conditional-signing-on-local-nodes) cover one proof selecting
 among preauthorized routes. Other policies that change the message or
 required authorities based on proof bytes still need separate execution
 review. The two-caller trial held both fixed.

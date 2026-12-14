@@ -112,6 +112,10 @@ submission for observation only. The two node observations require the
 original signed bytes. Old records block restart. The
 [signing trials](docs/reports/0.40/SIGNING_TRANSCRIPT.md#authoring-v17-acceptance)
 include two local CPC deployments and offline replay of the saved transactions.
+The [conditional node trials](docs/reports/0.40/SIGNING_TRANSCRIPT.md#conditional-signing-on-local-nodes)
+exercise proof-selected approvers, an ordinary wallet and checkpoint
+replay after a witness edit. Both packet layouts require a new wallet
+signature and retain the eligible Type approvals.
 
 [Signing extension reviews](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#reviewing-an-extension)
 show the approvals that can be reused and the reasons other writers must

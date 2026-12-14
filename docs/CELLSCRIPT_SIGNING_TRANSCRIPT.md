@@ -989,8 +989,24 @@ Set `CELLSCRIPT_CPC_VERIFIER_ELF` to the release `cpc-verifier` built
 for `riscv64imac-unknown-none-elf` with the locked manifest and Rust
 1.97.1. The fixture pins the CKB data hash
 `1f55dc1cee96cfee4022a0ce9a6808c4d6056c460625b6f009a529d3c872f1f3`.
-The focused case is selected by
-`cargo test --locked -p cellscript --test frozen_interface proof_routes:: -- --include-ignored`.
+Use Node.js 22 with TypeScript stripping for wallet replay. Run the
+VM cases with
+`cargo test --locked -p cellscript --test frozen_interface proof_routes:: -- --include-ignored --skip proof_routes::node::`.
+
+The [node tests](../tests/support/proof_routes/node.rs) launch a disposable
+integration chain for each packet layout. Use the clean integration template
+and executable from the [pinned CKB revision](../scripts/ckb_acceptance_pin.json).
+Set `CELLSCRIPT_CKB_REPO` and `CKB_BIN` when these are outside the sibling
+CKB checkout and its default build directories. Keep the same verifier
+and run
+`cargo test --locked -p cellscript --test frozen_interface proof_routes::node:: -- --ignored --nocapture`.
+
+The native signer initializes the Type. The generated wallet requires a
+resolved Type input and rejects the untyped funding Cell. Once that Type
+exists, the fixture spends it twice. The last spend changes four bytes
+in the head witness and restores the approved Type proofs before asking
+the wallet to sign again. The [acceptance record](reports/0.40/SIGNING_TRANSCRIPT.md#conditional-signing-on-local-nodes)
+distinguishes candidate admission from inclusion in a block.
 
 ### Reviewing a signing schedule
 

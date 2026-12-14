@@ -12,6 +12,7 @@ use std::path::Path;
 
 struct Prepared {
     tx: TransactionView,
+    evidence: Materialization,
     prep: Preparation,
     sites: SigningSites,
 }
@@ -38,7 +39,7 @@ impl Prepared {
         let prep = bundle.ready(&tx, &evidence);
         let builder = fs::read(dir.join(sdk).join("cellscript-builder-manifest.json")).unwrap();
         let sites = prep.signing_sites(&evidence.bundle_hash, "app", &builder).unwrap();
-        Self { tx, prep, sites }
+        Self { tx, evidence, prep, sites }
     }
 
     fn bind<'a>(&'a self, base: &'a Policy<'_>) -> Policy<'a> {
@@ -57,7 +58,7 @@ impl Prepared {
     }
 }
 
-pub(super) fn both_routes(dir: &Path, bundle: &WalletBundles, sdk: &str, base: &Policy<'_>, input: &Cell) -> [Bytes; 2] {
+pub(super) fn both_routes(dir: &Path, bundle: &WalletBundles, sdk: &str, base: &Policy<'_>, input: &Cell) -> [Routes; 2] {
     let before = Prepared::new(dir, bundle, sdk, b"left");
     let after = Prepared::new(dir, bundle, sdk, b"next");
     assert_eq!(before.tx.hash(), after.tx.hash());
@@ -94,7 +95,7 @@ pub(super) fn both_routes(dir: &Path, bundle: &WalletBundles, sdk: &str, base: &
     assert_ne!(prior_preflight.request().session, next_preflight.request().session);
     assert!(blank.wallet_binding(&prior_preflight).is_err());
     assert!(original.wallet_binding(&next_preflight).is_err());
-    [SINGLE, JOINT].map(|root| {
+    let [(single, next_single), (joint, next_joint)] = [SINGLE, JOINT].map(|root| {
         let mut prior = ProofSession::new(&source, &before.prep, &before.tx, cells).unwrap();
         let count = members(root).len();
         for id in members(root).into_iter().map(|(id, _)| id).chain([WALLET]) {
@@ -102,6 +103,7 @@ pub(super) fn both_routes(dir: &Path, bundle: &WalletBundles, sdk: &str, base: &
             prior.submit(sign(base.packet, request, id)).unwrap();
         }
         bundle.context.verify_tx(prior.candidate(), MAX_CYCLES).unwrap();
+        wallet::compare(&dir.join(sdk), &source, input, &prior_preflight, &prior);
         let old = prior
             .review_type(
                 &prior_preflight,
@@ -169,6 +171,10 @@ pub(super) fn both_routes(dir: &Path, bundle: &WalletBundles, sdk: &str, base: &
         let signed = resumed.finish().unwrap();
         assert_eq!(signed.receipt().signed_serialized_transaction_hash, format!("0x{}", hex::encode(final_review.packed_hash)));
         assert_eq!(signed.receipt().approvals[0].request, next_preflight.request().commitment().unwrap());
-        signed.transaction().data().as_bytes()
-    })
+        (prior.finish().unwrap(), signed)
+    });
+    [
+        Routes { evidence: before.evidence, signed: [single, joint] },
+        Routes { evidence: after.evidence, signed: [next_single, next_joint] },
+    ]
 }

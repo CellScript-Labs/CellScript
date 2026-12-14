@@ -11,10 +11,11 @@ use cellscript_artifact_checker::{
 use cellscript_ckb_adapter::{
     signing::{
         cpc::{secp_wallet_plan, Member, SealEncoding},
-        Authority, Frame, Mode, ProofAuthority, ProofCall, ProofDeployment, ProofExecution, ProofProbe, ProofRejection, ProofSession,
-        ProofStage, Read, Request, Response, Seal, SealField, SigningPlan, Transcript, VerifierTrace, Writer,
+        Authority, Finalized, Frame, Mode, ProofAuthority, ProofCall, ProofDeployment, ProofExecution, ProofProbe, ProofRejection,
+        ProofSession, ProofStage, Read, Request, Response, Seal, SealField, SigningPlan, Transcript, VerifierTrace, Writer,
     },
-    ProtocolBundleLiveCellObservation as Cell, ProtocolBundleReadyToSignEvidence as Preparation,
+    ProtocolBundleLiveCellObservation as Cell, ProtocolBundleMaterializationEvidence as Materialization,
+    ProtocolBundleReadyToSignEvidence as Preparation,
 };
 use ckb_testtool::{
     ckb_script::ScriptGroupType,
@@ -39,6 +40,8 @@ mod cost_trace;
 
 #[path = "proof_routes/extension.rs"]
 mod extension;
+#[path = "proof_routes/node.rs"]
+mod node;
 #[path = "proof_routes/wallet.rs"]
 mod wallet;
 
@@ -49,6 +52,11 @@ const SINGLE: u8 = 1;
 const JOINT: u8 = 2;
 const APPROVER: u8 = 3;
 const COSIGNER: u8 = 4;
+
+struct Routes {
+    evidence: Materialization,
+    signed: [Finalized; 2],
+}
 
 fn rejected_signature() -> ProofRejection {
     ProofRejection { verifier: NonZeroI8::new(1).unwrap(), policy: NonZeroI8::new(113).unwrap() }
@@ -306,11 +314,7 @@ fn sign(packet: Packet, request: Request, id: u8) -> Response {
     let digest = request.message.digest().unwrap();
     let secp = Secp256k1::new();
     let seal = if id == WALLET {
-        let sig = secp.sign_ecdsa_recoverable(&Message::from_digest(digest), &secret(id));
-        let (recid, bytes) = sig.serialize_compact();
-        let mut seal = bytes.to_vec();
-        seal.push(i32::from(recid) as u8);
-        seal
+        wallet_seal(digest)
     } else if packet.ecdsa(id) {
         let der = secp.sign_ecdsa(&Message::from_digest(digest), &secret(id)).serialize_der();
         let payload = [public(id).serialize().as_slice(), der.as_ref()].concat();
@@ -320,6 +324,14 @@ fn sign(packet: Packet, request: Request, id: u8) -> Response {
         [x(id).as_slice(), &sig[..]].concat()
     };
     Response { request, seal }
+}
+
+fn wallet_seal(digest: [u8; 32]) -> Vec<u8> {
+    let sig = Secp256k1::new().sign_ecdsa_recoverable(&Message::from_digest(digest), &secret(WALLET));
+    let (recid, bytes) = sig.serialize_compact();
+    let mut seal = bytes.to_vec();
+    seal.push(i32::from(recid) as u8);
+    seal
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -460,6 +472,14 @@ fn wallet_digest(tx: &TransactionView) -> [u8; 32] {
     reference.finalize().as_bytes().try_into().unwrap()
 }
 
+// The VM suite also alters observations to test the trace verifier.
+// Node controls instead change actual transaction bytes before execution.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Controls {
+    Trace,
+    Node,
+}
+
 fn exercise(
     policy: &Policy<'_>,
     prep: &Preparation,
@@ -467,7 +487,8 @@ fn exercise(
     input: &Cell,
     root: u8,
     sdk: &std::path::Path,
-) -> TransactionView {
+    controls: Controls,
+) -> Finalized {
     let sign = |request, id| sign(policy.packet, request, id);
     let start = || ProofSession::new(policy, prep, tx, std::slice::from_ref(input)).unwrap();
     let mut session = start();
@@ -490,7 +511,7 @@ fn exercise(
         assert_eq!(call.descriptor, common.descriptor);
         assert_eq!(call.digest, common.message.digest().unwrap());
     }
-    if root == SINGLE {
+    if root == SINGLE && controls == Controls::Trace {
         for case in ["missing", "duplicate", "order", "width", "future", "domain", "site"] {
             let mut controls = policy.controls(tx).unwrap();
             match case {
@@ -688,7 +709,7 @@ fn exercise(
     assert_eq!(before.calls, after.calls);
     assert_ne!(before.packed_hash, after.packed_hash);
     assert_eq!(after.calls.len(), members.len());
-    if root == JOINT {
+    if root == JOINT && controls == Controls::Trace {
         for changed in [
             Observation::ChangedProof,
             Observation::MissingChild,
@@ -705,7 +726,13 @@ fn exercise(
             assert!(review(changed).is_err());
         }
     }
-    wallet::compare(sdk, policy, input, &preflight, &session);
+    if input.output.type_().is_none() {
+        // The generated wallet requires a policy on the spent Cell. The
+        // native fixture can initialize that policy on a new output.
+        assert_eq!(start().wallet_binding(&preflight).unwrap_err().to_string(), "missing policy Type");
+    } else {
+        wallet::compare(sdk, policy, input, &preflight, &session);
+    }
     let signed = session.finish().unwrap();
     let receipt = signed.receipt();
     let selected = receipt.selection.as_ref().unwrap();
@@ -722,7 +749,7 @@ fn exercise(
         assert_eq!(row.writer, i);
         assert_eq!(row.seal_hash, format!("0x{}", hex::encode(hash(bytes))));
     }
-    signed.into_transaction()
+    signed
 }
 
 fn admit([elf, metadata, record, map]: [&[u8]; 4]) -> Arc<Program> {
@@ -791,8 +818,8 @@ fn check_both_routes(packet: Packet) {
             child: verifier,
             lock: input.output.lock(),
         };
-        let short = exercise(&policy, &prep, tx, &input, SINGLE, &dir.path().join(sdk));
-        let joint = exercise(&policy, &prep, tx, &input, JOINT, &dir.path().join(sdk));
+        let short = exercise(&policy, &prep, tx, &input, SINGLE, &dir.path().join(sdk), Controls::Trace).into_transaction();
+        let joint = exercise(&policy, &prep, tx, &input, JOINT, &dir.path().join(sdk), Controls::Trace).into_transaction();
         if packet == Packet::Framed {
             // Preserve the proof and final approval bytes. Alter only
             // the length preceding the middle ECDSA proof.
@@ -824,7 +851,8 @@ fn check_both_routes(packet: Packet) {
             assert_eq!(group.status, "measured", "{:?}", group.unavailable_reason);
             assert_eq!(group.exit_code, Some(expected));
         }
-        let extended = extension::both_routes(dir.path(), &bundle, sdk, &policy, &input);
+        let extended = extension::both_routes(dir.path(), &bundle, sdk, &policy, &input)
+            .map(|pair| pair.signed.map(|signed| signed.transaction().data().as_bytes()));
         results.push((short.data().as_bytes(), joint.data().as_bytes(), extended));
     }
     assert_eq!(results[0], results[1]);

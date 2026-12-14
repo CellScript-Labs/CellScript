@@ -3,6 +3,8 @@
 #[allow(dead_code)]
 mod ckb_script_runner;
 mod common;
+#[path = "support/devnet.rs"]
+mod devnet;
 #[path = "support/instance_document.rs"]
 mod instance_document;
 #[path = "support/instance_pool.rs"]
@@ -11,7 +13,7 @@ mod instance_pool;
 mod proof_routes;
 use camino::Utf8Path;
 use cellscript::package::frozen_interface::{
-    compile_module, compile_ordinary_module, freeze_module_catalog, EntrySelection, FrozenPackageModule,
+    compile_module, compile_ordinary_module, freeze_module_catalog, EntrySelection, FrozenCompiledModule, FrozenPackageModule,
 };
 use cellscript::CompileOptions;
 use serde_json::Value;
@@ -19,8 +21,11 @@ use std::path::Path;
 
 const SOURCE: &str = "module client;\npub struct Value has copy, drop, store, fixed, serializable, non_linear { amount: u64, }\npub action verify(witness value: Value) {  require value.amount > 0; }\n";
 fn package(root: &Path, name: &str, source: &str, extra: &str) {
+    package_on(root, name, source, extra, "test-chain", &format!("0x{}", "11".repeat(32)));
+}
+fn package_on(root: &Path, name: &str, source: &str, extra: &str, chain: &str, genesis: &str) {
     std::fs::create_dir_all(root.join("src")).unwrap();
-    std::fs::write(root.join("Cell.toml"), format!("[package]\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\nname = \"{name}\"\nversion = \"1.0.0\"\n[environments.dev]\nchain_id = \"test-chain\"\ngenesis_hash = \"0x{}\"\n{extra}", "11".repeat(32))).unwrap();
+    std::fs::write(root.join("Cell.toml"), format!("[package]\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\nname = \"{name}\"\nversion = \"1.0.0\"\n[environments.dev]\nchain_id = \"{chain}\"\ngenesis_hash = \"{genesis}\"\n{extra}")).unwrap();
     std::fs::write(root.join("src/main.cell"), source).unwrap();
 }
 fn lock(root: &Path) {
@@ -241,7 +246,7 @@ fn frozen_context_limits_the_selected_environment_closure() {
 
 struct WalletBundles {
     context: ckb_testtool::context::Context,
-    source: cellscript::package::frozen_interface::FrozenCompiledModule,
+    source: FrozenCompiledModule,
     checked: FrozenPackageModule,
     app_dep: ckb_types::packed::OutPoint,
     input: ckb_types::packed::OutPoint,
@@ -286,18 +291,50 @@ impl WalletBundles {
 }
 
 fn wallet_bundles(root: &Path, app: &str, child: Option<&[u8]>, bindings: &str) -> WalletBundles {
-    use ckb_sdk::SECP256K1;
-    use ckb_types::{bytes::Bytes, core::ScriptHashType, packed, prelude::*};
-
     package(&root.join("app"), "app", app, bindings);
+    wallet_bundles_from(root, wallet_module(root), child, None)
+}
+
+fn wallet_module(root: &Path) -> FrozenCompiledModule {
     lock(&root.join("app"));
-    let source = compile_ordinary_module(
+    compile_ordinary_module(
         Utf8Path::from_path(&root.join("app")).unwrap(),
         "dev",
         CompileOptions::default(),
         EntrySelection::Action("verify".into()),
     )
-    .unwrap();
+    .unwrap()
+}
+
+use cellscript_ckb_adapter::ProtocolBundleLiveCellObservation as WalletCell;
+struct WalletDeployment {
+    app: WalletCell,
+    child: WalletCell,
+    sighash: WalletCell,
+    secp: WalletCell,
+    input: WalletCell,
+}
+
+fn wallet_script() -> ckb_types::packed::Script {
+    use ckb_sdk::SECP256K1;
+    use ckb_types::{bytes::Bytes, core::ScriptHashType, packed, prelude::*};
+    let lock_code = ckb_system_scripts_v0_6_0::BUNDLED_CELL.get("specs/cells/secp256k1_blake160_sighash_all").unwrap();
+    let secret = secp256k1::SecretKey::from_slice(&[0x37; 32]).unwrap();
+    let owner = cellscript::ckb_blake2b256(&secp256k1::PublicKey::from_secret_key(&SECP256K1, &secret).serialize());
+    packed::Script::new_builder()
+        .code_hash(cellscript::ckb_blake2b256(&lock_code).pack())
+        .hash_type(ScriptHashType::Data2)
+        .args(Bytes::copy_from_slice(&owner[..20]).pack())
+        .build()
+}
+
+fn wallet_bundles_from(
+    root: &Path,
+    source: FrozenCompiledModule,
+    child: Option<&[u8]>,
+    deployment: Option<&WalletDeployment>,
+) -> WalletBundles {
+    use ckb_types::{bytes::Bytes, core::ScriptHashType, packed, prelude::*};
     let metadata = serde_json::to_vec(source.metadata()).unwrap();
     std::fs::write(root.join("app.elf"), source.artifact()).unwrap();
     std::fs::write(root.join("app.meta.json"), &metadata).unwrap();
@@ -313,29 +350,44 @@ fn wallet_bundles(root: &Path, app: &str, child: Option<&[u8]>, bindings: &str) 
     let point =
         |point: &packed::OutPoint| serde_json::json!({"tx_hash":hex(point.tx_hash().as_slice()),"index":u32::from(point.index())});
     let mut context = ckb_testtool::context::Context::new_with_deterministic_rng();
-    let app_dep = context.deploy_cell(Bytes::copy_from_slice(source.artifact()));
+    let mut install = |bytes: &[u8], observed: Option<&WalletCell>| {
+        if let Some(cell) = observed {
+            assert_eq!(cell.data.as_ref(), bytes);
+            context.create_cell_with_out_point(cell.out_point.clone(), cell.output.clone(), cell.data.clone());
+            cell.out_point.clone()
+        } else {
+            context.deploy_cell(Bytes::copy_from_slice(bytes))
+        }
+    };
+    let app_dep = install(source.artifact(), deployment.map(|d| &d.app));
     let lock_code = ckb_system_scripts_v0_6_0::BUNDLED_CELL.get("specs/cells/secp256k1_blake160_sighash_all").unwrap();
     let secp_data = ckb_system_scripts_v0_6_0::BUNDLED_CELL.get("specs/cells/secp256k1_data").unwrap();
-    let lock_dep = context.deploy_cell(Bytes::copy_from_slice(&lock_code));
-    let secp_dep = context.deploy_cell(Bytes::copy_from_slice(&secp_data));
-    let secret = secp256k1::SecretKey::from_slice(&[0x37; 32]).unwrap();
-    let owner = cellscript::ckb_blake2b256(&secp256k1::PublicKey::from_secret_key(&SECP256K1, &secret).serialize());
+    let lock_dep = install(&lock_code, deployment.map(|d| &d.sighash));
+    let secp_dep = install(&secp_data, deployment.map(|d| &d.secp));
+    let child_dep = child.map(|bytes| install(bytes, deployment.map(|d| &d.child)));
     let type_script = packed::Script::new_builder()
         .code_hash(cellscript::ckb_blake2b256(source.artifact()).pack())
         .hash_type(ScriptHashType::Data2)
         .build();
-    let lock_script = packed::Script::new_builder()
-        .code_hash(cellscript::ckb_blake2b256(&lock_code).pack())
-        .hash_type(ScriptHashType::Data2)
-        .args(Bytes::copy_from_slice(&owner[..20]).pack())
-        .build();
+    let lock_script = wallet_script();
     let script = |script: &packed::Script| serde_json::json!({"code_hash":hex(script.code_hash().as_slice()),"hash_type":"data2","args":hex(&script.args().raw_data())});
-    let input_cell = packed::CellOutput::new_builder()
-        .capacity(100_000_000_000u64)
-        .lock(lock_script.clone())
-        .type_(Some(type_script.clone()).pack())
-        .build();
-    let input = context.create_cell(input_cell.clone(), Bytes::new());
+    let (input, input_cell) = if let Some(d) = deployment {
+        let cell = &d.input;
+        assert!(cell.data.is_empty());
+        assert_eq!(cell.output.lock(), lock_script);
+        context.create_cell_with_out_point(cell.out_point.clone(), cell.output.clone(), cell.data.clone());
+        (cell.out_point.clone(), cell.output.clone())
+    } else {
+        let cell = packed::CellOutput::new_builder()
+            .capacity(100_000_000_000u64)
+            .lock(lock_script.clone())
+            .type_(Some(type_script.clone()).pack())
+            .build();
+        (context.create_cell(cell.clone(), Bytes::new()), cell)
+    };
+    let capacity = u64::from(input_cell.capacity());
+    let input_type = input_cell.type_().to_opt();
+    let role = if input_type.is_some() { "input" } else { "output" };
     let dep = |point_value: &packed::OutPoint| serde_json::json!({"out_point":point(point_value),"dep_type":"code"});
     let lock_bytes = [0u8; 65];
     let mut manifest = serde_json::json!({
@@ -348,20 +400,19 @@ fn wallet_bundles(root: &Path, app: &str, child: Option<&[u8]>, bindings: &str) 
             "deployment":{"network":network,"artifact_hash":source.metadata().artifact_hash,
                 "script":script(&type_script),"code_cell_dep":dep(&app_dep)}
         }],
-        "roles":[{"artifact":"app","name":"input","location":"input","index":0,"ownership":"shared-read","expected_type":script(&type_script)}],
+        "roles":[{"artifact":"app","name":role,"location":role,"index":0,"ownership":"shared-read","expected_type":script(&type_script)}],
         "transaction":{
             "version":0,
-            "inputs":[{"cell_commitment":format!("0x{}","00".repeat(32)),"capacity":100_000_000_000u64,
-                "lock":script(&lock_script),"type":script(&type_script),"data":"0x","out_point":point(&input),"since":0}],
-            "outputs":[{"cell_commitment":format!("0x{}","01".repeat(32)),"capacity":99_000_000_000u64,
+            "inputs":[{"cell_commitment":format!("0x{}","00".repeat(32)),"capacity":capacity,
+                "lock":script(&lock_script),"type":input_type.as_ref().map(script),"data":"0x","out_point":point(&input),"since":0}],
+            "outputs":[{"cell_commitment":format!("0x{}","01".repeat(32)),"capacity":capacity - 1_000_000_000u64,
                 "lock":script(&lock_script),"type":script(&type_script),"data":"0x"}],
             "witnesses":[{"lock":hex(&cellscript::ckb_blake2b256(&lock_bytes)),"lock_bytes":hex(&lock_bytes)}],
             "cell_deps":[dep(&app_dep),dep(&lock_dep),dep(&secp_dep)],"header_deps":[],
             "fee_policy_hash":format!("0x{}","02".repeat(32)),"change_policy_hash":format!("0x{}","03".repeat(32))
         }
     });
-    if let Some(child) = child {
-        let child_dep = context.deploy_cell(Bytes::copy_from_slice(child));
+    if let Some(child_dep) = child_dep {
         manifest["transaction"]["cell_deps"].as_array_mut().unwrap().insert(1, dep(&child_dep));
         let reserved = [0u8; 288];
         manifest["transaction"]["witnesses"].as_array_mut().unwrap().push(serde_json::json!({
