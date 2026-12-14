@@ -256,6 +256,7 @@ String and digest conversions remain explicit.
 | `inspect(slot, field, window)` | Return the field and range status. |
 | `compare(slot, field, window, expected)` | Compare 1 to 32 bytes against the leading bytes of a raw `[u8; 32]`. A differing byte returns `Mismatch`. |
 | `read_exact32(slot, field)` | Read one complete 32-byte field. The returned `Read32.result` holds `FixedBytes32::Value([u8; 32])` or `FixedBytes32::Error(ByteStatus)`. |
+| `read_lock_args32(slot)` | The Lock argument branch of `read_exact32`. Its callee only uses the Lock Script, even when the call is retained. |
 | `read_word(slot, field, window, offset, width, big_endian)` | Read 1 to 16 bytes inside the checked window. The result record contains either `Number::Value(u128)` or `Number::Error(ByteStatus)`. |
 | `lock_at(index, width)` | Check an absolute witness index and the complete lock field. |
 | `lock_present(index)` | Validate the entire three-field table and accept a present lock, including a present empty lock. |
@@ -301,14 +302,15 @@ reader. The general range and status checks can add work.
 Use `read_exact32` when the protocol assigns errors to field shape
 and then consumes all 32 bytes. The caller can match specific failures
 before binding the successful payload. This example follows the two
-Perun Funds length decisions on a canonical Lock Script.
+Perun Funds length decisions on a canonical Lock Script. The field is
+known here, so the caller can select the Lock branch directly.
 
 ```cellscript
 module funds;
 error FundsError { NoArgs = 19, TotalSizeNotMatch = 13, PctsNotFound = 77, }
-use cellscript::checked_bytes::{ByteField, ByteStatus, FixedBytes32, read_exact32};
+use cellscript::checked_bytes::{ByteStatus, FixedBytes32, read_lock_args32};
 pub lock verify() {
-    let field = read_exact32(source::group_input_view(0), ByteField::LockArgs);
+    let field = read_lock_args32(source::group_input_view(0));
     require field.result != FixedBytes32::Error(ByteStatus::Empty)
         else FundsError::NoArgs;
     require let FixedBytes32::Value(raw) = field.result

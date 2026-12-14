@@ -220,16 +220,24 @@ pub struct Read32 {
     result: FixedBytes32,
 }
 
+// A statically selected Lock never needs a Witness, Type or data read.
+// Keep this property even when the helper is retained across a call.
+pub fn read_lock_args32(slot: SourceView) -> Read32 {
+    let status = lock_args(slot, 32);
+    if status != ByteStatus::Ready {
+        return new Read32 { result: FixedBytes32::Error(status), };
+    }
+    return new Read32 { result: FixedBytes32::Value(ckb::cell_lock_args32(slot)), };
+}
+
 // The caller owns the tagged result. Only the success variant carries
 // data. Keep the source and field together through the exact payload read.
 pub fn read_exact32(slot: SourceView, field: ByteField) -> Read32 {
+    if field == ByteField::LockArgs { return read_lock_args32(slot); }
     let whole = new Window { region: Region::Complete, length: 32, };
     let frame = checked(slot, field, whole);
     if frame.status != ByteStatus::Ready {
         return new Read32 { result: FixedBytes32::Error(frame.status), };
-    }
-    if field == ByteField::LockArgs {
-        return new Read32 { result: FixedBytes32::Value(ckb::cell_lock_args32(slot)), };
     }
     if field == ByteField::TypeArgs {
         return new Read32 { result: FixedBytes32::Value(ckb::cell_type_args32(slot)), };

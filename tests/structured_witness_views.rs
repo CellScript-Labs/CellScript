@@ -884,7 +884,7 @@ fn compile_exact32(body: &str, diagnostics: CompilerDiagnostics) -> cellscript::
         r#"module exact;
 error Field {{ Absent = 111, Empty = 112, Length = 113, Encoding = 114, Value = 115, }}
 error FundsError {{ NoArgs = 19, TotalSizeNotMatch = 13, }}
-use cellscript::checked_bytes::{{ByteField, ByteStatus, FixedBytes32, read_exact32}};
+use cellscript::checked_bytes::{{ByteField, ByteStatus, FixedBytes32, read_exact32, read_lock_args32}};
 pub action verify() {{
     {body}
 }}"#
@@ -999,8 +999,18 @@ fn exact_lock_args_keep_the_two_perun_guards_and_full_payload() {
         "#,
             diagnostics,
         );
+        let lock = compile_exact32(
+            r#"
+            let field = read_lock_args32(source::input_view(0));
+            require field.result != FixedBytes32::Error(ByteStatus::Empty) else FundsError::NoArgs;
+            require let FixedBytes32::Value(raw) = field.result else FundsError::TotalSizeNotMatch;
+            require raw == b"abcdefghijklmnopqrstuvwx12345678" else Field::Value;
+        "#,
+            diagnostics,
+        );
         for (args, expected) in [(&bytes[..0], 19), (&bytes[..31], 13), (&bytes[..32], 0), (&bytes[1..], 115), (&bytes[..], 13)] {
-            for (reader, result) in [("manual", &manual), ("typed", &typed)] {
+            let mut control = None;
+            for (reader, result) in [("manual", &manual), ("typed", &typed), ("lock", &lock)] {
                 let mut context = Context::new_with_deterministic_rng();
                 let code = context.deploy_cell(Bytes::copy_from_slice(&result.artifact_bytes));
                 let success = context.deploy_cell(ALWAYS_SUCCESS.clone());
@@ -1019,6 +1029,8 @@ fn exact_lock_args_keep_the_two_perun_guards_and_full_payload() {
                 assert_eq!(trace.exit_code, Some(expected));
                 assert_eq!(trace.authoritative_cycles, trace.stepped_cycles);
                 let [vm] = trace.vms.as_slice() else { panic!("unexpected extra VMs") };
+                let expected_calls = control.get_or_insert_with(|| vm.syscalls.clone());
+                assert_eq!(vm.syscalls, *expected_calls, "{reader} {diagnostics}");
                 eprintln!(
                     "lock args {reader} {diagnostics} width {} exit {expected} cycles {} instructions {} syscalls {} ELF {} stack {}",
                     args.len(),
