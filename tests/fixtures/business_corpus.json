@@ -1148,7 +1148,7 @@
       ]
     }
   ],
-  "inventory_sha256": "0x258b0a0e31801f58bdbc48cae6b8a96c4095ed9732a86aaee92a669e33bdf653",
+  "inventory_sha256": "0x6aaef96ea6aa4eb5678800ffd8e1b218148fd0937832890c33c5a7b93f568c80",
   "release_requirements": {
     "backend": "pending",
     "ci": "pending",
@@ -1159,7 +1159,7 @@
     "release": "pending"
   },
   "scenario_evidence_manifest": "tests/fixtures/business_scenario_evidence.json",
-  "scenario_evidence_sha256": "0x22ac78b7342660b0797a6cf0e048ea835cb3f3c4ce2a423b5231bc54c8d2cb62",
+  "scenario_evidence_sha256": "0x589606c5af226860ca1d1f683e4d0815db17c36dea130ee66f693356b8055fdb",
   "schema": "cellscript-business-corpus-v1",
   "status": "candidate"
 }
