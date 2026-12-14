@@ -105,7 +105,7 @@ impl Transition<'_> {
             }
         };
         let approvals = (0..count).map(|i| session.response(i).map(|r| r.seal.as_slice()));
-        let probe = probe_transaction(session.candidate(), &plan.approvals, approved, approvals)?;
+        let probe = probe_transaction(session.candidate(), &plan.approvals, self.placeholders, approved, approvals)?;
         if let Some(request) = wallet_request {
             let cell = SuppliedInputCell {
                 out_point: self.input.out_point.as_slice().try_into()?,
@@ -192,17 +192,30 @@ pub fn secp_wallet_plan(unsigned: &TransactionView, lock_hash: [u8; 32]) -> Resu
 fn probe_transaction<'a>(
     candidate: &TransactionView,
     members: &[Member],
+    placeholders: &[u32],
     approved: usize,
     seals: impl ExactSizeIterator<Item = Option<&'a [u8]>>,
 ) -> Result<TransactionView> {
-    ensure!(seals.len() == members.len() && approved <= members.len(), "invalid CPC probe bounds");
+    ensure!(
+        seals.len() == members.len() && placeholders.len() == members.len() && approved <= members.len(),
+        "invalid CPC probe bounds"
+    );
+    let (args, current) = lock_at(candidate, 1)?;
+    ensure!(args.input_type().is_none() && args.output_type().is_none(), "CPC requires a dedicated seal slot");
+    let mut remaining = current.as_ref();
     let mut lock = Vec::new();
-    for (i, (member, seal)) in members.iter().zip(seals).enumerate() {
-        ensure!(seal.is_some() == (i < approved), "CPC probes require prior approvals in verifier order");
+    // The verifier stops at the first gap. Parallel replies beyond that gap
+    // still contribute to the actual bytes inspected by the policy selector.
+    for (i, ((member, &width), seal)) in members.iter().zip(placeholders).zip(seals).enumerate() {
+        ensure!(i > approved || seal.is_some() == (i < approved), "CPC probe must target the first missing approval");
         if let Some(seal) = seal {
             member.encoding.decode(seal)?;
+            remaining = remaining.strip_prefix(seal).context("CPC candidate differs from approved proofs")?;
             lock.extend_from_slice(seal);
         } else {
+            let (reserved, rest) = remaining.split_at_checked(width as usize).context("truncated CPC reservation")?;
+            ensure!(width > 0 && reserved.iter().all(|&b| b == 0), "invalid CPC reservation");
+            remaining = rest;
             let maximum = match member.encoding {
                 SealEncoding::Fixed { bytes } => bytes,
                 SealEncoding::U32Le { maximum, .. } => maximum,
@@ -211,9 +224,8 @@ fn probe_transaction<'a>(
             lock.extend(member.encoding.encode(&vec![0; maximum as usize])?);
         }
     }
-    let (args, current) = lock_at(candidate, 1)?;
+    ensure!(remaining.is_empty(), "trailing CPC seal bytes");
     if approved == members.len() {
-        ensure!(current.as_ref() == lock, "CPC candidate differs from approved proofs");
         return Ok(candidate.clone());
     }
     let mut witnesses: Vec<_> = candidate.witnesses().into_iter().collect();

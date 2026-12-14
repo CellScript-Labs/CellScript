@@ -83,21 +83,45 @@ fn rotation() -> Plan {
 fn probes_keep_prior_seals_and_only_fill_outstanding_proofs() {
     let members = rotation().approvals;
     let tx = transaction(&[0, 0]);
-    let initial = probe_transaction(&tx, &members, 0, [None, None].into_iter()).unwrap();
+    let probe =
+        |tx: &TransactionView, index, seals: [Option<&[u8]>; 2]| probe_transaction(tx, &members, &[1, 1], index, seals.into_iter());
+    let initial = probe(&tx, 0, [None, None]).unwrap();
     assert_eq!(lock_at(&initial, 1).unwrap().1.as_ref(), &[3, 0, 0, 0, 0, 0, 0, 0, 0]);
     let seal: &[u8] = &[1, 0, 0, 0, 77];
-    let next = probe_transaction(&tx, &members, 1, [Some(seal), None].into_iter()).unwrap();
+    let partial = transaction(&[1, 0, 0, 0, 77, 0]);
+    let next = probe(&partial, 1, [Some(seal), None]).unwrap();
     assert_eq!(lock_at(&next, 1).unwrap().1.as_ref(), &[1, 0, 0, 0, 77, 0, 0]);
     assert_eq!(lock_at(&tx, 1).unwrap().1.as_ref(), &[0, 0]);
     assert_eq!(next.hash(), tx.hash());
     assert_eq!(lock_at(&next, 0).unwrap().1, lock_at(&tx, 0).unwrap().1);
-    assert!(probe_transaction(&tx, &members, 1, [None, Some(seal)].into_iter()).is_err());
-    assert!(probe_transaction(&tx, &members, 0, [Some(seal), None].into_iter()).is_err());
-    assert!(probe_transaction(&tx, &members, 1, [Some(&seal[..4]), None].into_iter()).is_err());
-    assert!(probe_transaction(&tx, &members, 2, [Some(seal), Some(&[8, 9])].into_iter()).is_err());
+    assert!(probe(&tx, 1, [None, None]).is_err());
+    assert!(probe(&partial, 0, [Some(seal), None]).is_err());
+    assert!(probe(&partial, 1, [Some(&seal[..4]), None]).is_err());
+    assert!(probe(&tx, 2, [Some(seal), Some(&[8, 9])]).is_err());
     let signed = transaction(&[1, 0, 0, 0, 77, 8, 9]);
-    let final_tx = probe_transaction(&signed, &members, 2, [Some(seal), Some(&[8, 9])].into_iter()).unwrap();
+    let final_tx = probe(&signed, 2, [Some(seal), Some(&[8, 9])]).unwrap();
     assert_eq!(signed.data().as_slice(), final_tx.data().as_slice());
+}
+
+#[test]
+fn a_later_reply_survives_the_first_missing_approval_without_becoming_an_observed_call() {
+    let mut plan = rotation();
+    for member in &mut plan.approvals {
+        member.key[20..].fill(0);
+    }
+    let probe = |bytes: &[u8], tail: &[u8]| {
+        probe_transaction(&transaction(bytes), &plan.approvals, &[1, 2], 0, [None, Some(tail)].into_iter())
+    };
+    let delayed = probe(&[0, 8, 9], &[8, 9]).unwrap();
+    assert_eq!(lock_at(&delayed, 1).unwrap().1.as_ref(), &[3, 0, 0, 0, 0, 0, 0, 8, 9]);
+    let reject =
+        Some(ProofRejection { verifier: std::num::NonZeroI8::new(1).unwrap(), policy: std::num::NonZeroI8::new(48).unwrap() });
+    assert_eq!(verifier_plan(&plan, &delayed, [6; 32], 0, reject).unwrap().len(), 1);
+    assert!(probe(&[0, 8, 9], &[9, 8]).is_err());
+    assert!(probe(&[0, 8], &[8]).is_err());
+    assert!(probe(&[1, 8, 9], &[8, 9]).is_err());
+    assert!(probe(&[0, 8, 9, 0], &[8, 9]).is_err());
+    assert!(probe(&[], &[8, 9]).is_err());
 }
 
 #[test]

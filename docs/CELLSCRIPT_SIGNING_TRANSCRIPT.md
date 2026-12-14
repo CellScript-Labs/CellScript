@@ -1405,7 +1405,7 @@ unchanged. Stop dispatch on any error.
 
 | ReviewStage | Execution required |
 |---|---|
-| `Approval { request, rejection }` | Preserve prior approvals in verifier order on a private copy. Fill each outstanding proof with zeros at its maximum width and encode the length header where applicable. Supply `ProofRejection { verifier, policy }` with the independently pinned nonzero exits. Earlier children must succeed. The pending child must exit with `verifier` and the Type with `policy`. |
+| `Approval { request, rejection }` | Target the first missing approval in verifier order. Keep every accepted seal, including later replies, in a private copy. Fill each outstanding proof with zeros at its maximum width and encode its length header where applicable. Supply `ProofRejection { verifier, policy }` with the independently pinned nonzero exits. Earlier children must succeed. The pending child must exit with `verifier` and the Type with `policy`. No later child may run. |
 | `SecpWallet(request)` | Require every approval and match its encoded bytes to the actual candidate. Independently reconstruct the standard wallet digest from the resolved input and current witnesses. The complete Type must accept before wallet dispatch. |
 | `Signed` | Require every response, including the wallet. Repeat the wallet check, execute the Type on these exact signed bytes and require success before calling `finish`. Accepted responses may have been restored in any dependency-valid order. |
 
