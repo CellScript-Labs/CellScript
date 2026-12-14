@@ -109,8 +109,8 @@ amount must issue no payload load even beside a full sibling field.
 The handwritten and projected paths must agree on costs in both builds.
 
 Two protocol drivers use the same [bounded payload API](../../CELLSCRIPT_BYTE_ACCESS.md#selecting-the-payload-from-serialized-witnesses).
-[CPC](https://github.com/CellScript-Labs/cellscript-cobuild/tree/123b272dd9332002ce297712c5cbcb6538a1ac3c/research/verifier-exits-v17)
-checks proof ranges in the second witness at compiler `7691ce5a`.
+[CPC](https://github.com/CellScript-Labs/cellscript-cobuild/tree/d7d08b01036313b36a8b3f0d734bd219c2d142d5/research/verifier-exits-v17)
+checks proof ranges in the second witness at compiler `91522d13`.
 [Force Bridge](https://github.com/CellScript-Labs/cellscript-force-bridge-eth/tree/f8d04acc8807e679bfeeb93cb4f02494d58bfa68/research/checked-bytes-v17)
 compares the first witness in the measured and instrumented runs at compiler `abdcfcf1`.
 Neither protocol uses the Batch operation layout.

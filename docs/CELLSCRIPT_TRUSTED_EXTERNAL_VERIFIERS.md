@@ -170,8 +170,8 @@ checks that the upstream witness reader gets zero arguments and keeps
 the instrumented run separate from the cost measurement. It compares
 the four bounded witness selections with the transaction from that
 measurement, including an absent field and a present empty field. The
-[CPC comparison](https://github.com/CellScript-Labs/cellscript-cobuild/tree/123b272dd9332002ce297712c5cbcb6538a1ac3c/research/verifier-exits-v17)
-pins [compiler 7691ce5a](https://github.com/CellScript-Labs/CellScript/commit/7691ce5a23f80e6055f4625cdee878b70ee3f629) and
+[CPC comparison](https://github.com/CellScript-Labs/cellscript-cobuild/tree/d7d08b01036313b36a8b3f0d734bd219c2d142d5/research/verifier-exits-v17)
+pins [compiler 91522d13](https://github.com/CellScript-Labs/CellScript/commit/91522d13cc21bd53710117d69d2ff04069729b3d) and
 reconstructs the four arguments from policy members and packed candidates.
 For delayed approvals it retains all received proofs in the selector's
 input and compares child observations through the first missing member.
