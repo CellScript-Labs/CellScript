@@ -155,6 +155,7 @@
     "tests/ickb_diff/measured_cases.rs",
     "tests/ickb_diff/measurement.rs",
     "tests/ickb_diff/provenance.rs",
+    "tests/ickb_diff/regression.rs",
     "tests/policy_artifact_checker.rs",
     "tests/policy_authorization.rs",
     "tests/policy_lifecycle.rs",
@@ -455,7 +456,8 @@
             "tests/business_corpus.rs",
             "tests/ickb_diff/measured_cases.rs",
             "tests/ickb_diff/measurement.rs",
-            "tests/ickb_diff/provenance.rs"
+            "tests/ickb_diff/provenance.rs",
+            "tests/ickb_diff/regression.rs"
           ],
           "status": "passed"
         },
@@ -512,7 +514,8 @@
             "tests/ickb_diff.rs",
             "tests/ickb_diff/measured_cases.rs",
             "tests/ickb_diff/measurement.rs",
-            "tests/ickb_diff/provenance.rs"
+            "tests/ickb_diff/provenance.rs",
+            "tests/ickb_diff/regression.rs"
           ],
           "status": "passed"
         }
@@ -589,7 +592,8 @@
             "tests/ickb_diff.rs",
             "tests/ickb_diff/measured_cases.rs",
             "tests/ickb_diff/measurement.rs",
-            "tests/ickb_diff/provenance.rs"
+            "tests/ickb_diff/provenance.rs",
+            "tests/ickb_diff/regression.rs"
           ],
           "status": "passed"
         },
@@ -609,7 +613,8 @@
             "tests/ickb_diff.rs",
             "tests/ickb_diff/measured_cases.rs",
             "tests/ickb_diff/measurement.rs",
-            "tests/ickb_diff/provenance.rs"
+            "tests/ickb_diff/provenance.rs",
+            "tests/ickb_diff/regression.rs"
           ],
           "status": "passed"
         },
@@ -643,7 +648,8 @@
             "tests/ickb_diff.rs",
             "tests/ickb_diff/measured_cases.rs",
             "tests/ickb_diff/measurement.rs",
-            "tests/ickb_diff/provenance.rs"
+            "tests/ickb_diff/provenance.rs",
+            "tests/ickb_diff/regression.rs"
           ],
           "status": "passed"
         }
@@ -1148,7 +1154,7 @@
       ]
     }
   ],
-  "inventory_sha256": "0xe130508bbc4a221206759038e4eaa2567029f5866b14de62df32e533269c284f",
+  "inventory_sha256": "0x57084aa02c6b7d694a6c85571e616008c2df2af38f99d376166973711d69f3f7",
   "release_requirements": {
     "backend": "pending",
     "ci": "pending",
