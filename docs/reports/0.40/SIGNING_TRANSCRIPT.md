@@ -773,18 +773,28 @@ use synthetic admission and inclusion responses. They cover a changed
 preparation, failed persistence, a lost reply, a second attempted send,
 same-hash witness substitution, a changed inclusion and an unchanged raw
 SDK slot. These cases and both Finance node recovery paths await execution.
-The [Co-Build recorder and independent comparison](https://github.com/CellScript-Labs/cellscript-cobuild/tree/2f191dbecbad9f5aeebfa83c10a9620d8d8f7a81/research/verifier-exits-v17)
-pin compiler `056cebeb`. They target the original CPC Type, two assurance
+The [Co-Build recorder and independent comparison](https://github.com/CellScript-Labs/cellscript-cobuild/tree/28a5414a2c07a86c65b86a8468085a1d21e75384/research/verifier-exits-v17)
+pin compiler `a2192400`. They target the original CPC Type, two assurance
 modes, compact and full placeholders, and the extended rotation. Each
 deployment must account for 22 signed layouts. The comparison separates
 the ECDSA length prefix from the bytes delivered to its verifier.
-The [fresh local driver](https://github.com/CellScript-Labs/cellscript-cobuild/blob/2f191dbecbad9f5aeebfa83c10a9620d8d8f7a81/research/verifier-exits-v17/node.rs)
+The [fresh local driver](https://github.com/CellScript-Labs/cellscript-cobuild/blob/28a5414a2c07a86c65b86a8468085a1d21e75384/research/verifier-exits-v17/node.rs)
 requires an aggregate estimate and a pool response for every layout.
 Only the independent full reservation advances to submission for each
 of the five operations. The adapter must observe the same inclusion and
 transaction index as the original driver, which also checks the witnesses,
-live outputs and consumed inputs. Offline replay compares saved node
-observations with independently reconstructed transaction commitments.
+live outputs and consumed inputs.
+
+The [CPC recovery driver](https://github.com/CellScript-Labs/cellscript-cobuild/blob/28a5414a2c07a86c65b86a8468085a1d21e75384/research/verifier-exits-v17/restart.rs)
+persists both packed transactions and the v2 signing identity before
+submission. After confirmation it reopens the files in the same process.
+The observer must reject the original placeholders under the same raw
+hash and then match the signed transaction, inclusion, tip and depth of
+the normal client. The disposable node mines no blocks between clients.
+Offline replay recomputes the archived identity commitment and compares
+both transaction hashes with the rebuilt bytes. It cannot refresh node
+evidence or establish recovery after a process crash.
+
 Execution and pinned-node comparisons remain pending.
 Repeat the assurance checks whenever a deployment's executable changes.
 Full backend acceptance and ABI approval remain open.
