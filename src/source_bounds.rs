@@ -13,7 +13,7 @@ pub(crate) fn resolve(bound: &UnsignedBound, module: &str, resolver: &ModuleReso
     match bound {
         UnsignedBound::Literal(value) => Ok(*value),
         UnsignedBound::Reference(reference) => {
-            resolve_reference(reference, module, &|scope, path| resolver.resolve_constant_with_module(scope, path), &mut Vec::new())
+            resolve_reference(reference, module, &|scope, path| resolver.resolve_constant_with_module(scope, path), Some(resolver))
                 .map(|(_, value)| value)
         }
     }
@@ -116,7 +116,7 @@ fn unsigned_argument(
         Some(Expr::Identifier(path)) if !is_local_binding(path) => {
             let lookup = |scope: &str, path: &str| constant_definition(module, resolver, local_constants, scope, path);
             let reference = BoundReference { expr: BoundExpr::Name(path.clone()), span: call.span };
-            let (ty, value) = resolve_reference(&reference, module, &lookup, &mut Vec::new())
+            let (ty, value) = resolve_reference(&reference, module, &lookup, resolver)
                 .map_err(|cause| error(format!("{name} {label}: {}", cause.message), call.span))?;
             if ty != Type::U64 {
                 return Err(error(format!("{name} {label} constant must have type u64"), call.span));
@@ -135,9 +135,9 @@ fn resolve_reference(
     reference: &BoundReference,
     module: &str,
     lookup: &impl Fn(&str, &str) -> Option<(String, ConstantDef)>,
-    active: &mut Vec<(String, String)>,
+    resolver: Option<&ModuleResolver>,
 ) -> Result<(Type, u128)> {
-    let mut evaluator = Evaluator { lookup, active, span: reference.span, remaining: 4096 };
+    let mut evaluator = Evaluator { lookup, resolver, active: Vec::new(), span: reference.span, remaining: 4096 };
     evaluator.evaluate(&reference.expr, module, u128::MAX, 0)
 }
 
@@ -148,17 +148,19 @@ pub(crate) fn unsigned_constant(
     lookup: impl Fn(&str, &str) -> Option<(String, ConstantDef)>,
 ) -> Result<u128> {
     let reference = BoundReference { expr: BoundExpr::Name(name.into()), span };
-    resolve_reference(&reference, module, &lookup, &mut Vec::new()).map(|(_, n)| n)
+    // Type checking and lowering receive already elaborated constant expressions.
+    resolve_reference(&reference, module, &lookup, None).map(|(_, n)| n)
 }
 
 struct Evaluator<'a, F> {
     lookup: &'a F,
-    active: &'a mut Vec<(String, String)>,
+    resolver: Option<&'a ModuleResolver>,
+    active: Vec<(String, String)>,
     span: Span,
     remaining: usize,
 }
 
-fn constant_expr(value: &Expr, span: Span, depth: usize) -> Result<BoundExpr> {
+fn constant_expr(value: &Expr, span: Span, depth: usize, size: &mut dyn FnMut(&CallExpr, usize) -> Result<u128>) -> Result<BoundExpr> {
     if depth > 64 {
         return Err(error("unsigned constant expression exceeds its depth limit", span));
     }
@@ -169,6 +171,9 @@ fn constant_expr(value: &Expr, span: Span, depth: usize) -> Result<BoundExpr> {
             return Err(error("casts are unavailable in unsigned constants. Use a literal or arithmetic at the declared width", span))
         }
         Expr::Identifier(name) => BoundExpr::Name(name.clone()),
+        Expr::Call(call) if matches!(call.func.as_ref(), Expr::Identifier(name) if name == crate::wire::SIZE) => {
+            BoundExpr::Literal(size(call, depth)?)
+        }
         Expr::Binary(binary) => {
             let op = match binary.op {
                 BinaryOp::Add => BoundOp::Add,
@@ -180,8 +185,8 @@ fn constant_expr(value: &Expr, span: Span, depth: usize) -> Result<BoundExpr> {
             };
             BoundExpr::Binary(
                 op,
-                Box::new(constant_expr(&binary.left, span, depth + 1)?),
-                Box::new(constant_expr(&binary.right, span, depth + 1)?),
+                Box::new(constant_expr(&binary.left, span, depth + 1, size)?),
+                Box::new(constant_expr(&binary.right, span, depth + 1, size)?),
             )
         }
         _ => return Err(unsupported()),
@@ -242,11 +247,31 @@ impl<F: Fn(&str, &str) -> Option<(String, ConstantDef)>> Evaluator<'_, F> {
                 ))
             }
         };
-        let value = constant_expr(&constant.value, self.span, 0)?;
         self.active.push(identity);
-        let result = self.evaluate(&value, &owner, maximum, depth + 1);
+        let result =
+            constant_expr(&constant.value, self.span, 0, &mut |call, offset| self.wire_size(call, &owner, depth + offset + 1))
+                .and_then(|value| self.evaluate(&value, &owner, maximum, depth + 1));
         self.active.pop();
         Ok((constant.ty, result?.1))
+    }
+
+    fn wire_size(&mut self, call: &CallExpr, owner: &str, depth: usize) -> Result<u128> {
+        let module = self
+            .resolver
+            .and_then(|resolver| resolver.module(owner))
+            .ok_or_else(|| error("encoded_size requires the declaring module", call.span))?;
+        let (size, work) = crate::wire::bound_width(module, call, &mut |bound, nesting| {
+            let value = match bound {
+                UnsignedBound::Literal(n) => *n,
+                UnsignedBound::Reference(reference) => self.evaluate(&reference.expr, owner, u128::MAX, depth + nesting)?.1,
+            };
+            usize::try_from(value).map_err(|_| error("array size exceeds the supported platform range", call.span))
+        })?;
+        self.remaining = self
+            .remaining
+            .checked_sub(work)
+            .ok_or_else(|| error("unsigned bound arithmetic exceeds its evaluation budget", call.span))?;
+        Ok(size)
     }
 }
 
@@ -509,6 +534,112 @@ mod tests {
         checked.validate().unwrap();
         assert_eq!(checked.artifact_bytes, literal.artifact_bytes);
         assert_eq!(checked.metadata.interface_hash, literal.metadata.interface_hash);
+    }
+
+    #[test]
+    fn named_sizes_compose_across_records_and_checked_array_arithmetic() {
+        let source = "module widths;
+            const SIZE: u64 = 2 * encoded_size::<Frame>() + 1;
+            struct Frame has fixed, serializable { tag: u16, bytes: [u8; PREFIX + 3], }
+            const PREFIX: u64 = encoded_size::<Prefix>();
+            struct Prefix has fixed, serializable { index: u64, flags: u8, }
+            pub action inspect(witness data: [u8; SIZE]) { require data[28] == 7; }";
+        let literal = source
+            .replace("2 * encoded_size::<Frame>() + 1", "29")
+            .replace("encoded_size::<Prefix>()", "9")
+            .replace("PREFIX + 3", "12")
+            .replace("[u8; SIZE]", "[u8; 29]");
+        let parsed = frontend::parse(source, EDITION).unwrap();
+        let formatted = crate::fmt::format_default(&parsed).unwrap();
+        let reparsed = frontend::parse(&formatted, EDITION).unwrap();
+        assert!(crate::ast::semantic_shape::SemanticEq::same_semantics(&parsed, &reparsed));
+        let inferred = crate::compile(source, options()).unwrap();
+        let explicit = crate::compile(&literal, options()).unwrap();
+        inferred.validate().unwrap();
+        explicit.validate().unwrap();
+        assert_eq!(inferred.artifact_bytes, explicit.artifact_bytes);
+        assert_eq!(inferred.metadata.interface_hash, explicit.metadata.interface_hash);
+    }
+
+    #[test]
+    fn named_sizes_use_the_schema_owners_private_and_imported_lengths() {
+        let sources = [
+            (
+                "src/main.cell",
+                "module main; use packets::WIDTH as N;
+                const PAYLOAD: u64 = 30;
+                pub action inspect(witness data: [u8; N]) { require data.len() == 11; }",
+            ),
+            (
+                "src/packets.cell",
+                "module packets; use fields::BODY as PAYLOAD;
+                const FLAGS: u64 = 1;
+                struct Frame has fixed, serializable { tag: u16, bytes: [u8; FLAGS + PAYLOAD], }
+                pub const WIDTH: u64 = encoded_size::<Frame>();",
+            ),
+            ("src/fields.cell", "module fields; pub const BODY: u64 = encoded_size::<u64>();"),
+        ]
+        .into_iter()
+        .map(|(path, source)| crate::InMemorySource { path: path.into(), source: source.into(), role: None })
+        .collect::<Vec<_>>();
+        let project = crate::source_loading::load_virtual_project_for_entry_diagnostics(&sources, "src/main.cell", EDITION).unwrap();
+        let action = project
+            .modules
+            .iter()
+            .flat_map(|m| &m.ast.items)
+            .find_map(|item| match item {
+                Item::Action(action) => Some(action),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(action.params[0].ty, Type::Array(Box::new(Type::U8), 11));
+        let report = crate::compile_sources_metadata_with_diagnostics(&sources, "src/main.cell", EDITION, None);
+        assert!(report.metadata.is_some(), "{:?}", report.diagnostics);
+    }
+
+    #[test]
+    fn size_and_array_dependencies_share_cycle_and_width_checks() {
+        for (length, width, reason) in [
+            ("SIZE", "u64", "cyclic"),
+            ("SIZE + 1", "u64", "cyclic"),
+            ("255", "u8", "declared scalar type"),
+            ("4294967295", "u64", "addressable extent"),
+            ("4 / 0", "u64", "zero"),
+            ("MISSING", "u64", "accessible constant"),
+        ] {
+            let source = format!(
+                "module widths;
+                const SIZE: {width} = encoded_size::<Frame>();
+                struct Frame has fixed, serializable {{ tag: u8, bytes: [u8; {length}], }}
+                pub action inspect(witness data: [u8; SIZE]) {{}}"
+            );
+            let mut resolver = ModuleResolver::new();
+            resolver.register_module(frontend::parse(&source, EDITION).unwrap()).unwrap();
+            let bound = UnsignedBound::Reference(BoundReference { expr: BoundExpr::Name("SIZE".into()), span: Span::default() });
+            let failure = resolve(&bound, "widths", &resolver).unwrap_err();
+            assert!(failure.message.contains(reason), "{source}: {failure:?}");
+        }
+    }
+
+    #[test]
+    fn repeated_size_queries_charge_the_enclosing_bound_budget() {
+        let mut source = String::from("module limits; struct L0 has fixed, serializable { value: u8, }");
+        // Each L8 expands to 511 records and 256 scalar leaves. A single
+        // query fits. Six queries in one expression exceed 4096 nodes.
+        for level in 1..=8 {
+            let child = level - 1;
+            source.push_str(&format!("struct L{level} has fixed, serializable {{ left: L{child}, right: L{child}, }}"));
+        }
+        source.push_str("const WIDTH: u64 = encoded_size::<L8>();");
+        let mut resolver = ModuleResolver::new();
+        resolver.register_module(frontend::parse(&source, EDITION).unwrap()).unwrap();
+        let width = BoundExpr::Name("WIDTH".into());
+        let repeated = |n| {
+            let expr = (1..n).fold(width.clone(), |left, _| BoundExpr::Binary(BoundOp::Add, Box::new(left), Box::new(width.clone())));
+            resolve(&UnsignedBound::Reference(BoundReference { expr, span: Span::default() }), "limits", &resolver)
+        };
+        assert_eq!(repeated(5).unwrap(), 1280);
+        assert!(repeated(6).unwrap_err().message.contains("evaluation budget"));
     }
 
     #[test]

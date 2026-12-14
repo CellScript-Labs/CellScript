@@ -73,12 +73,19 @@ impl<'a> Schemas<'a> {
         Self { records, next_binding: 0, local_size }
     }
 
-    fn layout<'t>(&'t self, ty: &'t Type, span: Span, depth: usize, remaining: &mut usize) -> Result<Layout<'t>> {
+    fn layout<'t>(
+        &'t self,
+        ty: &'t Type,
+        span: Span,
+        depth: usize,
+        remaining: &mut usize,
+        resolve: &mut dyn FnMut(&crate::ast::UnsignedBound, usize) -> Result<usize>,
+    ) -> Result<Layout<'t>> {
         if depth > MAX_DEPTH || *remaining == 0 {
             return Err(CompileError::new("recursive or oversized fixed wire layout", span));
         }
         *remaining -= 1;
-        let child = |ty: &'t Type, remaining: &mut usize| self.layout(ty, span, depth + 1, remaining);
+        let mut child = |ty: &'t Type, remaining: &mut usize| self.layout(ty, span, depth + 1, remaining, resolve);
         let extent = |value: Option<usize>| {
             crate::ir::checked_fixed_size(value).map_err(|mut error| {
                 error.span = span;
@@ -109,6 +116,13 @@ impl<'a> Schemas<'a> {
                     fields.push((field.name.as_str(), offset, layout));
                 }
                 Ok(Layout::Record(&def.name, fields, size))
+            }
+            Type::ArrayBound(element, bound) => {
+                // Only the constant resolver sees unnormalized arrays.
+                // Executable decoders receive concrete Type::Array nodes.
+                let size = child(element, remaining)?.size();
+                let count = resolve(bound, depth + 1)?;
+                Ok(Layout::Composite(extent(size.checked_mul(count))?))
             }
             Type::Array(element, count) => {
                 let size = extent(child(element, remaining)?.size().checked_mul(*count))?;
@@ -163,7 +177,9 @@ impl<'a> Schemas<'a> {
         let binding = self.next_binding;
         self.next_binding += 1;
         let mut remaining = MAX_NODES;
-        let root = self.layout(ty, span, 0, &mut remaining)?;
+        let root = self.layout(ty, span, 0, &mut remaining, &mut |_, _| {
+            Err(CompileError::new("wire access requires a resolved array length", span))
+        })?;
         if name == SIZE {
             if !call.args.is_empty() {
                 return Err(CompileError::new("encoded_size takes no value arguments", span));
@@ -217,59 +233,24 @@ impl<'a> Schemas<'a> {
     }
 }
 
-/// The bound resolver runs before callable specialization. Supply it with
-/// concrete size constants for array lengths and policy bounds. Leave
-/// unresolved expressions to the ordinary scoped diagnostic path.
-pub(crate) fn fold_size_constants(module: &mut Module) {
-    fn contains_size(expr: &Expr, depth: usize) -> bool {
-        if depth > 64 {
-            return false;
-        }
-        match expr {
-            Expr::Call(call) => matches!(call.func.as_ref(), Expr::Identifier(name) if name == SIZE),
-            Expr::Binary(binary) => contains_size(&binary.left, depth + 1) || contains_size(&binary.right, depth + 1),
-            _ => false,
-        }
+/// Array lengths in a size constant can themselves depend on a different
+/// size constant. Resolve them through the active unsigned evaluator so
+/// module ownership, cycles and work limits are shared across that edge.
+pub(crate) fn bound_width(
+    module: &Module,
+    call: &CallExpr,
+    resolve: &mut dyn FnMut(&crate::ast::UnsignedBound, usize) -> Result<usize>,
+) -> Result<(u128, usize)> {
+    let schemas = Schemas::new(module);
+    let [ty] = call.type_args.as_slice() else {
+        return Err(CompileError::new("encoded_size requires exactly one explicit wire type", call.span));
+    };
+    if schemas.local_size || !call.args.is_empty() || !call.arg_labels.is_empty() {
+        return Err(CompileError::new("an unsigned bound requires the builtin encoded_size::<T>()", call.span));
     }
-
-    fn fold(expr: &mut Expr, schemas: &mut Schemas<'_>, depth: usize) {
-        if depth > 64 {
-            return;
-        }
-        match expr {
-            Expr::Call(call) if matches!(call.func.as_ref(), Expr::Identifier(name) if name == SIZE) => {
-                if let Ok(size) = schemas.expand(SIZE, call.clone(), &[]) {
-                    *expr = size;
-                }
-            }
-            Expr::Binary(binary) => {
-                fold(&mut binary.left, schemas, depth + 1);
-                fold(&mut binary.right, schemas, depth + 1);
-            }
-            _ => {}
-        }
-    }
-
-    let mut schemas = None;
-    let mut replacements = Vec::new();
-    for (index, item) in module.items.iter().enumerate() {
-        let Item::Const(def) = item else { continue };
-        if !contains_size(&def.value, 0) {
-            continue;
-        }
-        let catalog = schemas.get_or_insert_with(|| Schemas::new(module));
-        if catalog.local_size {
-            return;
-        }
-        let mut value = def.value.clone();
-        fold(&mut value, catalog, 0);
-        replacements.push((index, value));
-    }
-    for (index, value) in replacements {
-        if let Item::Const(def) = &mut module.items[index] {
-            def.value = value;
-        }
-    }
+    let mut remaining = MAX_NODES;
+    let width = schemas.layout(ty, call.span, 0, &mut remaining, resolve)?.size();
+    Ok((width as u128, MAX_NODES - remaining))
 }
 
 struct Reader {

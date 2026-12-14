@@ -94,8 +94,7 @@ impl ModuleResolver {
         self.register_module_in_package(module, "__cellscript_single_package__")
     }
 
-    pub fn register_module_in_package(&mut self, mut module: Module, package_id: impl Into<String>) -> Result<()> {
-        crate::wire::fold_size_constants(&mut module);
+    pub fn register_module_in_package(&mut self, module: Module, package_id: impl Into<String>) -> Result<()> {
         let name = module.name.clone();
         if self.modules.contains_key(&name) {
             return Err(CompileError::new(format!("duplicate module '{}'", name), module.span));

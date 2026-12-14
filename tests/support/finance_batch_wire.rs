@@ -502,6 +502,7 @@ fn packed_widths_and_projections_follow_the_selected_input() {
         struct Header has fixed, serializable { tag: u8, value: u64, }
         const WIDTH: u64 = encoded_size::<Header>();
         struct Frame has fixed, serializable { header: [u8; WIDTH], tail: u16, }
+        const FRAME_WIDTH: u64 = encoded_size::<Frame>();
         fn value(field: WitnessBytesView<raw, WIDTH>) -> u64 {
             return witness::view_at::<Header>(field, 0).value;
         }";
@@ -513,6 +514,9 @@ fn packed_widths_and_projections_follow_the_selected_input() {
             schema,
             "require WIDTH == 9;
              require encoded_size::<Frame>() == 11;
+             require !wire::fits_at::<Frame>(witness::size(tape), 0);
+             let partial = witness::bounded_raw(tape, FRAME_WIDTH);
+             require partial.size == WIDTH;
              let absolute = witness::bounded_raw(tape, WIDTH);
              let grouped = witness::bounded_raw(source::group_input(0), WIDTH);
              require value(absolute) == 42;

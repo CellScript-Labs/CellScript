@@ -515,8 +515,22 @@ unsigned integers, `Hash`, `[u8; 32]` and nested records of these values.
 Unsupported field decoders, recursive layouts, dynamic collections,
 references and unresolved shapes fail at compilation. A layout has a
 maximum depth of 32 and a budget of 1,024 expanded nodes. Widths must
-fit the compiler's checked fixed extent. A named size constant used as
-an array bound must have a concrete layout at constant resolution.
+fit the compiler's checked fixed extent. A size constant may depend on a
+record containing arrays with named lengths. Array bounds resolve in
+the record's declaring module, including private constants and imported
+aliases. A cycle through an array length and its record size is rejected.
+
+```cellscript
+const PREFIX: u64 = encoded_size::<BatchOperationWire>();
+struct Packet has fixed, serializable {
+    bytes: [u8; PREFIX],
+    pool: u64,
+}
+const PAIR_BYTES: u64 = 2 * encoded_size::<Packet>();
+```
+
+Here `PAIR_BYTES` is 208. The two records are laid out consecutively.
+The compiler checks each intermediate extent before using it in arithmetic.
 
 ### Named unsigned bounds
 
@@ -526,12 +540,15 @@ addition and subtraction. Each level associates left to right. A declared
 constant checks all intermediates at its own unsigned width. A direct bound
 uses checked u128 arithmetic before its destination limit is applied.
 Division truncates toward zero. Overflow, underflow and zero divisors reject
-the declaration, even when no expression uses the constant. Shifts, calls,
-casts, signed operands and cycles are excluded. Write `const TAG: u8 = 7;`
+the declaration, even when no expression uses the constant. A named
+constant may use the builtin `encoded_size::<T>()`. Direct bounds exclude
+calls. Shifts, ordinary function calls, casts, signed operands and cycles
+are excluded. Write `const TAG: u8 = 7;`
 to select the width at the declaration.
 Names resolve in the defining module with normal alias and visibility rules.
 The direct parser allows at most 64 terms. Resolution permits 32 reference
-levels and 4,096 evaluation steps per bound. For example, a field can use
+levels and 4,096 evaluation steps per bound, including the layout nodes
+visited by size constants. For example, a field can use
 `[u8; HEADER + 2 * PAYLOAD]`. Every codec, allocation and policy limit
 still applies to the evaluated value.
 

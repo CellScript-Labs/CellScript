@@ -171,11 +171,20 @@ pub fn monomorphize(module: &Module) -> Result<Module> {
 /// Apply the current source contract to generic declaration admission.
 pub fn monomorphize_for_edition(module: &Module, edition: crate::CellScriptEdition) -> Result<Module> {
     let mut resolver = crate::resolve::ModuleResolver::new();
-    // This single-source resolver supplies constant ownership only. Existing
-    // declaration/template admission retains its own diagnostics and ordering.
+    // Size constants need the defining module's record declarations. Keep
+    // a local declaration shadowing the builtin visible to bound lookup.
     let mut constant_scope = module.clone();
-    crate::wire::fold_size_constants(&mut constant_scope);
-    constant_scope.items.retain(|item| matches!(item, Item::Const(_) | Item::Use(_)));
+    let mut calls = HashSet::new();
+    for item in &module.items {
+        if let Item::Const(def) = item {
+            collect_call_names_from_expr(&def.value, &mut calls);
+        }
+    }
+    let uses_sizes = calls.contains(crate::wire::SIZE);
+    constant_scope.items.retain(|item| {
+        matches!(item, Item::Const(_) | Item::Use(_))
+            || (uses_sizes && (matches!(item, Item::Struct(_)) || item.name() == Some(crate::wire::SIZE)))
+    });
     constant_scope.interface_templates.clear();
     resolver.register_module(constant_scope)?;
     let normalized = crate::source_bounds::resolve_policies(module, &resolver)?;
