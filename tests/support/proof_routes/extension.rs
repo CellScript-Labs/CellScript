@@ -2,23 +2,33 @@
 //! The policy covers the raw transaction and its own earlier seals.
 //! The ordinary wallet additionally covers input_type in the group head.
 use super::*;
-use crate::WalletBundles;
+use crate::{FrozenCompiledModule, WalletBundles};
 use cellscript::protocol_bundle::{check_compiled_protocol_bundle, check_protocol_bundle, ProtocolBundleInput, ProtocolWitnessSlot};
 use cellscript_ckb_adapter::{
     materialize_compiled_protocol_bundle_report, materialize_protocol_bundle_report,
-    signing::{ApprovalStatus, SigningSites, Stage},
+    signing::{ApprovalStatus, Checkpoint, SigningSites, Stage},
 };
 use std::path::Path;
 
-struct Prepared {
-    tx: TransactionView,
+pub(super) struct Prepared {
+    pub(super) tx: TransactionView,
     evidence: Materialization,
-    prep: Preparation,
-    sites: SigningSites,
+    pub(super) prep: Preparation,
+    pub(super) sites: SigningSites,
 }
 
 impl Prepared {
     fn new(dir: &Path, bundle: &WalletBundles, sdk: &str, tag: &[u8; 4]) -> Self {
+        Self::load(dir, sdk, tag, Some(&bundle.source), |tx, evidence| bundle.ready(tx, evidence))
+    }
+
+    pub(super) fn load(
+        dir: &Path,
+        sdk: &str,
+        tag: &[u8; 4],
+        source: Option<&FrozenCompiledModule>,
+        prepare: impl FnOnce(&TransactionView, &Materialization) -> Preparation,
+    ) -> Self {
         let path = match sdk {
             "sdk" => "bundle.json",
             "checked-sdk" => "checked-bundle.json",
@@ -29,20 +39,20 @@ impl Prepared {
         head.input_type = Some(format!("0x{}", hex::encode(hash(tag))));
         head.input_type_bytes = Some(format!("0x{}", hex::encode(tag)));
         let (tx, evidence) = if sdk == "sdk" {
-            let modules = [("app".to_owned(), &bundle.source)].into();
+            let modules = [("app".to_owned(), source.expect("compiled builder requires its original package"))].into();
             let report = check_compiled_protocol_bundle(&manifest, dir, &modules).unwrap();
             materialize_compiled_protocol_bundle_report(&serde_json::to_vec(&report).unwrap(), &report.bundle_hash).unwrap()
         } else {
             let report = check_protocol_bundle(&manifest, dir).unwrap();
             materialize_protocol_bundle_report(&serde_json::to_vec(&report).unwrap()).unwrap()
         };
-        let prep = bundle.ready(&tx, &evidence);
+        let prep = prepare(&tx, &evidence);
         let builder = fs::read(dir.join(sdk).join("cellscript-builder-manifest.json")).unwrap();
         let sites = prep.signing_sites(&evidence.bundle_hash, "app", &builder).unwrap();
         Self { tx, evidence, prep, sites }
     }
 
-    fn bind<'a>(&'a self, base: &'a Policy<'_>) -> Policy<'a> {
+    pub(super) fn bind<'a>(&'a self, base: &'a Policy<'_>) -> Policy<'a> {
         Policy {
             packet: base.packet,
             context: base.context,
@@ -58,7 +68,14 @@ impl Prepared {
     }
 }
 
-pub(super) fn both_routes(dir: &Path, bundle: &WalletBundles, sdk: &str, base: &Policy<'_>, input: &Cell) -> [Routes; 2] {
+pub(super) fn both_routes(
+    dir: &Path,
+    bundle: &WalletBundles,
+    sdk: &str,
+    base: &Policy<'_>,
+    input: &Cell,
+    authorize_wallet: impl Fn(&TransactionView, &Checkpoint, &Checkpoint, Request) -> Response,
+) -> [Routes; 2] {
     let before = Prepared::new(dir, bundle, sdk, b"left");
     let after = Prepared::new(dir, bundle, sdk, b"next");
     assert_eq!(before.tx.hash(), after.tx.hash());
@@ -156,7 +173,7 @@ pub(super) fn both_routes(dir: &Path, bundle: &WalletBundles, sdk: &str, base: &
             .unwrap();
         assert_eq!(policy.calls, old.calls);
         assert_ne!(policy.packed_hash, old.packed_hash);
-        resumed.submit(sign(base.packet, wallet, WALLET)).unwrap();
+        resumed.submit(authorize_wallet(&after.tx, &prior.checkpoint().unwrap(), &saved, wallet)).unwrap();
         let final_review = resumed
             .review_type(
                 &next_preflight,

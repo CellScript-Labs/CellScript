@@ -851,8 +851,9 @@ fn check_both_routes(packet: Packet) {
             assert_eq!(group.status, "measured", "{:?}", group.unavailable_reason);
             assert_eq!(group.exit_code, Some(expected));
         }
-        let extended = extension::both_routes(dir.path(), &bundle, sdk, &policy, &input)
-            .map(|pair| pair.signed.map(|signed| signed.transaction().data().as_bytes()));
+        let extended =
+            extension::both_routes(dir.path(), &bundle, sdk, &policy, &input, |_, _, _, request| sign(packet, request, WALLET))
+                .map(|pair| pair.signed.map(|signed| signed.transaction().data().as_bytes()));
         results.push((short.data().as_bytes(), joint.data().as_bytes(), extended));
     }
     assert_eq!(results[0], results[1]);

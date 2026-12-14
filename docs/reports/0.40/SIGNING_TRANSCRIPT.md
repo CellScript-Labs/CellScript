@@ -91,6 +91,27 @@ After two confirmations the test fetched the canonical block, compared
 the packed transaction including witnesses and checked input consumption
 and output contents.
 
+The [wallet restart test](../../../tests/support/proof_routes/node/restart.rs)
+uses a new process for each combination of packet, route and builder.
+An initial attempt to recreate the package under a second absolute path
+changed the metadata source path and source hash. The builder manifest
+then bound a different preparation. Resuming the original checkpoint
+failed on both policies even though the unsigned transaction bytes matched.
+
+The eight wallet processes now receive the original artifact files.
+The compiled-source builder checks a fresh compilation at the original
+locked location. The independent builder admits the copied files without
+the source package. Both read the live Cell and dependencies from the
+node and replay the policy with the pinned verifier. Each process first
+restores the complete `left` approval for its own preparation. It must
+reject that approval on `next` and reject both crossed checkpoint
+commitments. The revised partial checkpoint restores two or three Type
+approvals. The process reconstructs the single remaining wallet request
+and verifies the signed transaction in the VM. The parent checks the
+response against its own request before using it. The test supplies
+commitments separately through the process environment. It does not
+exercise durable storage or recovery after an uncertain submission.
+
 The nodes rejected 25 altered candidates during estimation. Ten stale
 wallet signatures failed in the Lock with exit −31. The fixture signed
 the other 15 candidates with a fresh wallet so the Type could run.
@@ -100,6 +121,55 @@ the expected group and code hash. These local trials use fixture keys
 and a single decision among preauthorized plans. They establish no
 production equivalence or absolute finality. They are counted separately
 from CPC rotation and the 20-project comparison.
+
+## Paired ranges and domain checks on v17
+
+The [1d908b73 compiler](https://github.com/CellScript-Labs/CellScript/commit/1d908b7396d95654b7be3c02e2c935e4cb0e6fde)
+reproduced both the [paired ranges](https://github.com/CellScript-Labs/cellscript-cobuild/blob/5d918b433816175ae47929985ff7498e3d9342e2/research/paired-spans/paired.json)
+and [explicit vectors](https://github.com/CellScript-Labs/cellscript-cobuild/blob/5d918b433816175ae47929985ff7498e3d9342e2/research/paired-spans/expanded.json)
+measurement files byte for byte. The ten-project replay recovered 98
+messages. Together with 54 controls they exercised 12 domains. The VM,
+native evaluator and generated wallet agreed on the digests. The wallet
+also matched the ordered reads, exclusions and descriptor hashes.
+
+| Cases | Paired minus explicit ELF bytes | Group cycles | Instructions |
+| ---: | ---: | ---: | ---: |
+| 62 | 0 | 0 | 0 |
+| 6 | −768 | −304 | −81 |
+| 72 | −896 | −356 | −95 |
+| 12 | −704 | −278 | −74 |
+
+Peak stack, touched pages and syscall counts matched on every pair.
+All 62 default-domain ELFs also matched the fixed gather. The guest
+hashed messages assembled on the host. Original signer authorization
+and resolution of legacy fields inside the guest are separate tests.
+
+To repeat the comparison, follow the [pinned driver](https://github.com/CellScript-Labs/cellscript-cobuild/blob/5d918b433816175ae47929985ff7498e3d9342e2/research/paired-spans/replay.sh)
+with the v17 compiler above for the two current builds. Use the archived
+`before.json` for the earlier compiler. Keep the original positive checks.
+For both v17 builds replace the final domain mutation in the staged
+`replay.mjs` with the following assertions inside the case loop.
+
+```js
+const site = signingTranscripts[0]
+assert.deepEqual(site.constraints.personalization, {kind: 'literal', bytes: [...input.personalization]})
+input.personalization[0] ^= 1
+const error = site.personalization.kind === 'ckb-default-hash' ? /fixed transcript domain/ : /typed hash operation/
+assert.throws(hash, error)
+assert.throws(() => sdk.reviewPackedTranscript(0, packed, input), error)
+```
+
+The historical driver expected another digest when a non-default
+domain changed. The [v17 SDK](../../../src/cli/transcript_builder.ts)
+checks the literal bytes even for a local vector. Both APIs rejected
+the changed domain for all cases. The [CLI regression](../../../tests/cli/protocol.rs)
+also checks that changing one bit changes the unconstrained hash.
+
+The [CPC wire reader](https://github.com/CellScript-Labs/cellscript-cobuild/tree/5d918b433816175ae47929985ff7498e3d9342e2/research/wire-widths-v17)
+and its control produced the same 24,448-byte ELF on both builder paths.
+Its SHA-256 matched all ten Type images observed during two separate
+local deployments at [26e10420](https://github.com/CellScript-Labs/CellScript/commit/26e10420668a6bcc2bee9643d41eee0b70e41510).
+This comparison reused the execution records from those deployments.
 
 ## Evidence by layer
 

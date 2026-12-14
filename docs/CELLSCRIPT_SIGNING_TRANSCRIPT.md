@@ -1005,8 +1005,20 @@ The native signer initializes the Type. The generated wallet requires a
 resolved Type input and rejects the untyped funding Cell. Once that Type
 exists, the fixture spends it twice. The last spend changes four bytes
 in the head witness and restores the approved Type proofs before asking
-the wallet to sign again. The [acceptance record](reports/0.40/SIGNING_TRANSCRIPT.md#conditional-signing-on-local-nodes)
+the wallet to sign again. A [fresh wallet process](../tests/support/proof_routes/node/restart.rs)
+reads the live inputs and dependencies, repeats admission and the first
+proof review, then restores the checkpoint and checks the Type execution
+before signing. The parent supplies the expected commitments separately
+and verifies the returned response. The [acceptance record](reports/0.40/SIGNING_TRANSCRIPT.md#conditional-signing-on-local-nodes)
 distinguishes candidate admission from inclusion in a block.
+
+Keep the original builder manifest and admitted artifact files with the
+proposal. The compiled-source path also needs the locked package at its
+recorded location. Compiling the same source under a different absolute
+path can change `source_units`, the metadata and the builder identity
+even when the ELF and transaction bytes agree. A different identity
+requires a new preparation. For an independent bundle, copy the original
+ELF, metadata, lowering record and source map together and repeat admission.
 
 ### Reviewing a signing schedule
 

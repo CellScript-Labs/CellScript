@@ -2464,6 +2464,13 @@ assert.equal(report.prefix,'61')
 assert.equal(report.suffix,'6263')
 assert.equal(report.personalization,'636b62')
 assert.equal(report.site.entry,signingTranscripts[0].entry)
+// A local domain supplied by a constant Vec still has a literal
+// constraint. A same-width change must fail in both generated APIs.
+assert.deepEqual(signingTranscripts[0].constraints.personalization,{kind:'literal',bytes:[99,107,98]})
+const changedDomain = {...request,personalization:Uint8Array.of(98,107,98)}
+assert.notEqual(hashRaw(changedDomain),report.digest)
+assert.throws(()=>digest(changedDomain),/typed hash operation/)
+assert.throws(()=>review(changedDomain),/typed hash operation/)
 assert.match(report.summary,/\[16, 147\), \[0, 12\), \[16, 147\)/)
 const padded = {...request,personalization:Uint8Array.of(99,107,98,0)}
 assert.equal(hashRaw(padded),report.digest)

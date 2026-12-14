@@ -9,6 +9,9 @@ use ckb_types::H256;
 use serde_json::{json, Value};
 use std::{path::Path, process::Command};
 
+#[path = "node/restart.rs"]
+mod restart;
+
 fn pinned_node() -> CkbDevnet {
     let pin: Value = serde_json::from_str(include_str!("../../../scripts/ckb_acceptance_pin.json")).unwrap();
     let repo = CkbDevnet::find_ckb_repo();
@@ -88,6 +91,9 @@ enum Step {
 }
 
 fn conditional_signing(packet: Packet) {
+    if let Some(dir) = std::env::var_os(restart::JOB) {
+        return restart::resume(packet, Path::new(&dir));
+    }
     let child = fs::read(std::env::var_os("CELLSCRIPT_CPC_VERIFIER_ELF").unwrap()).unwrap();
     let verifier = hash(&child);
     assert_eq!(hex::encode(verifier), CHILD);
@@ -104,7 +110,7 @@ fn conditional_signing(packet: Packet) {
     for step in [Step::Create, Step::Spend, Step::Extend] {
         assert_eq!(cells.input.output.type_().is_none(), step == Step::Create);
         let bundle = wallet_bundles_from(root, source, Some(&child), Some(&cells));
-        let [compiled, independent] = sign_routes(root, &client, &bundle, &cells.input, packet, step);
+        let [compiled, independent] = sign_routes(root, &node.rpc_url, &client, &bundle, &cells.input, packet, step);
         assert_eq!(compiled.len(), if step == Step::Extend { 2 } else { 1 });
         assert_eq!(compiled.len(), independent.len());
         for (a, b) in compiled.iter().zip(&independent) {
@@ -123,8 +129,16 @@ fn conditional_signing(packet: Packet) {
     }
 }
 
+fn live_preparation(client: &CkbRpcClient, tx: &TransactionView, evidence: &Materialization) -> Preparation {
+    let acceptance = CkbSdkAcceptance::new(client);
+    let live = acceptance.verify_protocol_bundle_live_inputs(tx, evidence).unwrap();
+    let deps = acceptance.verify_protocol_bundle_live_dependencies(tx, evidence, &live).unwrap();
+    cellscript_ckb_adapter::protocol_bundle_ready_to_sign_evidence(tx, evidence, &live, &deps).unwrap()
+}
+
 fn sign_routes(
     root: &Path,
+    rpc: &str,
     client: &CkbRpcClient,
     bundle: &crate::WalletBundles,
     input: &Cell,
@@ -136,9 +150,7 @@ fn sign_routes(
     let acceptance = CkbSdkAcceptance::new(client);
     [("sdk", &bundle.tx, &bundle.evidence), ("checked-sdk", &bundle.independent_tx, &bundle.independent_evidence)].map(
         |(sdk, tx, evidence)| {
-            let live = acceptance.verify_protocol_bundle_live_inputs(tx, evidence).unwrap();
-            let deps = acceptance.verify_protocol_bundle_live_dependencies(tx, evidence, &live).unwrap();
-            let prep = cellscript_ckb_adapter::protocol_bundle_ready_to_sign_evidence(tx, evidence, &live, &deps).unwrap();
+            let prep = live_preparation(client, tx, evidence);
             assert_eq!(prep, bundle.ready(tx, evidence));
             let manifest = fs::read(root.join(sdk).join("cellscript-builder-manifest.json")).unwrap();
             let sites = prep.signing_sites(&evidence.bundle_hash, "app", &manifest).unwrap();
@@ -150,7 +162,10 @@ fn sign_routes(
                 lock: input.output.lock(),
             };
             let proposals = if step == Step::Extend {
-                extension::both_routes(root, bundle, sdk, &policy, input).into()
+                extension::both_routes(root, bundle, sdk, &policy, input, |tx, old, saved, request| {
+                    restart::authorize(packet, rpc, &root.join(sdk), tx, old, saved, request)
+                })
+                .into()
             } else {
                 let signed = [SINGLE, JOINT].map(|route| exercise(&policy, &prep, tx, input, route, &root.join(sdk), Controls::Node));
                 vec![Routes { signed, evidence: evidence.clone() }]
