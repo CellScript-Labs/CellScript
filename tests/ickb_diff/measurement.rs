@@ -6,6 +6,8 @@ use std::io::Write;
 
 #[path = "provenance.rs"]
 mod provenance;
+#[path = "regression.rs"]
+mod regression;
 
 thread_local! {
     static CAPTURE: RefCell<Option<BTreeMap<String, Value>>> = const { RefCell::new(None) };
@@ -47,7 +49,7 @@ pub(super) fn assert_execution(scenario: &str, execution: &Value) {
     }) {
         return;
     }
-    assert_matches(&read_matrix(), scenario, execution);
+    assert_matches(regression::matrix(), scenario, execution);
 }
 
 fn assert_matches(matrix: &Value, scenario: &str, execution: &Value) {
@@ -145,9 +147,13 @@ fn capture_does_not_escape_its_owner_or_unwind_into_an_ordinary_comparison() {
 
 fn execution_with_dynamic_context_hashes(execution: &Value) -> Value {
     let mut normalized = execution.clone();
-    if let Some(context_hashes) = normalized.get_mut("transaction_context_sha256").and_then(Value::as_object_mut) {
-        context_hashes.insert("original".to_string(), json!("<ckb-testtool-context-hash>"));
-        context_hashes.insert("cellscript".to_string(), json!("<ckb-testtool-context-hash>"));
+    if let Some(context) = normalized.get_mut("transaction_context_sha256") {
+        let hashes = context.as_object_mut().expect("transaction context hashes");
+        assert_eq!(hashes.len(), 2, "unexpected transaction context fields");
+        for side in ["original", "cellscript"] {
+            assert!(hashes.get(side).and_then(Value::as_str).is_some_and(is_canonical_prefixed_sha256), "invalid {side} context");
+            hashes.insert(side.to_owned(), json!("<ckb-testtool-context-hash>"));
+        }
     }
     normalized
 }

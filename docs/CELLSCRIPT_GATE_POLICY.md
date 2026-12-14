@@ -81,7 +81,10 @@ record the historical implementation and frozen measurements. They do not
 expose supported level selectors in the current compiler.
 
 CLI/iCKB integration tests retain serial execution and immutable checked-in
-fixtures. See the [test resource boundary](CELLSCRIPT_TEST_RESOURCE_BOUNDARY.md)
+fixtures. The iCKB production gate validates the historical claim and its
+matrix. Current executions must match a separate, twice-measured 0.40
+regression matrix with no production claim.
+See the [test resource boundary](CELLSCRIPT_TEST_RESOURCE_BOUNDARY.md)
 for private bundled-example copies, behavior-file ownership and the explicit
 unapproved iCKB candidate exporter. File splitting does not relax gate thread
 counts or production-equivalence requirements.

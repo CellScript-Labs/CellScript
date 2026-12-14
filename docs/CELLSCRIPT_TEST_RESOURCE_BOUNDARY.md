@@ -35,10 +35,19 @@ sources' rejection-phase and diagnostic checks.
 
 ## Ordinary iCKB tests
 
-Ordinary tests only read the checked-in matrix and original binaries. A missing
-row or a changed measured execution is a failure. The environment-driven
-in-place updater has been removed; no environment variable can turn an ordinary
-assertion into fixture acceptance or a fixture write.
+Ordinary tests read two immutable evidence sets. The production gate checks
+the historical `ickb_diff/matrix.json`, claim manifest and original binaries.
+Current VM executions use `ickb_diff/regression-0.40/matrix.json` in the
+benchmark submodule. A missing row or a changed stable execution field fails.
+No environment variable can accept a fixture, select a baseline or write it.
+
+The [regression checks](../tests/ickb_diff/regression.rs) pin both export
+digests, reconstruct the second export using only recorded context hashes
+and enforce the historical scenario inventory and expected decisions.
+Fresh executions require both transaction context hashes to be canonical.
+Only those two values can vary. The regression matrix must retain
+`NOT_PROVEN` and `production_equivalence_claim = false` and must fail
+the production validator.
 
 The [187 measured cases](../tests/ickb_diff/measured_cases.rs) form one definition
 inventory shared by the ordinary tests and the explicit exporter. The original

@@ -26,7 +26,7 @@ fn clean_revision(root: &Path) -> Option<String> {
     status.is_empty().then(|| head.trim_end().to_owned())
 }
 
-fn digest(path: &Path) -> String {
+pub(super) fn digest(path: &Path) -> String {
     let mut hash = Sha256::new();
     let mut file = fs::File::open(path).unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
     std::io::copy(&mut file, &mut hash).unwrap();

@@ -9,8 +9,14 @@ defines the implemented scope.
 * [Dual-role iCKB Logic](https://github.com/CellScript-Labs/cellscript-ickb/tree/b6d7aa78a2c3deeec99588034d17a630c607d5e5/research/logic-admission/pc-relative)
   at b36b56f88 passed independent checking and two paired deployments.
   Deposit, mint and withdrawal request invoked Logic. Both modes rejected
-  native admission for the external-only transfer. The historical cost
-  matrix remains a separate obligation.
+  native admission for the external-only transfer.
+* Two clean exports at [cae740f44](https://github.com/CellScript-Labs/CellScript/commit/cae740f44ecd1664331f320bfbfec4c02bce860b)
+  matched on all 187 stable execution records, including the records from
+  the [independent replay](https://github.com/CellScript-Labs/cellscript-ickb/blob/e992113b6d6c00d066a458a60093f9b1205da9ad/docs/DEFAULT_040.md).
+  Both sides accepted 37 and rejected 150. Numeric exits differed between
+  the two implementations on 144 rows. The [0.40 regression checks](../../CELLSCRIPT_TEST_RESOURCE_BOUNDARY.md)
+  require exact stable evidence and reject a production claim. The historical
+  production matrix and claim checks remain separate.
 * Run `cargo test --locked -p cellscript --test structured_vectors personalized_default_hash`
   to compare the optimized 16-byte default literal with a direct gather.
   The test requires identical ELF bytes and typed sites. It keeps the
@@ -667,7 +673,7 @@ establishes whether the supplied signatures satisfy them.
 | Browser transcript fixture, resolved | At 202614e86 the test still supplied a numeric domain ID. Both current domain bindings must be rejected by the metadata-only summary. Run `cargo test --locked -p cellscript-wasm --features wasm` for all 36 browser tests. |
 | Browser build, blocking | At 731a4af52 the deployment metadata path needed a failure identity conversion compiled only for native targets. The first change shares the conversion. The second updates a stale selector fixture and requires the removed vector constructor to produce the current diagnostic. Run `cargo test --locked -p cellscript-wasm --features wasm`. All 36 tests passed. |
 | Generated SDK multi-block hashing, resolved before push | Split updates exposed two incorrect message permutation rows during development. The corrected SDK matches the independent vectors. Run `cargo test --locked -p cellscript --test cli personalized -- --test-threads=1` with Node 22. |
-| Historical iCKB matrix, blocking backend acceptance | At 5f47d0dbf run `cargo test --locked -p cellscript --test ickb_diff -- --test-threads=1` with the pinned benchmark submodule. 51 passed, 173 failed, one ignored. All 173 pairs of expected and measured execution values remained unchanged through 202614e86. A separate export at that pin reproduced 37 accepts and 150 refusals across 187 pairs. The historical archive and strict assertions remain intact. |
+| Historical iCKB matrix at 5f47d0dbf | Run `cargo test --locked -p cellscript --test ickb_diff -- --test-threads=1` at that pin. 51 passed, 173 failed, one ignored. All 173 pairs of expected and measured execution values remained unchanged through 202614e86. A separate export at that pin reproduced 37 accepts and 150 refusals across 187 pairs. The historical archive and strict assertions remain intact. |
 
 ## Signing responsibilities across twenty projects
 
