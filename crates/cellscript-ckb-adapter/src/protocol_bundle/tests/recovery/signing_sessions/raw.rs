@@ -77,13 +77,56 @@ fn explicit_raw_ranges_preserve_neighbors_and_resume_in_either_order() {
     reverse.submit(b.clone()).unwrap();
     reverse.submit(a.clone()).unwrap();
     let complete = restored.finish().unwrap();
-    assert_eq!(complete.data().as_slice(), reverse.finish().unwrap().data().as_slice());
+    let reverse = reverse.finish().unwrap();
+    assert_eq!(complete.receipt(), reverse.receipt());
+    assert_eq!(complete.receipt().approvals[0].payload_offset, 2);
+    assert_eq!(complete.receipt().approvals[1].payload_offset, 67);
+    assert_eq!(complete.transaction().data().as_slice(), reverse.transaction().data().as_slice());
+    let complete = complete.into_transaction();
     assert_eq!(
         complete.witnesses().get(0).unwrap().raw_data().as_ref(),
         [&bytes[..2], &a.seal, &bytes[66..67], &b.seal, &bytes[131..]].concat()
     );
     assert_eq!(complete.witnesses().get(1), f.transaction.witnesses().get(1));
     assert_eq!(complete.hash(), f.transaction.hash());
+}
+
+#[test]
+fn raw_approval_dry_run_uses_only_the_admitted_roles_and_signed_bytes() {
+    let bytes = [&[0x81, 0x82][..], &[0; 64], &[0xfe]].concat();
+    let f = fixture(&bytes, false, &[2]);
+    let prep = prepare(&f);
+    let mut session = Session::with_inputs(&POLICY, &prep, &f.transaction, &f.cells, vec![raw_writer(&f, 0, 2)]).unwrap();
+    session.submit(sign(session.ready().unwrap().remove(0))).unwrap();
+    let signed = session.finish().unwrap();
+    let r = signed.receipt();
+    assert_eq!(signed.transaction().hash(), f.transaction.hash());
+    assert_ne!(r.unsigned_serialized_transaction_hash, r.signed_serialized_transaction_hash);
+    // An authorized raw edit must still fail the ordinary SDK path.
+    assert!(protocol_bundle_signed_transaction_evidence(&f.transaction, signed.transaction(), &prep, 1).is_err());
+    for case in 0..5 {
+        let mut changed = f.materialization.clone();
+        match case {
+            0 => changed.network_chain_id.push('x'),
+            1 => changed.script_groups[0].artifact.push('x'),
+            2 => changed.script_groups[0].script_hash.push('x'),
+            3 => changed.artifact_assurance = "other",
+            _ => changed.fee_shannons += 1,
+        }
+        assert!(protocol_bundle_ready_to_sign_evidence(&f.transaction, &changed, &f.live, &f.dependencies).is_err());
+        assert!(signed.dry_run(&changed, |_| panic!("unexpected RPC")).is_err());
+    }
+    assert!(signed.dry_run(&f.materialization, |_| anyhow::bail!("node refused")).is_err());
+    let dry = signed
+        .dry_run(&f.materialization, |tx| {
+            assert_eq!(hash_hex(tx.data().as_slice()), r.signed_serialized_transaction_hash);
+            Ok(EstimateCycles { cycles: 1234u64.into() })
+        })
+        .unwrap();
+    assert_eq!(dry.aggregate_cycles, 1234);
+    assert_eq!(dry.groups.len(), f.materialization.script_groups.len());
+    assert!(dry.groups.iter().all(|g| g.transaction_bytes_hash == r.signed_serialized_transaction_hash));
+    assert!(!dry.tx_pool_acceptance);
 }
 
 #[test]
@@ -185,7 +228,7 @@ fn ordinary_writer_reads_only_its_raw_predecessor_seal() {
     let second = sign(session.ready().unwrap().remove(0));
     assert_eq!(second.request.message.digest().unwrap(), blake2b_256(&first.seal));
     session.submit(second.clone()).unwrap();
-    let signed = session.finish().unwrap();
+    let signed = session.finish().unwrap().into_transaction();
     let args = WitnessArgs::from_slice(&signed.witnesses().get(1).unwrap().raw_data()).unwrap();
     assert_eq!(&args.lock().to_opt().unwrap().raw_data()[..], &second.seal);
 }

@@ -163,6 +163,9 @@ pub(super) fn both_routes(dir: &Path, bundle: &WalletBundles, sdk: &str, base: &
             .unwrap();
         assert_eq!(final_review.calls, policy.calls);
         assert_ne!(final_review.packed_hash, policy.packed_hash);
-        resumed.finish().unwrap().data().as_bytes()
+        let signed = resumed.finish().unwrap();
+        assert_eq!(signed.receipt().signed_serialized_transaction_hash, format!("0x{}", hex::encode(final_review.packed_hash)));
+        assert_eq!(signed.receipt().approvals[0].request, next_preflight.request().commitment().unwrap());
+        signed.transaction().data().as_bytes()
     })
 }

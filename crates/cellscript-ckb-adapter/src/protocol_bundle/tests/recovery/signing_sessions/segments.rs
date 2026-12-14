@@ -145,8 +145,10 @@ fn preview_rebind_and_restore_only_after_exact_signed_prefix_and_permission() {
     staged.submit(sign(pending[0].clone())).unwrap();
     let restored = staged.checkpoint().unwrap();
     let signed = next.start().resume(&restored.bytes, &restored.commitment).unwrap().finish().unwrap();
-    assert_eq!(signed.witnesses().get(0), before.candidate().witnesses().get(0));
-    assert_eq!(signed.data().as_slice(), staged.finish().unwrap().data().as_slice());
+    let staged = staged.finish().unwrap();
+    assert_eq!(signed.receipt(), staged.receipt());
+    assert_eq!(signed.transaction().witnesses().get(0), before.candidate().witnesses().get(0));
+    assert_eq!(signed.transaction().data().as_slice(), staged.transaction().data().as_slice());
 }
 
 #[test]

@@ -43,7 +43,10 @@ fn extension_replays_approval_order_and_requires_a_dependency_closed_selection()
     subset.submit(sign(need[0].clone())).unwrap();
     let all = start().extend_from(&before, &plan, |_, _, _| Ok([0, 1, 2].into())).unwrap();
     assert_eq!(plan.proposed_candidate, hash_hex(all.candidate().data().as_slice()));
-    assert_eq!(subset.finish().unwrap().data().as_slice(), all.finish().unwrap().data().as_slice());
+    let subset = subset.finish().unwrap();
+    let all = all.finish().unwrap();
+    assert_eq!(subset.receipt(), all.receipt());
+    assert_eq!(subset.transaction().data().as_slice(), all.transaction().data().as_slice());
 }
 
 #[test]

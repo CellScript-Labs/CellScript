@@ -206,15 +206,26 @@ fn parallel_disjoint_seals_then_covered_writer_resume_and_rollback() {
     assert!(live.submit(third.clone()).is_err());
     resumed.submit(third.clone()).unwrap();
     let signed = resumed.finish().unwrap();
+    let receipt = signed.receipt();
+    assert_eq!(receipt.state, "application-verified");
+    assert!(receipt.selection.is_none());
+    assert_eq!(receipt.approvals[2].request, third.request.commitment().unwrap());
+    assert_eq!(receipt.approvals[2].predecessors, third.request.predecessors);
+    assert_eq!(receipt.approvals[0].seal_hash, hash_hex(&first.seal));
+    assert_eq!(receipt.approvals[1].seal_hash, hash_hex(&second.seal));
+    assert_eq!(receipt.approvals[2].seal_hash, hash_hex(&third.seal));
+    assert_eq!(receipt.signed_serialized_transaction_hash, hash_hex(signed.transaction().data().as_slice()));
     let mut forward = start();
     for response in [first, second, third] {
         forward.submit(response).unwrap();
     }
     let saved = forward.checkpoint().unwrap();
     let other = forward.finish().unwrap();
-    assert_eq!(signed.data().as_slice(), other.data().as_slice());
-    assert_eq!(signed.witnesses().get(1).unwrap().raw_data().as_ref(), b"legacy");
-    assert_eq!(tx.hash(), signed.hash());
+    assert_eq!(signed.receipt(), other.receipt());
+    assert_eq!(signed.receipt().commitment().unwrap(), other.receipt().commitment().unwrap());
+    assert_eq!(signed.transaction().data().as_slice(), other.transaction().data().as_slice());
+    assert_eq!(signed.transaction().witnesses().get(1).unwrap().raw_data().as_ref(), b"legacy");
+    assert_eq!(tx.hash(), signed.transaction().hash());
     let denied = TestPolicy { reject_final: true };
     assert!(Session::new(&denied, &prep, &tx, writers).unwrap().resume(&saved.bytes, &saved.commitment).unwrap().finish().is_err());
 }
@@ -240,6 +251,10 @@ fn bounded_resize_preserves_original_coordinates_and_orders_size_reader() {
     assert_ne!(second.request.message, second.request.packed_transcript().unwrap().evaluate(tx.data().as_slice()).unwrap());
     live.submit(second.clone()).unwrap();
     let finished = live.finish().unwrap();
+    let last = &finished.receipt().approvals[1];
+    assert_eq!((last.reservation.offset, last.payload_offset, last.length), (64, 96, 64));
+    assert_eq!(last.packed_offset, lock_start(&tx) + 96);
+    let finished = finished.into_transaction();
     let args = WitnessArgs::from_slice(&finished.witnesses().get(0).unwrap().raw_data()).unwrap();
     let bytes = args.lock().to_opt().unwrap().raw_data();
     assert_eq!(bytes.len(), 224);
@@ -376,7 +391,18 @@ fn logical_reads_reframe_after_growth_and_shrink_in_either_order() {
             forward.submit(response).unwrap();
         }
         let other = forward.finish().unwrap();
-        assert_eq!(live.finish().unwrap().data().as_slice(), other.data().as_slice());
+        let signed = live.finish().unwrap();
+        assert_eq!(signed.receipt(), other.receipt());
+        assert_eq!(signed.transaction().data().as_slice(), other.transaction().data().as_slice());
+        for (i, row) in signed.receipt().approvals.iter().enumerate() {
+            assert_eq!(row.writer, i);
+            assert_eq!(row.reservation, writers[i].seal);
+            assert_eq!(row.payload_offset, 64 * i as u32);
+            assert_eq!(row.packed_offset, lock_start(&tx) + row.payload_offset);
+            let start = row.packed_offset as usize;
+            let bytes = signed.transaction().data();
+            assert_eq!(row.seal_hash, hash_hex(&bytes.as_slice()[start..start + 64]));
+        }
     }
 }
 
@@ -437,7 +463,7 @@ fn structural_dependency_moves_a_framed_frozen_witness_without_modifying_it() {
     );
     assert_eq!(request.predecessors.len(), 1);
     session.submit(sign(request)).unwrap();
-    assert_eq!(session.finish().unwrap().witnesses().get(1), tx.witnesses().get(1));
+    assert_eq!(session.finish().unwrap().transaction().witnesses().get(1), tx.witnesses().get(1));
 }
 
 #[test]
@@ -551,7 +577,9 @@ fn interleaved_frames_sign_direct_bytes_and_digests_under_distinct_contracts() {
     let saved = live.checkpoint().unwrap();
     let resumed = start().resume(&saved.bytes, &saved.commitment).unwrap().finish().unwrap();
     let signed = live.finish().unwrap();
-    assert_eq!(resumed.data().as_slice(), signed.data().as_slice());
+    assert_eq!(resumed.receipt(), signed.receipt());
+    let signed = signed.into_transaction();
+    assert_eq!(resumed.transaction().data().as_slice(), signed.data().as_slice());
     for slot in [1, 2] {
         assert_eq!(signed.witnesses().get(slot), tx.witnesses().get(slot));
     }

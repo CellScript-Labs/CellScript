@@ -1790,6 +1790,16 @@ impl<'a> CkbSdkAcceptance<'a> {
         Self { client }
     }
 
+    /// Estimate only the application-verified transcript bytes. No SDK
+    /// unlocker is inferred for a protocol-owned witness reservation.
+    pub fn dry_run_signing_session(
+        &self,
+        signed: &signing::Finalized,
+        materialization: &ProtocolBundleMaterializationEvidence,
+    ) -> Result<ProtocolBundleSignedDryRunEvidence> {
+        signed.dry_run(materialization, |tx| Ok(self.estimate_cycles(tx)?))
+    }
+
     pub fn estimate_cycles(&self, tx: &TransactionView) -> std::result::Result<EstimateCycles, ckb_sdk::RpcError> {
         self.client.estimate_cycles(to_rpc_transaction(tx))
     }
@@ -2231,6 +2241,15 @@ impl CellScriptAdapter {
     ) -> Result<ProtocolBundleDryRunEvidence> {
         let estimate = self.estimate_cycles(tx)?;
         protocol_bundle_dry_run_evidence(tx, materialization, &estimate)
+    }
+
+    /// Run the transaction retained by a finalized transcript signing session.
+    pub fn dry_run_signing_session(
+        &self,
+        signed: &signing::Finalized,
+        materialization: &ProtocolBundleMaterializationEvidence,
+    ) -> Result<ProtocolBundleSignedDryRunEvidence> {
+        CkbSdkAcceptance::new(&self.client).dry_run_signing_session(signed, materialization)
     }
 
     /// Execute an SDK-unlocked ProtocolBundle transaction and bind node-level

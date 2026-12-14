@@ -758,6 +758,12 @@ replay of the selected policy and complete transaction verification.
 Both fixtures carry the original preflight into each later Type review.
 They challenge a different first key, a later signing site, a different
 algorithm, a probe-only decision and reuse across preparations.
+The [finalization cases](../../CELLSCRIPT_SIGNING_TRANSCRIPT.md#final-transaction-and-receipt)
+compare application receipts across checkpoint recovery, import, both
+arrival orders and bounded length changes. The host dry-run fixture uses
+a synthetic response. It requires rejection of an altered group, chain,
+fee or assurance before contacting the node. The Type fixtures compare
+the receipt with the signed VM observation and the actual packed ranges.
 Execution and pinned-node comparisons remain pending.
 Repeat the assurance checks whenever a deployment's executable changes.
 Full backend acceptance and ABI approval remain open.

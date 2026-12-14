@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: MIT
 //! Local signing checkpoints. Keep the expected commitment in a trusted
 //! store that tracks the latest revision independently of checkpoint bytes.
-use super::{canonical_hash, hash_hex, Authority, Request, Response, Session, MAX_SEAL, MAX_WRITERS};
+use super::{hash_hex, Authority, Request, Response, Session, MAX_SEAL, MAX_WRITERS};
 use anyhow::{ensure, Result};
 use cellscript_artifact_checker::{canonical_bytes, domain_hash_bytes};
 use ckb_types::prelude::*;
 use serde::{Deserialize, Serialize};
 
 pub const CHECKPOINT_PROFILE: &str = "cellscript-signing-checkpoint-v1";
-const REQUEST_DOMAIN: &str = "cellscript-checkpoint-request-v1";
 // Each compact row contains one hex seal, one request hash and a writer
 // index. The envelope contains the profile, session and candidate hashes.
 const MAX_BYTES: usize = 512 + MAX_WRITERS * (2 * MAX_SEAL as usize + 256);
@@ -52,7 +51,7 @@ impl Approval {
     pub(super) fn reconstruct<A: Authority>(self, session: &Session<'_, A>) -> Result<Response> {
         ensure!(self.seal.len() <= 2 * MAX_SEAL as usize, "checkpoint seal exceeds budget");
         let request = session.request(self.writer, &session.candidate)?;
-        ensure!(canonical_hash(REQUEST_DOMAIN, &request)? == self.request, "changed checkpoint request");
+        ensure!(request.commitment()? == self.request, "changed checkpoint request");
         let seal = hex::decode(&self.seal)?;
         ensure!(hex::encode(&seal) == self.seal, "noncanonical checkpoint seal");
         Ok(Response { request, seal })
@@ -115,7 +114,7 @@ impl<A: Authority> Session<'_, A> {
         for response in &self.accepted {
             approvals.push(Approval {
                 writer: response.request.writer,
-                request: canonical_hash(REQUEST_DOMAIN, &response.request)?,
+                request: response.request.commitment()?,
                 seal: hex::encode(&response.seal),
             });
         }

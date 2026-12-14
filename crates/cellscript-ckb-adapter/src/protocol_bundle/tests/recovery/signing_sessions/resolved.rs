@@ -68,7 +68,10 @@ fn two_resolved_approvals_survive_resizing_and_resume_in_either_order() {
     forward.submit(first).unwrap();
     forward.submit(second).unwrap();
     let forward = forward.finish().unwrap();
-    assert_eq!(resumed.finish().unwrap().data().as_slice(), forward.data().as_slice());
+    let resumed = resumed.finish().unwrap();
+    assert_eq!(resumed.receipt(), forward.receipt());
+    let forward = forward.into_transaction();
+    assert_eq!(resumed.transaction().data().as_slice(), forward.data().as_slice());
     assert_eq!(forward.data().as_slice().len(), f.transaction.data().as_slice().len() + 32);
     assert_eq!(forward.witnesses().get(1), f.transaction.witnesses().get(1));
 }

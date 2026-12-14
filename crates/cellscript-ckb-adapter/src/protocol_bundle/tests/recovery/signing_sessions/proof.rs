@@ -175,7 +175,8 @@ fn actual_proof_selects_signer_count_and_changes_each_downstream_message() {
     assert!(long.submit(sign(one.clone())).is_err());
     assert!(short.submit(sign(second.clone())).is_err());
     short.submit(sign(one)).unwrap();
-    short.finish().unwrap();
+    let short = short.finish().unwrap();
+    assert_eq!(short.receipt().selection.as_ref().unwrap().route, 0);
     long.submit(sign(second)).unwrap();
     let saved = long.checkpoint().unwrap();
     assert!(long.finish().is_err());
@@ -186,7 +187,12 @@ fn actual_proof_selects_signer_count_and_changes_each_downstream_message() {
     policy.reject_final.set(true);
     assert!(resumed.finish().is_err());
     policy.reject_final.set(false);
-    start().resume(&complete.bytes, &complete.commitment).unwrap().finish().unwrap();
+    let long = start().resume(&complete.bytes, &complete.commitment).unwrap().finish().unwrap();
+    let selected = long.receipt().selection.as_ref().unwrap();
+    assert_eq!(selected.route, 1);
+    assert_eq!(selected.proof_session, short.receipt().selection.as_ref().unwrap().proof_session);
+    assert_ne!(long.receipt().session, short.receipt().session);
+    assert_ne!(long.receipt().commitment().unwrap(), short.receipt().commitment().unwrap());
 }
 
 #[test]

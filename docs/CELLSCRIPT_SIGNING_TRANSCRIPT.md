@@ -500,10 +500,10 @@ use test keys and synthetic resolved Cells. Run them with
    before asking for permission to reuse specific responses. The application
    must check the old and new transactions and reject unauthorized extensions.
    Request new signatures for remaining writers.
-6. `finish` requires all responses and the application's final verification
-   hook. It returns a transaction without an evidence upgrade. Verify every
-   active Script group against the intended chain, including any legacy
-   verifier, before claiming node acceptance.
+6. Call `finish` after every response has been accepted. Keep the returned
+   [final transaction and receipt](#final-transaction-and-receipt)
+   together. The application must verify every active Script group,
+   including any external verifier. Node execution is a separate step.
 
 Use external construction and explicit verification for opaque signers,
 unreserved writes and unsupported operations. The adapter has no implicit
@@ -537,6 +537,47 @@ never infers the field from a successful WitnessArgs parse.
 A logical `Read::Seal` can depend on a raw writer. It selects only the
 final seal, excluding neighboring bytes. See the
 [raw session tests](../crates/cellscript-ckb-adapter/src/protocol_bundle/tests/recovery/signing_sessions/raw.rs).
+
+### Final transaction and receipt
+
+`Session::finish` and `ProofSession::finish` consume a complete session.
+The adapter resolves the authorized requests again and walks every witness
+from the beginning. It compares each seal to the accepted response, every
+intervening byte to the unsigned payload and both Type fields to their
+original values for Lock writers. It also checks the raw transaction and
+untouched slots. Only after these checks and a successful
+`Authority::verify_final` does the caller receive a `Finalized` value.
+The application supplies that verifier and remains responsible for its
+coverage of all business rules and signatures.
+
+The [receipt](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/finalization.rs)
+uses `cellscript-signing-receipt-v1`. It binds the selected session,
+an optional proof session and route index, the admitted materialization,
+assurance, chain, bundle, raw hash and both full serializations by hash.
+Approvals are ordered by writer even when signatures arrived in a different
+order. Each row contains the original reservation, the actual payload and
+packed transaction offsets, the final length, the seal hash, owner,
+verifier, executable, request commitment, descriptor and predecessor
+commitments. The request commitment uses the checkpoint's request domain.
+The receipt omits signatures and direct messages. Compute
+`receipt.commitment()?` over the ordered receipt under its schema domain.
+Protect this commitment separately if using it for later comparison.
+
+```rust
+let signed = session.finish()?;
+let receipt = signed.receipt();
+let commitment = receipt.commitment()?;
+let dry_run = adapter.dry_run_signing_session(&signed, &materialization)?;
+assert_eq!(dry_run.signed_serialized_transaction_hash, receipt.signed_serialized_transaction_hash);
+```
+
+Both RPC adapters take the original materialization and the opaque
+`Finalized` value. The adapter checks the admitted materialization before
+dispatch and sends only `signed.transaction()`. The result reports aggregate
+cycles for the node's execution. It grants no pool acceptance or commitment.
+Consuming the value with `into_transaction()` extracts the CKB transaction
+for an application-owned handoff. A serialized receipt cannot recreate
+the local value. Ordinary SDK unlockers must still leave frozen slots intact.
 
 ### Resuming a session
 
@@ -815,8 +856,10 @@ The focused case is selected by
 
 ### Resolved Lock writers
 
-Session identity uses `cellscript-signing-session-v7`. Rebuild preparations
-and plans together. Both the writer's `SigningPlan` and the request's
+Session identity uses `cellscript-signing-session-v8`. It includes the
+canonical hash of the admitted materialization under
+`cellscript-signing-materialization-v1`. Rebuild preparations and plans
+together. Both the writer's `SigningPlan` and the request's
 `RequestTranscript` carry a required `kind` and `value`. The two kinds
 are `packed` and `lock`. Responses from earlier sessions cannot be imported.
 

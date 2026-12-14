@@ -73,7 +73,7 @@ fn conditional_import_rebuilds_partial_requests_and_persists_only_the_permitted_
         resumed.submit(sign(resumed.ready().unwrap().remove(0))).unwrap();
         assert_eq!(resumed.progress().unwrap().stage, Stage::AwaitingFinalVerification);
         assert_eq!(resumed.progress().unwrap().candidate, plan.proposed_candidate);
-        let finished = resumed.finish().unwrap();
+        let finished = resumed.finish().unwrap().into_transaction();
         assert_eq!(finished.witnesses().get(0), before.candidate().witnesses().get(0));
         assert_eq!(finished.witnesses().get(1), next.witnesses().get(1));
     }

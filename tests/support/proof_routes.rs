@@ -668,7 +668,23 @@ fn exercise(policy: &Policy<'_>, prep: &Preparation, tx: &TransactionView, input
             assert!(review(changed).is_err());
         }
     }
-    session.finish().unwrap()
+    let signed = session.finish().unwrap();
+    let receipt = signed.receipt();
+    let selected = receipt.selection.as_ref().unwrap();
+    assert_eq!(selected.proof_session, preflight.request().session);
+    assert_eq!(selected.route, usize::from(root == JOINT));
+    assert_eq!(receipt.artifact_assurance, prep.artifact_assurance);
+    assert_eq!(receipt.approvals[0].request, preflight.request().commitment().unwrap());
+    assert_eq!(receipt.approvals.len(), members.len() + 1);
+    assert_eq!(receipt.signed_serialized_transaction_hash, format!("0x{}", hex::encode(after.packed_hash)));
+    let packed = signed.transaction().data();
+    for (i, row) in receipt.approvals.iter().enumerate() {
+        let offset = row.packed_offset as usize;
+        let bytes = &packed.as_slice()[offset..offset + row.length as usize];
+        assert_eq!(row.writer, i);
+        assert_eq!(row.seal_hash, format!("0x{}", hex::encode(hash(bytes))));
+    }
+    signed.into_transaction()
 }
 
 fn admit([elf, metadata, record, map]: [&[u8]; 4]) -> Arc<Program> {

@@ -21,8 +21,10 @@ pub use checkpoint::{Checkpoint, Progress, Stage, WriterStage, CHECKPOINT_PROFIL
 pub mod coverage;
 pub mod cpc;
 mod extension;
+mod finalization;
 mod import;
 pub use extension::{RetainedSegment, SegmentExtensionPlan};
+pub use finalization::{Finalized, RouteSelection, SealReceipt, SigningReceipt, RECEIPT_PROFILE};
 pub use import::{ApprovalStatus, ExtensionPlan, WriterReview};
 mod lock;
 mod proof;
@@ -37,7 +39,7 @@ pub use raw::raw_seal_schema;
 mod reads;
 pub use reads::{Read, Transcript};
 
-pub const SESSION_PROFILE: &str = "cellscript-signing-session-v7";
+pub const SESSION_PROFILE: &str = "cellscript-signing-session-v8";
 
 /// A packed byte program or a checker-defined projection of the resolved transaction.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,6 +110,11 @@ pub struct Request {
 }
 
 impl Request {
+    /// Commit the complete tagged request, including direct messages.
+    pub fn commitment(&self) -> Result<String> {
+        Ok(canonical_hash("cellscript-checkpoint-request-v1", self)?)
+    }
+
     pub fn packed_transcript(&self) -> Result<&SigningTranscript> {
         match &self.transcript {
             RequestTranscript::Packed(value) => Ok(value),
@@ -325,7 +332,13 @@ impl<'a, A: Authority> Session<'a, A> {
         authority.authorize(preparation, unsigned, &writers)?;
         let id = canonical_hash(
             SESSION_PROFILE,
-            &(PROFILE, cellscript_artifact_checker::transcript::resolved::PROFILE, preparation, &writers),
+            &(
+                PROFILE,
+                cellscript_artifact_checker::transcript::resolved::PROFILE,
+                preparation,
+                &preparation.signing_materialization,
+                &writers,
+            ),
         )?;
         Ok(Self {
             authority,
@@ -466,15 +479,8 @@ impl<'a, A: Authority> Session<'a, A> {
         Ok(())
     }
 
-    /// Return only a transaction. The application must independently verify
-    /// all active Script groups and establish its own chain evidence.
-    pub fn finish(self) -> Result<TransactionView> {
-        ensure!(self.accepted.len() == self.writers.len(), "partial signing session");
-        self.authority.authorize(self.preparation, self.unsigned, &self.writers)?;
-        for r in &self.accepted {
-            self.recheck(&self.candidate, r)?;
-        }
-        self.authority.verify_final(self.preparation, &self.candidate)?;
-        Ok(self.candidate)
+    /// Final application verification and a layout receipt for these exact bytes.
+    pub fn finish(self) -> Result<Finalized> {
+        self.finalize(None)
     }
 }

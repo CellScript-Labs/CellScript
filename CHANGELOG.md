@@ -63,6 +63,12 @@ read, or compare a digest prefix after proving Type Script presence.
 The compiler folds literal width guards across short-circuit comparisons
 while retaining earlier reads and the original failure exits.
 
+[Signing session v8](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#final-transaction-and-receipt)
+binds the admitted materialization. Both Rust session types return
+`Finalized` from `finish`. The receipt records actual seal offsets and
+request commitments. The node dry-run accepts this local value directly.
+Rebuild sessions and checkpoints together.
+
 [Signing extension reviews](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#reviewing-an-extension)
 show the approvals that can be reused and the reasons other writers must
 sign again. The Rust adapter requires a fresh review and an explicit

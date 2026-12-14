@@ -109,6 +109,9 @@ pub struct ProtocolBundleDeploymentLineCellExpectation {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProtocolBundleMaterializationEvidence {
+    // Captured from the report projection before exposing any public fields.
+    #[serde(skip)]
+    signing_materialization: String,
     // Private projection of the bundle hash preimage. Never accept these
     // identities from a serialized preparation or a wallet response.
     #[serde(skip)]
@@ -262,6 +265,10 @@ pub struct ProtocolBundleDependencyResolutionEvidence {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProtocolBundleReadyToSignEvidence {
+    /// Freeze the admitted groups, exact roles and chain alongside the
+    /// unsigned bytes for transcript signing and subsequent node execution.
+    #[serde(skip)]
+    signing_materialization: String,
     /// Input commitments retained from the exact materialization for resolved signing.
     #[serde(skip)]
     signing_inputs: Vec<ProtocolBundleLiveInputExpectation>,
@@ -673,35 +680,35 @@ fn materialize_bundle_report(
     let code_cell_dep_expectations = resolve_code_cell_dep_expectations(&bundle)?;
     let deployment_line_cell_expectations = resolve_deployment_line_admission_expectations(&bundle, &code_cell_dep_expectations)?;
 
-    Ok((
-        tx,
-        ProtocolBundleMaterializationEvidence {
-            signing_builders: signing::builder_bindings(&report.bundle_hash, &bundle, &script_groups)?,
-            frozen_witness_indexes,
-            exact_role_selections,
-            schema: PROTOCOL_BUNDLE_MATERIALIZATION_SCHEMA,
-            state: "MaterializedProtocolBundleTx",
-            artifact_assurance: if compiled { "compiled-source" } else { "independent" },
-            bundle_hash: report.bundle_hash,
-            network_chain_id: bundle.network.chain_id,
-            network_genesis_hash: bundle.network.genesis_hash,
-            raw_transaction_hash,
-            serialized_transaction_hash,
-            serialized_transaction_size_bytes: serialized.len(),
-            input_capacity_shannons: capacities.input,
-            output_capacity_shannons: capacities.output,
-            occupied_output_capacity_shannons: capacities.occupied_output,
-            fee_shannons: capacities.fee,
-            capacity_source: "bundle-skeleton-not-live-resolved",
-            live_input_expectations: capacities.live_input_expectations,
-            code_cell_dep_expectations,
-            deployment_line_cell_expectations,
-            transaction_serialization: "verified",
-            script_groups,
-            ckb_vm_execution: "not-executed",
-            chain_evidence: "not-executed",
-        },
-    ))
+    let mut materialization = ProtocolBundleMaterializationEvidence {
+        signing_materialization: String::new(),
+        signing_builders: signing::builder_bindings(&report.bundle_hash, &bundle, &script_groups)?,
+        frozen_witness_indexes,
+        exact_role_selections,
+        schema: PROTOCOL_BUNDLE_MATERIALIZATION_SCHEMA,
+        state: "MaterializedProtocolBundleTx",
+        artifact_assurance: if compiled { "compiled-source" } else { "independent" },
+        bundle_hash: report.bundle_hash,
+        network_chain_id: bundle.network.chain_id,
+        network_genesis_hash: bundle.network.genesis_hash,
+        raw_transaction_hash,
+        serialized_transaction_hash,
+        serialized_transaction_size_bytes: serialized.len(),
+        input_capacity_shannons: capacities.input,
+        output_capacity_shannons: capacities.output,
+        occupied_output_capacity_shannons: capacities.occupied_output,
+        fee_shannons: capacities.fee,
+        capacity_source: "bundle-skeleton-not-live-resolved",
+        live_input_expectations: capacities.live_input_expectations,
+        code_cell_dep_expectations,
+        deployment_line_cell_expectations,
+        transaction_serialization: "verified",
+        script_groups,
+        ckb_vm_execution: "not-executed",
+        chain_evidence: "not-executed",
+    };
+    materialization.signing_materialization = signing_materialization_hash(&materialization)?;
+    Ok((tx, materialization))
 }
 
 /// Recheck selection/root, participant and complete builder bytes after the
@@ -1202,6 +1209,10 @@ pub fn protocol_bundle_dependency_resolution_evidence(
     })
 }
 
+fn signing_materialization_hash(materialization: &ProtocolBundleMaterializationEvidence) -> Result<String> {
+    Ok(canonical_hash("cellscript-signing-materialization-v1", materialization)?)
+}
+
 /// Advance an exact transaction to the adapter-owned signing boundary only
 /// after live inputs and artifact code dependencies have both been verified.
 pub fn protocol_bundle_ready_to_sign_evidence(
@@ -1213,7 +1224,11 @@ pub fn protocol_bundle_ready_to_sign_evidence(
     validate_materialized_transaction(tx, materialization, "signing preparation")?;
     validate_live_resolution_binding(materialization, live_resolution)?;
     validate_dependency_resolution_binding(materialization, dependency_resolution)?;
+    if signing_materialization_hash(materialization)? != materialization.signing_materialization {
+        bail!("ProtocolBundle signing materialization changed after admission");
+    }
     Ok(ProtocolBundleReadyToSignEvidence {
+        signing_materialization: materialization.signing_materialization.clone(),
         signing_inputs: materialization.live_input_expectations.clone(),
         signing_builders: materialization.signing_builders.clone(),
         frozen_witness_indexes: materialization.frozen_witness_indexes.clone(),
@@ -1305,13 +1320,29 @@ pub fn protocol_bundle_signed_dry_run_evidence(
     estimate: &EstimateCycles,
 ) -> Result<ProtocolBundleSignedDryRunEvidence> {
     validate_signed_transaction(signed_tx, materialization, signing, "signed dry-run")?;
+    signed_group_execution(
+        materialization,
+        &signing.signed_serialized_transaction_hash,
+        signing.signed_serialized_transaction_size_bytes,
+        estimate,
+    )
+}
+
+// Only the aggregate execution is common to SDK unlockers and authorized
+// transcript edits. Each caller validates its own signing boundary first.
+fn signed_group_execution(
+    materialization: &ProtocolBundleMaterializationEvidence,
+    signed_hash: &str,
+    signed_size: usize,
+    estimate: &EstimateCycles,
+) -> Result<ProtocolBundleSignedDryRunEvidence> {
     let mut groups = Vec::with_capacity(materialization.script_groups.len());
     for group in &materialization.script_groups {
         groups.push(ProtocolBundleGroupDryRunEvidence {
             artifact: group.artifact.clone(),
             script_role: group.script_role.clone(),
             script_hash: group.script_hash.clone(),
-            transaction_bytes_hash: signing.signed_serialized_transaction_hash.clone(),
+            transaction_bytes_hash: signed_hash.to_owned(),
             acceptance: if group.direct_script_group {
                 "accepted-by-signed-aggregate-estimate-cycles".to_string()
             } else {
@@ -1328,8 +1359,8 @@ pub fn protocol_bundle_signed_dry_run_evidence(
         state: "SignedDryRunProtocolBundleTx",
         bundle_hash: materialization.bundle_hash.clone(),
         raw_transaction_hash: materialization.raw_transaction_hash.clone(),
-        signed_serialized_transaction_hash: signing.signed_serialized_transaction_hash.clone(),
-        signed_serialized_transaction_size_bytes: signing.signed_serialized_transaction_size_bytes,
+        signed_serialized_transaction_hash: signed_hash.to_owned(),
+        signed_serialized_transaction_size_bytes: signed_size,
         aggregate_cycles: estimate.cycles.value(),
         groups,
         ckb_vm_execution: "accepted-by-node-estimate-cycles",

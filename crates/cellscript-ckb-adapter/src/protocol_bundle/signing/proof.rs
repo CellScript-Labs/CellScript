@@ -201,9 +201,9 @@ impl<'a, A: ProofAuthority> ProofSession<'a, A> {
         Ok(self)
     }
 
-    pub fn finish(mut self) -> Result<TransactionView> {
+    pub fn finish(mut self) -> Result<super::Finalized> {
         let index = self.selected.context("missing signing proof")?;
         ensure!(self.ready()?.is_empty(), "incomplete proof route");
-        self.routes.swap_remove(index).finish()
+        self.routes.swap_remove(index).finalize(Some(index))
     }
 }
