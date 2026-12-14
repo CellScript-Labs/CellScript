@@ -1547,6 +1547,14 @@ establish this capability. Regression owners include `lock_artifacts`,
 Their VM and machine checks apply to the native compiler. The browser
 summary does not certify machine execution.
 
+The website step in CI runs the distributed WASM through all three metadata
+entry points using the native quote, batch schema and syntax fixtures.
+It checks wide results, mapped failures, record kinds and encoded field
+widths, including rejection of dynamic encodings and incomplete matches.
+The release rebuild must leave both `website/public/wasm` and
+`website/src/data/compiler-artifact.json` clean. The worker uses the latter
+to address the bundle by its content hash.
+
 The 0.40 editor and playground must use authoring-v17 snippets and reject a compiler
 with a different source contract. This does not claim target execution,
 publication, deployment or production acceptance. Component builds and focused

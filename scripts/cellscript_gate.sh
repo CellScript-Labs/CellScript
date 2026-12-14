@@ -392,6 +392,7 @@ check_release_source_identity() {
 
 run_website_build_check() {
     require_cmd npm
+    run node tests/support/browser_authoring.mjs
 
     if [[ ! -d website/node_modules ]]; then
         run npm --prefix website ci
@@ -559,9 +560,11 @@ run_zk_child_research_check() {
 check_wasm_release_bundle() {
     require_cmd docker
     run website/scripts/build-wasm.sh
-    if ! git -C website diff --quiet -- public/wasm; then
-        printf 'website WASM bundle is stale; rebuild and commit website/public/wasm before release\n' >&2
-        git -C website status --short -- public/wasm >&2
+    local bundle_status
+    bundle_status="$(git -C website status --porcelain --untracked-files=all -- public/wasm src/data/compiler-artifact.json)"
+    if [[ -n "$bundle_status" ]]; then
+        printf 'website WASM bundle or identity is stale; commit both generated outputs before release\n' >&2
+        printf '%s\n' "$bundle_status" >&2
         exit 1
     fi
 }

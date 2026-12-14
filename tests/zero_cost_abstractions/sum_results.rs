@@ -337,37 +337,20 @@ fn linked_quantity_quotes_distinguish_rejection_from_zero_liquidity() {
 #[test]
 fn quantity_require_let_checks_the_entire_wide_value() {
     let mut flat = None;
-    for (tagged, definition, binding) in [
-        (
-            false,
-            "struct QuantityQuote has fixed, serializable { accepted: bool, value: u128, }
+    let control = "module quote_check;
+        error QuoteError { Rejected = 91, }
+        struct QuantityQuote has fixed, serializable { accepted: bool, value: u128, }
         fn quote(amount: u128, ok: bool) -> QuantityQuote {
             if !ok { return new QuantityQuote { accepted: false, value: 0, }; }
             return new QuantityQuote { accepted: true, value: amount, };
-        }",
-            "let result = quote(amount, ok);
-         require result.accepted else QuoteError::Rejected;
-         let price = result.value;",
-        ),
-        (
-            true,
-            "enum QuantityQuote has fixed, serializable { Rejected, Accepted(u128), }
-        fn quote(amount: u128, ok: bool) -> QuantityQuote {
-            if !ok { return QuantityQuote::Rejected; }
-            return QuantityQuote::Accepted(amount);
-        }",
-            "require let QuantityQuote::Accepted(price) = quote(amount, ok) else QuoteError::Rejected;",
-        ),
-    ] {
-        let source = format!(
-            "module quote_check;
-            error QuoteError {{ Rejected = 91, }}
-            {definition}
-            pub action verify(witness amount: u128, witness ok: bool, witness expected: u128) {{
-                {binding}
-                require price == expected;
-            }}"
-        );
+        }
+        pub action verify(witness amount: u128, witness ok: bool, witness expected: u128) {
+            let result = quote(amount, ok);
+            require result.accepted else QuoteError::Rejected;
+            let price = result.value;
+            require price == expected;
+        }";
+    for (tagged, source) in [(false, control), (true, include_str!("../support/quantity_quote.cell"))] {
         let inputs = [
             (0, true, 0, 0),
             (u128::MAX, true, u128::MAX, 0),
@@ -381,7 +364,7 @@ fn quantity_require_let_checks_the_entire_wide_value() {
         });
         for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
             let result = compile_with_executable_surface_policy(
-                &source,
+                source,
                 CompileOptions { target: Some("riscv64-elf".into()), source_contracts: true, diagnostics, ..Default::default() },
                 ExecutableSurfacePolicy::DenyFailClosed,
             )

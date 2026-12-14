@@ -1,0 +1,20 @@
+module quote_check;
+
+error QuoteError { Rejected = 91, }
+
+enum QuantityQuote has fixed, serializable {
+    Rejected,
+    Accepted(u128),
+}
+
+fn quote(amount: u128, ok: bool) -> QuantityQuote {
+    if !ok {
+        return QuantityQuote::Rejected;
+    }
+    return QuantityQuote::Accepted(amount);
+}
+
+pub action verify(witness amount: u128, witness ok: bool, witness expected: u128) {
+    require let QuantityQuote::Accepted(price) = quote(amount, ok) else QuoteError::Rejected;
+    require price == expected;
+}
