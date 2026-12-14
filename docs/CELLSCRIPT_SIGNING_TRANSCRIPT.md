@@ -1266,6 +1266,21 @@ is JSON serializable. Restore it only alongside independently checked
 inputs and policy. Each call rebuilds the request IDs, rechecks every
 submitted proof and returns the missing requests in approval order.
 
+Every stage also exposes `steps` in writer order and `progress` for the
+current response set. Each step lists its direct `predecessors`, earliest
+`wave` and `input_bytes` interval before hashing. The wallet counts both
+u64 length words and every framed proof. The policy counts its 32-byte
+identity and the raw transaction. Admission reserves space for every
+possible expansion before any shrinking approval arrives.
+
+`progress.candidate` commits to the entire packed transaction with
+verified proofs in their original writer order. Missing approvals retain
+their initial zero reservations. `progress.writers` shows which writers
+are ready, waiting or accepted. The assembled state still reports
+`awaiting-final-verification`. The generated wallet can compare these
+fields with the native schedule. The native session identifier depends
+on the admitted preparation and is separate from wallet request IDs.
+
 - `policy` exposes the missing independent member requests. Responses
   may arrive in either order, including for two different variable widths.
 - `wallet` exposes the last writer after the SDK has framed every proof

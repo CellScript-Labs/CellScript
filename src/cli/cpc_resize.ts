@@ -63,11 +63,11 @@ function cpcResizeTrial(source: CpcResizeSource, requested: readonly number[]) {
     cpcCheck(bytes.length + cell.output.length + cell.data.length <= cpcByteLimit, "oversized partial layout");
     return cpcCommitment(bytes);
   }
-  const priorCandidate = prior.stage === "assembled" ? cpcCommitment(prior.packed) : candidate(widths, () => true);
+  const priorCandidate = prior.progress.candidate;
   const maximalCandidate = candidate(next, i => writers[i].status === "eligible");
   const review = {mode, context, policy, digest, descriptor, priorStage: prior.stage,
     original: cpcCommitment(tx), proposed: cpcCommitment(packed), priorCandidate, maximalCandidate, writers, wallet};
-  return {review, packed, layout, received, target, resume, candidate};
+  return {review, packed, layout, received, target, resume};
 }
 
 /** Compare the original reservations with the requested widths. The review
@@ -96,7 +96,7 @@ export function resizeCpcSigning(
   source: CpcResizeSource, widths: readonly number[], reviewed: CpcResizeReview,
   permit: (review: CpcResizeReview) => readonly number[]
 ) {
-  const {review, packed, layout, received, target, resume, candidate} = cpcResizeTrial(source, widths);
+  const {review, packed, layout, received, target, resume} = cpcResizeTrial(source, widths);
   cpcCheck(cpcSameReview(review, reviewed), "stale reservation review");
   const selected = permit(structuredClone(review));
   cpcCheck(Array.isArray(selected) && selected.length <= review.writers.length, "invalid approval selection");
@@ -114,6 +114,6 @@ export function resizeCpcSigning(
     responses.push({writer, request: id, proof: previous.proof});
   }
   const state = resume(responses);
-  const importedCandidate = candidate(layout.widths, i => keep.has(i));
+  const importedCandidate = state.progress.candidate;
   return {packed, layout, responses, state, importedCandidate};
 }

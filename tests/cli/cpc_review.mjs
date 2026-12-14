@@ -107,23 +107,42 @@ const verify = (req, bytes) => {
 const stage = (responses=[], check=verify, tx=proposalTx, settings=layout, deployment=trust) =>
   prepareCpcSigning(tx, spent, deployment, decode, settings, responses, check)
 const response = ({writer, id}) => ({writer, request:id, proof:hex(rawProofs[writer])})
+const packedHash = bytes => hex(reviewSigningMessage(bytes, {
+  mode:{kind:'blake2b256',personalization:[...Buffer.from('ckb-default-hash')]},
+  parts:[{frame:'raw',span:{offset:0,length:bytes.length}}],prefix:[],suffix:[]
+}).message.digest)
+const policyLength = 32 + raw.length
+const walletBase = 32 + 8 + walletHead(walletSeal).length + 8 + table(vec(empty),empty,empty).length
+const expectedSteps = [
+  ...[0,1].map(() => ({predecessors:[], wave:0, input_bytes:{minimum:policyLength, maximum:policyLength}})),
+  {predecessors:[0,1], wave:1, input_bytes:{minimum:walletBase+7, maximum:walletBase+9}}
+]
+function progress(state, bytes, stage, writers) {
+  assert.deepEqual(state.steps, expectedSteps)
+  assert.deepEqual(state.progress, {candidate:packedHash(bytes), stage, writers})
+}
 const initial = stage()
+progress(initial,proposalTx,'unsigned',['ready','ready','waiting'])
 assert.equal(initial.stage, 'policy')
 assert.deepEqual(initial.pending.map(p => p.writer), [0,1])
 const [first, second] = initial.pending.map(response)
 assert.notEqual(first.request, second.request)
 assert.equal(initial.packed, undefined)
 const partial = stage([second])
+progress(partial,candidate(Buffer.of(0,1,0,0,0,3)),'partially-authorized',['ready','accepted','waiting'])
+progress(stage([first]),candidate(Buffer.of(1,2,0)),'partially-authorized',['accepted','ready','waiting'])
 assert.deepEqual(partial.pending, [initial.pending[0]])
 assert.equal(partial.packed, undefined)
 const saved = JSON.stringify([second, first])
 const wallet = stage(JSON.parse(saved))
+progress(wallet,candidate(proofs),'partially-authorized',['accepted','accepted','ready'])
 assert.equal(wallet.stage, 'wallet')
 assert.deepEqual(wallet.review, result)
 assert.equal(wallet.packed, undefined)
 assert.deepEqual(wallet, stage([first, second]))
 const [last] = wallet.pending.map(response)
 const complete = stage([second, first, last])
+progress(complete,candidate(proofs,walletSeal),'awaiting-final-verification',['accepted','accepted','accepted'])
 assert.equal(complete.stage, 'assembled')
 assert.deepEqual(complete.pending, [])
 assert.deepEqual(Buffer.from(complete.packed), candidate(proofs, walletSeal))
@@ -158,6 +177,17 @@ const changed = stage([first,alternate,response(shifted.pending[0])], () => true
 assert.deepEqual(Buffer.from(changed.packed), candidate(Buffer.of(1,2,3,0,0,0,3,4,5), walletSeal))
 assert.deepEqual(proposalTx, original)
 assert.deepEqual(wallet, stage(JSON.parse(saved)))
+// Writer zero must shrink by six bytes. Writer one can grow by six.
+// Final size fits, but accepting writer one first would exceed the budget
+// by a single byte. The initial review must reject before any signer runs.
+{
+  const head = length => table(vec(Buffer.alloc(65)),vec(Buffer.alloc(length)),empty)
+  const large = length => table(raw,table(vec(head(length)),vec(table(vec(Buffer.alloc(9)),empty,empty))))
+  const budget = 16 * 1024 * 1024 - spent.output.length - spent.data.length
+  const packed = large(budget - large(0).length - 5)
+  assert.equal(packed.length + 5,budget)
+  assert.throws(() => stage([],verify,packed,{walletLockHash,widths:[8,1]}),/oversized partial proof layout/)
+}
 const badHead = table(vec(Buffer.alloc(65)), Buffer.of(1), empty)
 assert.throws(() => stage([], verify, table(raw,table(vec(badHead),vec(table(vec(Buffer.alloc(2)),empty,empty))))), /vector|truncated/)
 const alteredHead = table(vec(Buffer.alloc(65)), vec(empty), empty)
@@ -178,6 +208,7 @@ assert.deepEqual(preview.writers.map(w => w.before), [{offset:0,length:1},{offse
 assert.deepEqual(preview.writers.map(w => w.after), [{offset:0,length:1},{offset:1,length:7}])
 assert.notEqual(preview.original,preview.proposed)
 assert.equal(preview.digest,initial.review.digest)
+assert.equal(preview.priorCandidate,wallet.progress.candidate)
 assert.throws(() => previewCpcResize({...source,verify:req=>req.writer!==1},wider),/proof rejected for writer 1/)
 assert.throws(() => previewCpcResize({...source,responses:[first,{...second,request:first.request}]},wider),/stale request/)
 for (const widths of [[1,1], [1], [1,2,3], [1,0], [1,65537], [2,NaN], [2,1.5]]) {
@@ -199,6 +230,9 @@ assert.notEqual(resumed.responses[0].request,first.request)
 assert.equal(resumed.responses[0].proof,first.proof)
 const again = responses => stage(responses,verify,resumed.packed,resumed.layout)
 assert.deepEqual(again(resumed.responses),resumed.state)
+assert.equal(resumed.importedCandidate,resumed.state.progress.candidate)
+progress(resumed.state,candidate(Buffer.concat([rawProofs[0],Buffer.alloc(7)])),
+  'partially-authorized',['accepted','ready','waiting'])
 assert.throws(()=>again([first]),/stale request/)
 assert.throws(()=>again([...resumed.responses,second]),/stale request/)
 const refreshed = [...resumed.responses,response(resumed.state.pending[0])]
