@@ -783,16 +783,19 @@ use synthetic admission and inclusion responses. They cover a changed
 preparation, failed persistence, a lost reply, a second attempted send,
 same-hash witness substitution, a changed inclusion and an unchanged raw
 SDK slot. These cases and both Finance node recovery paths await execution.
-The [Co-Build recorder and independent comparison](https://github.com/CellScript-Labs/cellscript-cobuild/tree/ed9864e0b7d19ef05dbd36d675ad34ecfd4a30dd/research/verifier-exits-v17)
-pin compiler `2eb82d63`. They target the original CPC Type, two assurance
+The [Co-Build recorder and independent comparison](https://github.com/CellScript-Labs/cellscript-cobuild/tree/ddeec0d5c21c106ab572a83710f23e2a8124fad0/research/verifier-exits-v17)
+pin compiler `abdcfcf1`. They target the original CPC Type, two assurance
 modes, compact and full placeholders, and the extended rotation. Each
 deployment must account for 22 signed layouts. The comparison separates
 the ECDSA length prefix from the bytes delivered to its verifier.
-For each preflight and signed run, the [process observer](https://github.com/CellScript-Labs/cellscript-cobuild/blob/ed9864e0b7d19ef05dbd36d675ad34ecfd4a30dd/research/verifier-exits-v17/status.rs)
+For each preflight and signed run, the [process observer](https://github.com/CellScript-Labs/cellscript-cobuild/blob/ddeec0d5c21c106ab572a83710f23e2a8124fad0/research/verifier-exits-v17/status.rs)
 matches the resolved program, caller argument strings, loader inputs,
 SPAWN process ID and WAIT result against the child events. The
-[SDK comparison](https://github.com/CellScript-Labs/cellscript-cobuild/blob/ed9864e0b7d19ef05dbd36d675ad34ecfd4a30dd/research/verifier-exits-v17/status.mjs)
-recomputes the four inputs from the candidate and policy. Each rejected
+[SDK comparison](https://github.com/CellScript-Labs/cellscript-cobuild/blob/ddeec0d5c21c106ab572a83710f23e2a8124fad0/research/verifier-exits-v17/status.mjs)
+recomputes the four inputs from the candidate and policy. Both SDKs
+select the Lock of physical witness one within a 408-byte maximum.
+The CKB reader and the independent table decoder check the selection
+and the proof positions within the packed transaction. Each rejected
 preflight must stop after the first rejected proof. The comparison
 distinguishes the child exit 1, the protocol exit 48 and the separate
 SDK controls for transport failure.
@@ -810,14 +813,14 @@ repeated writer or changed last signature must preserve the initial
 checkpoint. After successful replay the restored candidate must produce
 the same wallet request, signed bytes and receipt as sequential signing.
 The node driver uses that restored result. Execution is pending.
-The [fresh local driver](https://github.com/CellScript-Labs/cellscript-cobuild/blob/ed9864e0b7d19ef05dbd36d675ad34ecfd4a30dd/research/verifier-exits-v17/node.rs)
+The [fresh local driver](https://github.com/CellScript-Labs/cellscript-cobuild/blob/ddeec0d5c21c106ab572a83710f23e2a8124fad0/research/verifier-exits-v17/node.rs)
 requires an aggregate estimate and a pool response for every layout.
 Only the independent full reservation advances to submission for each
 of the five operations. The adapter must observe the same inclusion and
 transaction index as the original driver, which also checks the witnesses,
 live outputs and consumed inputs.
 
-The [CPC recovery driver](https://github.com/CellScript-Labs/cellscript-cobuild/blob/ed9864e0b7d19ef05dbd36d675ad34ecfd4a30dd/research/verifier-exits-v17/restart.rs)
+The [CPC recovery driver](https://github.com/CellScript-Labs/cellscript-cobuild/blob/ddeec0d5c21c106ab572a83710f23e2a8124fad0/research/verifier-exits-v17/restart.rs)
 persists both packed transactions and the v2 signing identity before
 submission. After confirmation it reopens the files in the same process.
 The observer must reject the original placeholders under the same raw

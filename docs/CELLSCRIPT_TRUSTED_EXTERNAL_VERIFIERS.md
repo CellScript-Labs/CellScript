@@ -164,11 +164,13 @@ with the selected transaction and process trace for those observations.
 The [paired SDK cases](../tests/support/verifier_status.rs) use synthetic
 events to isolate the transport contract.
 
-Two replay drivers pin [compiler 2eb82d63](https://github.com/CellScript-Labs/CellScript/commit/2eb82d63b0e94ea59790f4f1842694b1411f2875).
-The [Force Bridge comparison](https://github.com/CellScript-Labs/cellscript-force-bridge-eth/tree/c4252baa89c942dfce151c1ae730f67bfcb2dfb8/research/checked-bytes-v17)
+Two replay drivers pin [compiler abdcfcf1](https://github.com/CellScript-Labs/CellScript/commit/abdcfcf1d2957e16a12666caa4028e13a5375bd9).
+The [Force Bridge comparison](https://github.com/CellScript-Labs/cellscript-force-bridge-eth/tree/f8d04acc8807e679bfeeb93cb4f02494d58bfa68/research/checked-bytes-v17)
 checks that the upstream witness reader gets zero arguments and keeps
-the instrumented run separate from the cost measurement. The
-[CPC comparison](https://github.com/CellScript-Labs/cellscript-cobuild/tree/ed9864e0b7d19ef05dbd36d675ad34ecfd4a30dd/research/verifier-exits-v17)
+the instrumented run separate from the cost measurement. It compares
+the four bounded witness selections with the transaction from that
+measurement, including an absent field and a present empty field. The
+[CPC comparison](https://github.com/CellScript-Labs/cellscript-cobuild/tree/ddeec0d5c21c106ab572a83710f23e2a8124fad0/research/verifier-exits-v17)
 reconstructs the four arguments from policy members and packed candidates.
 Both require paired process and WAIT observations. Execution is pending.
 
