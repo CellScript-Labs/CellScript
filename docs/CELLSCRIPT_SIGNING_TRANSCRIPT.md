@@ -432,14 +432,27 @@ To compare an SDK request with one concrete execution in Rust, use
    and resolved inputs. Compare the returned descriptor and digest to
    the request. Independently verify the Script exit and final transaction.
 
-The observer checks actual vector widths and contents, frame tags,
-personalization including its length, ordered positions, helper status
-and returned digest. An observation error invalidates the entire capture.
-Empty observations and unfinished calls reject. Each capture allows
-1 to 64 calls, up to 16 MiB of packed transaction bytes, and an aggregate
-64 MiB of replayed spans and raw projection inputs. Local components
-retain their individual limits. The VM must also have a cycle limit.
-These checks add no guest instructions or witness fields.
+The observer checks vector widths and contents, frame tags, the exact
+personalization length and bytes, ordered positions, helper status and
+returned digest. It also checks the guest's `LOAD_TRANSACTION` calls
+between each helper entry and return. A gather must probe the size first.
+Prefix bytes and length frames occupy space in each 128-byte BLAKE2b
+block. The checker uses the remaining space to predict how each packed
+span splits across calls. An empty framed span consumes its length field
+and requires no payload read. The raw projection reads a 48-byte header,
+then streams from the header dependencies up to the witness boundary
+after a locally constructed 36-byte prefix.
+
+At each syscall the observer checks the offset and requested length.
+At the very next instruction it checks the status, available length and
+bytes in guest memory against the captured transaction. Every invocation
+reports `transaction_reads` including probes and `transaction_bytes` including
+repeated reads. Missing or extra reads, an unfinished call or an observation
+error invalidate the capture. Each capture allows 1 to 64 calls and stores
+up to 16 MiB of packed transaction bytes. Separate 64 MiB limits apply to
+observed reads and to replayed spans plus raw projection inputs. Local
+components retain their individual limits. The VM must also have a cycle
+limit. These checks add no guest instructions or witness fields.
 
 The [branch and loop tests](../tests/structured_vectors/signing_execution.rs)
 compare the stepped VM with the ordinary group verifier and a separate

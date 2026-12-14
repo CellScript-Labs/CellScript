@@ -29,7 +29,7 @@ pub action verify(witness mode: u64, witness expected: Hash) {
         }
     } else {
         require ckb::transaction_blake2b_personalized(
-            [(16, 4, "u32-le"), (0, 0, "u64-le")], b"P", b"S", b"lane",
+            [(16, 130, "u32-le"), (0, 0, "u64-le"), (16, 4, "u64-le")], b"P", b"S", b"lane",
         ) == expected;
     }
 }
@@ -68,9 +68,12 @@ fn mode_of(op: &Operation) -> u64 {
 
 fn message(mode: u64, offset: u32) -> SigningTranscript {
     let frame = if mode == 3 { Frame::U32Le } else { Frame::Raw };
-    let mut parts = vec![Part { span: Span { offset: 16, length: 4 }, frame }];
+    let mut parts = vec![Part { span: Span { offset: 16, length: if mode == 3 { 130 } else { 4 } }, frame }];
     if mode != 1 {
         parts.push(Part { span: Span { offset, length: 0 }, frame: if mode == 3 { Frame::U64Le } else { Frame::Raw } });
+    }
+    if mode == 3 {
+        parts.push(Part { span: Span { offset: 16, length: 4 }, frame: Frame::U64Le });
     }
     let personalization = if mode == 1 { b"ckb-default-hash".to_vec() } else { b"lane".to_vec() };
     SigningTranscript { mode: Mode::Blake2b256 { personalization }, prefix: b"P".to_vec(), suffix: b"S".to_vec(), parts }
@@ -85,12 +88,12 @@ fn reference(mode: u64, tx: &ckb_testtool::ckb_types::core::TransactionView) -> 
     let mut state = blake2b_simd::Params::new().hash_length(32).personal(domain).to_state();
     state.update(b"P");
     if mode == 3 {
-        state.update(&4u32.to_le_bytes());
+        state.update(&130u32.to_le_bytes());
+        state.update(&tx.data().as_slice()[16..146]);
+        state.update(&0u64.to_le_bytes());
+        state.update(&4u64.to_le_bytes());
     }
     state.update(&tx.data().as_slice()[16..20]);
-    if mode == 3 {
-        state.update(&0u64.to_le_bytes());
-    }
     state.update(b"S");
     state.finalize().as_bytes().try_into().unwrap()
 }
@@ -105,6 +108,14 @@ enum Case {
     AnotherTransaction,
     WrongDigest,
     TooMany,
+    WrongOffset,
+    WrongSyscall,
+    WrongSize,
+    WrongRemaining,
+    WrongBytes,
+    BadStatus,
+    MissingRead,
+    MissingReply,
 }
 
 fn check_path(result: &cellscript::CompileResult, program: &Arc<Program>, mode: u64, case: Case) {
@@ -127,18 +138,54 @@ fn check_path(result: &cellscript::CompileResult, program: &Arc<Program>, mode: 
             let capture = Rc::new(RefCell::new(program.capture(&result.artifact_bytes, &packed, limit).unwrap()));
             let observer = capture.clone();
             let resume = program.locations()[site].resume;
+            // Change only what the independent observer sees. The real
+            // transaction, VM result and returned digest stay identical.
+            let mut reply = None;
             let trace = cost_trace::with_root_observer(
                 Box::new(move |vm, pc| {
-                    let regs: [u64; 32] = vm.registers().try_into().unwrap();
+                    let mut regs: [u64; 32] = vm.registers().try_into().unwrap();
+                    let returned = reply.take();
+                    if returned.is_some() {
+                        match case {
+                            Case::MissingReply => return,
+                            Case::BadStatus => regs[10] = 1,
+                            _ => {}
+                        }
+                    }
+                    let request = regs[17] == 2051
+                        && regs[12] == 16
+                        && vm.memory_mut().load_bytes(pc, 4).unwrap().as_ref() == 0x73u32.to_le_bytes();
+                    if request {
+                        reply = Some((regs[10], regs[11]));
+                        match case {
+                            Case::MissingRead => return,
+                            Case::WrongSyscall => regs[17] = 2074,
+                            Case::WrongOffset => regs[12] += 1,
+                            _ => {}
+                        }
+                    }
                     let ok = observer.borrow_mut().step(pc, &regs, |ptr, out| {
                         let bytes = vm.memory_mut().load_bytes(ptr, out.len() as u64).unwrap();
                         out.copy_from_slice(&bytes);
-                        if pc == resume && matches!(case, Case::WrongDigest) {
+                        if (pc == resume && matches!(case, Case::WrongDigest))
+                            || (request && matches!(case, Case::WrongSize))
+                            || (returned.is_some_and(|(_, size)| ptr == size) && matches!(case, Case::WrongRemaining))
+                            || (returned.is_some_and(|(dest, _)| ptr == dest) && matches!(case, Case::WrongBytes))
+                        {
                             out[0] ^= 1;
                         }
                         true
                     });
-                    if !matches!(case, Case::TooMany) {
+                    if matches!(
+                        case,
+                        Case::Correct
+                            | Case::Reversed
+                            | Case::WrongSite
+                            | Case::Truncated
+                            | Case::Padded
+                            | Case::AnotherTransaction
+                            | Case::WrongDigest
+                    ) {
                         ok.unwrap();
                     }
                 }),
@@ -186,6 +233,18 @@ fn check_path(result: &cellscript::CompileResult, program: &Arc<Program>, mode: 
                 assert_eq!(review.artifact_hash, program.artifact_hash());
                 assert_eq!(review.calls.len(), expected.len());
                 assert!(review.calls.iter().all(|call| call.site == site && call.digest == reference(mode, tx)));
+                for call in &review.calls {
+                    let counts = (call.transaction_reads, call.transaction_bytes);
+                    match mode {
+                        0 => {
+                            let tail = tx.data().raw().as_slice().len() - 36 - 37 * tx.cell_deps().len();
+                            assert_eq!(counts, (1 + (36 + tail).div_ceil(128), 48 + tail));
+                        }
+                        // Probe, first 123 bytes, next seven and a repeated four.
+                        3 => assert_eq!(counts, (4, 134)),
+                        _ => assert_eq!(counts, (2, 4)),
+                    }
+                }
                 if mode == 2 {
                     assert_ne!(review.calls[0].descriptor, review.calls[1].descriptor);
                 }
@@ -206,6 +265,18 @@ fn personalized_observation_replays_all_branches_and_repeated_sites() {
         for mode in 0..4 {
             check_path(&result, &program, mode, Case::Correct);
             check_path(&result, &program, mode, Case::WrongSite);
+        }
+        for case in [
+            Case::WrongOffset,
+            Case::WrongSyscall,
+            Case::WrongSize,
+            Case::WrongRemaining,
+            Case::WrongBytes,
+            Case::BadStatus,
+            Case::MissingRead,
+            Case::MissingReply,
+        ] {
+            check_path(&result, &program, 3, case);
         }
         for case in [Case::Reversed, Case::Truncated, Case::Padded, Case::AnotherTransaction, Case::WrongDigest, Case::TooMany] {
             check_path(&result, &program, 2, case);

@@ -32,6 +32,7 @@ pub struct Program {
     // There are at most four signing helper entries.
     targets: Vec<u64>,
     returns: BTreeMap<u64, usize>,
+    ecalls: Vec<u64>,
 }
 
 fn identity(operation: &Operation) -> (&str, u32, &'static str) {
@@ -149,6 +150,7 @@ impl Program {
             locations,
             targets: targets.into_keys().collect(),
             returns,
+            ecalls: elf.instructions.iter().filter(|i| i.word == 0x73).map(|i| i.address).collect(),
         })
     }
 }

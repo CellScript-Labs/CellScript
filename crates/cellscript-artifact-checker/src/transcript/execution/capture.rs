@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
-//! Read only the bounded ABI buffers at the checked helper entry and
-//! return. The observer must cover every step of one authenticated VM
+//! Observe the bounded helper ABI and its ordered transaction reads.
+//! The observer must cover every step of one authenticated VM
 //! generation. The ordinary group verifier remains responsible for exit,
 //! signatures, deployment and the transaction's actual Script groups.
+mod reads;
 use super::{mismatch, Operation, Personalization, Program};
 use crate::{
     ckb_blake2b256,
@@ -15,6 +16,7 @@ use crate::{
     },
     CheckerError, CheckerRejectionCode, CKB_HASH_PERSONALIZATION,
 };
+use reads::Reads;
 use std::sync::Arc;
 
 pub const MAX_CALLS: usize = 64;
@@ -36,6 +38,10 @@ pub struct Invocation {
     pub site: usize,
     pub descriptor: String,
     pub digest: [u8; 32],
+    /// Successful LOAD_TRANSACTION calls, including the size probe.
+    pub transaction_reads: usize,
+    /// Bytes copied from the packed transaction, counting repeated ranges.
+    pub transaction_bytes: usize,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -50,11 +56,13 @@ struct Pending {
     site: usize,
     output: u64,
     message: Option<SigningTranscript>,
+    reads: Reads,
 }
 
 pub struct Capture {
     program: Arc<Program>,
-    packed_hash: [u8; 32],
+    packed: Box<[u8]>,
+    remaining: usize,
     limit: usize,
     failed: bool,
     pending: Option<Pending>,
@@ -75,7 +83,8 @@ impl Program {
         }
         Ok(Capture {
             program: self.clone(),
-            packed_hash: ckb_blake2b256(packed),
+            packed: packed.into(),
+            remaining: MAX_REPLAY_BYTES,
             limit,
             failed: false,
             pending: None,
@@ -118,7 +127,7 @@ fn coordinates(read: &mut Read<'_>, ptr: u64) -> Result<Vec<u32>, CheckerError> 
 impl Pending {
     fn begin(site: usize, operation: &Operation, a: &[u64], read: &mut Read<'_>) -> Result<Self, CheckerError> {
         let Operation::Packed(call) = operation else {
-            return Ok(Self { site, output: a[3], message: None });
+            return Ok(Self { site, output: a[3], message: None, reads: Reads::default() });
         };
         let offsets = coordinates(read, a[0])?;
         let lengths = coordinates(read, a[1])?;
@@ -158,7 +167,7 @@ impl Pending {
             prefix: vector(read, a[2], MAX_LOCAL_BYTES, 1)?,
             suffix: vector(read, a[3], MAX_LOCAL_BYTES, 1)?,
         };
-        Ok(Self { site, output, message: Some(message) })
+        Ok(Self { site, output, message: Some(message), reads: Reads::default() })
     }
 }
 
@@ -170,6 +179,20 @@ impl Capture {
         if self.failed {
             return Err(mismatch("signing observation already failed"));
         }
+        if let Some(call) = self.pending.as_mut() {
+            if call.reads.awaiting_reply() {
+                self.failed = true;
+                call.reads.returned(pc, registers, &mut read, &self.packed)?;
+                self.failed = false;
+                return Ok(());
+            }
+            if self.program.ecalls.binary_search(&pc).is_ok() {
+                self.failed = true;
+                call.reads.request(pc, registers, &mut read, call.message.as_ref(), &self.packed, &mut self.remaining)?;
+                self.failed = false;
+                return Ok(());
+            }
+        }
         let returning = self.pending.as_ref().is_some_and(|call| pc == self.program.locations[call.site].resume);
         if !returning && !self.program.targets.contains(&pc) {
             return Ok(());
@@ -180,6 +203,9 @@ impl Capture {
             let call = self.pending.take().ok_or_else(|| mismatch("missing signing invocation"))?;
             if a[0] != 0 {
                 return Err(mismatch("signing helper returned an error"));
+            }
+            if !call.reads.complete() {
+                return Err(mismatch("signing helper did not complete its transaction reads"));
             }
             let mut digest = [0; 32];
             load(&mut read, call.output, &mut digest)?;
@@ -207,7 +233,7 @@ impl Capture {
         if self.failed || self.pending.is_some() || expected.is_empty() || expected.len() != self.completed.len() {
             return Err(mismatch("incomplete signing observation or wrong invocation count"));
         }
-        if packed.len() > MAX_BYTES || self.packed_hash != ckb_blake2b256(packed) {
+        if self.packed.as_ref() != packed {
             return Err(mismatch("signing observation belongs to another transaction"));
         }
         let mut remaining = MAX_REPLAY_BYTES;
@@ -244,12 +270,18 @@ impl Capture {
             if computed != digest {
                 return Err(mismatch("signing helper returned a different digest"));
             }
-            calls.push(Invocation { site, descriptor, digest });
+            calls.push(Invocation {
+                site,
+                descriptor,
+                digest,
+                transaction_reads: call.reads.calls,
+                transaction_bytes: call.reads.bytes,
+            });
         }
         Ok(Review {
             artifact_hash: self.program.artifact.clone(),
             typed_semantics_hash: self.program.semantic.clone(),
-            packed_hash: self.packed_hash,
+            packed_hash: ckb_blake2b256(packed),
             calls,
         })
     }
