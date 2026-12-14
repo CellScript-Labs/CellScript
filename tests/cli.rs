@@ -20,6 +20,8 @@ include!("cli/registry.rs");
 include!("cli/mcp.rs");
 include!("cli/inspection.rs");
 include!("cli/protocol.rs");
+#[path = "cli/recipe_results.rs"]
+mod recipe_results;
 include!("cli/resolved_lock.rs");
 include!("cli/lock_builder.rs");
 include!("cli/artifacts.rs");

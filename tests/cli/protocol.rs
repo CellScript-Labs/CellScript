@@ -343,7 +343,7 @@ pub lock authorize(witness approved: bool) {
     assert_eq!(authored.closed_roles.len(), 1);
     manifest = serde_json::to_value(draft).unwrap();
     let manifest_path = root.join("protocol-bundle.json");
-    check_role_assignment(root, &manifest);
+    check_role_assignment(root, &manifest, &recipe);
     check_witness_assignment(root, &manifest);
     std::fs::write(&manifest_path, serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
 
@@ -2543,7 +2543,7 @@ assert.throws(()=>reviewSigningMessage(new Uint8Array(65528),{...full,suffix:[0]
     assert!(run.status.success(),"{}",String::from_utf8_lossy(&run.stderr));
 }
 
-fn check_role_assignment(root: &std::path::Path, manifest: &serde_json::Value) {
+fn check_role_assignment(root: &std::path::Path, manifest: &serde_json::Value, recipe: &cellscript::protocol_bundle::recipe::Recipe) {
     use cellscript::protocol_bundle::{
         composition::{Requirement, RoleRule, Verdict},
         ProtocolBundleInput, ProtocolBundleVerifier, ProtocolCellLocation, ProtocolPhysicalRoleRef,
@@ -2589,6 +2589,32 @@ fn check_role_assignment(root: &std::path::Path, manifest: &serde_json::Value) {
     let mut pins = BTreeMap::from([("proof".to_string(), pin("order"))]);
     let proof = verifier.analyze_roles(&exact, root, &pins).unwrap();
     assert_eq!(proof.verdict, Verdict::Compatible, "{:?} {:?}", proof.conflicts, proof.unknown);
+    use cellscript::protocol_bundle::recipe::{RecipeResultContract, RecipeResultRequirement};
+    let plan = recipe.plan().unwrap();
+    let approved = |reader: &str| RecipeResultRequirement {
+        reader_action: reader.into(),
+        reader: role(reader),
+        reader_handle_hash: binding.consumers.iter().find(|c| c.artifact == reader).unwrap().exact_handle_hash.clone(),
+        contract: RecipeResultContract::Produced {
+            typed_result: binding.role_id.clone(),
+            producer_handle_hash: binding.provider.exact_handle_hash.clone(),
+            data: data.clone(),
+        },
+    };
+    let mut required = BTreeMap::from([("record".to_string(), approved("order"))]);
+    let checked = plan.check_results(&mut verifier, &exact, root, &required).unwrap();
+    checked.require_compatible().unwrap();
+    assert!(plan.check_results(&mut verifier, &input, root, &required).is_err());
+    assert!(plan.check_results(&mut verifier, &exact, root, &BTreeMap::new()).is_err());
+    recipe_results::check_mixed_recipe_results(root, recipe, &exact, &required);
+    // A declared reader with no matching read cannot borrow the first
+    // reader's observation, even with the right schema and handle.
+    required.insert("extra".into(), approved("auth"));
+    assert!(plan.check_results(&mut verifier, &exact, root, &required).is_err());
+    required.remove("extra");
+    let mut wrong_action = approved("order");
+    wrong_action.reader_action = "auth".into();
+    assert!(plan.check_results(&mut verifier, &exact, root, &BTreeMap::from([("record".into(), wrong_action)])).is_err());
     assert!(verifier.analyze_roles(&input, root, &pins).unwrap().conflicts.iter().any(|c| c.code == "RC210"));
     let mut duplicate = exact.clone();
     duplicate.transaction.outputs.push(duplicate.transaction.outputs[0].clone());
@@ -2599,6 +2625,7 @@ fn check_role_assignment(root: &std::path::Path, manifest: &serde_json::Value) {
     let mut opaque = exact.clone();
     opaque.closed_roles.clear();
     assert_eq!(verifier.analyze_roles(&opaque, root, &pins).unwrap().verdict, Verdict::Unknown);
+    assert!(plan.check_results(&mut verifier, &opaque, root, &required).is_err());
     for target in ["producer", "reader", "index"] {
         let mut wrong = pin("order");
         let Requirement::Produced { producer_handle_hash, reader_handle_hash, index, .. } = &mut wrong.requirement else {
@@ -2687,46 +2714,7 @@ fn protocol_bundle_checks_derived_type_identity_without_trusting_output_data() {
     use std::collections::BTreeMap;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    std::fs::write(
-        root.join("reader.cell"),
-        r#"
-module example::reader;
-pub action accept() {
-    let expected = Hash::from_bytes(ckb::cell_type_args32(source::output(0)));
-    require ckb::cell_type_hash(source::output(1)) == expected;
-}
-"#,
-    )
-    .unwrap();
-    for args in [
-        &[
-            "reader.cell",
-            "--target",
-            "riscv64-elf",
-            "--target-profile",
-            "ckb",
-            "--artifact-assurance",
-            "independent",
-            "-o",
-            "reader.elf",
-        ][..],
-        &[
-            "gen-builder",
-            "--metadata",
-            "reader.elf.meta.json",
-            "--target",
-            "typescript",
-            "--action",
-            "accept",
-            "--output",
-            "builder",
-            "--json",
-        ],
-    ] {
-        let run = Command::new(env!("CARGO_BIN_EXE_cellc")).current_dir(root).args(args).output().unwrap();
-        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
-    }
-    let code = hex::encode(cellscript::ckb_blake2b256(&std::fs::read(root.join("reader.elf")).unwrap()));
+    let code = recipe_results::build_creation_reader(root, 0);
     let network = json!({"chain_id":"ckb-testnet","genesis_hash":format!("0x{}", "0".repeat(64))});
     let dep = |byte: &str| json!({"dep_type":"code", "out_point":{"tx_hash":format!("0x{}",byte.repeat(64)),"index":1}});
     let lock = json!({"hash_type":"data1","code_hash":format!("0x{}","3".repeat(64)),"args":"0x"});
@@ -2794,7 +2782,7 @@ pub action accept() {
         assert!(observed.unknown.iter().all(|d| d.code == "RC302"));
         assert_eq!(observed.derived_type_ids["id"].identifier, identifier);
         assert_eq!(observed.derived_type_ids["id"].script_hash, script_hash);
-        use cellscript::protocol_bundle::recipe::{Recipe, RecipeDerivedTypeId, RecipeRole};
+        use cellscript::protocol_bundle::recipe::{Recipe, RecipeResultContract, RecipeResultRequirement, RecipeRole};
         let recipe: Recipe = serde_json::from_value(json!({
             "roots":["accept"],
             "actions":{"accept":{"inputs":["funding"],"outputs":["reader","record"],
@@ -2802,19 +2790,23 @@ pub action accept() {
                     "script_role":"type","script":reader}}}
         })).unwrap();
         let plan = recipe.plan().unwrap();
-        let mut requirement = RecipeDerivedTypeId {
-            output: RecipeRole::new("accept", "record"), reader_action: "accept".into(),
-            reader: checks["id"].role.clone(), reader_handle_hash: request.reader_handle_hash.clone(),
-            producer: request.producer.clone(),
+        let requirements = |port: &str| {
+            BTreeMap::from([("creation".into(), RecipeResultRequirement {
+                reader_action: "accept".into(),
+                reader: checks["id"].role.clone(),
+                reader_handle_hash: request.reader_handle_hash.clone(),
+                contract: RecipeResultContract::DerivedTypeId {
+                    output: RecipeRole::new("accept", port),
+                    producer: Box::new(request.producer.clone()),
+                },
+            })])
         };
-        let derived = plan.check_derived_type_id(&mut verifier, &input, root, &requirement).unwrap();
-        assert_eq!(derived.derived_type_ids["creation"].identifier,identifier);
-        requirement.output.port = "reader".into();
-        assert!(plan.check_derived_type_id(&mut verifier,&input,root,&requirement).is_err());
-        requirement.output.port = "record".into();
+        let derived = plan.check_results(&mut verifier, &input, root, &requirements("record")).unwrap();
+        assert_eq!(derived.derived_type_ids["creation"].identifier, identifier);
+        assert!(plan.check_results(&mut verifier, &input, root, &requirements("reader")).is_err());
         let mut incomplete = input.clone();
         incomplete.transaction.inputs[0].since = None;
-        assert!(plan.check_derived_type_id(&mut verifier,&incomplete,root,&requirement).is_err());
+        assert!(plan.check_results(&mut verifier, &incomplete, root, &requirements("record")).is_err());
         let missing = verifier.analyze_roles(&incomplete, root, &checks).unwrap();
         assert!(missing.derived_type_ids.is_empty() && missing.unknown.iter().any(|d| d.code == "RC305"));
         for case in ["since", "duplicate", "missing", "code", "reader", "position"] {

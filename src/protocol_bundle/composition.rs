@@ -85,6 +85,15 @@ impl Analysis {
     }
 }
 
+/// External groups can leave execution unknown while a concrete byte
+/// relation is established. All other unresolved facts block the result.
+pub(super) fn result_blocker<'a>(
+    conflicts: &'a [ProtocolBundleConflict],
+    unknown: &'a [ProtocolBundleConflict],
+) -> Option<&'a ProtocolBundleConflict> {
+    conflicts.first().or_else(|| unknown.iter().find(|issue| issue.code != "RC302"))
+}
+
 impl ProtocolBundleVerifier {
     pub fn analyze_roles_file(&mut self, manifest: &Path, rules_path: &Path) -> Result<Analysis> {
         #[derive(Deserialize)]
@@ -137,7 +146,7 @@ impl ProtocolBundleVerifier {
         let bundle = &report.bundle;
         assess_groups(bundle, &mut conflicts, &mut unknown);
         let mut derived_type_ids = assess_rules(bundle, rules, &projections, &mut conflicts, &mut unknown)?;
-        if !conflicts.is_empty() || unknown.iter().any(|issue| issue.code != "RC302") {
+        if result_blocker(&conflicts, &unknown).is_some() {
             derived_type_ids.clear();
         }
         conflicts.sort();

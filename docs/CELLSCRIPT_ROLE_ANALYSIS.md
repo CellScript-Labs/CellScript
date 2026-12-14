@@ -161,14 +161,34 @@ identifier is known. Resolving the identifier grants no typed data claim,
 payment credit, authorization, evidence of live code or guarantee about
 external program behavior.
 
-In Rust, call `RecipePlan::check_derived_type_id` with a
-[RecipeDerivedTypeId](../src/protocol_bundle/recipe/results.rs) requirement,
-a verifier and the original bundle input and base directory. The method
-derives coordinates from named output ports, rechecks the selected reader
-and all existing typed results, and requires the creation observation.
-A missing or unsupported requirement fails. Inspect the returned analysis
-for all other obligations and require separate execution evidence.
-Use `require_compatible` when the whole assignment must be established.
+## Mandatory Recipe results
+
+Pass a nonempty map of named
+[`RecipeResultRequirement`](../src/protocol_bundle/recipe/results.rs)
+values to `RecipePlan::check_results` with the verifier, original bundle
+input and base directory. Choose the expected handles, deployments and
+data independently of the submitted transaction. Every requirement names
+one reader Action, its physical claim and its exact handle hash.
+
+| Contract | Recipe binding | Required observation |
+| --- | --- | --- |
+| `Produced` | Named typed result and a declared consumer | Pinned producer, full expected output bytes and the selected reader's full-width read site |
+| `DerivedTypeId` | Named producer output and reader Type output | The independently derived identifier, complete pinned deployment and the reader's Type hash and argument read sites |
+
+The method derives absolute coordinates from the plan, checks all
+requirements in one admission and rechecks every declared typed binding.
+Ask for each reader whose read is mandatory. Another reader sharing the
+schema cannot supply its read site. A conflict or unresolved requirement
+fails the call. The returned `rules_hash` commits to the projected role
+rules. A successful call leaves opaque groups visible as RC302 and the
+overall verdict remains `unknown` in their presence. Use
+`require_compatible` when the whole assignment must be established.
+
+The [mixed fixture](../tests/cli/recipe_results.rs) places a native
+record, an external creation and its reader at outputs zero, one and two.
+Its checks concern the record bytes and the external identifier. Data
+inside the external output has no claimed interpretation. Actual group
+execution and the live code dependencies require separate evidence.
 
 ## Diagnostics and evidence
 

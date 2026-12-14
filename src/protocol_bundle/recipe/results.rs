@@ -14,54 +14,105 @@ pub struct RecipeTypedResult {
     pub consumers: Vec<String>,
 }
 
-/// An application requirement on a named physical output. It can establish
-/// the identifier bytes, never a typed value in the output's data field.
+/// A mandatory observation, scoped to an independently admitted reader.
+/// The application supplies expected bytes and pins before inspecting a
+/// candidate. Artifact admission supplies the actual claims.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct RecipeDerivedTypeId {
-    pub output: RecipeRole,
+pub struct RecipeResultRequirement {
     pub reader_action: String,
     pub reader: ProtocolPhysicalRoleRef,
     pub reader_handle_hash: String,
-    pub producer: crate::protocol_bundle::ProtocolDeploymentIdentity,
+    pub contract: RecipeResultContract,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum RecipeResultContract {
+    Produced { typed_result: String, producer_handle_hash: String, data: String },
+    DerivedTypeId { output: RecipeRole, producer: Box<crate::protocol_bundle::ProtocolDeploymentIdentity> },
 }
 
 impl RecipePlan {
-    /// Re-admit the bundle, derive both coordinates from this plan and require
-    /// the byte relation even when external Script semantics remain unknown.
-    /// Never accept a serialized observation in place of the admission.
-    pub fn check_derived_type_id(
+    /// Evaluate all requested relations over one admission of the original
+    /// candidate. A successful call establishes the requested observations
+    /// only. Opaque groups still require independent execution and review.
+    pub fn check_results(
         &self,
         verifier: &mut crate::protocol_bundle::ProtocolBundleVerifier,
         input: &ProtocolBundleInput,
         base: &std::path::Path,
-        request: &RecipeDerivedTypeId,
+        requests: &BTreeMap<String, RecipeResultRequirement>,
     ) -> Result<crate::protocol_bundle::composition::Analysis> {
-        use crate::protocol_bundle::composition::{DerivedTypeId, Requirement, RoleRule};
-        let reader = self
-            .entries
-            .get(&request.reader_action)
-            .filter(|entry| entry.location == ProtocolCellLocation::Output && entry.script_role == ProtocolScriptRole::Type)
-            .ok_or_else(|| CompileError::without_span("Recipe creation ID needs a Type reader at an output"))?;
-        let coordinate = |slot| u32::try_from(slot).map_err(|_| CompileError::without_span("Recipe output index exceeds u32"));
-        let pin = DerivedTypeId {
-            producer: request.producer.clone(),
-            reader_handle_hash: request.reader_handle_hash.clone(),
-            index: coordinate(self.output_index(&request.output.action, &request.output.port)?)?,
-            reader_index: coordinate(self.entry_index(&request.reader_action, reader)?)?,
-        };
-        let rule = RoleRule { role: request.reader.clone(), requirement: Requirement::DerivedTypeId(Box::new(pin)) };
-        let rules = BTreeMap::from([("creation".into(), rule)]);
+        use crate::protocol_bundle::{bounded_count, MAX_ROLE_BINDINGS};
+
+        if requests.is_empty() {
+            return Err(CompileError::without_span("Recipe result checks need at least one named requirement"));
+        }
+        bounded_count("Recipe result requirements", requests.len(), MAX_ROLE_BINDINGS)?;
+        let rules = requests
+            .iter()
+            .map(|(name, request)| Ok((name.clone(), self.result_rule(request)?)))
+            .collect::<Result<BTreeMap<_, _>>>()?;
         let analysis = verifier.analyze_roles(input, base, &rules)?;
+        if let Some(issue) = crate::protocol_bundle::composition::result_blocker(&analysis.conflicts, &analysis.unknown) {
+            return Err(CompileError::without_span(format!("{} {}: {}", issue.code, issue.key, issue.detail)));
+        }
         let bundle = &analysis.bundle.bundle;
         let entries = self.checked_entries(bundle)?;
         self.check_typed_results(bundle, &entries)?;
-        if entries.get(request.reader_action.as_str()) != Some(&request.reader.artifact.as_str())
-            || !analysis.derived_type_ids.contains_key("creation")
-        {
-            return Err(CompileError::without_span("Recipe creation ID is not established for the selected reader"));
+        for (name, request) in requests {
+            if entries.get(request.reader_action.as_str()) != Some(&request.reader.artifact.as_str()) {
+                return Err(CompileError::without_span(format!("Recipe result '{name}' targets a different reader Action")));
+            }
+            if matches!(&request.contract, RecipeResultContract::DerivedTypeId { .. }) && !analysis.derived_type_ids.contains_key(name)
+            {
+                return Err(CompileError::without_span(format!("Recipe result '{name}' has no creation identifier")));
+            }
         }
         Ok(analysis)
+    }
+
+    fn result_rule(&self, request: &RecipeResultRequirement) -> Result<crate::protocol_bundle::composition::RoleRule> {
+        use crate::protocol_bundle::composition::{DerivedTypeId, Requirement, RoleRule};
+        let coordinate = |slot| u32::try_from(slot).map_err(|_| CompileError::without_span("Recipe output index exceeds u32"));
+        let output_index = |output: &RecipeRole| coordinate(self.output_index(&output.action, &output.port)?);
+        let reader_handle_hash = request.reader_handle_hash.clone();
+        let requirement = match &request.contract {
+            RecipeResultContract::Produced { typed_result, producer_handle_hash, data } => {
+                let result = self
+                    .typed_results
+                    .get(typed_result)
+                    .filter(|result| result.consumers.contains(&request.reader_action))
+                    .ok_or_else(|| {
+                    CompileError::without_span(format!(
+                        "Recipe result '{typed_result}' must declare reader Action '{}'",
+                        request.reader_action
+                    ))
+                })?;
+                Requirement::Produced {
+                    closed_role: typed_result.clone(),
+                    producer_handle_hash: producer_handle_hash.clone(),
+                    reader_handle_hash,
+                    index: output_index(&result.output)?,
+                    data: data.clone(),
+                }
+            }
+            RecipeResultContract::DerivedTypeId { output, producer } => {
+                let reader = self
+                    .entries
+                    .get(&request.reader_action)
+                    .filter(|entry| entry.location == ProtocolCellLocation::Output && entry.script_role == ProtocolScriptRole::Type)
+                    .ok_or_else(|| CompileError::without_span("Recipe creation ID needs a Type reader at an output"))?;
+                Requirement::DerivedTypeId(Box::new(DerivedTypeId {
+                    producer: producer.as_ref().clone(),
+                    reader_handle_hash,
+                    index: output_index(output)?,
+                    reader_index: coordinate(self.entry_index(&request.reader_action, reader)?)?,
+                }))
+            }
+        };
+        Ok(RoleRule { role: request.reader.clone(), requirement })
     }
 
     /// Add closed role declarations to an independent-assurance bundle draft.
