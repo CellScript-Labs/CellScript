@@ -4,11 +4,13 @@ export interface WitnessBytesViewType {
   readonly maximum: number;
 }
 
+type WitnessReadFailure = { readonly ok: false; readonly error: CellScriptRuntimeErrorInfo };
+
 export type BoundedWitnessResult =
-  | { readonly ok: false; readonly error: CellScriptRuntimeErrorInfo }
+  | WitnessReadFailure
   | { readonly ok: true; readonly slot: number; readonly view: WitnessBytesViewType; readonly offset: number; readonly bytes: Uint8Array };
 
-function witnessReadFailure(name: string): BoundedWitnessResult {
+function witnessReadFailure(name: string): WitnessReadFailure {
   const error = runtimeErrorInfoByName(name);
   if (!error) throw new Error("Missing bounded witness error in runtime catalog");
   return { ok: false, error };
@@ -18,6 +20,16 @@ function witnessReadFailure(name: string): BoundedWitnessResult {
  * A present empty field succeeds. Other BytesOpt payloads are left uninterpreted.
  */
 export function boundedWitness(
+  witnesses: readonly Uint8Array[], slot: number, view: WitnessBytesViewType,
+): BoundedWitnessResult {
+  const payload = selectWitnessPayload(witnesses, slot, view);
+  if (payload.ok === false) return payload;
+  return { ...payload, bytes: payload.bytes.slice() };
+}
+
+// Borrow for the duration of a single synchronous read. Public results
+// always own a copy of the requested bytes, even for a Node Buffer.
+function selectWitnessPayload(
   witnesses: readonly Uint8Array[], slot: number, view: WitnessBytesViewType,
 ): BoundedWitnessResult {
   if (!Array.isArray(witnesses) || !Number.isSafeInteger(slot) || slot < 0) {
@@ -52,7 +64,7 @@ export function boundedWitness(
     offset += 4;
   }
   if (end - offset > maximum) return witnessReadFailure("witness-bound-exceeded");
-  const bytes = new Uint8Array(data.buffer, data.byteOffset + offset, end - offset).slice();
+  const bytes = new Uint8Array(data.buffer, data.byteOffset + offset, end - offset);
   return { ok: true, slot, view: { owner, maximum }, offset, bytes };
 }
 

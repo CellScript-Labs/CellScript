@@ -4,6 +4,7 @@ use super::{
     check_fields, compile_program, failures::FIELDS, observe, sdk_rows, swap_tapes, CompileResult, CompilerDiagnostics, WIRE,
 };
 use cellscript::fixed_cell_builder::{decode_fixed_struct_data, encode_fixed_struct_data, fixed_struct_projection};
+use cellscript::witness_payload::{WitnessBytesOwner, WitnessBytesViewType};
 use std::{fs, path::Path, process::Command};
 
 const BASE: &str = "BatchOperationWire";
@@ -15,6 +16,13 @@ fn project_swap(program: &CompileResult, tape: &[u8], base: usize, width: usize)
         let projection = fixed_struct_projection(&program.metadata, ty, path).unwrap();
         assert_eq!((projection.offset(), projection.width()), (start, end - start));
         let expected = &tape[base + start..base + end];
+        let view = WitnessBytesViewType { owner: WitnessBytesOwner::Raw, maximum: tape.len() as u64 };
+        let witnesses = [&[][..], &[][..], tape];
+        let field = projection.read_witness(&witnesses, 2, view, base).unwrap();
+        assert_eq!((field.slot, field.offset), (2, base + start));
+        assert_eq!((field.payload_offset, field.payload_length), (0, tape.len()));
+        assert_eq!(field.bytes, expected);
+        assert_eq!(field.bytes.as_ptr(), expected.as_ptr());
         for available in 0..=width {
             let prefix = &tape[..base + available];
             assert_eq!(projection.read(prefix, base).unwrap(), (available >= end).then_some(expected), "{ty} {path:?} {available}");

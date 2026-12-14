@@ -118,20 +118,35 @@ The [native reader](../src/witness_payload.rs) and [generated reader](../src/cli
 apply the selected owner and maximum before the first projection.
 
 ```typescript
-const selected = sdk.boundedWitness(witnesses, 3, { owner: "lock", maximum: 104 });
-if (!selected.ok) throw new Error(selected.error.name);
 const amount = sdk.fixedStructProjection("MultiBatchOperationWire", ["operation", "amount"]);
-const bytes = amount.read(selected.bytes, 0);
-if (bytes === null) throw new Error("short amount");
+const found = amount.readWitness(witnesses, 3, { owner: "lock", maximum: 104 }, 0);
+if (!found.ok) throw new Error(found.error.name);
+const bytes = found.bytes;
 ```
 
-Rust uses `witness_payload::bounded_witness(&witnesses, 3, view)` with
+For one field, Rust uses `amount.read_witness(&witnesses, 3, view, 0)` with
 `WitnessBytesViewType { owner: WitnessBytesOwner::Lock, maximum: 104 }`.
-The result borrows the payload and returns its physical slot, owner,
-maximum and offset within the witness. TypeScript copies just the
-payload. Projection offsets are relative to those bytes. At a base
-of zero the eight-byte amount starts at `selected.offset + 32` in the
-serialized witness. An adjacent field cannot supply a missing byte.
+The final argument is the record base **within the payload**. The result
+retains `slot`, `view`, `payload_offset` and `payload_length`. Both
+`payload_offset` and the selected field's `offset` start at byte zero
+of that serialized witness. For a Lock starting at 20 and a record
+starting at 3 within it, the amount starts at 55. Rust borrows the field.
+TypeScript copies only those eight bytes. No adjacent field can supply
+a missing byte.
+
+A short projection reports `bounds-check-failed` after resolving the
+owner and maximum. Rust keeps these errors in `WitnessProjectionError::Reader`
+and TypeScript returns `ok: false`. An invalid selected boolean is a
+separate SDK codec error, reported as `WitnessProjectionError::Codec`
+or a TypeScript exception. A caller that wants a protocol error for a
+short field can map that specific reader error at the point of use.
+
+To reuse the whole payload across several projections, call
+`witness_payload::bounded_witness(&witnesses, 3, view)` or
+`sdk.boundedWitness(witnesses, 3, view)` once. This returns the payload
+start in `offset` and the selected bytes in `bytes`. Rust borrows them
+and TypeScript takes one snapshot. Each projection's `read` uses a
+base relative to that payload.
 
 | Owner | Selected bytes |
 | --- | --- |

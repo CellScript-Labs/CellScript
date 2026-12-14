@@ -31,8 +31,14 @@ function projectSwap (sdk, schema, tape, start) {
     }
     const source = Buffer.from(tape)
     const selected = field.read(source, start)
+    const view = { owner: 'raw', maximum: source.length }
+    const found = field.readWitness([Buffer.alloc(0), Buffer.alloc(0), source], 2, view, start)
     source.fill(0xff)
     assert.deepEqual(Buffer.from(selected), value)
+    assert.deepEqual(found, {
+      ok: true, slot: 2, view, payload_offset: 0, payload_length: tape.length, offset: start + offset, bytes: selected
+    })
+    assert.equal(found.bytes.buffer.byteLength, width)
     assert.equal(field.read(tape, Number.MAX_SAFE_INTEGER), null)
     return selected
   }

@@ -75,7 +75,10 @@ from zero available row bytes through the complete row, then the full
 tape with its proof suffix. A projected amount needs 40 bytes. The price
 needs 64, the nested operation 96 and the pool 104. Rust must return a
 slice at the input address and TypeScript must keep the result unchanged
-when the caller overwrites the input. The TypeScript encoder rebuilds
+when the caller overwrites the input. The single-field SDK read selects
+slot two and returns the same absolute field position at both nonzero
+bases. Its TypeScript buffer must contain only that field.
+The TypeScript encoder rebuilds
 both swap rows from those projections. Resolving a pool on Ordered must
 fail even when the tape contains enough proof bytes to fill a word.
 
@@ -86,10 +89,24 @@ a decoy. Eight lengths and values cover the raw witness and each of
 the three WitnessArgs fields. Five additional table cases per field
 cover absence, a short header, an offset past the end, a wrong length
 on an already oversized field and an invalid length on a sibling.
+For every input, direct projection and bounded payload selection followed
+by projection must identify the same field or first reader error.
+An unrepresentable field end must preserve an earlier framing error.
 The amount read must stop at the selected field. A bad amount at
 40 bytes returns 112 before a missing pool can return 111. Only the
 native and generated readers also exercise a zero maximum, a missing
 slot and an out-of-range maximum. Execution is pending.
+
+Another 24 cases place each SDK swap tape in each of the four payloads
+at physical slot two. The other two slots remain complete. Each version
+ends one byte before the amount is complete, exactly after it, or at the
+end of the tape. These wrappers exist only in the comparison. The two
+original transactions keep their raw tapes. The observer checks the
+declared owner and maximum at reader entry, separates framing loads from
+payload loads and compares the result against Molecule and both SDKs.
+The eight-byte load must start at 200 or 320 within the payload. A short
+amount must issue no payload load even beside a full sibling field.
+The handwritten and projected paths must agree on costs in both builds.
 
 Two protocol drivers use the same [bounded payload API](../../CELLSCRIPT_BYTE_ACCESS.md#selecting-the-payload-from-serialized-witnesses).
 [CPC](https://github.com/CellScript-Labs/cellscript-cobuild/tree/123b272dd9332002ce297712c5cbcb6538a1ac3c/research/verifier-exits-v17)

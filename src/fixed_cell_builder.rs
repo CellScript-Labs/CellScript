@@ -2,6 +2,8 @@
 //! records. Callers select the layout from the artifact's metadata.
 use crate::{
     error::{CompileError, Result},
+    runtime_errors::CellScriptRuntimeError,
+    witness_payload::{bounded_witness, WitnessBytesViewType},
     CompileMetadata, TypeMetadata,
 };
 use serde::Serialize;
@@ -214,6 +216,27 @@ pub struct FixedStructProjection {
     field: FixedCellFieldContract,
 }
 
+/// A field inside one bounded payload. Both offsets are relative to the
+/// physical serialized witness, before any enclosing transaction framing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WitnessProjection<'a> {
+    pub slot: usize,
+    pub view: WitnessBytesViewType,
+    pub payload_offset: usize,
+    pub payload_length: usize,
+    pub offset: usize,
+    pub bytes: &'a [u8],
+}
+
+/// Preserve the reader identity separately from SDK field validation.
+#[derive(Debug, thiserror::Error)]
+pub enum WitnessProjectionError {
+    #[error("bounded witness read failed: {0:?}")]
+    Reader(CellScriptRuntimeError),
+    #[error(transparent)]
+    Codec(#[from] CompileError),
+}
+
 impl FixedStructProjection {
     pub fn offset(&self) -> usize {
         self.offset
@@ -234,6 +257,29 @@ impl FixedStructProjection {
             return Err(invalid("fixed record field width or boolean value is not canonical"));
         }
         Ok(Some(value))
+    }
+
+    /// Resolve the physical owner first and borrow only this field from
+    /// the record at `base`. Neither a complete record nor a copy is needed.
+    pub fn read_witness<'a, B: AsRef<[u8]>>(
+        &self,
+        witnesses: &'a [B],
+        slot: usize,
+        view: WitnessBytesViewType,
+        base: usize,
+    ) -> std::result::Result<WitnessProjection<'a>, WitnessProjectionError> {
+        use WitnessProjectionError::Reader;
+        let payload = bounded_witness(witnesses, slot, view).map_err(Reader)?;
+        let bytes = self.read(payload.bytes, base)?.ok_or(Reader(CellScriptRuntimeError::BoundsCheckFailed))?;
+        // Successful slicing proves the sum fits in the original witness.
+        Ok(WitnessProjection {
+            slot,
+            view,
+            payload_offset: payload.offset,
+            payload_length: payload.bytes.len(),
+            offset: payload.offset + base + self.offset,
+            bytes,
+        })
     }
 }
 

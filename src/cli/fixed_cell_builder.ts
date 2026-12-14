@@ -69,11 +69,23 @@ export function decodeFixedStructData(type: string, data: Uint8Array): Readonly<
   return decodeFixedFields(requireFixedContract(fixedStructContracts, type), data);
 }
 
+export type WitnessProjectionResult = WitnessReadFailure | {
+  readonly ok: true;
+  readonly slot: number;
+  readonly view: WitnessBytesViewType;
+  readonly payload_offset: number;
+  readonly payload_length: number;
+  readonly offset: number;
+  readonly bytes: Uint8Array;
+};
+
 export interface FixedStructProjection {
   readonly offset: number;
   readonly width: number;
   /** Copy just this field from the bounded payload, or return null for a short prefix. */
   read(data: Uint8Array, base: number): Uint8Array | null;
+  /** Read one field at a payload-relative base. Both result offsets are witness-relative. */
+  readWitness(witnesses: readonly Uint8Array[], slot: number, view: WitnessBytesViewType, base: number): WitnessProjectionResult;
 }
 
 /** Resolve an ordinary struct field from the generated catalog once per layout. */
@@ -89,17 +101,27 @@ export function fixedStructProjection(type: string, path: readonly string[]): Fi
     const field = record.fields[position];
     const width = field.width;
     if (i + 1 === path.length) {
+      const read = (data: Uint8Array, base: number): Uint8Array | null => {
+        if (!(data instanceof Uint8Array) || !Number.isSafeInteger(base) || base < 0) {
+          throw new Error("Fixed struct projection requires bytes and a nonnegative safe offset");
+        }
+        if (offset + width > data.length - base) return null;
+        const start = base + offset;
+        const value = new Uint8Array(data.subarray(start, start + width));
+        if (!isCanonicalFixedField(field, value)) throw new Error("Fixed record field width or boolean value is not canonical");
+        return value;
+      };
       return Object.freeze({
-        offset, width,
-        read(data: Uint8Array, base: number): Uint8Array | null {
-          if (!(data instanceof Uint8Array) || !Number.isSafeInteger(base) || base < 0) {
-            throw new Error("Fixed struct projection requires bytes and a nonnegative safe offset");
-          }
-          if (offset + width > data.length - base) return null;
-          const start = base + offset;
-          const value = new Uint8Array(data.subarray(start, start + width));
-          if (!isCanonicalFixedField(field, value)) throw new Error("Fixed record field width or boolean value is not canonical");
-          return value;
+        offset, width, read,
+        readWitness(witnesses: readonly Uint8Array[], slot: number, view: WitnessBytesViewType, base: number): WitnessProjectionResult {
+          const payload = selectWitnessPayload(witnesses, slot, view);
+          if (payload.ok === false) return payload;
+          const bytes = read(payload.bytes, base);
+          if (bytes === null) return witnessReadFailure("bounds-check-failed");
+          return {
+            ok: true, slot, view: payload.view, payload_offset: payload.offset, payload_length: payload.bytes.length,
+            offset: payload.offset + base + offset, bytes
+          };
         }
       });
     }

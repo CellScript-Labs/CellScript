@@ -7,6 +7,7 @@ use super::{
 use cellscript::{
     ckb_abi::{decode_source_view, source, syscall},
     runtime_errors::CellScriptRuntimeError,
+    witness_payload::{WitnessBytesOwner, WitnessBytesViewType},
     CompileOptions, CompileResult, CompilerDiagnostics, ExecutableSurfacePolicy,
 };
 use cellscript_artifact_checker::ProtocolFailureIdentity;
@@ -213,23 +214,25 @@ enum Outcome {
 #[derive(Clone, Copy)]
 enum WordReader {
     Raw,
-    Lock,
+    Bounded { view: WitnessBytesViewType, start: u64 },
 }
 
 impl WordReader {
+    const LOCK: Self =
+        Self::Bounded { view: WitnessBytesViewType { owner: WitnessBytesOwner::Lock, maximum: multi::ROW_BYTES as u64 }, start: 20 };
+
     fn entry(self) -> &'static str {
         match self {
             Self::Raw => "runtime:__ckb_witness_u64_le",
-            Self::Lock => "runtime:__ckb_witness_bounded_u64_le",
+            Self::Bounded { .. } => "runtime:__ckb_witness_bounded_u64_le",
         }
     }
 
     fn offset(self, regs: &[u64; 32]) -> u64 {
         match self {
             Self::Raw => regs[11],
-            Self::Lock => {
-                let owner = cellscript_artifact_checker::view_types::WitnessBytesOwner::Lock;
-                assert_eq!((regs[11], regs[12]), (owner.tag(), multi::ROW_BYTES as u64));
+            Self::Bounded { view, .. } => {
+                assert_eq!((regs[11], regs[12]), (view.owner.tag(), view.maximum));
                 regs[13]
             }
         }
@@ -238,9 +241,38 @@ impl WordReader {
     fn absolute(self, offset: u64) -> u64 {
         match self {
             Self::Raw => offset,
-            // WitnessArgs table header and the lock's Bytes length.
-            Self::Lock => 20 + offset,
+            Self::Bounded { start, .. } => start + offset,
         }
+    }
+
+    // Use Molecule independently of the SDK's witness payload selector.
+    fn payload(self, witness: &Bytes) -> Option<Bytes> {
+        let Self::Bounded { view, .. } = self else { return Some(witness.clone()) };
+        let bytes = if view.owner == WitnessBytesOwner::Raw {
+            witness.clone()
+        } else {
+            let args = packed::WitnessArgs::from_slice(witness).ok()?;
+            match view.owner {
+                WitnessBytesOwner::Lock => args.lock(),
+                WitnessBytesOwner::Entry => args.input_type(),
+                WitnessBytesOwner::OutputType => args.output_type(),
+                WitnessBytesOwner::Raw => unreachable!(),
+            }
+            .to_opt()?
+            .raw_data()
+        };
+        (bytes.len() as u64 <= view.maximum).then_some(bytes)
+    }
+
+    fn is_payload_load(self, offset: u64, bytes: u64) -> bool {
+        let Self::Bounded { view, start } = self else { return false };
+        if (offset, bytes) == (0, 0) {
+            return false;
+        }
+        if view.owner == WitnessBytesOwner::Raw {
+            return true;
+        }
+        (offset, bytes) != (0, 16) && (offset, bytes) != (start - 4, 4)
     }
 }
 
@@ -325,14 +357,7 @@ fn observe_witness(
     let log = reads.clone();
     let (index, expected) = coordinate.resolve(fixture);
     let witness = fixture.witnesses[index].clone();
-    let payload = match reader {
-        WordReader::Raw => Some(witness.clone()),
-        WordReader::Lock => packed::WitnessArgs::from_slice(&witness)
-            .ok()
-            .and_then(|args| args.lock().to_opt())
-            .map(|field| field.raw_data())
-            .filter(|bytes| bytes.len() <= multi::ROW_BYTES),
-    };
+    let payload = reader.payload(&witness);
     let mut pending_load: Option<(u64, u64, u64, u64)> = None;
     let mut pending_word: Option<(u64, u64)> = None;
     let (execution, trace) = ckb_script_runner::execute_cellscript_script_with_observer(
@@ -387,7 +412,7 @@ fn observe_witness(
                             assert!(reads.windows.iter().any(|window| window.covers_word(reader.absolute(offset))));
                             reads.words.push(regs[10]);
                         } else {
-                            assert!(matches!(reader, WordReader::Lock));
+                            assert!(matches!(reader, WordReader::Bounded { .. }));
                             assert_eq!(regs[10], 0, "rejected word returned a value");
                             assert!(reads.rejected.replace((offset, regs[11])).is_none());
                         }
@@ -409,11 +434,11 @@ fn observe_witness(
                         assert_eq!((regs[14], regs[13]), expected, "physical witness coordinate");
                         let bytes = vm.memory_mut().load_bytes(regs[11], 8).unwrap();
                         let count = u64::from_le_bytes(bytes.as_ref().try_into().unwrap());
-                        if matches!(reader, WordReader::Lock) && !matches!((regs[12], count), (0, 0 | 16) | (16, 4)) {
+                        if reader.is_payload_load(regs[12], count) {
                             let (_, offset) = pending_word.expect("unexpected payload read outside the bounded reader");
                             assert_eq!((regs[12], count), (reader.absolute(offset), 8));
-                            let lock = payload.as_deref().expect("attempted read without a valid lock");
-                            assert!(offset + count <= lock.len() as u64, "load crosses the lock boundary");
+                            let bytes = payload.as_deref().expect("attempted read without a valid payload");
+                            assert!(offset + count <= bytes.len() as u64, "load crosses the selected payload boundary");
                         }
                         pending_load = Some((regs[10], regs[11], regs[12], count));
                         log.borrow_mut().requests += 1;
@@ -980,7 +1005,7 @@ fn compare_lock(manual: &CompileResult, typed: &CompileResult, bytes: Bytes, off
     let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
     fixture.witnesses = vec![bytes];
     let run = |result: &CompileResult| {
-        let path = observe_witness(result, &fixture, Coordinate::Input(0), WordReader::Lock, offsets, outcome);
+        let path = observe_witness(result, &fixture, Coordinate::Input(0), WordReader::LOCK, offsets, outcome);
         let payload = path.reads.windows.iter().filter(|window| window.start >= 20);
         assert!(payload.map(|window| window.start).eq(offsets.iter().map(|&offset| 20 + offset)));
         (result.artifact_bytes.len(), path)
@@ -1166,7 +1191,7 @@ fn linked_projection_retains_a_noncontiguous_group_coordinate_and_lock_extent() 
                 fixture.witnesses[selected] = bytes;
                 let offsets: &[u64] = if matches!(outcome, Outcome::Returned(_)) { &[32] } else { &[] };
                 let run = |program: &CompileResult| {
-                    let path = observe_witness(program, &fixture, coordinate, WordReader::Lock, offsets, outcome);
+                    let path = observe_witness(program, &fixture, coordinate, WordReader::LOCK, offsets, outcome);
                     (program.artifact_bytes.len(), path)
                 };
                 assert_eq!(run(&manual), run(&typed), "{selector} {diagnostics}");

@@ -65,6 +65,12 @@ fn fixed_projection_validates_the_declared_path_and_only_reads_the_selected_byte
     assert_eq!(id.read(&bytes[..11], 1).unwrap(), None);
     assert_eq!(id.read(&bytes, usize::MAX).unwrap(), None);
     assert!(flag.read(&bytes, 1).is_err());
+    let raw = cellscript::witness_payload::WitnessBytesViewType {
+        owner: cellscript::witness_payload::WitnessBytesOwner::Raw,
+        maximum: bytes.len() as u64,
+    };
+    assert_eq!(id.read_witness(&[bytes], 0, raw, 1).unwrap().bytes, &bytes[4..]);
+    assert!(matches!(flag.read_witness(&[bytes], 0, raw, 1), Err(cellscript::fixed_cell_builder::WitnessProjectionError::Codec(_))));
     assert_eq!(flag.read(&bytes[..1], 1).unwrap(), None);
     assert_eq!(flag.read(&[1], 0).unwrap(), Some([1].as_slice()));
     for path in [&[][..], &["id"], &["inner", "missing"], &["flag", "id"], &["inner", "id", "id"]] {
@@ -225,6 +231,10 @@ assert.equal(nested.read(envelope, Number.MAX_SAFE_INTEGER), null);
 for (const offset of [-1, 0.5, NaN, Number.MAX_SAFE_INTEGER + 1]) assert.throws(() => nested.read(envelope, offset));
 const flag = project(['flag']);
 assert.throws(() => flag.read(envelope, 1));
+const rawView = { owner: 'raw', maximum: envelope.length };
+assert.deepEqual(nested.readWitness([envelope], 0, rawView, 1).bytes, id);
+assert.throws(() => flag.readWitness([envelope], 0, rawView, 1), /canonical/);
+assert.throws(() => flag.readWitness([envelope], 0, rawView, -1), /offset/);
 assert.equal(flag.read(envelope.subarray(0, 1), 1), null);
 assert.deepEqual(flag.read(Uint8Array.of(1), 0), Uint8Array.of(1));
 for (const bad of [[], 'flag', ['id'], ['inner','missing'], ['flag','id'], ['inner','id','id'], ['toString']]) {
