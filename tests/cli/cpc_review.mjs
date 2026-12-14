@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {prepareCpcSigning, reviewCpcTransition, reviewSigningMessage} from './src/index.ts'
+import {prepareCpcSigning, previewCpcResize, resizeCpcSigning, reviewCpcTransition, reviewSigningMessage} from './src/index.ts'
 
 const meta = JSON.parse(readFileSync('../review.elf.meta.json'))
 const u32 = n => { const v = Buffer.alloc(4); v.writeUInt32LE(n); return v }
@@ -164,3 +164,96 @@ const alteredHead = table(vec(Buffer.alloc(65)), vec(empty), empty)
 const alteredTx = table(raw,table(vec(alteredHead),vec(table(vec(Buffer.alloc(2)),empty,empty))))
 assert.equal(stage([],verify,alteredTx).review.digest, result.digest)
 assert.throws(() => stage([first], verify, alteredTx), /stale/)
+
+// Only the unmodified coordinates can retain a proof. Verify all old
+// signatures before preview, including the one that will be replaced.
+const source = {packed:proposalTx, spent, deployment:trust, decode, layout, responses:[second,first], verify}
+const wider = [1,7]
+const preview = previewCpcResize(source,wider)
+const savedPlan = JSON.stringify(preview)
+assert.equal(preview.priorStage,'wallet')
+assert.equal(preview.wallet.status,'waiting-for-predecessors')
+assert.deepEqual(preview.writers.map(w => w.status), ['eligible','seal-changed'])
+assert.deepEqual(preview.writers.map(w => w.before), [{offset:0,length:1},{offset:1,length:1}])
+assert.deepEqual(preview.writers.map(w => w.after), [{offset:0,length:1},{offset:1,length:7}])
+assert.notEqual(preview.original,preview.proposed)
+assert.equal(preview.digest,initial.review.digest)
+assert.throws(() => previewCpcResize({...source,verify:req=>req.writer!==1},wider),/proof rejected for writer 1/)
+assert.throws(() => previewCpcResize({...source,responses:[first,{...second,request:first.request}]},wider),/stale request/)
+for (const widths of [[1,1], [1], [1,2,3], [1,0], [1,65537], [2,NaN], [2,1.5]]) {
+  assert.throws(() => previewCpcResize(source,widths))
+}
+const apply = (select, input=source, review=JSON.parse(savedPlan)) =>
+  resizeCpcSigning(input,wider,review,select)
+const resumed = apply(plan => {
+  assert.deepEqual(plan,preview)
+  plan.writers[0].member.key = key(9)
+  return [0]
+})
+assert.deepEqual(Buffer.from(resumed.packed),candidate(Buffer.alloc(8)))
+assert.deepEqual(resumed.layout,{walletLockHash,widths:wider})
+assert.equal(resumed.state.stage,'policy')
+assert.deepEqual(resumed.state.pending.map(r=>r.writer),[1])
+assert.equal(resumed.responses.length,1)
+assert.notEqual(resumed.responses[0].request,first.request)
+assert.equal(resumed.responses[0].proof,first.proof)
+const again = responses => stage(responses,verify,resumed.packed,resumed.layout)
+assert.deepEqual(again(resumed.responses),resumed.state)
+assert.throws(()=>again([first]),/stale request/)
+assert.throws(()=>again([...resumed.responses,second]),/stale request/)
+const refreshed = [...resumed.responses,response(resumed.state.pending[0])]
+assert.equal(again(refreshed).pending[0].digest,wallet.pending[0].digest)
+assert.throws(()=>again([...refreshed,last]),/stale request/)
+const done = again([...refreshed,response(again(refreshed).pending[0])])
+assert.deepEqual(done,complete)
+assert.deepEqual(apply(()=>[]).responses,[])
+for (const invalid of [[1],[2],[0,0],[0,1],[-1],['0'],true,Promise.resolve([0])]) {
+  assert.throws(()=>apply(()=>invalid))
+}
+assert.throws(()=>apply(plan=>{plan.writers[1].status='eligible';return [1]}),/ineligible/)
+assert.throws(()=>apply(()=>[0],{...source,verify:req=>req.writer!==0||req.id===first.request}),/proof rejected for writer 0/)
+const changes = [
+  r=>{r.writers[1].status='eligible'}, r=>{r.writers[0].before.offset++},
+  r=>{r.writers[0].member.key=key(9)}, r=>{r.writers.reverse()}, r=>{r.wallet.proof=key(3)},
+  r=>{r.proposed=r.original}, r=>{r.extra=true}, r=>{delete r.context}
+]
+const forbid = ()=>assert.fail('stale review reached permission check')
+for (const change of changes) {
+  const changed = JSON.parse(savedPlan)
+  change(changed)
+  assert.throws(()=>apply(forbid,source,changed),/stale reservation review/)
+}
+assert.throws(()=>apply(forbid,{...source,responses:[first,alternate],verify:()=>true}),/stale reservation review/)
+assert.throws(()=>resizeCpcSigning(source,[1,6],preview,forbid),/stale reservation review/)
+const sealed = {...source,responses:[first,second,last]}
+const closed = previewCpcResize(sealed,wider)
+assert.equal(closed.priorStage,'assembled')
+assert.match(closed.wallet.proof,/^0x[0-9a-f]{64}$/)
+assert.throws(()=>apply(forbid,sealed),/stale reservation review/)
+assert.throws(()=>apply(()=>[2],sealed,closed),/ineligible/)
+assert.deepEqual(apply(()=>[0],sealed,closed),resumed)
+const none = previewCpcResize({...source,responses:[second]},wider)
+assert.deepEqual(none.writers.map(w=>w.status),['unsigned','seal-changed'])
+const moved = previewCpcResize(source,[2,1])
+assert.deepEqual(moved.writers.map(w=>w.status),['seal-changed','seal-changed'])
+assert.equal(moved.writers[1].before.length,moved.writers[1].after.length)
+const sameBytes = { ...source, packed:candidate(Buffer.alloc(3)), layout:{walletLockHash,widths:[1,2]} }
+const repartition = stage([],verify,sameBytes.packed,sameBytes.layout).pending.map(response)
+const same = previewCpcResize({...sameBytes,responses:repartition},[2,1])
+assert.equal(same.original,same.proposed)
+assert.deepEqual(same.writers.map(w=>w.status),['seal-changed','seal-changed'])
+assert.deepEqual(proposalTx,original)
+assert.deepEqual(stage([first,second,last]),complete)
+const commit = bytes => hex(reviewSigningMessage(bytes,{
+  mode:{kind:'blake2b256', personalization:[...Buffer.from('ckb-default-hash')]},
+  parts:[{frame:'raw',span:{offset:0,length:bytes.length}}], prefix:[],suffix:[]
+}).message.digest)
+assert.equal(preview.priorCandidate,commit(candidate(proofs)))
+assert.equal(closed.priorCandidate,commit(complete.packed))
+assert.equal(preview.maximalCandidate,commit(candidate(Buffer.concat([rawProofs[0],Buffer.alloc(7)]))))
+assert.equal(preview.writers[1].proof,commit(vec(rawProofs[1])))
+assert.equal(resumed.importedCandidate,preview.maximalCandidate)
+assert.equal(apply(()=>[]).importedCandidate,preview.proposed)
+const reordered = Object.fromEntries(Object.entries(preview).reverse())
+assert.deepEqual(apply(()=>[0],source,reordered),resumed)
+assert.throws(()=>apply(forbid,source,{...preview,maximalCandidate:preview.proposed}),/stale reservation review/)

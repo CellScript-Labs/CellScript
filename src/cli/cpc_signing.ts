@@ -6,6 +6,12 @@ export type CpcSigningRequest = {
   id: string; writer: number; context: string; descriptor: string; digest: string;
 } & ({stage: "policy"; member: CpcMember} | {stage: "wallet"; walletLockHash: string});
 export type CpcSigningResponse = {writer: number; request: string; proof: string};
+export type CpcProofVerifier = (request: CpcSigningRequest, proof: Uint8Array) => boolean;
+
+function cpcCommitment(bytes: Uint8Array) {
+  const domain = new TextEncoder().encode("ckb-default-hash");
+  return "0x" + lockReviewHex(transcriptBlake2b(domain, [bytes]));
+}
 
 function cpcWord(value: number) {
   const word = new Uint8Array(4);
@@ -38,6 +44,16 @@ function cpcBytes(bytes: Uint8Array) {
   return cpcJoin([cpcWord(bytes.length), bytes]);
 }
 
+function cpcWithApprovals(raw: Uint8Array, head: Uint8Array, payload: Uint8Array) {
+  const empty = new Uint8Array();
+  const extra = cpcBytes(cpcTable(cpcBytes(payload), empty, empty));
+  return cpcTable(raw, cpcTable(head, extra));
+}
+
+function cpcEncodedProof(encoding: CpcEncoding, proof: Uint8Array) {
+  return encoding.kind === "fixed" ? proof : cpcBytes(proof);
+}
+
 function cpcResponseBytes(hex: string, encoding: CpcEncoding) {
   const min = encoding.kind === "fixed" ? encoding.bytes : encoding.minimum;
   const max = encoding.kind === "fixed" ? encoding.bytes : encoding.maximum;
@@ -48,15 +64,7 @@ function cpcResponseBytes(hex: string, encoding: CpcEncoding) {
   return proof;
 }
 
-/** Replay the original zero-filled proposal and any previously collected responses.
- * Supply raw proofs as lowercase 0x hex. The callback must check the signature,
- * signer and verifier. Assembly does not establish final Script or node acceptance. */
-export function prepareCpcSigning(
-  packed: Uint8Array, spent: ResolvedLockCell, trust: CpcDeployment,
-  decode: (data: Uint8Array) => CpcPolicy, layout: CpcSigningLayout,
-  responses: readonly CpcSigningResponse[],
-  verify: (request: CpcSigningRequest, proof: Uint8Array) => boolean
-) {
+function cpcSigningInputs(layout: CpcSigningLayout, responses: readonly CpcSigningResponse[], verify: CpcProofVerifier) {
   cpcShape(layout, "walletLockHash", "widths");
   const walletLockHash = layout.walletLockHash;
   const lockHash = new Uint8Array(cpcHashBytes(walletLockHash));
@@ -73,6 +81,18 @@ export function prepareCpcSigning(
     cpcCheck(writer !== widths.length || i === widths.length, "wallet response before all policy proofs");
     received.set(writer, {writer, request, proof});
   }
+  return {walletLockHash, widths, lockHash, received};
+}
+
+/** Replay the original zero-filled proposal and any previously collected responses.
+ * Supply raw proofs as lowercase 0x hex. The callback must check the signature,
+ * signer and verifier. Assembly does not establish final Script or node acceptance. */
+export function prepareCpcSigning(
+  packed: Uint8Array, spent: ResolvedLockCell, trust: CpcDeployment,
+  decode: (data: Uint8Array) => CpcPolicy, layout: CpcSigningLayout,
+  responses: readonly CpcSigningResponse[], verify: CpcProofVerifier
+) {
+  const {walletLockHash, widths, lockHash, received} = cpcSigningInputs(layout, responses, verify);
   const {tx, cell} = cpcSnapshot(packed, spent);
   const review = reviewCpcTransition(tx, cell, trust, decode, {kind: "reservations", widths});
   const [raw, slots] = lockReviewTable(tx, 2);
@@ -86,13 +106,12 @@ export function prepareCpcSigning(
   const zero = lockReviewFixed(wallet, 1, 65);
   cpcCheck(zero.length === 65 && zero.every(n => n === 0), "start with an empty 65-byte wallet seal");
   const utf8 = new TextEncoder();
-  const hash = (bytes: Uint8Array) => "0x" + lockReviewHex(transcriptBlake2b(utf8.encode("ckb-default-hash"), [bytes]));
-  cpcCheck(hash(lockReviewCell(cell.output)) === walletLockHash, "wrong wallet Lock");
-  const proposal = hash(tx);
+  cpcCheck(cpcCommitment(lockReviewCell(cell.output)) === walletLockHash, "wrong wallet Lock");
+  const proposal = cpcCommitment(tx);
   const context = review.context;
   function requestId(writer: number, digest: string, descriptor: string) {
     const binding = [review.mode, context, proposal, widths, walletLockHash, writer, digest, descriptor];
-    return hash(utf8.encode("cellscript-cpc-wallet-request-v1\0" + JSON.stringify(binding)));
+    return cpcCommitment(utf8.encode("cellscript-cpc-wallet-request-v1\0" + JSON.stringify(binding)));
   }
   const pending: CpcSigningRequest[] = [];
   function check(request: CpcSigningRequest, encoding: CpcEncoding) {
@@ -112,12 +131,11 @@ export function prepareCpcSigning(
   for (const [writer, member] of review.members.entries()) {
     const id = requestId(writer, digest, descriptor);
     const proof = check({stage: "policy", id, writer, member, digest, descriptor, context}, member.encoding);
-    if (proof) seals.push(member.encoding.kind === "fixed" ? proof : cpcBytes(proof));
+    if (proof) seals.push(cpcEncodedProof(member.encoding, proof));
   }
   if (pending.length) return {stage: "policy" as const, review, pending};
-  const empty = new Uint8Array();
-  const extra = cpcBytes(cpcTable(cpcBytes(cpcJoin(seals)), empty, empty));
-  const candidate = cpcTable(raw, cpcTable(head, extra));
+  const payload = cpcJoin(seals);
+  const candidate = cpcWithApprovals(raw, head, payload);
   const resolved = reviewCpcTransition(candidate, cell, trust, decode, {kind: "assembled"});
   cpcCheck(resolved.context === context && resolved.digest === digest, "policy changed during assembly");
   const message = reviewResolvedLockMessage(candidate, [cell], lockHash, {kind: "secp-sighash"});
@@ -128,7 +146,7 @@ export function prepareCpcSigning(
     context, walletLockHash}, {kind: "fixed", bytes: 65});
   if (!seal) return {stage: "wallet" as const, review: resolved, pending};
   const signedHead = cpcBytes(cpcTable(cpcBytes(seal), inputType, outputType));
-  const signed = cpcTable(raw, cpcTable(signedHead, extra));
+  const signed = cpcWithApprovals(raw, signedHead, payload);
   const final = reviewResolvedLockMessage(signed, [cell], lockHash, {kind: "secp-sighash"});
   cpcCheck(final.digest.every((byte, index) => byte === message.digest[index]), "wallet message changed during assembly");
   return {stage: "assembled" as const, review: resolved, pending, packed: signed};

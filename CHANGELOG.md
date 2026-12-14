@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+[CPC reservation changes](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#resizing-cpc-approval-reservations)
+let wallets preview which proofs can transfer, select a subset and
+verify those proofs again under the new request IDs. A moved reservation
+requires fresh approval even when the policy digest stays the same.
+
 [Generated CPC signing requests](docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md#collecting-cpc-proofs-in-a-generated-wallet)
 support independent member responses, JSON resume and fixed or variable
 proof lengths. A wallet supplies the proof verifier. The SDK issues the

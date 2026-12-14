@@ -914,6 +914,50 @@ Sign the specified digest only. The ID coordinates responses and confers
 no authority. A verifier failure, duplicate writer or stale response throws
 without publishing a partially written transaction.
 
+### Resizing CPC approval reservations
+
+A wallet can change the widths of the zero reservations in the second
+witness. The SDK constructs the replacement from the original unsigned
+proposal. It keeps the raw transaction and first witness byte for byte.
+The spent Cell, deployment, decoder, verifier and assurance mode remain
+the same. Use the same independently authenticated inputs and repeatable
+callbacks as for initial signing.
+
+```ts
+const source = {packed: proposal, spent, deployment, decode: decodePolicy,
+                layout, responses, verify: verifyProof}
+const widths = [108, 96, 108, 96]
+const review = previewCpcResize(source, widths)
+const change = resizeCpcSigning(source, widths, review, checked => {
+  return authorizeTransfers(checked) // Explicit selection of eligible writer indices
+})
+```
+
+In a four-member rotation starting at widths `[108, 96, 108, 1]`, the
+last reservation changes. If all members already responded, only writers
+0 through 2 are eligible. Moving a reservation invalidates its response
+even if its width stays the same. Repartitioning equal total space can
+change request IDs without changing the packed unsigned bytes. The final
+Lock always waits for fresh member approval after a resize.
+
+The JSON review includes each member's identity, old and new coordinates,
+encoded proof commitment and eligibility. It binds the two unsigned
+proposals, the previous candidate and the candidate with every eligible
+response retained. Commitments cover complete packed bytes with CKB
+BLAKE2b-256. Each encoded proof includes its length word when required.
+A preview verifies every submitted proof, including any old wallet seal.
+Applying it recomputes the review before calling the authorizer. An empty
+selection imports nothing. Duplicate, ineligible or stale selections fail
+as a unit. Each approved transfer receives the new request ID and must
+pass the verifier again.
+
+Save `change.packed` as the new **unsigned** proposal with `change.layout`
+and `change.responses`. The selected partial candidate appears only as
+`change.importedCandidate`, a hash. Continue from `change.state.pending`
+and use the new inputs with `prepareCpcSigning`. Only the assembled state
+returns signed bytes. Separate Script execution and live Cell checks
+remain required.
+
 ### Reviewing CPC execution before dispatch
 
 The [execution review](../crates/cellscript-ckb-adapter/src/protocol_bundle/signing/cpc/execution.rs)

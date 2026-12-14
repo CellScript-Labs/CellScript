@@ -2279,7 +2279,7 @@ fn cellc_generated_builder_reviews_messages_without_a_guest_hash() {
     let program = r#"
 import assert from 'node:assert/strict'
 import * as sdk from './src/index.ts'
-for (const name of ['signingTranscripts','reviewSigningSite','reviewPackedTranscript','packedTranscriptDigest','reviewCpcTransition','prepareCpcSigning']) {
+for (const name of ['signingTranscripts','reviewSigningSite','reviewPackedTranscript','packedTranscriptDigest','reviewCpcTransition','prepareCpcSigning','previewCpcResize','resizeCpcSigning']) {
   assert.ok(!(name in sdk))
 }
 const input = {mode:{kind:'direct'},parts:[{frame:'u32-le',span:{offset:1,length:2}}],prefix:[7],suffix:[9]}

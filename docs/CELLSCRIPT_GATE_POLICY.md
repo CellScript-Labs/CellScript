@@ -32,6 +32,11 @@ digest. The CLI fixture uses a test double. Check actual signatures in
 the independent protocol harness and compare all signed bytes to the
 committed transaction.
 
+For [reservation changes](CELLSCRIPT_SIGNING_TRANSCRIPT.md#resizing-cpc-approval-reservations),
+the same test checks equal-size repartitioning, moved seals, stale reviews,
+wrong selectors and explicit refusal. Compare the complete packed candidate
+hashes to the Rust extension plan in both assurance modes before dispatch.
+
 For [CPC execution review](CELLSCRIPT_SIGNING_TRANSCRIPT.md#reviewing-cpc-execution-before-dispatch),
 run `cargo test --locked -p cellscript-ckb-adapter`. Require the same
 typed message contract across all candidate sites. In downstream trials
