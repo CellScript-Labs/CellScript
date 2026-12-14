@@ -471,6 +471,11 @@ as a value. The original source or bounded Witness owner determines
 the coordinate and bounds. A runtime cache may fetch additional bytes
 without requiring them to be present.
 
+For a literal base the compiler can combine the base and each field
+displacement into one exact reader argument when their sum fits in
+`u64`. Other sums retain the ordinary checked addition at the point
+of the corresponding read.
+
 An immediately widened `u8`, `u16` or `u32` projection such as
 `witness::view_at::<Header>(tape, base).count as u64` can use the
 zero-extended reader result directly. This applies only to the selected

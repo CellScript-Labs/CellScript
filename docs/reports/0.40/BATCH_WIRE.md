@@ -54,6 +54,24 @@ A separate guarded path maps an insufficient amount or price extent to
 111. At 40 bytes an invalid amount must still return 112 before the price
 guard. A complete following WitnessArgs field cannot extend a short lock.
 
+The bounded Lock comparison distinguishes a failed reader return from
+an exit inside a raw witness reader. It checks the Lock owner, maximum
+of 104 bytes and relative offset on entry. It then separates the size,
+table and length reads from each eight-byte payload load. The adjacent
+`input_type` contains 112 bytes of `0xa5`. No payload request may cross
+into that field, including when just the high word of the price is short.
+
+| Lock input | Expected reader status | Permitted payload offsets |
+| --- | --- | --- |
+| Absent | `WitnessFieldAbsent` | None |
+| Present but empty, or 39 bytes for amount | `BoundsCheckFailed` | None |
+| 105 bytes | `WitnessBoundExceeded` | None |
+| Inconsistent table size | `WitnessMalformed` | None |
+| Last table offset beyond the witness | `WitnessFieldTruncated` | None |
+| 48 to 55 bytes for price | `BoundsCheckFailed` | None |
+| 56 to 63 bytes for price | `BoundsCheckFailed` | 48 |
+| 64 to 104 bytes for price | Success | 48, 56 |
+
 ## Required observations
 
 Run the focused suite with `cargo test --locked -p cellscript --test finance_concentrated_pool finance_batch_wire -- --nocapture`.
@@ -66,8 +84,10 @@ normal compilation and disabled optimizations.
   window and the original witness bytes.
 * Truncate each word to zero and seven available bytes. Require the
   expected successful prefix and exactly one additional attempted word.
-  At VM exit, that word must still be pending and the last load must have
-  returned fewer than eight bytes at its offset.
+  For the raw reader that word must still be pending at VM exit and
+  the last load must have returned fewer than eight bytes at its offset.
+  For a bounded Lock the reader must return the exact error before
+  the caller exits. The rejected word must have no payload load.
 * Match the transaction exit to the selected group's exit and the stepped
   cycle total to the ordinary group measurement. The handwritten wire
   control requires equal cycles, instructions, peak stack, load windows

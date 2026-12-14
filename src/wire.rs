@@ -292,6 +292,14 @@ impl Reader {
     fn exact(&self, name: &str, start: usize) -> Expr {
         let offset = if start == 0 {
             self.offset.clone()
+        } else if let Expr::Integer(base) = &self.offset
+            && let Ok(base) = u64::try_from(*base)
+            && let Some(position) = base.checked_add(start as u64)
+        {
+            // A literal base plus a schema displacement is the same u64
+            // operand as a handwritten literal, even without optimization.
+            // Leave out-of-range literals and sums on the checked path.
+            Expr::Integer(position.into())
         } else {
             self.binary(BinaryOp::Add, self.offset.clone(), Expr::Integer(start as u128))
         };
@@ -367,4 +375,26 @@ pub(crate) fn projection(expr: &Expr) -> Option<(&'static str, &CallExpr, Vec<St
     }
     path.reverse();
     Some((operation, call, path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folding_a_literal_displacement_never_wraps_the_base() {
+        let offset = |base| {
+            let reader = Reader { source: Expr::Identifier("tape".into()), offset: Expr::Integer(base), span: Span::default() };
+            let Expr::Call(mut read) = reader.exact("witness::u64_le", 32) else { unreachable!() };
+            read.args.pop().unwrap()
+        };
+        let max = u128::from(u64::MAX);
+        assert!(matches!(offset(max - 32), Expr::Integer(value) if value == max));
+        for base in [max - 31, max, max + 1, u128::MAX] {
+            let Expr::Binary(add) = offset(base) else { panic!("folded out-of-range offset") };
+            assert!(matches!(add.op, BinaryOp::Add));
+            assert!(matches!(*add.left, Expr::Integer(value) if value == base));
+            assert!(matches!(*add.right, Expr::Integer(32)));
+        }
+    }
 }

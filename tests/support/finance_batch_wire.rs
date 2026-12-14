@@ -175,6 +175,8 @@ struct Reads {
     words: Vec<u64>,
     requests: usize,
     windows: Vec<WitnessWindow>,
+    // Bounded readers return the status before the caller propagates it.
+    rejected: Option<(u64, u64)>,
     // EXIT while a reader is active distinguishes an exact read failure
     // from a later policy check with the same numeric status.
     termination: Option<(i8, Option<u64>)>,
@@ -201,6 +203,41 @@ impl WitnessWindow {
 enum Outcome {
     Returned(i8),
     ShortWord(u64),
+    RejectedWord(u64, CellScriptRuntimeError),
+}
+
+#[derive(Clone, Copy)]
+enum WordReader {
+    Raw,
+    Lock,
+}
+
+impl WordReader {
+    fn entry(self) -> &'static str {
+        match self {
+            Self::Raw => "runtime:__ckb_witness_u64_le",
+            Self::Lock => "runtime:__ckb_witness_bounded_u64_le",
+        }
+    }
+
+    fn offset(self, regs: &[u64; 32]) -> u64 {
+        match self {
+            Self::Raw => regs[11],
+            Self::Lock => {
+                let owner = cellscript_artifact_checker::view_types::WitnessBytesOwner::Lock;
+                assert_eq!((regs[11], regs[12]), (owner.tag(), multi::ROW_BYTES as u64));
+                regs[13]
+            }
+        }
+    }
+
+    fn absolute(self, offset: u64) -> u64 {
+        match self {
+            Self::Raw => offset,
+            // WitnessArgs table header and the lock's Bytes length.
+            Self::Lock => 20 + offset,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -216,19 +253,21 @@ fn observe(result: &CompileResult, row: &[u8], offsets: &[u64]) -> PathObservati
 }
 
 fn observe_path(result: &CompileResult, row: &[u8], offsets: &[u64], outcome: Outcome) -> PathObservation {
-    observe_witness(result, &fixture(row), 0, offsets, outcome)
+    observe_witness(result, &fixture(row), 0, WordReader::Raw, offsets, outcome)
 }
 
 fn observe_witness(
     result: &CompileResult,
     fixture: &ckb_script_runner::CkbVmFixture,
     index: usize,
+    reader: WordReader,
     offsets: &[u64],
     outcome: Outcome,
 ) -> PathObservation {
-    let (exit, failed) = match outcome {
-        Outcome::Returned(status) => (status, None),
-        Outcome::ShortWord(offset) => (i8::try_from(CellScriptRuntimeError::SyscallFailed.code()).unwrap(), Some(offset)),
+    let (exit, failed, rejected) = match outcome {
+        Outcome::Returned(status) => (status, None, None),
+        Outcome::ShortWord(offset) => (i8::try_from(CellScriptRuntimeError::SyscallFailed.code()).unwrap(), Some(offset), None),
+        Outcome::RejectedWord(offset, error) => (i8::try_from(error.code()).unwrap(), None, Some((offset, error.code()))),
     };
     let entry = result
         .verified_lowering_record
@@ -236,13 +275,21 @@ fn observe_witness(
         .unwrap()
         .blocks
         .iter()
-        .filter(|block| block.owner_entry == "runtime:__ckb_witness_u64_le")
+        .filter(|block| block.owner_entry == reader.entry())
         .map(|block| block.range.start)
         .min()
         .unwrap();
     let reads = Rc::new(RefCell::new(Reads::default()));
     let log = reads.clone();
     let witness = fixture.witnesses[index].clone();
+    let payload = match reader {
+        WordReader::Raw => Some(witness.clone()),
+        WordReader::Lock => packed::WitnessArgs::from_slice(&witness)
+            .ok()
+            .and_then(|args| args.lock().to_opt())
+            .map(|field| field.raw_data())
+            .filter(|bytes| bytes.len() <= multi::ROW_BYTES),
+    };
     let mut pending_load: Option<(u64, u64, u64, u64)> = None;
     let mut pending_word: Option<(u64, u64)> = None;
     let (execution, trace) = ckb_script_runner::execute_cellscript_script_with_observer(
@@ -276,15 +323,22 @@ fn observe_witness(
                         && pc == resume
                     {
                         pending_word = None;
-                        assert_eq!(regs[11], 0, "exact read status");
-                        assert_eq!(regs[10], word(&witness, offset as usize), "word at {offset}");
                         let mut reads = log.borrow_mut();
-                        assert!(reads.windows.iter().any(|window| window.covers_word(offset)));
-                        reads.words.push(regs[10]);
+                        if regs[11] == 0 {
+                            let bytes = payload.as_deref().expect("read from absent, oversized or malformed field");
+                            assert_eq!(regs[10], word(bytes, offset as usize), "word at {offset}");
+                            assert!(reads.windows.iter().any(|window| window.covers_word(reader.absolute(offset))));
+                            reads.words.push(regs[10]);
+                        } else {
+                            assert!(matches!(reader, WordReader::Lock));
+                            assert_eq!(regs[10], 0, "rejected word returned a value");
+                            assert!(reads.rejected.replace((offset, regs[11])).is_none());
+                        }
                     }
                     if pc == entry {
-                        assert!(pending_word.replace((regs[1], regs[11])).is_none());
-                        log.borrow_mut().offsets.push(regs[11]);
+                        let offset = reader.offset(&regs);
+                        assert!(pending_word.replace((regs[1], offset)).is_none());
+                        log.borrow_mut().offsets.push(offset);
                     }
                     if matches!(regs[17], syscall::LOAD_WITNESS | syscall::EXIT)
                         && vm.memory_mut().load_bytes(pc, 4).unwrap().as_ref() == 0x73u32.to_le_bytes()
@@ -297,6 +351,12 @@ fn observe_witness(
                         assert_eq!((regs[14], regs[13]), (1, index as u64), "absolute witness coordinate");
                         let bytes = vm.memory_mut().load_bytes(regs[11], 8).unwrap();
                         let count = u64::from_le_bytes(bytes.as_ref().try_into().unwrap());
+                        if matches!(reader, WordReader::Lock) && !matches!((regs[12], count), (0, 0 | 16) | (16, 4)) {
+                            let (_, offset) = pending_word.expect("unexpected payload read outside the bounded reader");
+                            assert_eq!((regs[12], count), (reader.absolute(offset), 8));
+                            let lock = payload.as_deref().expect("attempted read without a valid lock");
+                            assert!(offset + count <= lock.len() as u64, "load crosses the lock boundary");
+                        }
                         pending_load = Some((regs[10], regs[11], regs[12], count));
                         log.borrow_mut().requests += 1;
                     }
@@ -314,7 +374,9 @@ fn observe_witness(
     assert_eq!(root.program_sha256, hex::encode(Sha256::digest(&result.artifact_bytes)));
     let reads = Rc::into_inner(reads).unwrap().into_inner();
     assert_eq!(reads.termination, Some((exit, failed)));
-    assert!(reads.offsets.iter().copied().eq(offsets.iter().copied().chain(failed)), "{reads:?}");
+    assert_eq!(reads.rejected, rejected);
+    let attempted = failed.or(rejected.map(|(offset, _)| offset));
+    assert!(reads.offsets.iter().copied().eq(offsets.iter().copied().chain(attempted)), "{reads:?}");
     assert_eq!(reads.words.len(), offsets.len());
     assert!(!reads.windows.is_empty());
     if let Some(start) = failed {
@@ -587,7 +649,7 @@ fn second_swap_in_full_sdk_tapes_uses_the_trailing_witness_and_stops_before_proo
         for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
             let measure = |manual| {
                 let reader = compile_at("", &check_row(row, manual), diagnostics, 2, base);
-                let path = observe_witness(&reader, &fixture, 2, &offsets, Outcome::Returned(0));
+                let path = observe_witness(&reader, &fixture, 2, WordReader::Raw, &offsets, Outcome::Returned(0));
                 (reader.artifact_bytes.len(), path)
             };
             assert_eq!(measure(true), measure(false), "full {width}-byte row at {base} {diagnostics}");
@@ -703,17 +765,28 @@ fn projected_guards_map_only_the_selected_end_before_reading() {
     }
 }
 
+// The following field has enough bytes to satisfy even a full Multi
+// decode. Only reads within the lock itself may return a payload word.
+fn lock_witness(lock: Option<Bytes>) -> Bytes {
+    packed::WitnessArgs::new_builder().lock(lock.pack()).input_type(Some(Bytes::from(vec![0xa5; 112])).pack()).build().as_bytes()
+}
+
+fn compare_lock(manual: &CompileResult, typed: &CompileResult, bytes: Bytes, offsets: &[u64], outcome: Outcome) {
+    let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+    fixture.witnesses = vec![bytes];
+    let run = |result: &CompileResult| {
+        let path = observe_witness(result, &fixture, 0, WordReader::Lock, offsets, outcome);
+        let payload = path.reads.windows.iter().filter(|window| window.start >= 20);
+        assert!(payload.map(|window| window.start).eq(offsets.iter().map(|&offset| 20 + offset)));
+        (result.artifact_bytes.len(), path)
+    };
+    assert_eq!(run(manual), run(typed));
+}
+
 #[test]
 fn bounded_projections_keep_the_lock_owner_and_the_first_failure() {
-    // A short lock is followed by a valid, large input_type field. An
-    // absolute witness load could accidentally satisfy every bounds check.
-    let witness = |lock: Option<Bytes>| {
-        packed::WitnessArgs::new_builder().lock(lock.pack()).input_type(Some(Bytes::from(vec![0; 112])).pack()).build().as_bytes()
-    };
-    let run = |result: &CompileResult, bytes: Bytes| {
-        let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
-        fixture.witnesses = vec![bytes];
-        ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, &fixture).exit_code
+    use CellScriptRuntimeError::{
+        BoundsCheckFailed, WitnessBoundExceeded, WitnessFieldAbsent, WitnessFieldTruncated, WitnessMalformed,
     };
     for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
         let reader = |expression: &str| {
@@ -730,17 +803,67 @@ fn bounded_projections_keep_the_lock_owner_and_the_first_failure() {
         let payload = |size, amount| {
             let mut bytes = vec![0u8; size];
             bytes[32] = amount;
-            witness(Some(Bytes::from(bytes)))
+            lock_witness(Some(Bytes::from(bytes)))
         };
         for (bytes, expected) in [(payload(96, 23), 0), (payload(104, 23), 0), (payload(40, 23), 111), (payload(40, 99), 112)] {
-            assert_eq!(run(&manual, bytes.clone()), expected);
-            assert_eq!(run(&typed, bytes), expected);
+            compare_lock(&manual, &typed, bytes, &[32], Outcome::Returned(expected));
         }
-        for bytes in [payload(39, 23), payload(105, 23), witness(None), witness(Some(Bytes::new())), Bytes::from(vec![0; 16])] {
-            let error = run(&manual, bytes.clone());
-            assert!(!matches!(error, 0 | 111 | 112));
-            assert_eq!(run(&typed, bytes), error);
+        let mut truncated = payload(104, 23).to_vec();
+        let end = truncated.len() as u32 + 1;
+        truncated[12..16].copy_from_slice(&end.to_le_bytes());
+        for (bytes, error) in [
+            (payload(39, 23), BoundsCheckFailed),
+            (payload(105, 23), WitnessBoundExceeded),
+            (lock_witness(None), WitnessFieldAbsent),
+            (lock_witness(Some(Bytes::new())), BoundsCheckFailed),
+            (Bytes::from(vec![0; 16]), WitnessMalformed),
+            (Bytes::from(truncated), WitnessFieldTruncated),
+        ] {
+            compare_lock(&manual, &typed, bytes, &[], Outcome::RejectedWord(32, error));
         }
+    }
+}
+
+#[test]
+fn bounded_price_reads_the_low_word_before_a_short_high_word() {
+    let mut row = [0u8; 104];
+    let price = 0xfedcba9876543210_0123456789abcdefu128;
+    row[48..64].copy_from_slice(&price.to_le_bytes());
+    for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+        let reader = |expression: &str| {
+            compile(
+                &format!(
+                    "let field = witness::bounded_lock(tape, EXTENDED);
+                      let price = {expression};
+                      require price == {price} else Decode::First;"
+                ),
+                diagnostics,
+            )
+        };
+        let manual = reader("(witness::u64_le(field, 48) as u128) + (witness::u64_le(field, 56) as u128) * 18446744073709551616");
+        let typed = reader("witness::view_at::<MultiBatchOperationWire>(field, 0).operation.price_limit");
+        for size in [48, 55, 56, 63, 64, 96, 104] {
+            let bytes = lock_witness(Some(Bytes::copy_from_slice(&row[..size])));
+            let short = |offset| Outcome::RejectedWord(offset, CellScriptRuntimeError::BoundsCheckFailed);
+            let (offsets, outcome): (&[u64], _) = match size {
+                ..56 => (&[], short(48)),
+                56..64 => (&[48], short(56)),
+                _ => (&[48, 56], Outcome::Returned(0)),
+            };
+            compare_lock(&manual, &typed, bytes, offsets, outcome);
+        }
+    }
+}
+
+#[test]
+fn literal_projection_matches_a_handwritten_absolute_offset() {
+    let mut row = [0u8; 104];
+    row[32] = 17;
+    for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+        let hand = compile("require witness::u64_le(tape, 35) == 17;", diagnostics);
+        let typed = compile("require witness::view_at::<MultiBatchOperationWire>(tape, 3).operation.amount == 17;", diagnostics);
+        assert_eq!(hand.artifact_bytes.len(), typed.artifact_bytes.len());
+        assert_eq!(observe(&hand, &row, &[35]), observe(&typed, &row, &[35]));
     }
 }
 
