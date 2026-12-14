@@ -48,7 +48,7 @@
       "groups": [
         {
           "artifact": "transfer",
-          "cycles": 38977,
+          "cycles": 38407,
           "declared_frames": {
             "action:transfer": 11200,
             "runtime:__cellscript_abort": 0,
@@ -64,15 +64,15 @@
             "runtime:__ckb_source_group_output": 0,
             "wrapper:_cellscript_entry": 0
           },
-          "elf_bytes": 39072,
-          "elf_sha256": "ea02c5f60a0ec21689193b2d47b025c0dbbe7b83fddcbf82582231883afd981f",
+          "elf_bytes": 38224,
+          "elf_sha256": "4d11206163747fe6bb22b4e60f2600f82c99c431cad059f473463f9096b5dd5d",
           "exit_code": 0,
-          "instruction_cycles": 29197,
+          "instruction_cycles": 28839,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 6432,
           "role": "type",
-          "scheduler_and_loading_cycles": 9700,
+          "scheduler_and_loading_cycles": 9488,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 80,
           "touched_guest_page_bytes": 53248,
@@ -110,14 +110,14 @@
       "occupied_output_capacity_shannons": 16600000000,
       "raw_witness_args_bytes": 36,
       "transaction_bytes": 638,
-      "transaction_cycles": 39603,
+      "transaction_cycles": 39033,
       "transaction_sha256": "b5e55fb9d0a3634b39eaafbac26b9d0268204ef96a2069ec97db596dbbeeb2c6"
     },
     "arena-32-1-valid": {
       "groups": [
         {
           "artifact": "transfer",
-          "cycles": 906910,
+          "cycles": 901628,
           "declared_frames": {
             "action:transfer": 11200,
             "runtime:__cellscript_abort": 0,
@@ -133,15 +133,15 @@
             "runtime:__ckb_source_group_output": 0,
             "wrapper:_cellscript_entry": 0
           },
-          "elf_bytes": 39072,
-          "elf_sha256": "ea02c5f60a0ec21689193b2d47b025c0dbbe7b83fddcbf82582231883afd981f",
+          "elf_bytes": 38224,
+          "elf_sha256": "4d11206163747fe6bb22b4e60f2600f82c99c431cad059f473463f9096b5dd5d",
           "exit_code": 0,
-          "instruction_cycles": 894650,
+          "instruction_cycles": 889580,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 6432,
           "role": "type",
-          "scheduler_and_loading_cycles": 9700,
+          "scheduler_and_loading_cycles": 9488,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 2560,
           "touched_guest_page_bytes": 53248,
@@ -179,14 +179,14 @@
       "occupied_output_capacity_shannons": 401000000000,
       "raw_witness_args_bytes": 532,
       "transaction_bytes": 8698,
-      "transaction_cycles": 907536,
+      "transaction_cycles": 902254,
       "transaction_sha256": "b53bb92c1139aaa9c64b8a72383093b6936280f382a3bc7ee4540e68346d65ec"
     },
     "arena-32-32-duplicate-input": {
       "groups": [
         {
           "artifact": "transfer",
-          "cycles": 289211,
+          "cycles": 286609,
           "declared_frames": {
             "action:transfer": 11200,
             "runtime:__cellscript_abort": 0,
@@ -202,15 +202,15 @@
             "runtime:__ckb_source_group_output": 0,
             "wrapper:_cellscript_entry": 0
           },
-          "elf_bytes": 39072,
-          "elf_sha256": "ea02c5f60a0ec21689193b2d47b025c0dbbe7b83fddcbf82582231883afd981f",
+          "elf_bytes": 38224,
+          "elf_sha256": "4d11206163747fe6bb22b4e60f2600f82c99c431cad059f473463f9096b5dd5d",
           "exit_code": 5,
-          "instruction_cycles": 278243,
+          "instruction_cycles": 275853,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 6432,
           "role": "type",
-          "scheduler_and_loading_cycles": 9700,
+          "scheduler_and_loading_cycles": 9488,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 1268,
           "touched_guest_page_bytes": 53248,
@@ -255,7 +255,7 @@
       "groups": [
         {
           "artifact": "transfer",
-          "cycles": 571286,
+          "cycles": 566252,
           "declared_frames": {
             "action:transfer": 11200,
             "runtime:__cellscript_abort": 0,
@@ -271,15 +271,15 @@
             "runtime:__ckb_source_group_output": 0,
             "wrapper:_cellscript_entry": 0
           },
-          "elf_bytes": 39072,
-          "elf_sha256": "ea02c5f60a0ec21689193b2d47b025c0dbbe7b83fddcbf82582231883afd981f",
+          "elf_bytes": 38224,
+          "elf_sha256": "4d11206163747fe6bb22b4e60f2600f82c99c431cad059f473463f9096b5dd5d",
           "exit_code": 5,
-          "instruction_cycles": 559038,
+          "instruction_cycles": 554216,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 6432,
           "role": "type",
-          "scheduler_and_loading_cycles": 9700,
+          "scheduler_and_loading_cycles": 9488,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 2548,
           "touched_guest_page_bytes": 53248,
@@ -324,7 +324,7 @@
       "groups": [
         {
           "artifact": "transfer",
-          "cycles": 1921262,
+          "cycles": 1910648,
           "declared_frames": {
             "action:transfer": 11200,
             "runtime:__cellscript_abort": 0,
@@ -340,15 +340,15 @@
             "runtime:__ckb_source_group_output": 0,
             "wrapper:_cellscript_entry": 0
           },
-          "elf_bytes": 39072,
-          "elf_sha256": "ea02c5f60a0ec21689193b2d47b025c0dbbe7b83fddcbf82582231883afd981f",
+          "elf_bytes": 38224,
+          "elf_sha256": "4d11206163747fe6bb22b4e60f2600f82c99c431cad059f473463f9096b5dd5d",
           "exit_code": 0,
-          "instruction_cycles": 1909002,
+          "instruction_cycles": 1898600,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 6432,
           "role": "type",
-          "scheduler_and_loading_cycles": 9700,
+          "scheduler_and_loading_cycles": 9488,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 2560,
           "touched_guest_page_bytes": 53248,
@@ -386,14 +386,14 @@
       "occupied_output_capacity_shannons": 401000000000,
       "raw_witness_args_bytes": 532,
       "transaction_bytes": 8698,
-      "transaction_cycles": 1921888,
+      "transaction_cycles": 1911274,
       "transaction_sha256": "55de1e588cc14f9f7f1f3cc11dc66a1d27c608eefd73427601cb96d02292b531"
     },
     "arena-32-last-key-amount": {
       "groups": [
         {
           "artifact": "transfer",
-          "cycles": 1921225,
+          "cycles": 1910611,
           "declared_frames": {
             "action:transfer": 11200,
             "runtime:__cellscript_abort": 0,
@@ -409,15 +409,15 @@
             "runtime:__ckb_source_group_output": 0,
             "wrapper:_cellscript_entry": 0
           },
-          "elf_bytes": 39072,
-          "elf_sha256": "ea02c5f60a0ec21689193b2d47b025c0dbbe7b83fddcbf82582231883afd981f",
+          "elf_bytes": 38224,
+          "elf_sha256": "4d11206163747fe6bb22b4e60f2600f82c99c431cad059f473463f9096b5dd5d",
           "exit_code": 5,
-          "instruction_cycles": 1908965,
+          "instruction_cycles": 1898563,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 6432,
           "role": "type",
-          "scheduler_and_loading_cycles": 9700,
+          "scheduler_and_loading_cycles": 9488,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 2560,
           "touched_guest_page_bytes": 53248,
@@ -462,7 +462,7 @@
       "groups": [
         {
           "artifact": "transfer",
-          "cycles": 206430,
+          "cycles": 204796,
           "declared_frames": {
             "action:transfer": 11200,
             "runtime:__cellscript_abort": 0,
@@ -478,15 +478,15 @@
             "runtime:__ckb_source_group_output": 0,
             "wrapper:_cellscript_entry": 0
           },
-          "elf_bytes": 39072,
-          "elf_sha256": "ea02c5f60a0ec21689193b2d47b025c0dbbe7b83fddcbf82582231883afd981f",
+          "elf_bytes": 38224,
+          "elf_sha256": "4d11206163747fe6bb22b4e60f2600f82c99c431cad059f473463f9096b5dd5d",
           "exit_code": 0,
-          "instruction_cycles": 196090,
+          "instruction_cycles": 194668,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 6432,
           "role": "type",
-          "scheduler_and_loading_cycles": 9700,
+          "scheduler_and_loading_cycles": 9488,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 640,
           "touched_guest_page_bytes": 53248,
@@ -524,14 +524,14 @@
       "occupied_output_capacity_shannons": 103400000000,
       "raw_witness_args_bytes": 148,
       "transaction_bytes": 2458,
-      "transaction_cycles": 207056,
+      "transaction_cycles": 205422,
       "transaction_sha256": "05438cf6427e7d924a86f04d423be1bebd9d9794734444daf43a98704fc1880b"
     },
     "arena-8-32-valid": {
       "groups": [
         {
           "artifact": "transfer",
-          "cycles": 284106,
+          "cycles": 281268,
           "declared_frames": {
             "action:transfer": 11200,
             "runtime:__cellscript_abort": 0,
@@ -547,15 +547,15 @@
             "runtime:__ckb_source_group_output": 0,
             "wrapper:_cellscript_entry": 0
           },
-          "elf_bytes": 39072,
-          "elf_sha256": "ea02c5f60a0ec21689193b2d47b025c0dbbe7b83fddcbf82582231883afd981f",
+          "elf_bytes": 38224,
+          "elf_sha256": "4d11206163747fe6bb22b4e60f2600f82c99c431cad059f473463f9096b5dd5d",
           "exit_code": 0,
-          "instruction_cycles": 273766,
+          "instruction_cycles": 271140,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 6432,
           "role": "type",
-          "scheduler_and_loading_cycles": 9700,
+          "scheduler_and_loading_cycles": 9488,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 640,
           "touched_guest_page_bytes": 53248,
@@ -593,14 +593,14 @@
       "occupied_output_capacity_shannons": 103400000000,
       "raw_witness_args_bytes": 148,
       "transaction_bytes": 2458,
-      "transaction_cycles": 284732,
+      "transaction_cycles": 281894,
       "transaction_sha256": "12373cd253531433641da35a90f2702c58efe442ac3de1c383f1beda7ea53fb1"
     },
     "arena-merge": {
       "groups": [
         {
           "artifact": "transfer",
-          "cycles": 49360,
+          "cycles": 48714,
           "declared_frames": {
             "action:transfer": 11200,
             "runtime:__cellscript_abort": 0,
@@ -616,15 +616,15 @@
             "runtime:__ckb_source_group_output": 0,
             "wrapper:_cellscript_entry": 0
           },
-          "elf_bytes": 39072,
-          "elf_sha256": "ea02c5f60a0ec21689193b2d47b025c0dbbe7b83fddcbf82582231883afd981f",
+          "elf_bytes": 38224,
+          "elf_sha256": "4d11206163747fe6bb22b4e60f2600f82c99c431cad059f473463f9096b5dd5d",
           "exit_code": 0,
-          "instruction_cycles": 39542,
+          "instruction_cycles": 39108,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 6432,
           "role": "type",
-          "scheduler_and_loading_cycles": 9700,
+          "scheduler_and_loading_cycles": 9488,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 118,
           "touched_guest_page_bytes": 53248,
@@ -662,14 +662,14 @@
       "occupied_output_capacity_shannons": 16600000000,
       "raw_witness_args_bytes": 52,
       "transaction_bytes": 706,
-      "transaction_cycles": 49986,
+      "transaction_cycles": 49340,
       "transaction_sha256": "d87a9ce59d98cfffdb9f6ff07955f489f6e9bfc6106d9905d29d56b7849e6c96"
     },
     "arena-over33": {
       "groups": [
         {
           "artifact": "transfer",
-          "cycles": 47011,
+          "cycles": 46765,
           "declared_frames": {
             "action:transfer": 11200,
             "runtime:__cellscript_abort": 0,
@@ -685,15 +685,15 @@
             "runtime:__ckb_source_group_output": 0,
             "wrapper:_cellscript_entry": 0
           },
-          "elf_bytes": 39072,
-          "elf_sha256": "ea02c5f60a0ec21689193b2d47b025c0dbbe7b83fddcbf82582231883afd981f",
+          "elf_bytes": 38224,
+          "elf_sha256": "4d11206163747fe6bb22b4e60f2600f82c99c431cad059f473463f9096b5dd5d",
           "exit_code": 5,
-          "instruction_cycles": 37179,
+          "instruction_cycles": 37145,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 6432,
           "role": "type",
-          "scheduler_and_loading_cycles": 9700,
+          "scheduler_and_loading_cycles": 9488,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 132,
           "touched_guest_page_bytes": 53248,
@@ -738,7 +738,7 @@
       "groups": [
         {
           "artifact": "transfer",
-          "cycles": 50904,
+          "cycles": 50258,
           "declared_frames": {
             "action:transfer": 11200,
             "runtime:__cellscript_abort": 0,
@@ -754,15 +754,15 @@
             "runtime:__ckb_source_group_output": 0,
             "wrapper:_cellscript_entry": 0
           },
-          "elf_bytes": 39072,
-          "elf_sha256": "ea02c5f60a0ec21689193b2d47b025c0dbbe7b83fddcbf82582231883afd981f",
+          "elf_bytes": 38224,
+          "elf_sha256": "4d11206163747fe6bb22b4e60f2600f82c99c431cad059f473463f9096b5dd5d",
           "exit_code": 0,
-          "instruction_cycles": 41082,
+          "instruction_cycles": 40648,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 6432,
           "role": "type",
-          "scheduler_and_loading_cycles": 9700,
+          "scheduler_and_loading_cycles": 9488,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 122,
           "touched_guest_page_bytes": 53248,
@@ -800,14 +800,14 @@
       "occupied_output_capacity_shannons": 29000000000,
       "raw_witness_args_bytes": 36,
       "transaction_bytes": 830,
-      "transaction_cycles": 51530,
+      "transaction_cycles": 50884,
       "transaction_sha256": "736282f37459e24f6d237e7086d76a3763508e2623f1cd2186ff584766016412"
     },
     "arena-zero": {
       "groups": [
         {
           "artifact": "transfer",
-          "cycles": 14929,
+          "cycles": 14683,
           "declared_frames": {
             "action:transfer": 11200,
             "runtime:__cellscript_abort": 0,
@@ -823,15 +823,15 @@
             "runtime:__ckb_source_group_output": 0,
             "wrapper:_cellscript_entry": 0
           },
-          "elf_bytes": 39072,
-          "elf_sha256": "ea02c5f60a0ec21689193b2d47b025c0dbbe7b83fddcbf82582231883afd981f",
+          "elf_bytes": 38224,
+          "elf_sha256": "4d11206163747fe6bb22b4e60f2600f82c99c431cad059f473463f9096b5dd5d",
           "exit_code": 5,
-          "instruction_cycles": 5213,
+          "instruction_cycles": 5179,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 6432,
           "role": "type",
-          "scheduler_and_loading_cycles": 9700,
+          "scheduler_and_loading_cycles": 9488,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 16,
           "touched_guest_page_bytes": 53248,
@@ -876,7 +876,7 @@
       "groups": [
         {
           "artifact": "transfer",
-          "cycles": 225561,
+          "cycles": 225513,
           "declared_frames": {
             "action:transfer": 14912,
             "helper:input_at": 1520,
@@ -894,15 +894,15 @@
             "runtime:__ckb_source_group_output": 0,
             "wrapper:_cellscript_entry": 0
           },
-          "elf_bytes": 41376,
-          "elf_sha256": "27d22f24c1072781a3e2e1ec5a0f848124be63bcdff39b7a07ceaf3cfd76fb6b",
+          "elf_bytes": 41320,
+          "elf_sha256": "62136a693c91a6fe523c8e5d23396568fc7d8ff7086d4b6a6420a096981b1976",
           "exit_code": 0,
-          "instruction_cycles": 215205,
+          "instruction_cycles": 215171,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16432,
           "role": "type",
-          "scheduler_and_loading_cycles": 10276,
+          "scheduler_and_loading_cycles": 10262,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 80,
           "touched_guest_page_bytes": 65536,
@@ -940,14 +940,14 @@
       "occupied_output_capacity_shannons": 16600000000,
       "raw_witness_args_bytes": 36,
       "transaction_bytes": 638,
-      "transaction_cycles": 226187,
+      "transaction_cycles": 226139,
       "transaction_sha256": "b5e55fb9d0a3634b39eaafbac26b9d0268204ef96a2069ec97db596dbbeeb2c6"
     },
     "stack-32-1-valid": {
       "groups": [
         {
           "artifact": "transfer",
-          "cycles": 2821656,
+          "cycles": 2821608,
           "declared_frames": {
             "action:transfer": 14912,
             "helper:input_at": 1520,
@@ -965,15 +965,15 @@
             "runtime:__ckb_source_group_output": 0,
             "wrapper:_cellscript_entry": 0
           },
-          "elf_bytes": 41376,
-          "elf_sha256": "27d22f24c1072781a3e2e1ec5a0f848124be63bcdff39b7a07ceaf3cfd76fb6b",
+          "elf_bytes": 41320,
+          "elf_sha256": "62136a693c91a6fe523c8e5d23396568fc7d8ff7086d4b6a6420a096981b1976",
           "exit_code": 0,
-          "instruction_cycles": 2808820,
+          "instruction_cycles": 2808786,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16432,
           "role": "type",
-          "scheduler_and_loading_cycles": 10276,
+          "scheduler_and_loading_cycles": 10262,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 2560,
           "touched_guest_page_bytes": 65536,
@@ -1011,14 +1011,14 @@
       "occupied_output_capacity_shannons": 401000000000,
       "raw_witness_args_bytes": 532,
       "transaction_bytes": 8698,
-      "transaction_cycles": 2822282,
+      "transaction_cycles": 2822234,
       "transaction_sha256": "b53bb92c1139aaa9c64b8a72383093b6936280f382a3bc7ee4540e68346d65ec"
     },
     "stack-32-32-duplicate-input": {
       "groups": [
         {
           "artifact": "transfer",
-          "cycles": 418913,
+          "cycles": 418865,
           "declared_frames": {
             "action:transfer": 14912,
             "helper:input_at": 1520,
@@ -1036,15 +1036,15 @@
             "runtime:__ckb_source_group_output": 0,
             "wrapper:_cellscript_entry": 0
           },
-          "elf_bytes": 41376,
-          "elf_sha256": "27d22f24c1072781a3e2e1ec5a0f848124be63bcdff39b7a07ceaf3cfd76fb6b",
+          "elf_bytes": 41320,
+          "elf_sha256": "62136a693c91a6fe523c8e5d23396568fc7d8ff7086d4b6a6420a096981b1976",
           "exit_code": 5,
-          "instruction_cycles": 406077,
+          "instruction_cycles": 406043,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16432,
           "role": "type",
-          "scheduler_and_loading_cycles": 10276,
+          "scheduler_and_loading_cycles": 10262,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 2560,
           "touched_guest_page_bytes": 65536,
@@ -1089,7 +1089,7 @@
       "groups": [
         {
           "artifact": "transfer",
-          "cycles": 813978,
+          "cycles": 813930,
           "declared_frames": {
             "action:transfer": 14912,
             "helper:input_at": 1520,
@@ -1107,15 +1107,15 @@
             "runtime:__ckb_source_group_output": 0,
             "wrapper:_cellscript_entry": 0
           },
-          "elf_bytes": 41376,
-          "elf_sha256": "27d22f24c1072781a3e2e1ec5a0f848124be63bcdff39b7a07ceaf3cfd76fb6b",
+          "elf_bytes": 41320,
+          "elf_sha256": "62136a693c91a6fe523c8e5d23396568fc7d8ff7086d4b6a6420a096981b1976",
           "exit_code": 5,
-          "instruction_cycles": 801142,
+          "instruction_cycles": 801108,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16432,
           "role": "type",
-          "scheduler_and_loading_cycles": 10276,
+          "scheduler_and_loading_cycles": 10262,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 2560,
           "touched_guest_page_bytes": 65536,
@@ -1160,7 +1160,7 @@
       "groups": [
         {
           "artifact": "transfer",
-          "cycles": 1043992,
+          "cycles": 1043944,
           "declared_frames": {
             "action:transfer": 14912,
             "helper:input_at": 1520,
@@ -1178,15 +1178,15 @@
             "runtime:__ckb_source_group_output": 0,
             "wrapper:_cellscript_entry": 0
           },
-          "elf_bytes": 41376,
-          "elf_sha256": "27d22f24c1072781a3e2e1ec5a0f848124be63bcdff39b7a07ceaf3cfd76fb6b",
+          "elf_bytes": 41320,
+          "elf_sha256": "62136a693c91a6fe523c8e5d23396568fc7d8ff7086d4b6a6420a096981b1976",
           "exit_code": 0,
-          "instruction_cycles": 1031156,
+          "instruction_cycles": 1031122,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16432,
           "role": "type",
-          "scheduler_and_loading_cycles": 10276,
+          "scheduler_and_loading_cycles": 10262,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 2560,
           "touched_guest_page_bytes": 65536,
@@ -1224,14 +1224,14 @@
       "occupied_output_capacity_shannons": 401000000000,
       "raw_witness_args_bytes": 532,
       "transaction_bytes": 8698,
-      "transaction_cycles": 1044618,
+      "transaction_cycles": 1044570,
       "transaction_sha256": "55de1e588cc14f9f7f1f3cc11dc66a1d27c608eefd73427601cb96d02292b531"
     },
     "stack-32-last-key-amount": {
       "groups": [
         {
           "artifact": "transfer",
-          "cycles": 803818,
+          "cycles": 803770,
           "declared_frames": {
             "action:transfer": 14912,
             "helper:input_at": 1520,
@@ -1249,15 +1249,15 @@
             "runtime:__ckb_source_group_output": 0,
             "wrapper:_cellscript_entry": 0
           },
-          "elf_bytes": 41376,
-          "elf_sha256": "27d22f24c1072781a3e2e1ec5a0f848124be63bcdff39b7a07ceaf3cfd76fb6b",
+          "elf_bytes": 41320,
+          "elf_sha256": "62136a693c91a6fe523c8e5d23396568fc7d8ff7086d4b6a6420a096981b1976",
           "exit_code": 5,
-          "instruction_cycles": 790982,
+          "instruction_cycles": 790948,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16432,
           "role": "type",
-          "scheduler_and_loading_cycles": 10276,
+          "scheduler_and_loading_cycles": 10262,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 2560,
           "touched_guest_page_bytes": 65536,
@@ -1302,7 +1302,7 @@
       "groups": [
         {
           "artifact": "transfer",
-          "cycles": 416976,
+          "cycles": 416928,
           "declared_frames": {
             "action:transfer": 14912,
             "helper:input_at": 1520,
@@ -1320,15 +1320,15 @@
             "runtime:__ckb_source_group_output": 0,
             "wrapper:_cellscript_entry": 0
           },
-          "elf_bytes": 41376,
-          "elf_sha256": "27d22f24c1072781a3e2e1ec5a0f848124be63bcdff39b7a07ceaf3cfd76fb6b",
+          "elf_bytes": 41320,
+          "elf_sha256": "62136a693c91a6fe523c8e5d23396568fc7d8ff7086d4b6a6420a096981b1976",
           "exit_code": 0,
-          "instruction_cycles": 406060,
+          "instruction_cycles": 406026,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16432,
           "role": "type",
-          "scheduler_and_loading_cycles": 10276,
+          "scheduler_and_loading_cycles": 10262,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 640,
           "touched_guest_page_bytes": 65536,
@@ -1366,14 +1366,14 @@
       "occupied_output_capacity_shannons": 103400000000,
       "raw_witness_args_bytes": 148,
       "transaction_bytes": 2458,
-      "transaction_cycles": 417602,
+      "transaction_cycles": 417554,
       "transaction_sha256": "05438cf6427e7d924a86f04d423be1bebd9d9794734444daf43a98704fc1880b"
     },
     "stack-8-32-valid": {
       "groups": [
         {
           "artifact": "transfer",
-          "cycles": 316624,
+          "cycles": 316576,
           "declared_frames": {
             "action:transfer": 14912,
             "helper:input_at": 1520,
@@ -1391,15 +1391,15 @@
             "runtime:__ckb_source_group_output": 0,
             "wrapper:_cellscript_entry": 0
           },
-          "elf_bytes": 41376,
-          "elf_sha256": "27d22f24c1072781a3e2e1ec5a0f848124be63bcdff39b7a07ceaf3cfd76fb6b",
+          "elf_bytes": 41320,
+          "elf_sha256": "62136a693c91a6fe523c8e5d23396568fc7d8ff7086d4b6a6420a096981b1976",
           "exit_code": 0,
-          "instruction_cycles": 305708,
+          "instruction_cycles": 305674,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16432,
           "role": "type",
-          "scheduler_and_loading_cycles": 10276,
+          "scheduler_and_loading_cycles": 10262,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 640,
           "touched_guest_page_bytes": 65536,
@@ -1437,14 +1437,14 @@
       "occupied_output_capacity_shannons": 103400000000,
       "raw_witness_args_bytes": 148,
       "transaction_bytes": 2458,
-      "transaction_cycles": 317250,
+      "transaction_cycles": 317202,
       "transaction_sha256": "12373cd253531433641da35a90f2702c58efe442ac3de1c383f1beda7ea53fb1"
     },
     "stack-merge": {
       "groups": [
         {
           "artifact": "transfer",
-          "cycles": 232043,
+          "cycles": 231995,
           "declared_frames": {
             "action:transfer": 14912,
             "helper:input_at": 1520,
@@ -1462,15 +1462,15 @@
             "runtime:__ckb_source_group_output": 0,
             "wrapper:_cellscript_entry": 0
           },
-          "elf_bytes": 41376,
-          "elf_sha256": "27d22f24c1072781a3e2e1ec5a0f848124be63bcdff39b7a07ceaf3cfd76fb6b",
+          "elf_bytes": 41320,
+          "elf_sha256": "62136a693c91a6fe523c8e5d23396568fc7d8ff7086d4b6a6420a096981b1976",
           "exit_code": 0,
-          "instruction_cycles": 221649,
+          "instruction_cycles": 221615,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16432,
           "role": "type",
-          "scheduler_and_loading_cycles": 10276,
+          "scheduler_and_loading_cycles": 10262,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 118,
           "touched_guest_page_bytes": 65536,
@@ -1508,14 +1508,14 @@
       "occupied_output_capacity_shannons": 16600000000,
       "raw_witness_args_bytes": 52,
       "transaction_bytes": 706,
-      "transaction_cycles": 232669,
+      "transaction_cycles": 232621,
       "transaction_sha256": "d87a9ce59d98cfffdb9f6ff07955f489f6e9bfc6106d9905d29d56b7849e6c96"
     },
     "stack-over33": {
       "groups": [
         {
           "artifact": "transfer",
-          "cycles": 47587,
+          "cycles": 47539,
           "declared_frames": {
             "action:transfer": 14912,
             "helper:input_at": 1520,
@@ -1533,15 +1533,15 @@
             "runtime:__ckb_source_group_output": 0,
             "wrapper:_cellscript_entry": 0
           },
-          "elf_bytes": 41376,
-          "elf_sha256": "27d22f24c1072781a3e2e1ec5a0f848124be63bcdff39b7a07ceaf3cfd76fb6b",
+          "elf_bytes": 41320,
+          "elf_sha256": "62136a693c91a6fe523c8e5d23396568fc7d8ff7086d4b6a6420a096981b1976",
           "exit_code": 5,
-          "instruction_cycles": 37179,
+          "instruction_cycles": 37145,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 14976,
           "role": "type",
-          "scheduler_and_loading_cycles": 10276,
+          "scheduler_and_loading_cycles": 10262,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 132,
           "touched_guest_page_bytes": 53248,
@@ -1586,7 +1586,7 @@
       "groups": [
         {
           "artifact": "transfer",
-          "cycles": 230906,
+          "cycles": 230858,
           "declared_frames": {
             "action:transfer": 14912,
             "helper:input_at": 1520,
@@ -1604,15 +1604,15 @@
             "runtime:__ckb_source_group_output": 0,
             "wrapper:_cellscript_entry": 0
           },
-          "elf_bytes": 41376,
-          "elf_sha256": "27d22f24c1072781a3e2e1ec5a0f848124be63bcdff39b7a07ceaf3cfd76fb6b",
+          "elf_bytes": 41320,
+          "elf_sha256": "62136a693c91a6fe523c8e5d23396568fc7d8ff7086d4b6a6420a096981b1976",
           "exit_code": 0,
-          "instruction_cycles": 220508,
+          "instruction_cycles": 220474,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16432,
           "role": "type",
-          "scheduler_and_loading_cycles": 10276,
+          "scheduler_and_loading_cycles": 10262,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 122,
           "touched_guest_page_bytes": 65536,
@@ -1650,14 +1650,14 @@
       "occupied_output_capacity_shannons": 29000000000,
       "raw_witness_args_bytes": 36,
       "transaction_bytes": 830,
-      "transaction_cycles": 231532,
+      "transaction_cycles": 231484,
       "transaction_sha256": "736282f37459e24f6d237e7086d76a3763508e2623f1cd2186ff584766016412"
     },
     "stack-zero": {
       "groups": [
         {
           "artifact": "transfer",
-          "cycles": 222793,
+          "cycles": 222745,
           "declared_frames": {
             "action:transfer": 14912,
             "helper:input_at": 1520,
@@ -1675,15 +1675,15 @@
             "runtime:__ckb_source_group_output": 0,
             "wrapper:_cellscript_entry": 0
           },
-          "elf_bytes": 41376,
-          "elf_sha256": "27d22f24c1072781a3e2e1ec5a0f848124be63bcdff39b7a07ceaf3cfd76fb6b",
+          "elf_bytes": 41320,
+          "elf_sha256": "62136a693c91a6fe523c8e5d23396568fc7d8ff7086d4b6a6420a096981b1976",
           "exit_code": 5,
-          "instruction_cycles": 212437,
+          "instruction_cycles": 212403,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16432,
           "role": "type",
-          "scheduler_and_loading_cycles": 10276,
+          "scheduler_and_loading_cycles": 10262,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 80,
           "touched_guest_page_bytes": 65536,

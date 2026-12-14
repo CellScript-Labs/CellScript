@@ -26,9 +26,9 @@ all twenty repositories reproduced the ELF digests in their
 Each run used the source at the corresponding `translation.rev` and
 the repository's `check.mjs` with Node 22 and TypeScript 5.9.3.
 Each assurance mode covered 69 entries, 727,984 ELF bytes, 2,789 proof
-records, 480 passing SDK tests and 348 conditional skips. This checks
-the builds, artifact verification and generated SDKs. Only the protocols
-with separate execution records have runtime measurements.
+records, 480 passing SDK tests and 348 conditional skips. The
+[signed receipt replay](TRANSLATION_REPLAY.md) lists the driver and
+application revisions for each project.
 
 For [Session Kit](https://github.com/CellScript-Labs/cellscript-session-kit/tree/1649c49656134f1368a9a23fb8143ebdb151a049)
 the existing profile runner executed the rebuilt Lock and the reference

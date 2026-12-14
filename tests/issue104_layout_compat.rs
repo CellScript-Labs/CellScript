@@ -120,6 +120,15 @@ const COMPACT_RUNTIME_TAILS: [(&str, u64, &str); 9] = [
     ("wide_record_return/unoptimized", 0, "f96aa8d75f9a39c2d6b0b7827cee5621996986359dae12ff6443110e275fb31b"),
 ];
 
+// The v17 runs agree on checker admission and reduce four ordinary ELF images.
+// Pin each delta against the preceding observation, including unoptimized code.
+const V17_LAYOUT_REDUCTIONS: [(&str, u64, &str); 4] = [
+    ("document_cache_scalar_forwarding/default", 288, "64ea3952a53c45e2f0fce50040c33c52d483a052e01f8db8b469c9fd4d02aa08"),
+    ("document_cache_scalar_forwarding/unoptimized", 288, "84e59b48d5e4ff4dfbecc22c7ee2f2464357758662332ee1fd31fa3864b95dcb"),
+    ("document_product_sum_relation/unoptimized", 568, "421d531e6ecfb2806785332ef58b104e8e8aceedbf637c63d15b1b387072db94"),
+    ("wide_record_return/unoptimized", 1520, "1e6d9e125fc0a0be95dec7c02bd41b2d400ef4917d29940d86be3690b8613bcb"),
+];
+
 fn embedded_wide_source() -> &'static str {
     let test = include_str!("value_return_abi.rs");
     test.split_once("r#\"module wide_arguments").unwrap().1.split_once("\"#;").map(|(body, _)| body).unwrap()
@@ -237,7 +246,8 @@ fn ordinary_source_layout_matches_frozen_baseline() {
     for (name, sha256) in COMPACT_SCALAR_FRAME_HASHES {
         cases.get_mut(name).unwrap()["elf_sha256"] = json!(sha256);
     }
-    for (name, removed_bytes, sha256) in REMOVED_TYPE_DESCRIPTORS.into_iter().chain(COMPACT_RUNTIME_TAILS) {
+    for (name, removed_bytes, sha256) in REMOVED_TYPE_DESCRIPTORS.into_iter().chain(COMPACT_RUNTIME_TAILS).chain(V17_LAYOUT_REDUCTIONS)
+    {
         let entry = cases.get_mut(name).unwrap();
         let previous = entry["elf_bytes"].as_u64().unwrap();
         entry["elf_bytes"] = json!(previous.checked_sub(removed_bytes).unwrap());
