@@ -604,6 +604,30 @@ fn validate_ckb_runtime_provenance(report: &Map<String, Value>, repo_root: &Path
     require_field(provenance, "genesis_hash", onchain_genesis, context)
 }
 
+// The bundled deployment of the fixed-hash borrower must be the same
+// checked Lock as the corresponding independently compiled scope.
+fn validate_timelock_deployment_entry(rows: &[Value]) -> Result<()> {
+    let mut selected = None;
+    for (name, kind) in
+        [("timelock.cell", "bundled-example-strict-original"), ("timelock.cell:lock_id_commitment", "original-scoped-lock-strict")]
+    {
+        let mut matching = rows.iter().filter(|row| row["name"] == name);
+        let row = matching.next().with_context(|| format!("missing build report for {name}"))?;
+        require(matching.next().is_none(), format!("duplicate build report for {name}"))?;
+        let fields = object(row, name)?;
+        require_field(fields, "kind", json!(kind), name)?;
+        require_field(fields, "original_source", json!("examples/timelock.cell"), name)?;
+        require_field(fields, "entry_flag", json!("--entry-lock"), name)?;
+        require_field(fields, "entry", json!("lock_id_commitment"), name)?;
+        let hash = nonempty_string(fields.get("deployable_elf_hash"), name)?;
+        if let Some(expected) = selected {
+            require(hash == expected, "timelock deployment and scoped Lock have different ELF identities")?;
+        }
+        selected = Some(hash);
+    }
+    Ok(())
+}
+
 fn validate_build_reports(report: &Map<String, Value>, compile_only: bool) -> Result<()> {
     let build_index = object(report.get("cellscript_build_reports").unwrap_or(&Value::Null), "cellscript_build_reports")?;
     for (key, expected) in [
@@ -630,6 +654,7 @@ fn validate_build_reports(report: &Map<String, Value>, compile_only: bool) -> Re
         "cellscript_build_reports",
     )?;
 
+    validate_timelock_deployment_entry(rows)?;
     let mut seen_artifacts = BTreeSet::new();
     for (index, value) in rows.iter().enumerate() {
         let context = format!("cellscript_build_reports.reports[{index}]");
@@ -1529,6 +1554,30 @@ pub fn run(repo_root: &Path, report: &Path, explicit_repo_root: Option<&Path>, c
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timelock_deployment_requires_the_exact_scoped_lock() {
+        let make = |name: &str, kind: &str| {
+            json!({
+                "name": name, "kind": kind, "original_source": "examples/timelock.cell",
+                "entry_flag": "--entry-lock", "entry": "lock_id_commitment", "deployable_elf_hash": "same"
+            })
+        };
+        let rows = [
+            make("timelock.cell", "bundled-example-strict-original"),
+            make("timelock.cell:lock_id_commitment", "original-scoped-lock-strict"),
+        ];
+        validate_timelock_deployment_entry(&rows).unwrap();
+        assert!(validate_timelock_deployment_entry(&rows[..1]).is_err());
+        assert!(validate_timelock_deployment_entry(&[rows[0].clone(), rows[0].clone(), rows[1].clone()]).is_err());
+        for (field, value) in [("entry_flag", "--entry-action"), ("entry", "is_owner"), ("deployable_elf_hash", "different")] {
+            for index in 0..2 {
+                let mut wrong = rows.clone();
+                wrong[index][field] = json!(value);
+                assert!(validate_timelock_deployment_entry(&wrong).is_err());
+            }
+        }
+    }
 
     fn bounded_binding_fixture() -> (Map<String, Value>, Map<String, Value>, PathBuf) {
         let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

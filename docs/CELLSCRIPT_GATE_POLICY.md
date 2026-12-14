@@ -89,6 +89,21 @@ for private bundled-example copies, behavior-file ownership and the explicit
 unapproved iCKB candidate exporter. File splitting does not relax gate thread
 counts or production-equivalence requirements.
 
+The CKB acceptance build selects `--entry-lock lock_id_commitment` for the
+Timelock deployment. Its borrowed fixed-size hash requires a verified caller
+context. The production validator requires the same ELF hash for the bundled
+deployment build and the independently scoped Lock. The harness still builds
+every Action and Lock separately with strict checks.
+
+For a fully checked successor of one consumed resource, PP0150 can recognize
+a cumulative field advancing to a preserved upper limit under a strict guard.
+It can also recognize adding the guarded difference between a prorated value
+and the prior field. Both time bounds must dominate the elapsed and period
+calculations. The limit and both endpoints must come from the consumed Cell
+and be preserved on the successor. This evidence covers the field bound only.
+Exact multiplication, payment to a recipient and balances across Cells need
+independent checks.
+
 ## One-version alpha publication exception — 2026-10-28
 
 The maintainer authorized `v0.33.0-alpha.1` publication after compiler integration

@@ -426,6 +426,9 @@ fn compile_matrix(root: &Path, cellc: &Path, run_dir: &Path) -> Result<Vec<Artif
     let mut artifacts = Vec::new();
     for example in EXPECTED_EXAMPLES {
         let source = example_build_path(root, example);
+        // A fixed hash borrowed from a witness needs a checked entry codec.
+        // Every Action and Lock is still compiled and verified below.
+        let lock = (*example == "timelock.cell").then_some("lock_id_commitment");
         artifacts.push(compile_artifact(
             cellc,
             &source,
@@ -433,8 +436,8 @@ fn compile_matrix(root: &Path, cellc: &Path, run_dir: &Path) -> Result<Vec<Artif
             example,
             "bundled-example-strict-original",
             Some(example),
-            None,
-            None,
+            lock.map(|_| "--entry-lock"),
+            lock,
         )?);
     }
     for (_, example, actions) in ACTION_RUNS {

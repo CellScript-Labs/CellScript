@@ -1,3 +1,4 @@
+mod control_flow;
 mod explicit_pools;
 mod guarded_updates;
 
@@ -283,14 +284,12 @@ fn resource_conservation_updated_successor_is_checked(
         if var.ty != ir::IrType::U64 {
             return false;
         }
-        let Some(source) = sources.get(&var.id) else {
-            return false;
-        };
-        let mut roots = Vec::new();
-        (metadata_u64_source_collect_field_roots(source, field, &mut roots)
-            && !roots.is_empty()
-            && roots.iter().all(|root| *root == consumed_id))
-            || guarded_updates::checked(body, params, consumed_id, field, var)
+        sources.get(&var.id).is_some_and(|source| {
+            let mut roots = Vec::new();
+            metadata_u64_source_collect_field_roots(source, field, &mut roots)
+                && !roots.is_empty()
+                && roots.iter().all(|root| *root == consumed_id)
+        }) || guarded_updates::checked(body, params, consumed_id, field, var, created)
     })
 }
 

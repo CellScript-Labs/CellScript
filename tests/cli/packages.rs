@@ -4962,3 +4962,55 @@ fn cellc_fmt_prepares_all_sources_before_writing_and_preserves_comments() {
         .unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stdout));
 }
+
+#[test]
+fn strict_progress_updates_require_the_consumed_limits_and_dominating_guards() {
+    let examples = fixtures::examples();
+    let root = examples.path().join("vesting");
+    let file = root.join("src/main.cell");
+    let source = std::fs::read_to_string(&file).unwrap();
+    let build = |action: &str, text: &str| {
+        std::fs::write(&file, text).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_cellc"))
+            .current_dir(&root)
+            .args([
+                ".",
+                "--target",
+                "riscv64-elf",
+                "--target-profile",
+                "ckb",
+                "--primitive-strict",
+                "0.16",
+                "--entry-action",
+                action,
+                "-o",
+                "progress.elf",
+            ])
+            .output()
+            .unwrap()
+    };
+    for action in ["claim_vested", "claim_fully_vested"] {
+        let verified = build(action, &source);
+        assert!(verified.status.success(), "{action}: {}", String::from_utf8_lossy(&verified.stderr));
+    }
+    for (action, from, to) in [
+        ("claim_vested", "now >= grant.cliff_timepoint", "now >= grant.grant_timepoint"),
+        ("claim_vested", "now < grant.end_timepoint", "now < grant.end_timepoint || grant.total_amount == 1"),
+        ("claim_vested", "grant.end_timepoint - grant.cliff_timepoint", "grant.end_timepoint - grant.grant_timepoint"),
+        ("claim_vested", "grant.claimed_amount <= vested_total", "grant.claimed_amount >= vested_total"),
+        ("claim_vested", "grant.total_amount * elapsed", "grant.total_amount * now"),
+        ("claim_vested", "claimed_amount: grant.claimed_amount + claimable", "claimed_amount: grant.grant_timepoint + claimable"),
+        ("claim_fully_vested", "grant.claimed_amount < grant.total_amount", "grant.claimed_amount > grant.total_amount"),
+        ("claim_fully_vested", "claimed_amount: grant.total_amount", "claimed_amount: grant.end_timepoint"),
+        ("claim_fully_vested", "total_amount: grant.total_amount,", "total_amount: 0,"),
+    ] {
+        let changed = source.replace(from, to);
+        assert_ne!(source, changed, "missing control: {from}");
+        let rejected = build(action, &changed);
+        let diagnostic = String::from_utf8_lossy(&rejected.stderr);
+        assert!(
+            !rejected.status.success() && diagnostic.contains(&format!("PP0150 action:{action}:resource-conservation:VestingGrant")),
+            "{from} -> {to} must retain an unproved resource update: {diagnostic}"
+        );
+    }
+}
