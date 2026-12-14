@@ -345,6 +345,15 @@ impl IrGenerator<'_> {
                         return None;
                     };
                     for (pattern, field) in fields.iter().zip(&variant.fields) {
+                        // A binding imposes no condition on an owned wide
+                        // result. Project it only in the selected arm. A
+                        // nested or literal pattern still needs its test.
+                        if layout.encoded_size > 16
+                            && !layout.contains_linear_payload
+                            && matches!(pattern, MatchPattern::Wildcard | MatchPattern::Binding(_))
+                        {
+                            continue;
+                        }
                         let dest = self.new_var(format!("match_{}_field_{}", variant_name, field.index), field.ty.clone());
                         self.block_mut(blocks, current).instructions.push(IrInstruction::EnumPayload {
                             dest: dest.clone(),
@@ -487,6 +496,9 @@ impl IrGenerator<'_> {
                     return false;
                 };
                 fields.iter().zip(&variant.fields).all(|(pattern, field)| {
+                    if layout.encoded_size > 16 && !layout.contains_linear_payload && matches!(pattern, MatchPattern::Wildcard) {
+                        return true;
+                    }
                     let dest = self.new_var(format!("match_{}_field_{}", variant_name, field.index), field.ty.clone());
                     self.block_mut(blocks, current).instructions.push(IrInstruction::EnumPayload {
                         dest: dest.clone(),
