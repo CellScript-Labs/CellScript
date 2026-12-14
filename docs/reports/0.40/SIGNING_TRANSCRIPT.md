@@ -764,6 +764,11 @@ arrival orders and bounded length changes. The host dry-run fixture uses
 a synthetic response. It requires rejection of an altered group, chain,
 fee or assurance before contacting the node. The Type fixtures compare
 the receipt with the signed VM observation and the actual packed ranges.
+The [Co-Build recorder and independent comparison](https://github.com/CellScript-Labs/cellscript-cobuild/tree/ebdf2b055485586759735a1007bd07e388ab6f18/research/verifier-exits-v17)
+pin compiler `1780e462`. They target the original CPC Type, two assurance
+modes, compact and full placeholders, and the extended rotation. Each
+deployment must account for 22 signed layouts. The comparison separates
+the ECDSA length prefix from the bytes delivered to its verifier.
 Execution and pinned-node comparisons remain pending.
 Repeat the assurance checks whenever a deployment's executable changes.
 Full backend acceptance and ABI approval remain open.
