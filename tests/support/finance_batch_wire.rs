@@ -165,7 +165,26 @@ fn exit(result: &CompileResult, row: &[u8]) -> i64 {
 #[derive(Default, Debug, PartialEq, Eq)]
 struct Reads {
     offsets: Vec<u64>,
-    windows: Vec<(u64, u64, u64, u64)>,
+    words: Vec<u64>,
+    requests: usize,
+    windows: Vec<WitnessWindow>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct WitnessWindow {
+    start: u64,
+    requested: u64,
+    remaining: u64,
+}
+
+impl WitnessWindow {
+    fn copied(&self) -> u64 {
+        self.requested.min(self.remaining)
+    }
+
+    fn covers_word(&self, offset: u64) -> bool {
+        self.start <= offset && offset + 8 <= self.start + self.copied()
+    }
 }
 
 fn observe(result: &CompileResult, row: &[u8], offsets: &[u64]) -> (Reads, u64, u64, u64) {
@@ -181,21 +200,57 @@ fn observe(result: &CompileResult, row: &[u8], offsets: &[u64]) -> (Reads, u64, 
         .unwrap();
     let reads = Rc::new(RefCell::new(Reads::default()));
     let log = reads.clone();
+    let fixture = fixture(row);
+    let witness = fixture.witnesses[0].clone();
+    let mut pending_load: Option<(u64, u64, u64, u64)> = None;
+    let mut pending_word: Option<(u64, u64)> = None;
     let (execution, trace) = ckb_script_runner::execute_cellscript_script_with_observer(
         &result.artifact_bytes,
-        &fixture(row),
+        &fixture,
         |tx, _| tx,
         |ctx, tx, script| {
+            assert_eq!(tx.witnesses().get(0).unwrap().raw_data(), witness);
             cost_trace::with_root_observer(
                 Box::new(move |vm, pc| {
                     let regs: [u64; 32] = vm.registers().try_into().unwrap();
+                    // The instruction after LOAD_WITNESS sees the status,
+                    // remaining length and the bytes actually copied.
+                    if let Some((dest, length, start, requested)) = pending_load.take() {
+                        assert_eq!(regs[10], 0, "LOAD_WITNESS status");
+                        let bytes = vm.memory_mut().load_bytes(length, 8).unwrap();
+                        let remaining = u64::from_le_bytes(bytes.as_ref().try_into().unwrap());
+                        let start_index = usize::try_from(start).unwrap();
+                        let tail = &witness[start_index..];
+                        assert_eq!(remaining, tail.len() as u64);
+                        let window = WitnessWindow { start, requested, remaining };
+                        if window.copied() > 0 {
+                            let copied = vm.memory_mut().load_bytes(dest, window.copied()).unwrap();
+                            assert_eq!(copied.as_ref(), &tail[..window.copied() as usize]);
+                        }
+                        log.borrow_mut().windows.push(window);
+                    }
+                    // Cache hits have no syscall of their own. Inspect the
+                    // return from the checked wrapper for every logical word.
+                    if let Some((resume, offset)) = pending_word
+                        && pc == resume
+                    {
+                        pending_word = None;
+                        assert_eq!(regs[11], 0, "exact read status");
+                        assert_eq!(regs[10], word(&witness, offset as usize), "word at {offset}");
+                        let mut reads = log.borrow_mut();
+                        assert!(reads.windows.iter().any(|window| window.covers_word(offset)));
+                        reads.words.push(regs[10]);
+                    }
                     if pc == entry {
+                        assert!(pending_word.replace((regs[1], regs[11])).is_none());
                         log.borrow_mut().offsets.push(regs[11]);
                     }
                     if regs[17] == 2074 && vm.memory_mut().load_bytes(pc, 4).unwrap().as_ref() == 0x73u32.to_le_bytes() {
+                        assert_eq!((regs[14], regs[13]), (1, 0), "absolute input zero");
                         let bytes = vm.memory_mut().load_bytes(regs[11], 8).unwrap();
                         let count = u64::from_le_bytes(bytes.as_ref().try_into().unwrap());
-                        log.borrow_mut().windows.push((regs[14], regs[13], regs[12], count));
+                        pending_load = Some((regs[10], regs[11], regs[12], count));
+                        log.borrow_mut().requests += 1;
                     }
                 }),
                 || cost_trace::measure(ctx, tx, script, ScriptGroupType::Type, 100_000_000),
@@ -211,16 +266,9 @@ fn observe(result: &CompileResult, row: &[u8], offsets: &[u64]) -> (Reads, u64, 
     assert_eq!(root.program_sha256, hex::encode(Sha256::digest(&result.artifact_bytes)));
     let reads = Rc::into_inner(reads).unwrap().into_inner();
     assert_eq!(reads.offsets, offsets);
+    assert_eq!(reads.words.len(), offsets.len());
     assert!(!reads.windows.is_empty());
-    for &(source, index, _, _) in &reads.windows {
-        assert_eq!((source, index), (1, 0));
-    }
-    for &offset in offsets {
-        assert!(reads
-            .windows
-            .iter()
-            .any(|&(_, _, start, count)| { start <= offset && offset + 8 <= start + count && offset + 8 <= row.len() as u64 + 3 }));
-    }
+    assert_eq!(reads.requests, reads.windows.len());
     (reads, trace.authoritative_cycles.unwrap(), root.instructions.values().sum(), root.observed_stack_bytes)
 }
 

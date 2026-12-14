@@ -421,10 +421,12 @@ The controls use the Ordered and Multi SDK encoders, the existing
 [`read_batch_operation`](../examples/finance/concentrated-batch/src/lib.cell)
 and a field-by-field wire reader. The first comparison includes the
 business conversion. The second isolates the cost of decoding. The VM
-observer records the logical word offsets separately from the physical
-witness windows. Additional cases put a short Lock field before a long
-sibling and use different absolute and group inputs to check the owner
-and coordinate across helper calls.
+observer checks each syscall result, reported remaining length, and
+copied bytes against the transaction witness. It checks the offset,
+status and returned value of every logical word, including cache hits,
+against the bytes already loaded. Additional cases put a short Lock
+field before a long sibling and use different absolute and group inputs
+to check the owner and coordinate across helper calls.
 
 ```cellscript
 struct BatchOperationWire has fixed, serializable {
