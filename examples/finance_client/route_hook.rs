@@ -23,6 +23,28 @@ impl Delivery {
     }
 }
 
+fn pinned_source(template: &str, network: [u8; 32], manager: [u8; 32], callback: [u8; 32]) -> anyhow::Result<String> {
+    let pins = [("MANAGER", manager), ("NETWORK", network), ("CALLBACK", callback)];
+    let mut found = [false; 3];
+    let mut source = String::new();
+    for line in template.lines() {
+        if let Some(index) = pins.iter().position(|(name, _)| line.starts_with(&format!("const {name}: [u8; 32] = "))) {
+            let (name, bytes) = pins[index];
+            anyhow::ensure!(!found[index] && bytes != [0; 32], "duplicate or zero route hook pin {name}");
+            found[index] = true;
+            let literal = bytes.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
+            source.push_str(&format!("const {name}: [u8; 32] = b\"{literal}\";\n"));
+        } else {
+            source.push_str(line);
+            source.push('\n');
+        }
+    }
+    for ((name, _), present) in pins.into_iter().zip(found) {
+        anyhow::ensure!(present, "missing route hook pin {name}");
+    }
+    Ok(source)
+}
+
 pub fn pin_controller(
     package: &Path,
     delivery: Delivery,
@@ -31,20 +53,7 @@ pub fn pin_controller(
     callback: [u8; 32],
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     let controller = package.join("src/main.cell");
-    let template = fs::read_to_string(&controller)?;
-    let mut source = String::new();
-    for line in template.lines() {
-        let pin = [("MANAGER", manager), ("NETWORK", network), ("CALLBACK", callback)]
-            .into_iter()
-            .find(|(name, _)| line.starts_with(&format!("private const {name}: ")));
-        if let Some((name, bytes)) = pin {
-            let literal = bytes.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
-            source.push_str(&format!("private const {name}: [u8; 32] = b\"{literal}\";\n"));
-        } else {
-            source.push_str(line);
-            source.push('\n');
-        }
-    }
+    let source = pinned_source(&fs::read_to_string(&controller)?, network, manager, callback)?;
     fs::write(controller, source)?;
     if delivery == Delivery::Child {
         let packages = PackageManager::new(package);
@@ -99,4 +108,27 @@ pub fn approval(
     let mut digest = [0; 32];
     hasher.finalize(&mut digest);
     digest
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TEMPLATE: &str = include_str!("../finance/route-hook-controller/src/main.cell");
+
+    #[test]
+    fn route_hook_binds_every_deployment_constant_once() {
+        let source = pinned_source(TEMPLATE, [1; 32], [2; 32], [3; 32]).unwrap();
+        for (name, byte) in [("NETWORK", 1), ("MANAGER", 2), ("CALLBACK", 3)] {
+            let literal = format!("\\x{byte:02x}").repeat(32);
+            assert!(source.lines().any(|line| line == format!("const {name}: [u8; 32] = b\"{literal}\";")));
+        }
+        assert!(source.contains("const CALLBACK_DEP: u64 = 0;"));
+        let missing = TEMPLATE.replace("const CALLBACK:", "const OTHER:");
+        let duplicate = format!("{TEMPLATE}\nconst CALLBACK: [u8; 32] = MANAGER;");
+        for invalid in [missing, duplicate] {
+            assert!(pinned_source(&invalid, [1; 32], [2; 32], [3; 32]).is_err());
+        }
+        assert!(pinned_source(TEMPLATE, [1; 32], [2; 32], [0; 32]).is_err());
+    }
 }

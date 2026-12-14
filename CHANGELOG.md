@@ -46,6 +46,11 @@ add Rust decoding and generated TypeScript encoding and decoding by
 field name. Nested records keep their exact bytes. The Batch comparison
 matched the finance SDK encodings and VM reads.
 
+The [two-pool route hook](docs/CELLSCRIPT_FINANCE_RESOURCES.md#authoring-v17-replay)
+now binds its manager, network and callback to the v17 controller's
+constant declarations. The deployment driver rejects missing, duplicate
+or zero pins before writing the controller.
+
 [Zero-argument EXEC](docs/CELLSCRIPT_TRUSTED_EXTERNAL_VERIFIERS.md#source-surface)
 lets a caller name just the dependency and the expected code hash.
 It selects the zero-count case of the existing byte transport and keeps

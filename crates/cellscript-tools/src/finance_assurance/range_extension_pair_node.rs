@@ -445,6 +445,47 @@ impl QuoteDeployments {
     }
 }
 
+fn check_coverage(report: &Value, mixed: bool) -> Result<()> {
+    // Deployment may occupy multiple transactions. Only the named settlements
+    // and refusals determine business coverage.
+    let outcomes = settlement_outcomes(report)?;
+    let common = [
+        POLICY_OPEN,
+        "range-fee-issue-a",
+        "range-fee-issue-b",
+        GENESIS,
+        "range-fee-open-position",
+        "range-fee-adjacent-position",
+        "range-extension-seed-wallet",
+        PREFUND,
+        POLICY_UPDATE,
+        WITHDRAW,
+        FINAL_COLLECTION,
+    ];
+    let settlements: &[&str] = if mixed {
+        &[
+            "range-extension-seed-claim-holder",
+            "range-extension-open-claim-a",
+            "range-extension-fund-claim-a",
+            "range-extension-open-claim-b",
+            "range-extension-fund-claim-b",
+            WALLET_FIRST,
+            CLAIM_FIRST,
+        ]
+    } else {
+        &[SEED_SECOND, OPPOSITE, ORDERED]
+    };
+    let refusals = if mixed { MIXED_REJECTIONS } else { REJECTIONS };
+    for name in common.into_iter().chain(settlements.iter().copied()) {
+        ensure!(outcomes.get(name).is_some_and(|status| status == "node-committed"), "missing committed settlement {name}");
+    }
+    for (name, _, _) in refusals {
+        ensure!(outcomes.get(name).is_some_and(|status| status == "node-dry-run-rejected"), "missing rejected settlement {name}");
+    }
+    ensure!(outcomes.len() == common.len() + settlements.len() + refusals.len(), "unexpected paired settlement case");
+    Ok(())
+}
+
 pub(super) fn check(
     developer_dir: &Path,
     architect_dir: &Path,
@@ -467,11 +508,8 @@ pub(super) fn check(
             replay.push(dev);
         }
     }
-    let count = |status| cases.values().filter(|case| case["status"] == status).count();
-    ensure!(
-        count("node-committed") == if mixed { 20 } else { 16 } && count("node-dry-run-rejected") == 6,
-        "incomplete paired settlement coverage"
-    );
+    check_coverage(developer, mixed)?;
+    check_coverage(architect, mixed)?;
     for (name, programs, exit) in if mixed { MIXED_REJECTIONS } else { REJECTIONS } {
         let rejected = cases.get(name).with_context(|| format!("missing {name}"))?;
         let reason = rejected["observation"]["reason"].as_str().context("missing actual pair rejection reason")?.to_ascii_lowercase();
@@ -657,4 +695,57 @@ pub(super) fn compare(type_route: &Value, child: &Value, mixed: bool) -> Result<
         println!("{name}\t{:?}\t{:?}", measurements(a)?, measurements(b)?);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn deployment(name: &str, capacity: u64) -> Value {
+        let output = packed::CellOutput::new_builder().capacity(capacity).build();
+        let raw = packed::RawTransaction::new_builder().outputs(vec![output]).outputs_data(vec![packed::Bytes::default()]).build();
+        let tx = packed::Transaction::new_builder().raw(raw.clone()).build();
+        json!({
+            "case":name, "status":"node-committed", "transaction":hex0x(tx.as_slice()),
+            "raw_transaction_hash":hex0x(raw.calc_tx_hash().as_slice()),
+        })
+    }
+
+    #[test]
+    fn deployment_parts_cannot_replace_a_required_settlement() {
+        let mut cases = vec![deployment(BOOTSTRAP, 100)];
+        let committed = [
+            POLICY_OPEN,
+            "range-fee-issue-a",
+            "range-fee-issue-b",
+            GENESIS,
+            "range-fee-open-position",
+            "range-fee-adjacent-position",
+            "range-extension-seed-wallet",
+            PREFUND,
+            SEED_SECOND,
+            OPPOSITE,
+            POLICY_UPDATE,
+            ORDERED,
+            WITHDRAW,
+            FINAL_COLLECTION,
+        ];
+        cases.extend(committed.map(|name| json!({"case":name, "status":"node-committed"})));
+        cases.extend(REJECTIONS.map(|(name, _, _)| json!({"case":name, "status":"node-dry-run-rejected"})));
+        let check = |cases: &[Value]| check_coverage(&json!({"cases":cases}), false);
+        check(&cases).unwrap();
+        assert!(check(&cases[1..]).is_err());
+        cases.insert(1, deployment(&format!("{BOOTSTRAP}-part-2"), 90));
+        check(&cases).unwrap();
+        cases[1]["case"] = json!(format!("{BOOTSTRAP}-part-3"));
+        assert!(check(&cases).is_err());
+        cases.remove(1);
+        cases[1] = deployment(&format!("{BOOTSTRAP}-part-2"), 90);
+        assert!(check(&cases).is_err());
+        cases[1] = json!({"case":"unrelated", "status":"node-committed"});
+        assert!(check(&cases).is_err());
+        cases[1] = json!({"case":POLICY_OPEN, "status":"node-committed"});
+        cases.last_mut().unwrap()["status"] = json!("node-committed");
+        assert!(check(&cases).is_err());
+    }
 }

@@ -757,6 +757,31 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
     qualify_pair(developer_dir, architect_dir, developer, architect, &replays, cellc, DeveloperReplay::Shared)
 }
 
+fn settlement_outcomes(report: &Value) -> Result<BTreeMap<String, String>> {
+    let mut cases = BTreeMap::new();
+    let mut bootstrap = 0;
+    for case in report["cases"].as_array().context("missing settlement cases")? {
+        let name = case["case"].as_str().context("missing case name")?.to_owned();
+        let status = case["status"].as_str().context("missing case status")?.to_owned();
+        if name.starts_with(BOOTSTRAP) {
+            bootstrap += 1;
+            let expected = if bootstrap == 1 { BOOTSTRAP.to_owned() } else { format!("{BOOTSTRAP}-part-{bootstrap}") };
+            ensure!(
+                cases.is_empty()
+                    && name == expected
+                    && status == "node-committed"
+                    && offline_report(case).is_none()
+                    && signed(case)?.raw().outputs().into_iter().all(|output| output.type_().to_opt().is_none()),
+                "invalid settlement deployment and wallet funding case"
+            );
+            continue;
+        }
+        ensure!(cases.insert(name, status).is_none(), "repeated settlement case");
+    }
+    ensure!(bootstrap > 0, "missing settlement deployment and wallet funding");
+    Ok(cases)
+}
+
 // Both reports have already qualified against their own independent artifact run.
 pub(super) fn compare_custody(in_pool: &Value, independent: &Value) -> Result<()> {
     let pays_claims = in_pool["selected_lane"] == "concentrated-protocol-claims";
@@ -795,32 +820,8 @@ pub(super) fn compare_custody(in_pool: &Value, independent: &Value) -> Result<()
         ensure!(economics(in_pool)? == economics(independent)?, "custody alternatives disagree on {field}");
     }
 
-    let outcomes = |report: &Value| -> Result<BTreeMap<String, String>> {
-        let mut cases = BTreeMap::new();
-        let mut bootstrap = 0;
-        for case in report["cases"].as_array().context("missing custody cases")? {
-            let name = case["case"].as_str().context("missing case name")?.to_owned();
-            let status = case["status"].as_str().context("missing case status")?.to_owned();
-            if name.starts_with(BOOTSTRAP) {
-                bootstrap += 1;
-                let expected = if bootstrap == 1 { BOOTSTRAP.to_owned() } else { format!("{BOOTSTRAP}-part-{bootstrap}") };
-                ensure!(
-                    cases.is_empty()
-                        && name == expected
-                        && status == "node-committed"
-                        && offline_report(case).is_none()
-                        && signed(case)?.raw().outputs().into_iter().all(|output| output.type_().to_opt().is_none()),
-                    "invalid custody deployment and wallet funding case"
-                );
-                continue;
-            }
-            ensure!(cases.insert(name, status).is_none(), "repeated custody case");
-        }
-        ensure!(bootstrap > 0, "missing custody deployment and wallet funding");
-        Ok(cases)
-    };
-    let in_pool_outcomes = outcomes(in_pool)?;
-    ensure!(in_pool_outcomes == outcomes(independent)?, "the custody lanes must cover the same node cases and outcomes");
+    let in_pool_outcomes = settlement_outcomes(in_pool)?;
+    ensure!(in_pool_outcomes == settlement_outcomes(independent)?, "the custody lanes must cover the same node cases and outcomes");
     let commitments = [
         POLICY_OPEN,
         "range-fee-issue-a",

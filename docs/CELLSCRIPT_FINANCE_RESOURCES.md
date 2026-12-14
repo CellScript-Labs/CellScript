@@ -175,6 +175,48 @@ row counts one pair of runs. The same verifier may appear in several rows.
 | `native-pool` | 16 | 7 |
 | `backed-claims` | 19 | 7 |
 | `concentrated-funded-genesis` | 4 | 7 |
+| `route-hook-child` | 7 | 8 |
+| `route-hook-receipt` | 7 | 8 |
+| `concentrated-mixed-extension-child` | 16 | 10 |
+| `concentrated-mixed-extension-type` | 16 | 9 |
+| `concentrated-multi-position-batch` | 13 | 8 |
+| `concentrated-multi-position-batch-replay` | 13 | 8 |
+
+The last six pairs used the updated [route driver](../examples/finance_client/route_hook.rs).
+It binds the controller's three v17 constants before compilation. It
+rejects missing declarations, duplicates and zero values. The child
+path also binds the compiled callback hash in the package manifest.
+
+The [archived Script cost replay](../examples/ckb-sdk-builder/README.md#measure-archived-script-rejection-costs)
+read canonical exports from those twelve nodes. Both modes matched on
+the signed bytes and Script measurements for 12 acceptances and 34
+rejections. The table gives maxima per column, including verification
+through the first rejecting Script group. All cases met the original
+[limits](../tests/fixtures/finance_node_script_limits.json).
+
+| Lane | Accepted | Rejected | Peak cycles | Transaction bytes | Witness bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `route-hook-child` | 3 | 5 | 7,683,007 | 5,205 | 674 |
+| `route-hook-receipt` | 3 | 5 | 7,750,655 | 5,455 | 690 |
+| `concentrated-mixed-extension-child` | 2 | 6 | 8,573,702 | 10,857 | 5,159 |
+| `concentrated-mixed-extension-type` | 2 | 6 | 8,456,236 | 10,820 | 5,159 |
+| `concentrated-multi-position-batch` | 1 | 6 | 16,251,347 | 18,121 | 8,624 |
+| `concentrated-multi-position-batch-replay` | 1 | 6 | 18,917,986 | 18,121 | 8,624 |
+
+The mixed extension deployments each fit into one transaction. The
+Type deployment occupied 486,077 bytes and the child deployment
+490,698 bytes. The old count of 20 commits included two deployment
+transactions. The [pair checker](../crates/cellscript-tools/src/finance_assurance/range_extension_pair_node.rs)
+now checks the deployment prefix separately. It requires all 18 named
+mixed settlements or all 14 two-wallet settlements plus the six
+specific refusals for each path.
+
+The two-wallet controls used `concentrated-extension-pair-type` and
+`concentrated-extension-pair-child` on four additional disposable nodes.
+Each deployed in one transaction and committed 14 business operations.
+The negative test replaces a required operation with another deployment
+part and checks that the same total cannot satisfy the comparison.
+These controls are outside the six cost profiles above.
 
 An initial independent recovery run failed to resolve an input after
 rollback. The fixture now waits for the pool tip to match the chain
