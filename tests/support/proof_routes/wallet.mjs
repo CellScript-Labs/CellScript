@@ -14,7 +14,8 @@ const approvals = stages.map(row => ({ request: row.id, seal: Uint8Array.from(ro
 const calls = routes[selected]
 const same = (a, b) => Buffer.from(a).equals(Buffer.from(b))
 function select (candidate, seal) {
-  const route = fixture.keys.findIndex(key => same(seal.subarray(0, 32), key))
+  const keyIndex = fixture.keys.findIndex(key => same(seal.subarray(0, 32), key))
+  const route = fixture.sameKey ? (keyIndex === 0 && seal.length === 96 ? seal[32] & 1 : -1) : keyIndex
   candidate.fill(0)
   seal.fill(0)
   return route
@@ -85,17 +86,32 @@ for (const edit of [
   assert.equal(invoked, false)
 }
 const first = approvals.slice(0, 1)
-for (const invalid of [() => true, () => false, () => Promise.resolve(true)]) {
+const invalidChecks = [() => false, () => Promise.resolve(true)]
+if (!fixture.sameKey) invalidChecks.push(() => true)
+for (const invalid of invalidChecks) {
   let called = false
   assert.throws(() => replay(source, first, invalid, () => { called = true; return selected }))
   assert.equal(called, false)
 }
 assert.throws(() => replay(source, first, verify, () => -1), /unknown proof route/)
-assert.throws(() => replay(source, first, verify, () => 1 - selected), /different proof member/)
+if (fixture.sameKey) {
+  assert.deepEqual(routes[0][0], routes[1][0])
+  assert.notEqual(routes[0][1].member.key, routes[1][1].member.key)
+  assert.equal(routes[0][1].site, routes[1][1].site)
+  // The application owns selection when both routes share a key. An
+  // inconsistent selector must never replay the other route's approval.
+  let verified = 0
+  const check = (...args) => { verified++; return verify(...args) }
+  assert.throws(() => replay(source, approvals, check, () => 1 - selected), /stale proof request at writer 1/)
+  assert.equal(verified, 1)
+} else {
+  assert.throws(() => replay(source, first, verify, () => 1 - selected), /different proof member/)
+}
 for (let change = 1; change < approvals.length; change++) {
   let position = 0
+  const changedRoute = change === calls.length ? /wallet changes the proof route/ : /changed proof route/
   assert.throws(() => replay(source, approvals, verify,
-    () => position++ === change ? 1 - selected : selected), /different proof member/)
+    () => position++ === change ? 1 - selected : selected), fixture.sameKey ? changedRoute : /different proof member/)
   assert.equal(position, change + 1)
 }
 for (const [index] of approvals.entries()) {

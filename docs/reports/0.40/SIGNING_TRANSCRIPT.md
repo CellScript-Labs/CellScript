@@ -122,6 +122,74 @@ and a single decision among preauthorized plans. They establish no
 production equivalence or absolute finality. They are counted separately
 from CPC rotation and the 20-project comparison.
 
+## One proof key and two approvers
+
+The [same-key Type](../../../tests/support/proof_routes_same_key.cell.in)
+checks one BIP340 proof key before selecting the second signer from
+the first byte of the signature. Two valid responses to the same
+first request choose different second keys. All three Type calls
+use the same ordered sites and widths on both routes. The second
+digest covers the first seal and the third covers both earlier seals.
+Both routes require the same final cosigner and ordinary wallet.
+The first signer is authorized to choose either approver. This choice
+is controllable by the signer and supplies no independent randomness.
+
+This run used the [8ce2dff0 compiler and SDK](https://github.com/CellScript-Labs/CellScript/commit/8ce2dff0e2da4d9f5efaff40c365bbdfd9a1e5f6)
+and the [conditional replay commands](../../CELLSCRIPT_SIGNING_TRANSCRIPT.md#reviewing-the-common-request)
+with the same CKB and verifier pins as the fixed and framed trials above.
+The checker recovered the three domains with optimization enabled and
+disabled. The two builder modes produced the same signed bytes on each
+route. The table gives whole-transaction cycles from both node estimation
+and pool admission, with each signed candidate counted once.
+
+| Proposal | Even first byte | Odd first byte | Committed route |
+| --- | ---: | ---: | --- |
+| Create | 12,389,621 | 12,353,590 | Even |
+| Spend | 12,396,522 | 12,362,470 | Even |
+| Before extension | 12,409,944 | 12,392,961 | Neither |
+| After extension | 12,395,968 | 12,383,503 | Odd |
+
+Four fresh wallet processes restored three Type approvals each across
+two routes and two builders. The node confirmed three consecutive
+transactions. Five stale wallet signatures failed with Lock exit −31.
+The [crossed approvals](../../../tests/support/proof_routes/same_key.rs)
+use the other approver's genuine signature over the correct digest.
+The fixture recomputes both later signatures. All six such candidates
+and six damaged final approvals failed with Type exit 113. Separate
+VM probes required a successful first verifier, second verifier exit 1
+and no third call for the crossed approval. The generated wallet
+also rejected stale responses from the opposite route, including a
+route change during final wallet review.
+
+## Ordered post-quantum verifier reads
+
+The [ML-DSA and Falcon replay](https://github.com/CellScript-Labs/cellscript-mldsa-falcon/tree/0cba0ce902d9bdf4027884cb47128b0fa7e4d5f2/research/guest-reads-v17)
+and [SLH-DSA replay](https://github.com/CellScript-Labs/cellscript-quantum-resistant-lock/tree/1a31e4e519d5b8b135a267197c8ad173b04a3b38/research/guest-reads-v17)
+used the [8ce2dff0 compiler and SDK](https://github.com/CellScript-Labs/CellScript/commit/8ce2dff0e2da4d9f5efaff40c365bbdfd9a1e5f6).
+Each tested its checked-v17 archive and a separate fresh private-chain
+deployment. The two sets together cover eight deployments, nine verifier
+identities and 32 distinct confirmed spends, including 16 historical
+spends. The 48 successful groups and 112 rejection controls exercise the
+direct Lock and the translated policy with a pinned exec target.
+
+The receipt test observes the bytes returned to guest memory by the
+locked CKB scheduler. It compares the group, program, offset, requested
+and returned lengths, status and byte range for each read. The original
+unobserved group must have the same cycles and exit. Each accepted
+transaction must match its node cycle count. Both generated wallets,
+the independent checker and the original signer agree on the accepted
+messages. The expanded records distinguish delivery order from framed
+digest updates and keep the authority policy hash separate.
+
+Of 160 cases, 152 entered the external program and 146 delivered the
+full message. With no Lock field, eight policies stopped before exec
+and six direct ML-DSA or Falcon groups stopped before full delivery.
+Two direct SLH-DSA groups read the message before refusal. The 96 other
+controls damage a signature or change a covered field. The observer
+rejected 1,104 changes to recorded reads or exec arguments. These checks
+cover the pinned programs and observed inputs. They cannot observe
+internal writes to the external programs' hash states.
+
 ## Paired ranges and domain checks on v17
 
 The [1d908b73 compiler](https://github.com/CellScript-Labs/CellScript/commit/1d908b7396d95654b7be3c02e2c935e4cb0e6fde)
@@ -925,11 +993,13 @@ seven-byte reservation of the new proposal.
 
 ## Remaining acceptance work
 
-Verify resolution and ordered reads inside the guest for every supported
-legacy profile. Extend the observed branch and bounded iteration checks
+Verify resolution and ordered reads inside the guest for the legacy
+profiles outside the [measured set](#ordered-post-quantum-verifier-reads).
+Extend the observed branch and bounded iteration checks
 to the remaining production candidates. Extend the checked builder binding to the remaining
-signer policies. The conditional VM and [node cases](#conditional-signing-on-local-nodes) cover one proof selecting
-among preauthorized routes. Other policies that change the message or
+signer policies. The conditional VM and [node cases](#conditional-signing-on-local-nodes)
+cover a choice of proof keys and a [choice within one key](#one-proof-key-and-two-approvers).
+Both select one of two preauthorized routes. Other policies that change the message or
 required authorities based on proof bytes still need separate execution
 review. The two-caller trial held both fixed.
 The [proof-dependent host coordinator](../../CELLSCRIPT_SIGNING_TRANSCRIPT.md#proof-dependent-signing)
@@ -944,7 +1014,7 @@ after resizing and final wallet coverage. The
 exercise policy changes, shifted seal reads and a same-width wallet
 edit on both builder paths. They require a fresh wallet signature,
 replay of the selected policy and complete transaction verification.
-Both fixtures carry the original preflight into each later Type review.
+All three fixtures carry the original preflight into each later Type review.
 They challenge a different first key, a later signing site, a different
 algorithm, a probe-only decision and reuse across preparations.
 The [finalization cases](../../CELLSCRIPT_SIGNING_TRANSCRIPT.md#final-transaction-and-receipt)

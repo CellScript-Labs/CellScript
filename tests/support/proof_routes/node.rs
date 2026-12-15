@@ -83,6 +83,12 @@ fn framed_proofs_on_a_pinned_node() {
     conditional_signing(Packet::Framed);
 }
 
+#[test]
+#[ignore = "requires the pinned integration node, Co-Build CPC verifier ELF and Node.js"]
+fn same_key_proofs_on_a_pinned_node() {
+    conditional_signing(Packet::SameKey);
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
     Create,
@@ -176,6 +182,7 @@ fn sign_routes(
                         acceptance.dry_run_signing_session(signed, &proposal.evidence).unwrap().test_tx_pool_accept().unwrap();
                     let receipt = accepted.evidence();
                     assert!(receipt.tx_pool_accepted && receipt.tx_pool_cycles > 0 && receipt.aggregate_dry_run_cycles > 0);
+                    assert_eq!(receipt.tx_pool_cycles, receipt.aggregate_dry_run_cycles);
                     assert_eq!(receipt.signed_serialized_transaction_hash, signed.receipt().signed_serialized_transaction_hash);
                     eprintln!(
                         "accepted {packet:?} {step:?} {revision} {sdk} route {route} {} {} cycles {} {}",
@@ -230,7 +237,12 @@ fn negative_controls(client: &CkbRpcClient, proposals: &[Routes], step: Step, pa
     // Re-sign the standard wallet over each invalid Type proof. Otherwise a
     // failing wallet can mask a broken Type validation path.
     let group = if step == Step::Create { "Outputs[0].Type" } else { "Inputs[0].Type" };
-    let mut cases = vec![(short, 114), (joint, 113)];
+    if packet == Packet::SameKey {
+        for wrong in same_key::wrong_approvers(short, joint) {
+            reject(&wrong, group, 113, wrong.output(0).unwrap().type_().to_opt().unwrap());
+        }
+    }
+    let mut cases = vec![(short, if packet == Packet::SameKey { 113 } else { 114 }), (joint, 113)];
     if packet == Packet::Framed {
         cases.push((joint, 111));
     }

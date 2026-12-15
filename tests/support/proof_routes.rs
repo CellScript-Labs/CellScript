@@ -42,6 +42,8 @@ mod cost_trace;
 mod extension;
 #[path = "proof_routes/node.rs"]
 mod node;
+#[path = "proof_routes/same_key.rs"]
+mod same_key;
 #[path = "proof_routes/wallet.rs"]
 mod wallet;
 
@@ -52,6 +54,7 @@ const SINGLE: u8 = 1;
 const JOINT: u8 = 2;
 const APPROVER: u8 = 3;
 const COSIGNER: u8 = 4;
+const ALTERNATE: u8 = 5;
 
 struct Routes {
     evidence: Materialization,
@@ -84,6 +87,7 @@ fn owner(n: u8) -> [u8; 32] {
 enum Packet {
     Fixed,
     Framed,
+    SameKey,
 }
 
 impl Packet {
@@ -115,7 +119,7 @@ impl Packet {
 
 fn verifier_bindings(packet: Packet) -> String {
     let helpers: &[&str] = match packet {
-        Packet::Fixed => &["authenticate"],
+        Packet::Fixed | Packet::SameKey => &["authenticate"],
         Packet::Framed => &["authenticate", "approve"],
     };
     helpers
@@ -145,6 +149,7 @@ fn policy_source(verifier: [u8; 32], packet: Packet) -> String {
     let mut source = match packet {
         Packet::Fixed => include_str!("proof_routes.cell.in"),
         Packet::Framed => include_str!("proof_routes_framed.cell.in"),
+        Packet::SameKey => include_str!("proof_routes_same_key.cell.in"),
     }
     .to_owned();
     for (name, bytes) in [
@@ -155,6 +160,7 @@ fn policy_source(verifier: [u8; 32], packet: Packet) -> String {
         ("SINGLE_OWNER", owner(SINGLE)),
         ("APPROVER", packet.member(APPROVER, verifier).key),
         ("COSIGNER", owner(COSIGNER)),
+        ("ALTERNATE", owner(ALTERNATE)),
     ] {
         let literal = bytes.iter().map(|b| format!("\\x{b:02x}")).collect::<String>();
         source = source.replace(name, &format!("Hash::from_bytes(b\"{literal}\")"));
@@ -162,16 +168,33 @@ fn policy_source(verifier: [u8; 32], packet: Packet) -> String {
     source
 }
 
-fn branch(proof: &[u8]) -> Result<u8> {
-    let (key, _) = proof.split_first_chunk::<32>().context("missing proof key")?;
-    [SINGLE, JOINT].into_iter().find(|&id| key == &x(id)).context("unexpected policy key")
-}
+impl Packet {
+    fn branch(self, proof: &[u8]) -> Result<u8> {
+        let (key, signature) = proof.split_first_chunk::<32>().context("missing proof key")?;
+        if self == Self::SameKey {
+            ensure!(key == &x(SINGLE) && signature.len() == 64, "expected common proof key and signature");
+            return Ok(if signature[0] & 1 == 0 { SINGLE } else { JOINT });
+        }
+        [SINGLE, JOINT].into_iter().find(|&id| key == &x(id)).context("unexpected policy key")
+    }
 
-fn members(root: u8) -> Vec<(u8, &'static [u8])> {
-    if root == JOINT {
-        vec![(root, b"proof-v1"), (APPROVER, b"joint-v1"), (COSIGNER, b"extra-v1")]
-    } else {
-        vec![(root, b"proof-v1"), (APPROVER, b"single-v1")]
+    fn members(self, route: u8) -> Vec<(u8, &'static [u8])> {
+        if self == Self::SameKey {
+            let second = if route == SINGLE { APPROVER } else { ALTERNATE };
+            vec![(SINGLE, b"proof-v1"), (second, b"approve-v1"), (COSIGNER, b"extra-v1")]
+        } else if route == JOINT {
+            vec![(route, b"proof-v1"), (APPROVER, b"joint-v1"), (COSIGNER, b"extra-v1")]
+        } else {
+            vec![(route, b"proof-v1"), (APPROVER, b"single-v1")]
+        }
+    }
+
+    fn first(self, request: Request, route: u8) -> Response {
+        if self == Self::SameKey {
+            same_key::proof(request, route)
+        } else {
+            sign(self, request, route)
+        }
     }
 }
 
@@ -190,7 +213,7 @@ impl Policy<'_> {
         let interface = hex::decode(self.deployment.program.interface_hash())?.try_into().unwrap();
         let executable = hash(self.deployment.loaded);
         let replay_context = tx.hash().unpack();
-        for (i, (id, domain)) in members(root).into_iter().enumerate() {
+        for (i, (id, domain)) in self.packet.members(root).into_iter().enumerate() {
             let member = self.packet.member(id, self.child);
             let (minimum, maximum) = member.encoding.encoded_bounds()?;
             let mut reads = vec![Read::Packed {
@@ -199,7 +222,7 @@ impl Policy<'_> {
             }];
             reads.extend((0..i).map(|writer| Read::Seal { writer, frame: Frame::Raw }));
             writers.push(Writer {
-                owner: if i == 0 { hash(&[x(SINGLE), x(JOINT)].concat()) } else { member.key },
+                owner: if i == 0 && self.packet != Packet::SameKey { hash(&[x(SINGLE), x(JOINT)].concat()) } else { member.key },
                 policy,
                 verifier: self.child,
                 replay_context,
@@ -232,18 +255,25 @@ impl Policy<'_> {
     }
 
     fn calls(&self, _: &TransactionView, proof: &Response) -> Result<Vec<ProofCall>> {
-        self.route_calls(branch(&proof.seal)?)
+        self.route_calls(self.packet.branch(&proof.seal)?)
     }
 
     fn controls(&self, _: &TransactionView) -> Result<Vec<ProofProbe>> {
         [SINGLE, JOINT]
             .into_iter()
-            .map(|id| Ok(ProofProbe { calls: self.route_calls(id)?, seal: self.packet.probe(id), rejection: rejected_signature() }))
+            .map(|id| {
+                let mut seal = self.packet.probe(self.packet.members(id)[0].0);
+                if self.packet == Packet::SameKey {
+                    seal[32] = u8::from(id == JOINT);
+                }
+                Ok(ProofProbe { calls: self.route_calls(id)?, seal, rejection: rejected_signature() })
+            })
             .collect()
     }
 
     fn route_calls(&self, root: u8) -> Result<Vec<ProofCall>> {
-        members(root)
+        self.packet
+            .members(root)
             .into_iter()
             .map(|(id, domain)| {
                 // These distinct domains are fixed in the policy source. Select
@@ -267,20 +297,23 @@ impl Authority for Policy<'_> {
         Ok(())
     }
 
-    fn verify(&self, writer: &Writer, response: &Response, _: &TransactionView) -> Result<()> {
+    fn verify(&self, writer: &Writer, response: &Response, tx: &TransactionView) -> Result<()> {
         let secp = Secp256k1::new();
         let digest = response.request.message.digest()?;
         if matches!(writer.transcript, SigningPlan::Lock { .. }) {
             let sig = RecoverableSignature::from_compact(&response.seal[..64], RecoveryId::try_from(i32::from(response.seal[64]))?)?;
             ensure!(secp.recover_ecdsa(&Message::from_digest(digest), &sig)? == public(WALLET));
         } else {
-            let id = match response.request.writer {
-                0 => branch(&response.seal)?,
-                1 => APPROVER,
-                2 => COSIGNER,
-                _ => anyhow::bail!("unknown member"),
+            let route = if response.request.writer == 0 {
+                self.packet.branch(&response.seal)?
+            } else {
+                self.packet.branch(extra_lock(tx).get(..96).context("missing first proof")?)?
             };
+            let id = self.packet.members(route).get(response.request.writer).context("unknown member")?.0;
             let member = self.packet.member(id, self.child);
+            if response.request.writer != 0 || self.packet == Packet::SameKey {
+                ensure!(writer.owner == member.key, "wrong writer for proof");
+            }
             let proof = member.encoding.decode(&response.seal)?;
             if self.packet.ecdsa(id) {
                 ensure!(proof[..33] == public(id).serialize());
@@ -306,7 +339,7 @@ impl ProofAuthority for Policy<'_> {
         Ok(vec![self.plan(tx, SINGLE)?, self.plan(tx, JOINT)?])
     }
     fn select(&self, _: &Preparation, _: &TransactionView, proof: &Response) -> Result<usize> {
-        Ok(usize::from(branch(&proof.seal)? == JOINT))
+        Ok(usize::from(self.packet.branch(&proof.seal)? == JOINT))
     }
 }
 
@@ -525,7 +558,7 @@ fn exercise(
                 }
                 "future" => controls[1].calls[2].member.key = owner(SINGLE),
                 // Valid index and span count, wrong personalization.
-                "domain" => controls[1].calls[1].site = controls[0].calls[1].site,
+                "domain" => controls[1].calls[1].site = controls[0].calls[if policy.packet == Packet::SameKey { 2 } else { 1 }].site,
                 _ => controls[1].calls[0].site = usize::MAX,
             }
             assert!(
@@ -564,10 +597,10 @@ fn exercise(
     assert!(session.responses().is_empty());
     assert!(session.checkpoint().is_err());
     assert_eq!(session.ready().unwrap(), std::slice::from_ref(&common));
-    let mut invalid = sign(common.clone(), root);
+    let mut invalid = policy.packet.first(common.clone(), root);
     invalid.seal[95] ^= 1;
     assert!(session.submit(invalid).is_err());
-    session.submit(sign(common.clone(), root)).unwrap();
+    session.submit(policy.packet.first(common.clone(), root)).unwrap();
     assert!(session
         .review_first(
             &policy.deployment,
@@ -578,7 +611,7 @@ fn exercise(
         .is_err());
     let saved = session.checkpoint().unwrap();
     session = start().resume(&saved.bytes, &saved.commitment).unwrap();
-    let members = members(root);
+    let members = policy.packet.members(root);
     for (index, &(id, domain)) in members.iter().enumerate().skip(1) {
         let [request]: [Request; 1] = session.ready().unwrap().try_into().unwrap();
         assert_eq!(request.writer, index);
@@ -594,7 +627,15 @@ fn exercise(
             chunks.push(approval);
         }
         assert_eq!(request.message.digest().unwrap(), policy_digest(tx, domain, &chunks));
-        let control = policy.packet.probe(id);
+        // In the same-key experiment the second probe is a genuine signature
+        // over this exact request, made by the other route's approver. Replay
+        // must reach precisely this verifier, fail there and skip the third.
+        let other = if index == 1 && policy.packet == Packet::SameKey {
+            Some(sign(request.clone(), if id == APPROVER { ALTERNATE } else { APPROVER }))
+        } else {
+            None
+        };
+        let control = other.as_ref().map(|r| r.seal.clone()).unwrap_or_else(|| policy.packet.probe(id));
         // Neither the flexible common owner nor an unexecuted future
         // member can be rebound to a different key, algorithm or site.
         for case in ["proof", "algorithm", "site"] {
@@ -605,7 +646,7 @@ fn exercise(
                     |tx, proof| {
                         let mut calls = policy.calls(tx, proof)?;
                         match case {
-                            "proof" => calls[0].member.key = owner(if root == JOINT { SINGLE } else { JOINT }),
+                            "proof" => calls[0].member.key = owner(if calls[0].member.key == owner(JOINT) { SINGLE } else { JOINT }),
                             "algorithm" => calls.last_mut().unwrap().member.algorithm ^= 1,
                             _ => calls.last_mut().unwrap().site = calls[0].site,
                         }
@@ -671,6 +712,11 @@ fn exercise(
         stale.request.predecessors.clear();
         assert!(session.submit(stale).is_err());
         let signed = sign(request, id);
+        if let Some(other) = other {
+            assert!(session.submit(other).is_err());
+            assert_eq!(session.ready().unwrap().as_slice(), std::slice::from_ref(&signed.request));
+            assert_eq!(extra_lock(session.candidate()), prior);
+        }
         if policy.packet.ecdsa(id) {
             let mut broken = signed.clone();
             broken.seal[0] ^= 1;
@@ -759,7 +805,7 @@ fn admit([elf, metadata, record, map]: [&[u8]; 4]) -> Arc<Program> {
 
 #[test]
 fn conditional_policy_has_one_checked_site_for_each_declared_message() {
-    for packet in [Packet::Fixed, Packet::Framed] {
+    for packet in [Packet::Fixed, Packet::Framed, Packet::SameKey] {
         check_sites(packet);
     }
 }
@@ -783,7 +829,11 @@ fn check_sites(packet: Packet) {
             })
             .collect::<Vec<_>>();
         domains.sort();
-        assert_eq!(domains, ["extra-v1", "joint-v1", "proof-v1", "single-v1"]);
+        if packet == Packet::SameKey {
+            assert_eq!(domains, ["approve-v1", "extra-v1", "proof-v1"]);
+        } else {
+            assert_eq!(domains, ["extra-v1", "joint-v1", "proof-v1", "single-v1"]);
+        }
     }
 }
 
@@ -793,6 +843,12 @@ fn verified_proof_selects_the_type_calls_and_the_wallet_covers_the_final_extra_w
     for packet in [Packet::Fixed, Packet::Framed] {
         check_both_routes(packet);
     }
+}
+
+#[test]
+#[ignore = "requires the pinned Co-Build framed CPC verifier ELF"]
+fn same_key_proof_bytes_select_the_next_approver() {
+    check_both_routes(Packet::SameKey);
 }
 
 fn check_both_routes(packet: Packet) {
@@ -842,7 +898,14 @@ fn check_both_routes(packet: Packet) {
         assert!(bundle.context.verify_tx(&stale, MAX_CYCLES).is_err());
         // Test the Type alone so an early wallet rejection cannot mask
         // omission of the last approval or acceptance of an unused slot.
-        for (tx, expected) in [(&short, 114), (&joint, 113)] {
+        if packet == Packet::SameKey {
+            for changed in same_key::wrong_approvers(&short, &joint) {
+                let group = cost_trace::measure(&bundle.context, &changed, &script, ScriptGroupType::Type, MAX_CYCLES);
+                assert_eq!(group.status, "measured", "{:?}", group.unavailable_reason);
+                assert_eq!(group.exit_code, Some(113));
+            }
+        }
+        for (tx, expected) in [(&short, if packet == Packet::SameKey { 113 } else { 114 }), (&joint, 113)] {
             let mut bytes = tx.witnesses().get(1).unwrap().raw_data().to_vec();
             *bytes.last_mut().unwrap() ^= 1;
             let edited =

@@ -114,10 +114,11 @@ pub(super) fn both_routes(
     assert!(original.wallet_binding(&next_preflight).is_err());
     let [(single, next_single), (joint, next_joint)] = [SINGLE, JOINT].map(|root| {
         let mut prior = ProofSession::new(&source, &before.prep, &before.tx, cells).unwrap();
-        let count = members(root).len();
-        for id in members(root).into_iter().map(|(id, _)| id).chain([WALLET]) {
+        let count = base.packet.members(root).len();
+        for id in base.packet.members(root).into_iter().map(|(id, _)| id).chain([WALLET]) {
             let [request]: [Request; 1] = prior.ready().unwrap().try_into().unwrap();
-            prior.submit(sign(base.packet, request, id)).unwrap();
+            let response = if request.writer == 0 { base.packet.first(request, root) } else { sign(base.packet, request, id) };
+            prior.submit(response).unwrap();
         }
         bundle.context.verify_tx(prior.candidate(), MAX_CYCLES).unwrap();
         wallet::compare(&dir.join(sdk), &source, input, &prior_preflight, &prior);

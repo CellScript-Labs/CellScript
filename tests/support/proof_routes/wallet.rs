@@ -25,7 +25,7 @@ pub(super) fn compare(
         let calls = policy.route_calls(id).unwrap();
         calls
             .iter()
-            .zip(members(id))
+            .zip(policy.packet.members(id))
             .map(|(call, (_, domain))| {
                 let member = &call.member;
                 json!({
@@ -36,7 +36,7 @@ pub(super) fn compare(
             })
             .collect::<Vec<_>>()
     });
-    let root = branch(&signed.responses()[0].seal).unwrap();
+    let root = policy.packet.branch(&signed.responses()[0].seal).unwrap();
     let selected = usize::from(root == JOINT);
     let calls = policy.route_calls(root).unwrap();
     let mut stages = Vec::new();
@@ -57,7 +57,7 @@ pub(super) fn compare(
     assert_eq!(session.candidate().data().as_slice(), signed.candidate().data().as_slice());
     let data = json!({
         "binding":binding, "routes":routes, "selected":selected, "stages":stages,
-        "keys":[x(SINGLE), x(JOINT)],
+        "keys":[x(SINGLE), x(JOINT)], "sameKey":policy.packet == Packet::SameKey,
         "unsigned":hex(tx.data().as_slice()), "signed":hex(signed.candidate().data().as_slice()),
         "final":signed.progress().unwrap(),
         "cell":{"out_point":hex(input.out_point.as_slice()), "output":hex(input.output.as_slice()), "data":hex(&input.data)}

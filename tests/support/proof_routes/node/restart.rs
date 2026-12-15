@@ -44,6 +44,7 @@ pub(super) fn authorize(
     let test = match packet {
         Packet::Fixed => "proof_routes::node::fixed_proofs_on_a_pinned_node",
         Packet::Framed => "proof_routes::node::framed_proofs_on_a_pinned_node",
+        Packet::SameKey => "proof_routes::node::same_key_proofs_on_a_pinned_node",
     };
     let output = child
         .args(["--exact", test, "--ignored", "--test-threads=1"])

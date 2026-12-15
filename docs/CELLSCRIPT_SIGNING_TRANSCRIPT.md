@@ -984,6 +984,26 @@ rebuilds each digest from packed CKB fields, restores each checkpoint
 and checks a changed length in the Type group separately from the
 wallet. Both policies passed the [v17 VM comparison](reports/0.40/SIGNING_TRANSCRIPT.md#authoring-v17-acceptance).
 
+The [same-key policy](../tests/support/proof_routes_same_key.cell.in)
+holds the common signer, raw transaction, message domains, seal lengths
+and three required approvals fixed. After checking the first BIP340
+signature, the Type uses the low bit of the first byte of its R encoding
+to select one of two authorized approvers. Both paths use the same
+`approve-v1` hash site. That message includes the exact first seal.
+The last approver signs over both earlier seals. The standard wallet
+then covers the extra WitnessArgs.
+
+The [test signer](../tests/support/proof_routes/same_key.rs) deliberately
+produces both choices. This bit is under the signer's control. The fixture
+grants the first signer authority to choose either approver and always
+requires the last signer. It provides no unbiased sampling guarantee.
+The wallet authenticates one distinct first member and calls its trusted
+selector to distinguish the two routes. An inconsistent initial selector
+cannot replay the pending approval for the other route. Changing the
+decision after a later reply also fails. The Type independently checks
+the selected key even if a different signer and all later signers have
+signed the corresponding messages.
+
 The VM case uses the [pinned Co-Build child](https://github.com/CellScript-Labs/cellscript-cobuild/tree/8ddf689c29bc03e29772634fa0f367fe4e5c139d/research/framed-cpc/verifier).
 Set `CELLSCRIPT_CPC_VERIFIER_ELF` to the release `cpc-verifier` built
 for `riscv64imac-unknown-none-elf` with the locked manifest and Rust
