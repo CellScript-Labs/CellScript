@@ -9,7 +9,30 @@ use serde::Deserialize;
 
 pub const MANIFEST: &str = "tests/fixtures/capability_ledger.json";
 const SCHEMA: &str = "cellscript-capability-ledger-v1";
-const DOCUMENTATION: &str = "docs/CELLSCRIPT_0_30_CAPABILITY_LEDGER.md";
+// The review line precedes the package version bump. Never import the previous
+// package's acceptance or infer eligibility from a branch name.
+const RELEASE_LINE: &str = "0.40";
+const DOCUMENTATION: &str = "docs/CELLSCRIPT_0_40_CAPABILITY_LEDGER.md";
+const REVIEW_ADDITIONS: &[(u64, &str)] = &[
+    (109, "recipe-role-compatibility"),
+    (121, "fixed-sum-result-abi"),
+    (123, "exported-typed-views"),
+    (128, "source-selector-provenance"),
+    (133, "recipe-producer-results"),
+    (139, "ordinary-artifact-composition"),
+    (143, "failure-abi"),
+    (144, "witness-composition"),
+    (145, "signing-transcript-and-cpc"),
+    (147, "resource-lifecycle-and-effects"),
+    (148, "v17-authoring"),
+    (149, "bounded-byte-and-wire-access"),
+    (150, "typed-decoding-failures"),
+    (151, "fixed-byte-construction"),
+    (152, "signing-hash-inputs"),
+    (153, "external-verifier-adapters"),
+    (154, "integer-match-patterns"),
+    (155, "checked-layout-arithmetic"),
+];
 const REQUIRED_RELEASE_GATES: [&str; 4] = ["independent_review", "release", "repository_gates", "selected_network_evidence"];
 
 #[derive(Debug, Deserialize)]
@@ -51,6 +74,13 @@ struct CapabilityEntry {
     remaining_work: Vec<String>,
 }
 
+impl CapabilityLedger {
+    pub(super) fn review_files(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.documentation.as_str())
+            .chain(self.entries.iter().flat_map(|entry| entry.design_records.iter().chain(&entry.evidence)).map(String::as_str))
+    }
+}
+
 pub fn load(root: &Path) -> Result<CapabilityLedger> {
     let bytes = fs::read(root.join(MANIFEST)).with_context(|| format!("failed to read {MANIFEST}"))?;
     serde_json::from_slice(&bytes).with_context(|| format!("invalid {MANIFEST}"))
@@ -82,9 +112,8 @@ pub fn validate(root: &Path, ledger: &CapabilityLedger, release: bool) -> Result
     if ledger.schema != SCHEMA {
         bail!("capability ledger schema must be {SCHEMA}");
     }
-    let release_line = concat!(env!("CARGO_PKG_VERSION_MAJOR"), ".", env!("CARGO_PKG_VERSION_MINOR"));
-    if ledger.release_line != release_line || !matches!(ledger.status.as_str(), "candidate" | "accepted") {
-        bail!("capability ledger must identify the {release_line} line and candidate or accepted status");
+    if ledger.release_line != RELEASE_LINE || !matches!(ledger.status.as_str(), "candidate" | "accepted") {
+        bail!("capability ledger must identify the {RELEASE_LINE} line and candidate or accepted status");
     }
     if ledger.claim.trim().is_empty() || ledger.documentation != DOCUMENTATION {
         bail!("capability ledger claim and canonical documentation must be explicit");
@@ -94,16 +123,17 @@ pub fn validate(root: &Path, ledger: &CapabilityLedger, release: bool) -> Result
         bail!("capability ledger base_commit must be a 40-character hexadecimal Git identity");
     }
 
-    let expected_issues = (7u64..=27).collect::<BTreeSet<_>>();
+    let expected_issues = (7u64..=27).chain(REVIEW_ADDITIONS.iter().map(|&(issue, _)| issue)).collect::<BTreeSet<_>>();
     let actual_issues = ledger.entries.iter().map(|entry| entry.issue).collect::<BTreeSet<_>>();
     if actual_issues != expected_issues || ledger.entries.len() != expected_issues.len() {
-        bail!("capability ledger must contain GitHub issues #7 through #27 exactly once");
+        bail!("capability ledger must contain every {RELEASE_LINE} review issue exactly once");
     }
     let capability_ids = ledger.entries.iter().map(|entry| entry.capability_id.as_str()).collect::<BTreeSet<_>>();
     if capability_ids.len() != ledger.entries.len() {
         bail!("capability ledger capability IDs must be unique");
     }
 
+    let mut incomplete = Vec::new();
     for entry in &ledger.entries {
         let context = format!("capability ledger issue #{}", entry.issue);
         let expected_url = format!("https://github.com/CellScript-Labs/CellScript/issues/{}", entry.issue);
@@ -147,6 +177,31 @@ pub fn validate(root: &Path, ledger: &CapabilityLedger, release: bool) -> Result
         {
             bail!("{context} has an invalid release classification");
         }
+        let scope = if entry.issue == 22 { "deferred" } else { "required" };
+        if entry.release_scope != scope {
+            bail!("{context} must remain {scope} for {RELEASE_LINE}");
+        }
+        if let Some((_, id)) = REVIEW_ADDITIONS.iter().find(|(issue, _)| *issue == entry.issue)
+            && entry.capability_id != *id
+        {
+            bail!("{context} must review {id}");
+        }
+        if scope == "required" {
+            validate_nonempty(&entry.evidence, &format!("{context} evidence"))?;
+        }
+        // One issue covers both signing infrastructure and a concrete deployed
+        // policy. Generic wallet tests alone cannot stand in for the CPC replay.
+        if entry.issue == 145 {
+            for required in [
+                "tests/support/proof_routes/node.rs",
+                "crates/cellscript-ckb-adapter/src/protocol_bundle/signing/cpc/execution/tests.rs",
+                "crates/cellscript-ckb-adapter/src/protocol_bundle/tests/recovery/signing_sessions/checkpoint.rs",
+            ] {
+                if !entry.evidence.iter().any(|path| path == required) {
+                    bail!("{context} must include {required}");
+                }
+            }
+        }
         validate_nonempty(&entry.design_records, &format!("{context} design records"))?;
         validate_nonempty(&entry.non_goals, &format!("{context} non-goals"))?;
         for relative in entry.design_records.iter().chain(&entry.evidence) {
@@ -169,9 +224,9 @@ pub fn validate(root: &Path, ledger: &CapabilityLedger, release: bool) -> Result
             let review_waived = ledger.release_requirements.get("independent_review").map(String::as_str) == Some("waived");
             if entry.release_eligibility != "stable"
                 || entry.issue_disposition == "keep-open"
-                || (entry.reviewer == "unassigned" && !review_waived)
+                || (entry.reviewer.trim().eq_ignore_ascii_case("unassigned") && !review_waived)
             {
-                bail!("release capability ledger is incomplete at issue #{}", entry.issue);
+                incomplete.push(format!("#{}", entry.issue));
             }
         }
     }
@@ -187,11 +242,14 @@ pub fn validate(root: &Path, ledger: &CapabilityLedger, release: bool) -> Result
             bail!("capability ledger release requirement {gate} has an invalid status");
         }
         if release && status != "passed" && !(gate == "independent_review" && status == "waived") {
-            bail!("release capability ledger is incomplete: {gate} is {status}");
+            incomplete.push(format!("{gate} is {status}"));
         }
     }
     if release && ledger.status != "accepted" {
-        bail!("release capability ledger status must be accepted");
+        incomplete.push("ledger status must be accepted".to_string());
+    }
+    if !incomplete.is_empty() {
+        bail!("release capability ledger is incomplete for {RELEASE_LINE}: {}", incomplete.join(", "));
     }
     Ok(())
 }
@@ -233,7 +291,13 @@ mod tests {
         ledger.status = "candidate".to_string();
         ledger.entries[0].release_eligibility = "candidate".to_string();
         validate(&root, &ledger, false).expect("candidate ledger");
-        assert!(validate(&root, &ledger, true).unwrap_err().to_string().contains("incomplete"));
+        let last = ledger.entries.iter_mut().find(|e| e.issue == 155).unwrap();
+        last.release_eligibility = "candidate".into();
+        ledger.release_requirements.insert("selected_network_evidence".into(), "pending".into());
+        let error = validate(&root, &ledger, true).unwrap_err().to_string();
+        for expected in ["incomplete", "#7", "#155", "selected_network_evidence is pending", "status must be accepted"] {
+            assert!(error.contains(expected), "{error}");
+        }
     }
 
     #[test]
@@ -262,16 +326,41 @@ mod tests {
     }
 
     #[test]
+    fn review_scope_cannot_drop_relabel_or_downgrade_required_capabilities() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for issue in [7, 109, 121, 133, 143, 144, 145, 147, 155] {
+            let mut missing = ledger();
+            missing.entries.retain(|entry| entry.issue != issue);
+            assert!(validate(&root, &missing, false).unwrap_err().to_string().contains("exactly once"));
+            let mut downgraded = ledger();
+            downgraded.entries.iter_mut().find(|e| e.issue == issue).unwrap().release_scope = "non-blocking".into();
+            assert!(validate(&root, &downgraded, false).unwrap_err().to_string().contains("must remain required"));
+        }
+        let mut renamed = ledger();
+        renamed.entries.iter_mut().find(|e| e.issue == 121).unwrap().capability_id = "unrelated".into();
+        assert!(validate(&root, &renamed, false).unwrap_err().to_string().contains("fixed-sum-result-abi"));
+    }
+
+    #[test]
+    fn signing_review_requires_cpc_execution_and_wallet_recovery() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for suffix in ["cpc/execution/tests.rs", "proof_routes/node.rs", "signing_sessions/checkpoint.rs"] {
+            let mut omitted = ledger();
+            omitted.entries.iter_mut().find(|e| e.issue == 145).unwrap().evidence.retain(|path| !path.ends_with(suffix));
+            assert!(validate(&root, &omitted, false).unwrap_err().to_string().contains(suffix));
+        }
+    }
+
+    #[test]
     fn previous_release_acceptance_cannot_authorize_the_current_candidate() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let current_line = concat!(env!("CARGO_PKG_VERSION_MAJOR"), ".", env!("CARGO_PKG_VERSION_MINOR"));
         let mut previous = ledger();
-        previous.release_line = "0.30".to_string();
+        previous.release_line = "0.33".to_string();
         previous.status = "accepted".to_string();
         for status in previous.release_requirements.values_mut() {
             *status = "passed".to_string();
         }
         previous.release_requirements.insert("independent_review".to_string(), "waived".to_string());
-        assert!(validate(&root, &previous, true).unwrap_err().to_string().contains(&format!("must identify the {current_line} line")));
+        assert!(validate(&root, &previous, true).unwrap_err().to_string().contains(&format!("must identify the {RELEASE_LINE} line")));
     }
 }

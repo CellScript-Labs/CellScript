@@ -1,10 +1,10 @@
 {
   "schema": "cellscript-capability-ledger-v1",
-  "release_line": "0.33",
+  "release_line": "0.40",
   "status": "candidate",
-  "claim": "Product-capability status for issues #7 through #27; this ledger does not redefine the executable-surface registry and does not claim release completion.",
-  "documentation": "docs/CELLSCRIPT_0_30_CAPABILITY_LEDGER.md",
-  "base_commit": "54d639a7230060cc0bcc009dcf26e1830e2011c6",
+  "claim": "Bounded product capabilities under review on 0.40. Historical evidence, local chain receipts and assigned reviewers alone cannot establish release acceptance.",
+  "documentation": "docs/CELLSCRIPT_0_40_CAPABILITY_LEDGER.md",
+  "base_commit": "88c25a0f9511b1ae1329a76b8d86f34b1320374c",
   "entries": [
     {
       "issue": 7,
@@ -279,7 +279,7 @@
       "release_eligibility": "stable",
       "issue_disposition": "close-after-merge",
       "design_records": [
-        "docs/CELLSCRIPT_0_30_CAPABILITY_LEDGER.md"
+        "docs/CELLSCRIPT_0_40_CAPABILITY_LEDGER.md"
       ],
       "evidence": [
         "crates/cellscript-tools/src/capability_ledger.rs"
@@ -775,6 +775,662 @@
       ],
       "remaining_work": [
         "Issue #27 closed for 0.30. Issue #30 owns fresh 0.31 candidate review, distribution bundles, selected-network evidence and the full clean-source release gate."
+      ]
+    },
+    {
+      "issue": 109,
+      "issue_url": "https://github.com/CellScript-Labs/CellScript/issues/109",
+      "title": "[P2][ProtocolBundle][Research] Analyse role compatibility across independent validators",
+      "capability_id": "recipe-role-compatibility",
+      "category": "builder",
+      "priority": "P1",
+      "admission_state": "bounded",
+      "on_chain_status": "none",
+      "builder_status": "checked",
+      "evidence_status": "none",
+      "interface_status": "public-versioned",
+      "owner": "GitHub issue #109",
+      "reviewer": "unassigned",
+      "dependencies": [
+        9,
+        10
+      ],
+      "release_scope": "required",
+      "release_eligibility": "candidate",
+      "issue_disposition": "keep-open",
+      "design_records": [
+        "docs/CELLSCRIPT_RECIPE_DESIGN.md",
+        "docs/CELLSCRIPT_PROTOCOL_BUNDLE.md"
+      ],
+      "evidence": [
+        "tests/cli/protocol.rs",
+        "examples/ckb-sdk-builder/examples/finance_node/order_recipe.rs"
+      ],
+      "non_goals": [
+        "Inferring compatibility of arbitrary independent validators or proving financial liveness."
+      ],
+      "remaining_work": [
+        "Review shared physical roles, incompatible obligations and receipt identities on the implemented Recipe paths."
+      ]
+    },
+    {
+      "issue": 121,
+      "issue_url": "https://github.com/CellScript-Labs/CellScript/issues/121",
+      "title": "[ABI][Checker] Support payload-bearing fixed sum results across resolved calls",
+      "capability_id": "fixed-sum-result-abi",
+      "category": "language",
+      "priority": "P0",
+      "admission_state": "bounded",
+      "on_chain_status": "executable",
+      "builder_status": "none",
+      "evidence_status": "ckb-vm",
+      "interface_status": "public-versioned",
+      "owner": "GitHub issue #121",
+      "reviewer": "unassigned",
+      "dependencies": [
+        21
+      ],
+      "release_scope": "required",
+      "release_eligibility": "candidate",
+      "issue_disposition": "keep-open",
+      "design_records": [
+        "docs/CELLSCRIPT_AUTHORING_GRAMMAR.md"
+      ],
+      "evidence": [
+        "tests/zero_cost_abstractions/sum_results.rs",
+        "docs/reports/0.40/FIXED_SUM_RESULTS.md",
+        "docs/reports/0.40/TRANSLATION_REPLAY.md"
+      ],
+      "non_goals": [
+        "Dynamic payloads and unbounded return storage."
+      ],
+      "remaining_work": [
+        "Check linked caller storage, canonical padding, independent lowering and paired costs with both optimization modes."
+      ]
+    },
+    {
+      "issue": 123,
+      "issue_url": "https://github.com/CellScript-Labs/CellScript/issues/123",
+      "title": "[Views][Packages] Carry checked typed transaction-view parameters across public package boundaries",
+      "capability_id": "exported-typed-views",
+      "category": "language",
+      "priority": "P1",
+      "admission_state": "bounded",
+      "on_chain_status": "executable",
+      "builder_status": "none",
+      "evidence_status": "ckb-vm",
+      "interface_status": "public-versioned",
+      "owner": "GitHub issue #123",
+      "reviewer": "unassigned",
+      "dependencies": [
+        24
+      ],
+      "release_scope": "required",
+      "release_eligibility": "candidate",
+      "issue_disposition": "keep-open",
+      "design_records": [
+        "docs/CELLSCRIPT_AUTHORING_GRAMMAR.md",
+        "docs/CELLSCRIPT_SOURCE_CONTRACT.md"
+      ],
+      "evidence": [
+        "tests/edition_contract.rs",
+        "tests/structured_context_views.rs",
+        "tests/support/finance_batch_wire.rs"
+      ],
+      "non_goals": [
+        "Persisting borrowed views or exporting module-local schemas."
+      ],
+      "remaining_work": [
+        "Review linked schemas, private schema refusal and field coordinates across package boundaries."
+      ]
+    },
+    {
+      "issue": 128,
+      "issue_url": "https://github.com/CellScript-Labs/CellScript/issues/128",
+      "title": "[Types][Diagnostics] Preserve source-selector brands at function boundaries",
+      "capability_id": "source-selector-provenance",
+      "category": "language",
+      "priority": "P1",
+      "admission_state": "bounded",
+      "on_chain_status": "executable",
+      "builder_status": "none",
+      "evidence_status": "ckb-vm",
+      "interface_status": "public-versioned",
+      "owner": "GitHub issue #128",
+      "reviewer": "unassigned",
+      "dependencies": [
+        24
+      ],
+      "release_scope": "required",
+      "release_eligibility": "candidate",
+      "issue_disposition": "keep-open",
+      "design_records": [
+        "docs/CELLSCRIPT_AUTHORING_GRAMMAR.md",
+        "docs/CELLSCRIPT_BYTE_ACCESS.md"
+      ],
+      "evidence": [
+        "tests/structured_witness_views.rs",
+        "docs/reports/0.40/CONTEXT_READS.md"
+      ],
+      "non_goals": [
+        "Treating a numeric index alone as a verified source."
+      ],
+      "remaining_work": [
+        "Check retained and inlined source parameters, absolute and group coordinates and invalid integer substitution."
+      ]
+    },
+    {
+      "issue": 133,
+      "issue_url": "https://github.com/CellScript-Labs/CellScript/issues/133",
+      "title": "[Checker][Protocol] Bind same-transaction verified outputs to an exact producer Script group",
+      "capability_id": "recipe-producer-results",
+      "category": "assurance",
+      "priority": "P1",
+      "admission_state": "bounded",
+      "on_chain_status": "none",
+      "builder_status": "checked",
+      "evidence_status": "none",
+      "interface_status": "public-versioned",
+      "owner": "GitHub issue #133",
+      "reviewer": "unassigned",
+      "dependencies": [
+        9,
+        10,
+        109
+      ],
+      "release_scope": "required",
+      "release_eligibility": "candidate",
+      "issue_disposition": "keep-open",
+      "design_records": [
+        "docs/CELLSCRIPT_RECIPE_DESIGN.md",
+        "docs/CELLSCRIPT_PROTOCOL_BUNDLE.md"
+      ],
+      "evidence": [
+        "tests/cli/recipe_results.rs",
+        "tests/cli/protocol.rs",
+        "examples/ckb-sdk-builder/examples/finance_node/claim_swap_recipe.rs"
+      ],
+      "non_goals": [
+        "Concluding producer authority from a structurally compatible output."
+      ],
+      "remaining_work": [
+        "Check result ownership, producer group identity and replay of changed bindings."
+      ]
+    },
+    {
+      "issue": 139,
+      "issue_url": "https://github.com/CellScript-Labs/CellScript/issues/139",
+      "title": "[ProtocolBundle][SDK] Compose ordinary artifacts under a separately grounded admission contract",
+      "capability_id": "ordinary-artifact-composition",
+      "category": "builder",
+      "priority": "P1",
+      "admission_state": "bounded",
+      "on_chain_status": "none",
+      "builder_status": "checked",
+      "evidence_status": "none",
+      "interface_status": "public-versioned",
+      "owner": "GitHub issue #139",
+      "reviewer": "unassigned",
+      "dependencies": [
+        9,
+        10,
+        109
+      ],
+      "release_scope": "required",
+      "release_eligibility": "candidate",
+      "issue_disposition": "keep-open",
+      "design_records": [
+        "docs/CELLSCRIPT_PROTOCOL_BUNDLE.md",
+        "docs/CELLSCRIPT_RECIPE_DESIGN.md"
+      ],
+      "evidence": [
+        "tests/cli/protocol.rs",
+        "examples/ckb-sdk-builder/examples/finance_node/recipe_draft.rs"
+      ],
+      "non_goals": [
+        "Acceptance of ungrounded external artifacts or general Financial Roadmap II obligations."
+      ],
+      "remaining_work": [
+        "Check independent artifact admission and transaction materialization against the selected deployments."
+      ]
+    },
+    {
+      "issue": 143,
+      "issue_url": "https://github.com/CellScript-Labs/CellScript/issues/143",
+      "title": "[0.40][Grand Translation] Preserve failure semantics and protocol error ABIs; validate #85, #88 and #115",
+      "capability_id": "failure-abi",
+      "category": "language",
+      "priority": "P0",
+      "admission_state": "bounded",
+      "on_chain_status": "executable",
+      "builder_status": "none",
+      "evidence_status": "ckb-vm",
+      "interface_status": "public-versioned",
+      "owner": "GitHub issue #143",
+      "reviewer": "unassigned",
+      "dependencies": [
+        21
+      ],
+      "release_scope": "required",
+      "release_eligibility": "candidate",
+      "issue_disposition": "keep-open",
+      "design_records": [
+        "docs/CELLSCRIPT_RUNTIME_ERROR_CODES.md",
+        "docs/CELLSCRIPT_AUTHORING_GRAMMAR.md"
+      ],
+      "evidence": [
+        "tests/lock_artifacts.rs",
+        "tests/cost_measurement.rs",
+        "docs/reports/0.40/TRANSLATION_REPLAY.md"
+      ],
+      "non_goals": [
+        "Remapping unrelated runtime traps to an application error."
+      ],
+      "remaining_work": [
+        "Check signed exit identities, helper failures, first-failure order and protocol comparisons."
+      ]
+    },
+    {
+      "issue": 144,
+      "issue_url": "https://github.com/CellScript-Labs/CellScript/issues/144",
+      "title": "[0.40][ProtocolBundle][SDK] Support universal witness composition with checked layouts, seal ownership and signing coverage",
+      "capability_id": "witness-composition",
+      "category": "builder",
+      "priority": "P0",
+      "admission_state": "bounded",
+      "on_chain_status": "executable",
+      "builder_status": "checked",
+      "evidence_status": "stateful",
+      "interface_status": "public-versioned",
+      "owner": "GitHub issue #144",
+      "reviewer": "unassigned",
+      "dependencies": [
+        9,
+        10,
+        139
+      ],
+      "release_scope": "required",
+      "release_eligibility": "candidate",
+      "issue_disposition": "keep-open",
+      "design_records": [
+        "docs/CELLSCRIPT_PROTOCOL_BUNDLE.md",
+        "docs/CELLSCRIPT_ENTRY_WITNESS_ABI.md",
+        "docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md"
+      ],
+      "evidence": [
+        "tests/entry_witness_abi.rs",
+        "crates/cellscript-ckb-adapter/src/protocol_bundle/tests/recovery/signing_sessions/raw/recovery.rs",
+        "docs/reports/0.40/SIGNING_TRANSCRIPT.md"
+      ],
+      "non_goals": [
+        "Implicit ownership of bytes outside an approved layout."
+      ],
+      "remaining_work": [
+        "Check witness ownership, collisions, independently signed fields and final packed bytes in both SDK modes."
+      ]
+    },
+    {
+      "issue": 145,
+      "issue_url": "https://github.com/CellScript-Labs/CellScript/issues/145",
+      "title": "[0.40][P0][Language][SDK][CPC] Complete programmable Signing Transcript and cryptographic signing orchestration",
+      "capability_id": "signing-transcript-and-cpc",
+      "category": "builder",
+      "priority": "P0",
+      "admission_state": "bounded",
+      "on_chain_status": "executable",
+      "builder_status": "checked",
+      "evidence_status": "stateful",
+      "interface_status": "public-versioned",
+      "owner": "GitHub issue #145",
+      "reviewer": "unassigned",
+      "dependencies": [
+        25,
+        144
+      ],
+      "release_scope": "required",
+      "release_eligibility": "candidate",
+      "issue_disposition": "keep-open",
+      "design_records": [
+        "docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md",
+        "docs/CELLSCRIPT_PROTOCOL_BUNDLE.md"
+      ],
+      "evidence": [
+        "tests/support/proof_routes/same_key.rs",
+        "tests/support/proof_routes/node.rs",
+        "crates/cellscript-ckb-adapter/src/protocol_bundle/signing/cpc/execution/tests.rs",
+        "crates/cellscript-ckb-adapter/src/protocol_bundle/tests/recovery/signing_sessions/checkpoint.rs",
+        "docs/reports/0.40/SIGNING_TRANSCRIPT.md"
+      ],
+      "non_goals": [
+        "Generalizing a measured proof choice to arbitrary proof-dependent signing programs."
+      ],
+      "remaining_work": [
+        "Review signing dependency order, recovery and both wallet modes separately from CPC child execution, dynamic authority choice, verifier identity and node receipts."
+      ]
+    },
+    {
+      "issue": 147,
+      "issue_url": "https://github.com/CellScript-Labs/CellScript/issues/147",
+      "title": "[0.40][Language][IR] Unify Cell-backed declarations under resource",
+      "capability_id": "resource-lifecycle-and-effects",
+      "category": "language",
+      "priority": "P0",
+      "admission_state": "bounded",
+      "on_chain_status": "executable",
+      "builder_status": "none",
+      "evidence_status": "ckb-vm",
+      "interface_status": "public-versioned",
+      "owner": "GitHub issue #147",
+      "reviewer": "unassigned",
+      "dependencies": [
+        7,
+        8
+      ],
+      "release_scope": "required",
+      "release_eligibility": "candidate",
+      "issue_disposition": "keep-open",
+      "design_records": [
+        "docs/CELLSCRIPT_AUTHORING_GRAMMAR.md",
+        "docs/CELLSCRIPT_SCHEDULER_HINTS.md"
+      ],
+      "evidence": [
+        "tests/edition_contract.rs",
+        "tests/effect_facts.rs",
+        "tests/artifact_checker/runtime_provenance.rs",
+        "docs/reports/0.40/SCHEDULER_INSTANCES.md"
+      ],
+      "non_goals": [
+        "Deriving safe parallel execution solely from the resource type."
+      ],
+      "remaining_work": [
+        "Check lifecycle conservation, role identity, unresolved overlap and downstream scheduling on concrete instances."
+      ]
+    },
+    {
+      "issue": 148,
+      "issue_url": "https://github.com/CellScript-Labs/CellScript/issues/148",
+      "title": "[0.40][Language][Toolchain] Default-private visibility and canonical authoring primitives",
+      "capability_id": "v17-authoring",
+      "category": "language",
+      "priority": "P0",
+      "admission_state": "bounded",
+      "on_chain_status": "executable",
+      "builder_status": "none",
+      "evidence_status": "ckb-vm",
+      "interface_status": "public-versioned",
+      "owner": "GitHub issue #148",
+      "reviewer": "unassigned",
+      "dependencies": [
+        147
+      ],
+      "release_scope": "required",
+      "release_eligibility": "candidate",
+      "issue_disposition": "keep-open",
+      "design_records": [
+        "docs/CELLSCRIPT_SOURCE_CONTRACT.md",
+        "docs/CELLSCRIPT_AUTHORING_GRAMMAR.md"
+      ],
+      "evidence": [
+        "tests/edition_contract.rs",
+        "tests/authoring_parity.rs",
+        "docs/reports/0.40/TRANSLATION_REPLAY.md"
+      ],
+      "non_goals": [
+        "Prior authoring editions, implicit compatibility aliases and deployment claims for unexercised entries."
+      ],
+      "remaining_work": [
+        "Check public and private declarations, formatter parity, package consumers and the frozen translation set."
+      ]
+    },
+    {
+      "issue": 149,
+      "issue_url": "https://github.com/CellScript-Labs/CellScript/issues/149",
+      "title": "[0.40][Views][Stdlib] Unify bounded byte access for Script args, Cell data and Witness fields",
+      "capability_id": "bounded-byte-and-wire-access",
+      "category": "language",
+      "priority": "P0",
+      "admission_state": "bounded",
+      "on_chain_status": "executable",
+      "builder_status": "none",
+      "evidence_status": "ckb-vm",
+      "interface_status": "public-versioned",
+      "owner": "GitHub issue #149",
+      "reviewer": "unassigned",
+      "dependencies": [
+        123,
+        128
+      ],
+      "release_scope": "required",
+      "release_eligibility": "candidate",
+      "issue_disposition": "keep-open",
+      "design_records": [
+        "docs/CELLSCRIPT_BYTE_ACCESS.md",
+        "docs/CELLSCRIPT_AUTHORING_GRAMMAR.md"
+      ],
+      "evidence": [
+        "tests/structured_witness_views.rs",
+        "tests/support/finance_batch_wire.rs",
+        "docs/reports/0.40/BATCH_WIRE.md",
+        "docs/reports/0.40/CONTEXT_READS.md"
+      ],
+      "non_goals": [
+        "Assuming an independently supplied length establishes the identity of the source."
+      ],
+      "remaining_work": [
+        "Check field bounds, provenance, the 96 and 104 byte encodings and exact access order against the SDK."
+      ]
+    },
+    {
+      "issue": 150,
+      "issue_url": "https://github.com/CellScript-Labs/CellScript/issues/150",
+      "title": "[0.40][Language][Failure ABI] Composable typed decoding failures",
+      "capability_id": "typed-decoding-failures",
+      "category": "language",
+      "priority": "P0",
+      "admission_state": "bounded",
+      "on_chain_status": "executable",
+      "builder_status": "none",
+      "evidence_status": "ckb-vm",
+      "interface_status": "public-versioned",
+      "owner": "GitHub issue #150",
+      "reviewer": "unassigned",
+      "dependencies": [
+        143,
+        149
+      ],
+      "release_scope": "required",
+      "release_eligibility": "candidate",
+      "issue_disposition": "keep-open",
+      "design_records": [
+        "docs/CELLSCRIPT_BYTE_ACCESS.md",
+        "docs/CELLSCRIPT_RUNTIME_ERROR_CODES.md"
+      ],
+      "evidence": [
+        "tests/structured_witness_views.rs",
+        "tests/support/finance_batch_wire_failures.rs",
+        "docs/reports/0.40/BATCH_WIRE.md"
+      ],
+      "non_goals": [
+        "Converting a terminal evaluation failure into a false condition."
+      ],
+      "remaining_work": [
+        "Review absence, malformed encoding, width and the first observable failure during projected reads."
+      ]
+    },
+    {
+      "issue": 151,
+      "issue_url": "https://github.com/CellScript-Labs/CellScript/issues/151",
+      "title": "[0.40][Language][Stdlib] Canonical fixed-width byte construction and concatenation",
+      "capability_id": "fixed-byte-construction",
+      "category": "language",
+      "priority": "P1",
+      "admission_state": "bounded",
+      "on_chain_status": "executable",
+      "builder_status": "none",
+      "evidence_status": "ckb-vm",
+      "interface_status": "public-versioned",
+      "owner": "GitHub issue #151",
+      "reviewer": "unassigned",
+      "dependencies": [
+        148
+      ],
+      "release_scope": "required",
+      "release_eligibility": "candidate",
+      "issue_disposition": "keep-open",
+      "design_records": [
+        "docs/CELLSCRIPT_BYTE_ACCESS.md",
+        "docs/CELLSCRIPT_AUTHORING_GRAMMAR.md"
+      ],
+      "evidence": [
+        "tests/structured_vectors.rs"
+      ],
+      "non_goals": [
+        "Implicit truncation or dynamic allocation for a fixed result."
+      ],
+      "remaining_work": [
+        "Check operand widths, order, snapshots and comparison with explicitly constructed bytes."
+      ]
+    },
+    {
+      "issue": 152,
+      "issue_url": "https://github.com/CellScript-Labs/CellScript/issues/152",
+      "title": "[0.40][Signing Transcript][Authoring] Typed spans, byte values and explicit hash parameters",
+      "capability_id": "signing-hash-inputs",
+      "category": "language",
+      "priority": "P0",
+      "admission_state": "bounded",
+      "on_chain_status": "executable",
+      "builder_status": "none",
+      "evidence_status": "ckb-vm",
+      "interface_status": "public-versioned",
+      "owner": "GitHub issue #152",
+      "reviewer": "unassigned",
+      "dependencies": [
+        145,
+        151
+      ],
+      "release_scope": "required",
+      "release_eligibility": "candidate",
+      "issue_disposition": "keep-open",
+      "design_records": [
+        "docs/CELLSCRIPT_SIGNING_TRANSCRIPT.md",
+        "docs/CELLSCRIPT_BYTE_ACCESS.md"
+      ],
+      "evidence": [
+        "tests/structured_vectors.rs",
+        "docs/reports/0.40/SIGNING_TRANSCRIPT.md"
+      ],
+      "non_goals": [
+        "Inferring hash domains from message contents."
+      ],
+      "remaining_work": [
+        "Review explicit domains, spans and ordered updates against independent digests."
+      ]
+    },
+    {
+      "issue": 153,
+      "issue_url": "https://github.com/CellScript-Labs/CellScript/issues/153",
+      "title": "[0.40][Interop][Authoring] Canonical bounded external-verifier calls and zero-argument status adapters",
+      "capability_id": "external-verifier-adapters",
+      "category": "consensus-runtime",
+      "priority": "P0",
+      "admission_state": "bounded",
+      "on_chain_status": "executable",
+      "builder_status": "none",
+      "evidence_status": "ckb-vm",
+      "interface_status": "public-versioned",
+      "owner": "GitHub issue #153",
+      "reviewer": "unassigned",
+      "dependencies": [
+        25,
+        143
+      ],
+      "release_scope": "required",
+      "release_eligibility": "candidate",
+      "issue_disposition": "keep-open",
+      "design_records": [
+        "docs/CELLSCRIPT_BYTE_ACCESS.md",
+        "docs/CELLSCRIPT_SIGNATURE_VERIFIER_ABI.md"
+      ],
+      "evidence": [
+        "tests/trusted_external.rs",
+        "tests/support/verifier_status.rs",
+        "docs/reports/0.40/FIXED_SUM_RESULTS.md"
+      ],
+      "non_goals": [
+        "Assurance about unmeasured verifier binaries."
+      ],
+      "remaining_work": [
+        "Review exact argument delivery, dependency identity and the separation of transport failures from verifier exits."
+      ]
+    },
+    {
+      "issue": 154,
+      "issue_url": "https://github.com/CellScript-Labs/CellScript/issues/154",
+      "title": "[0.40][Language] Admit integer literal patterns in match",
+      "capability_id": "integer-match-patterns",
+      "category": "language",
+      "priority": "P1",
+      "admission_state": "bounded",
+      "on_chain_status": "executable",
+      "builder_status": "none",
+      "evidence_status": "ckb-vm",
+      "interface_status": "public-versioned",
+      "owner": "GitHub issue #154",
+      "reviewer": "unassigned",
+      "dependencies": [
+        148
+      ],
+      "release_scope": "required",
+      "release_eligibility": "candidate",
+      "issue_disposition": "keep-open",
+      "design_records": [
+        "docs/CELLSCRIPT_AUTHORING_GRAMMAR.md"
+      ],
+      "evidence": [
+        "tests/structured_vectors.rs"
+      ],
+      "non_goals": [
+        "Changing enum discriminants or the physical layout of an existing protocol."
+      ],
+      "remaining_work": [
+        "Review literal ranges, wide discriminants, alternatives and fallback execution."
+      ]
+    },
+    {
+      "issue": 155,
+      "issue_url": "https://github.com/CellScript-Labs/CellScript/issues/155",
+      "title": "[0.40][Language][Types] Checked compile-time unsigned arithmetic in bounded layouts",
+      "capability_id": "checked-layout-arithmetic",
+      "category": "language",
+      "priority": "P1",
+      "admission_state": "bounded",
+      "on_chain_status": "executable",
+      "builder_status": "none",
+      "evidence_status": "ckb-vm",
+      "interface_status": "public-versioned",
+      "owner": "GitHub issue #155",
+      "reviewer": "unassigned",
+      "dependencies": [
+        148
+      ],
+      "release_scope": "required",
+      "release_eligibility": "candidate",
+      "issue_disposition": "keep-open",
+      "design_records": [
+        "docs/CELLSCRIPT_AUTHORING_GRAMMAR.md",
+        "docs/CELLSCRIPT_BYTE_ACCESS.md"
+      ],
+      "evidence": [
+        "tests/structured_witness_views.rs",
+        "tests/support/finance_batch_wire.rs",
+        "docs/reports/0.40/BATCH_WIRE.md"
+      ],
+      "non_goals": [
+        "Deriving a fixed encoded size for dynamic layouts."
+      ],
+      "remaining_work": [
+        "Check constant bounds, overflow rejection and encoded widths against independent fixed records."
       ]
     }
   ],

@@ -430,10 +430,14 @@ struct Anchor {
 
 fn collect_evidence(
     corpus: &Corpus,
+    ledger: &crate::capability_ledger::CapabilityLedger,
     matrix: &CryptographicCapabilityMatrix,
     budgets: &CryptographicResourceBudgets,
 ) -> BTreeSet<String> {
     let mut paths = BTreeSet::new();
+    // Issue #26 references this inventory itself. Its own digest cannot
+    // recursively include the file that stores it.
+    paths.extend(ledger.review_files().filter(|path| *path != MANIFEST).map(str::to_owned));
     for family in &corpus.families {
         paths.extend(family.sources.iter().cloned());
         paths.extend(family.transaction_fixtures.iter().cloned());
@@ -849,7 +853,7 @@ fn validate(
         bail!("release corpus status must be accepted");
     }
 
-    let evidence = collect_evidence(corpus, matrix, budgets);
+    let evidence = collect_evidence(corpus, ledger, matrix, budgets);
     let declared = corpus.evidence_files.iter().cloned().collect::<BTreeSet<_>>();
     if declared.len() != corpus.evidence_files.len() || declared != evidence {
         bail!("business corpus evidence_files is stale; run check-business-corpus --write");
@@ -895,7 +899,7 @@ pub fn run(root: &Path, write: bool, release: bool) -> Result<()> {
     let matrix = load_crypto_matrix(root, &corpus)?;
     let budgets = load_crypto_resource_budgets(root, &matrix)?;
     if write {
-        let evidence = collect_evidence(&corpus, &matrix, &budgets);
+        let evidence = collect_evidence(&corpus, &ledger, &matrix, &budgets);
         let ledger_digest = Sha256::digest(fs::read(root.join(&corpus.capability_ledger))?);
         value["capability_ledger_sha256"] = Value::String(format!("0x{}", hex::encode(ledger_digest)));
         let scenario_digest = Sha256::digest(fs::read(root.join(&corpus.scenario_evidence_manifest))?);

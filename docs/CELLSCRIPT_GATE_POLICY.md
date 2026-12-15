@@ -684,6 +684,11 @@ tracked or untracked `.cell` filename. Language examples are classified by
 semantic purpose under `examples/language/{core,ckb,ownership,verification,collections,batches}`;
 version history belongs in the changelog and release notes, not source paths.
 
+The [0.40 capability review](CELLSCRIPT_0_40_CAPABILITY_LEDGER.md) covers
+38 required entries and one deferred research item. Its release line is
+explicit during feature freeze. The corpus binds the ledger and the
+contents of its referenced design and evidence files.
+
 The 0.30 business-corpus check validates the exact eight-family inventory,
 separate evidence-layer statuses, the four-artifact/five-group same-transaction anchor,
 and a content digest over every referenced source, fixture, Rust boundary, and
