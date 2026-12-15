@@ -59,6 +59,31 @@ and the [Force Bridge trial](https://github.com/CellScript-Labs/cellscript-force
 The revised Force Bridge overlay passed all 101 fixed cost comparisons.
 The default application measured here still uses its original source.
 
+## Compiler rebuild and targeted replays
+
+The [b6cbf49a compiler](https://github.com/CellScript-Labs/CellScript/commit/b6cbf49a0b373e8ba456c7d795afbe568fd09426)
+rebuilt the 69 entries above with both assurance modes. Each driver used
+its archived application and `research/checked-v17/check.mjs`. Every ELF
+matched its pinned digest. All 138 ELFs and 69 independent lowering records
+matched [8ce2dff0](https://github.com/CellScript-Labs/CellScript/commit/8ce2dff0e2da4d9f5efaff40c365bbdfd9a1e5f6)
+byte for byte. Each mode recorded 2,789 proof records and 480 passing SDK
+checks with 348 skipped. The rebuild checks compiler output. The following
+runs exercised transactions separately.
+
+* The [Nervina comparison](FIXED_SUM_RESULTS.md#inlined-nervina-lock)
+  measured a native Lock using a boolean, a flat record and a payload enum.
+* The [Force Bridge overlay](https://github.com/CellScript-Labs/cellscript-force-bridge-eth/tree/565bc685a34027bdb69127c5aacd279d39fdaa22/research/checked-bytes-v17)
+  derived the Hash width from the encoding. Data2 and fixed identities
+  each gave 37 accepts and 63 refusals. The missing dependency failed
+  with code 5 before SPAWN. The 101 fixed comparisons preserved the
+  original cost limits, including the zero-argument child observations.
+* The [CPC verifier replay](https://github.com/CellScript-Labs/cellscript-cobuild/tree/a65797a4b3604c6b00b15c04c8ba741000545aad/research/verifier-cost-v17)
+  recorded two fresh local deployments. Ten confirmed transactions ran
+  22 child verifications. External execution accounted for 79,261,570
+  of 83,115,763 Type cycles. The remaining cycles include policy logic,
+  transaction reads, scheduling and loading. The saved replay checks
+  the VM observations and uses the existing node receipts.
+
 ## Fresh signed transactions
 
 The same compiler and application revisions passed the fresh node runs

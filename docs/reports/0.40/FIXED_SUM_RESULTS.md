@@ -84,6 +84,31 @@ With optimizations disabled each caller retains one call. A separate
 fixture checks a literal discriminator, a wildcard fallback and a rejected
 variant in both modes.
 
+## Inlined Nervina Lock
+
+The [native Lock replay](https://github.com/CellScript-Labs/cellscript-nervina-dex/tree/6184c4cc5134c4950974abaaa3f529d608230866/research/native-quantity-v17)
+uses the [b6cbf49a compiler](https://github.com/CellScript-Labs/CellScript/commit/b6cbf49a0b373e8ba456c7d795afbe568fd09426).
+The original helper compares the token amount itself. Both alternatives
+return the amount and move that comparison into the caller. All three
+inline completely. Each passed 14 cases and refused 21 with matching
+numeric exits, packed transaction digests, resolved inputs, Script hashes
+and syscall counts. The two assurance modes produced identical ELFs per
+form. The table gives totals across the 35 cases in one mode.
+
+| Form | Group cycles | Peak stack bytes | Lock frame bytes | ELF bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Original boolean | 225,110 | 3,152 | 1,808 | 5,584 |
+| Flat record | 237,359 | 3,760 | 2,416 | 6,208 |
+| Direct enum | 225,061 | 3,152 | 1,808 | 5,576 |
+
+The enum matched the boolean stack on every path and never exceeded
+the record in cycles. Seven paths cost one cycle more than the boolean.
+The [case deltas](https://github.com/CellScript-Labs/cellscript-nervina-dex/blob/6184c4cc5134c4950974abaaa3f529d608230866/research/native-quantity-v17/summary.json)
+measure a source refactor on fixed inputs. They cannot attribute a
+48-byte reduction to a particular compiler change. The [translation
+rebuild](TRANSLATION_REPLAY.md#compiler-rebuild-and-targeted-replays)
+keeps the unmodified application as a separate control.
+
 ## Ordered decoder errors
 
 An inlined helper can return one of two distinct constant statuses or
