@@ -2,7 +2,7 @@
   "schema": "cellscript-capability-ledger-v1",
   "release_line": "0.40",
   "status": "candidate",
-  "claim": "Bounded product capabilities under review on 0.40. Historical evidence, local chain receipts and assigned reviewers alone cannot establish release acceptance.",
+  "claim": "Bounded product capabilities for the 0.40 candidate. Eligibility depends on executable evidence, repository gates and selected network coverage.",
   "documentation": "docs/CELLSCRIPT_0_40_CAPABILITY_LEDGER.md",
   "base_commit": "88c25a0f9511b1ae1329a76b8d86f34b1320374c",
   "entries": [
@@ -19,7 +19,6 @@
       "evidence_status": "stateful",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #7",
-      "reviewer": "unassigned",
       "dependencies": [],
       "release_scope": "required",
       "release_eligibility": "stable",
@@ -49,7 +48,6 @@
       "evidence_status": "stateful",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #8",
-      "reviewer": "unassigned",
       "dependencies": [
         7
       ],
@@ -81,7 +79,6 @@
       "evidence_status": "ckb-vm",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #9",
-      "reviewer": "unassigned",
       "dependencies": [
         7,
         8,
@@ -116,7 +113,6 @@
       "evidence_status": "ckb-vm",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #10",
-      "reviewer": "unassigned",
       "dependencies": [
         9,
         11
@@ -149,7 +145,6 @@
       "evidence_status": "ckb-vm",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #11",
-      "reviewer": "unassigned",
       "dependencies": [
         9,
         10,
@@ -183,7 +178,6 @@
       "evidence_status": "ckb-vm",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #12",
-      "reviewer": "unassigned",
       "dependencies": [
         24
       ],
@@ -218,7 +212,6 @@
       "evidence_status": "ckb-vm",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #13",
-      "reviewer": "unassigned",
       "dependencies": [
         8,
         23,
@@ -259,7 +252,6 @@
       "evidence_status": "none",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #14",
-      "reviewer": "unassigned",
       "dependencies": [
         7,
         8,
@@ -302,7 +294,6 @@
       "evidence_status": "none",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #15",
-      "reviewer": "unassigned",
       "dependencies": [
         16,
         17,
@@ -336,7 +327,6 @@
       "evidence_status": "none",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #16",
-      "reviewer": "unassigned",
       "dependencies": [
         17,
         18
@@ -369,7 +359,6 @@
       "evidence_status": "none",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #17",
-      "reviewer": "unassigned",
       "dependencies": [],
       "release_scope": "required",
       "release_eligibility": "stable",
@@ -399,7 +388,6 @@
       "evidence_status": "none",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #18",
-      "reviewer": "unassigned",
       "dependencies": [
         16
       ],
@@ -431,7 +419,6 @@
       "evidence_status": "none",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #19",
-      "reviewer": "unassigned",
       "dependencies": [
         15,
         16,
@@ -466,7 +453,6 @@
       "evidence_status": "none",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #20",
-      "reviewer": "unassigned",
       "dependencies": [
         15,
         16,
@@ -502,7 +488,6 @@
       "evidence_status": "none",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #21",
-      "reviewer": "unassigned",
       "dependencies": [],
       "release_scope": "required",
       "release_eligibility": "stable",
@@ -532,7 +517,6 @@
       "evidence_status": "none",
       "interface_status": "absent",
       "owner": "GitHub issue #22",
-      "reviewer": "unassigned",
       "dependencies": [
         11,
         13,
@@ -563,7 +547,6 @@
       "evidence_status": "ckb-vm",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #23",
-      "reviewer": "unassigned",
       "dependencies": [],
       "release_scope": "required",
       "release_eligibility": "stable",
@@ -593,7 +576,6 @@
       "evidence_status": "ckb-vm",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #24",
-      "reviewer": "unassigned",
       "dependencies": [
         7,
         8,
@@ -636,7 +618,6 @@
       "evidence_status": "chain",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #25",
-      "reviewer": "unassigned",
       "dependencies": [
         11,
         13,
@@ -674,7 +655,6 @@
       "evidence_status": "chain",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #26",
-      "reviewer": "unassigned",
       "dependencies": [
         7,
         8,
@@ -744,7 +724,6 @@
       "evidence_status": "chain",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #27",
-      "reviewer": "unassigned",
       "dependencies": [
         14,
         15,
@@ -774,7 +753,7 @@
         "Version bumps, publication, or deployment before every required identity and gate agrees"
       ],
       "remaining_work": [
-        "Issue #27 closed for 0.30. Issue #30 owns fresh 0.31 candidate review, distribution bundles, selected-network evidence and the full clean-source release gate."
+        "Reproduce the candidate distribution bundles, selected network evidence and clean-source release gate before publication."
       ]
     },
     {
@@ -790,7 +769,6 @@
       "evidence_status": "none",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #109",
-      "reviewer": "unassigned",
       "dependencies": [
         9,
         10
@@ -810,7 +788,7 @@
         "Inferring compatibility of arbitrary independent validators or proving financial liveness."
       ],
       "remaining_work": [
-        "Review shared physical roles, incompatible obligations and receipt identities on the implemented Recipe paths."
+        "Check shared physical roles, incompatible obligations and receipt identities on the implemented Recipe paths."
       ]
     },
     {
@@ -826,7 +804,6 @@
       "evidence_status": "ckb-vm",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #121",
-      "reviewer": "unassigned",
       "dependencies": [
         21
       ],
@@ -861,7 +838,6 @@
       "evidence_status": "ckb-vm",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #123",
-      "reviewer": "unassigned",
       "dependencies": [
         24
       ],
@@ -881,7 +857,7 @@
         "Persisting borrowed views or exporting module-local schemas."
       ],
       "remaining_work": [
-        "Review linked schemas, private schema refusal and field coordinates across package boundaries."
+        "Check linked schemas, private schema refusal and field coordinates across package boundaries."
       ]
     },
     {
@@ -897,7 +873,6 @@
       "evidence_status": "ckb-vm",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #128",
-      "reviewer": "unassigned",
       "dependencies": [
         24
       ],
@@ -932,7 +907,6 @@
       "evidence_status": "none",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #133",
-      "reviewer": "unassigned",
       "dependencies": [
         9,
         10,
@@ -970,7 +944,6 @@
       "evidence_status": "none",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #139",
-      "reviewer": "unassigned",
       "dependencies": [
         9,
         10,
@@ -1007,7 +980,6 @@
       "evidence_status": "ckb-vm",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #143",
-      "reviewer": "unassigned",
       "dependencies": [
         21
       ],
@@ -1043,7 +1015,6 @@
       "evidence_status": "stateful",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #144",
-      "reviewer": "unassigned",
       "dependencies": [
         9,
         10,
@@ -1082,7 +1053,6 @@
       "evidence_status": "stateful",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #145",
-      "reviewer": "unassigned",
       "dependencies": [
         25,
         144
@@ -1105,7 +1075,7 @@
         "Generalizing a measured proof choice to arbitrary proof-dependent signing programs."
       ],
       "remaining_work": [
-        "Review signing dependency order, recovery and both wallet modes separately from CPC child execution, dynamic authority choice, verifier identity and node receipts."
+        "Check signing dependency order, recovery and both wallet modes separately from CPC child execution, dynamic authority choice, verifier identity and node receipts."
       ]
     },
     {
@@ -1121,7 +1091,6 @@
       "evidence_status": "ckb-vm",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #147",
-      "reviewer": "unassigned",
       "dependencies": [
         7,
         8
@@ -1159,7 +1128,6 @@
       "evidence_status": "ckb-vm",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #148",
-      "reviewer": "unassigned",
       "dependencies": [
         147
       ],
@@ -1195,7 +1163,6 @@
       "evidence_status": "ckb-vm",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #149",
-      "reviewer": "unassigned",
       "dependencies": [
         123,
         128
@@ -1233,7 +1200,6 @@
       "evidence_status": "ckb-vm",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #150",
-      "reviewer": "unassigned",
       "dependencies": [
         143,
         149
@@ -1254,7 +1220,7 @@
         "Converting a terminal evaluation failure into a false condition."
       ],
       "remaining_work": [
-        "Review absence, malformed encoding, width and the first observable failure during projected reads."
+        "Check absence, malformed encoding, width and the first observable failure during projected reads."
       ]
     },
     {
@@ -1270,7 +1236,6 @@
       "evidence_status": "ckb-vm",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #151",
-      "reviewer": "unassigned",
       "dependencies": [
         148
       ],
@@ -1304,7 +1269,6 @@
       "evidence_status": "ckb-vm",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #152",
-      "reviewer": "unassigned",
       "dependencies": [
         145,
         151
@@ -1324,7 +1288,7 @@
         "Inferring hash domains from message contents."
       ],
       "remaining_work": [
-        "Review explicit domains, spans and ordered updates against independent digests."
+        "Check explicit domains, spans and ordered updates against independent digests."
       ]
     },
     {
@@ -1340,7 +1304,6 @@
       "evidence_status": "ckb-vm",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #153",
-      "reviewer": "unassigned",
       "dependencies": [
         25,
         143
@@ -1361,7 +1324,7 @@
         "Assurance about unmeasured verifier binaries."
       ],
       "remaining_work": [
-        "Review exact argument delivery, dependency identity and the separation of transport failures from verifier exits."
+        "Check exact argument delivery, dependency identity and the separation of transport failures from verifier exits."
       ]
     },
     {
@@ -1377,7 +1340,6 @@
       "evidence_status": "ckb-vm",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #154",
-      "reviewer": "unassigned",
       "dependencies": [
         148
       ],
@@ -1394,7 +1356,7 @@
         "Changing enum discriminants or the physical layout of an existing protocol."
       ],
       "remaining_work": [
-        "Review literal ranges, wide discriminants, alternatives and fallback execution."
+        "Check literal ranges, wide discriminants, alternatives and fallback execution."
       ]
     },
     {
@@ -1410,7 +1372,6 @@
       "evidence_status": "ckb-vm",
       "interface_status": "public-versioned",
       "owner": "GitHub issue #155",
-      "reviewer": "unassigned",
       "dependencies": [
         148
       ],
@@ -1435,7 +1396,6 @@
     }
   ],
   "release_requirements": {
-    "independent_review": "pending",
     "release": "pending",
     "repository_gates": "pending",
     "selected_network_evidence": "pending"

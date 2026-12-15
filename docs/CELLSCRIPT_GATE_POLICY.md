@@ -684,10 +684,13 @@ tracked or untracked `.cell` filename. Language examples are classified by
 semantic purpose under `examples/language/{core,ckb,ownership,verification,collections,batches}`;
 version history belongs in the changelog and release notes, not source paths.
 
-The [0.40 capability review](CELLSCRIPT_0_40_CAPABILITY_LEDGER.md) covers
+The [0.40 capability ledger](CELLSCRIPT_0_40_CAPABILITY_LEDGER.md) covers
 38 required entries and one deferred research item. Its release line is
 explicit during feature freeze. The corpus binds the ledger and the
-contents of its referenced design and evidence files.
+contents of its referenced design and evidence files. Independent human
+review and review waivers are outside the 0.40 release conditions.
+The standalone artifact checker, independent numerical models and
+wallet replay retain their existing acceptance criteria.
 
 The 0.30 business-corpus check validates the exact eight-family inventory,
 separate evidence-layer statuses, the four-artifact/five-group same-transaction anchor,

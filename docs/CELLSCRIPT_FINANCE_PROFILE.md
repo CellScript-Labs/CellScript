@@ -19,20 +19,13 @@ On 2026-11-07 the maintainer cancelled the mandatory #55/#60 requirement for a
 named developer outside the implementation team to provide clean-checkout
 reproduction, a report and transaction evidence. External reproduction is now
 optional and does not block programme acceptance. No such reproduction is
-claimed. This decision does not waive independent human security review or
-other evidence requirements. An independent human reviewer remains unassigned;
-the required review disposition and actual results remain separate.
+claimed.
 
-On 2026-12-11 the maintainer waived manual review requirements for DeFi
-roadmap acceptance. The roadmap uses executable node, replay and artifact
-evidence under its updated scope.
-[Roadmap implementation record](reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md)
-
-The maintainer requested no gates or CI for this work. Focused checks and their
-exact source state are recorded individually. This instruction is not a passing
-gate receipt and does not authorise a release or public deployment. Other
-outstanding evidence requirements remain in force; the external-reproduction
-change above is the separately stated maintainer decision.
+The maintainer removed manual review from DeFi acceptance on 2026-12-11
+and from all release conditions on 2026-12-15. The [0.40 capability
+ledger](CELLSCRIPT_0_40_CAPABILITY_LEDGER.md) retains executable node,
+replay, resource and artifact evidence. The [roadmap record](reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md)
+describes earlier work. Only actual gate receipts establish gate outcomes.
 
 ## M0 evidence baseline
 
@@ -143,7 +136,7 @@ Pilot reports distinguish complete-transaction cycles, per-group observations,
 ELF/witness/transaction bytes, static and observed stack, occupied/refundable
 capacity, host construction time and unavailable measurements. Freeze budgets
 before final runs; preserve existing compiler baselines and failed results.
-Node admission/confirmation, security review and public deployment each need
+Node admission, confirmation and public deployment each need
 their own actual evidence. Optional outside usability reproduction, if reported,
 remains a distinct evidence layer.
 

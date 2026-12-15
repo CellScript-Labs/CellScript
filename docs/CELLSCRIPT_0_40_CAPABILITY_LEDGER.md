@@ -1,18 +1,17 @@
-# CellScript 0.40 capability review
+# CellScript 0.40 capability acceptance
 
 The [ledger](../tests/fixtures/capability_ledger.json) covers Authoring v17
 on the 0.40 development line. Its [implementation baseline](https://github.com/CellScript-Labs/CellScript/commit/88c25a0f9511b1ae1329a76b8d86f34b1320374c)
-precedes the review changes. The package version can remain at 0.33.0-alpha.2
+precedes the acceptance changes. The package version can remain at 0.33.0-alpha.2
 during review. The exact Git commit under test belongs in the gate and
-review receipts. The baseline does not select a final release commit.
+test receipts. The baseline does not select a final release commit.
 
-## Review scope
+## Acceptance scope
 
-Of 39 entries, 38 require review. Issues #7 through #27 retain their
+Of 39 entries, 38 are required. Issues #7 through #27 retain their
 [original bounded scope](CELLSCRIPT_0_30_CAPABILITY_LEDGER.md), with
-#22 deferred. Their earlier dispositions describe that scope. Closed
-issue numbers, previous deployments and earlier review waivers carry
-no approval for this line. The following 18 additions cover implemented
+#22 deferred. Their earlier dispositions describe that scope. Earlier deployments and issue closure
+do not establish acceptance for this line. The following 18 additions cover implemented
 paths. Each ledger entry links to the source of its acceptance criteria,
 test owners, evidence and exclusions.
 
@@ -28,9 +27,9 @@ test owners, evidence and exclusions.
 | #151, #154 | Fixed byte concatenation, snapshot order and literal patterns at each width | [VM vectors](../tests/structured_vectors.rs) |
 | #153 | Verifier identity, argument delivery and transport versus child exit | [Verifier scenarios](../tests/trusted_external.rs) |
 
-For #145, review checkpoint recovery and final wallet coverage separately
+For #145, check checkpoint recovery and final wallet coverage separately
 from the CPC verifier, authority choice and committed transaction. The
-ledger requires evidence for both. Recipe review covers the implemented
+ledger requires evidence for both. Recipe acceptance covers the implemented
 compositions. The broader [Financial Roadmap II proposal](https://github.com/CellScript-Labs/CellScript/issues/182)
 has separate criteria. The [translation replay](reports/0.40/TRANSLATION_REPLAY.md)
 identifies which SDK checks were skipped and which paths reached a node.
@@ -38,19 +37,19 @@ Identical ELF files cannot establish deployment coverage.
 
 ## Recording a decision
 
-Reviewers should identify the candidate commit, the capability IDs,
-the evidence examined, the negative controls repeated and any remaining
-limitations. Record the actual reviewer in each required entry. A pending
-assignment, a test result or a historical waiver cannot establish an
-independent decision. Only a maintainer decision specific to this line
-can authorize a review waiver. The other three requirements cannot be
-waived. The ledger remains a candidate until the reviews, repository
-gates, selected network evidence and release decision are recorded.
+On 2026-12-15 the maintainer removed independent human review as a
+condition of acceptance. The ledger, business families and cryptographic
+matrix have no assignment, sign-off or waiver field. No audit is claimed.
+Independent artifact verification, SDK agreement, execution measurements,
+reproducibility and actual network evidence retain their own checks.
 
+Record the candidate commit, capability IDs, tests, negative controls and
+remaining limitations. The ledger still requires repository gates,
+selected network evidence and the release decision. Each must pass.
 The [business corpus](../tests/fixtures/business_corpus.json) binds the
 ledger digest separately and covers the linked design and evidence files
 in its inventory. The inventory excludes its own file referenced by #26.
-After an intentional review change, inspect the ledger and the inventory
+After an intentional scope change, inspect the ledger and the inventory
 diff together. Regenerate with the existing tool from the repository root.
 
 ```sh
@@ -60,7 +59,7 @@ cargo run --quiet --locked -p cellscript-tools --bin cellscript-tools -- --root 
 ```
 
 Both release modes require accepted scope, stable required entries,
-completed dispositions and the independent review decision. The corpus,
+completed dispositions and all three release requirements. The corpus,
 cryptographic matrix and selected network checks remain separate
 requirements under the [gate policy](CELLSCRIPT_GATE_POLICY.md).
 Run CI, Backend and Release on the same clean candidate and retain their

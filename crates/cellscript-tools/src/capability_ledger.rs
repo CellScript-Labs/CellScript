@@ -33,7 +33,7 @@ const REVIEW_ADDITIONS: &[(u64, &str)] = &[
     (154, "integer-match-patterns"),
     (155, "checked-layout-arithmetic"),
 ];
-const REQUIRED_RELEASE_GATES: [&str; 4] = ["independent_review", "release", "repository_gates", "selected_network_evidence"];
+const REQUIRED_RELEASE_GATES: [&str; 3] = ["release", "repository_gates", "selected_network_evidence"];
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -63,7 +63,6 @@ struct CapabilityEntry {
     evidence_status: String,
     interface_status: String,
     owner: String,
-    reviewer: String,
     dependencies: Vec<u64>,
     release_scope: String,
     release_eligibility: String,
@@ -140,12 +139,8 @@ pub fn validate(root: &Path, ledger: &CapabilityLedger, release: bool) -> Result
         if entry.issue_url != expected_url {
             bail!("{context} has a broken or noncanonical issue link");
         }
-        if entry.title.trim().is_empty()
-            || entry.capability_id.trim().is_empty()
-            || entry.owner.trim().is_empty()
-            || entry.reviewer.trim().is_empty()
-        {
-            bail!("{context} must name its title, capability ID, owner, and reviewer state");
+        if entry.title.trim().is_empty() || entry.capability_id.trim().is_empty() || entry.owner.trim().is_empty() {
+            bail!("{context} must name its title, capability ID, and owner");
         }
         if !matches!(
             entry.category.as_str(),
@@ -220,14 +215,11 @@ pub fn validate(root: &Path, ledger: &CapabilityLedger, release: bool) -> Result
         if entry.dependencies.iter().any(|dependency| !expected_issues.contains(dependency) || *dependency == entry.issue) {
             bail!("{context} references an invalid dependency issue");
         }
-        if release && entry.release_scope == "required" {
-            let review_waived = ledger.release_requirements.get("independent_review").map(String::as_str) == Some("waived");
-            if entry.release_eligibility != "stable"
-                || entry.issue_disposition == "keep-open"
-                || (entry.reviewer.trim().eq_ignore_ascii_case("unassigned") && !review_waived)
-            {
-                incomplete.push(format!("#{}", entry.issue));
-            }
+        if release
+            && entry.release_scope == "required"
+            && (entry.release_eligibility != "stable" || entry.issue_disposition == "keep-open")
+        {
+            incomplete.push(format!("#{}", entry.issue));
         }
     }
 
@@ -236,12 +228,10 @@ pub fn validate(root: &Path, ledger: &CapabilityLedger, release: bool) -> Result
         bail!("capability ledger must classify every release requirement");
     }
     for (gate, status) in &ledger.release_requirements {
-        if !matches!(status.as_str(), "passed" | "pending" | "not-authorized" | "waived")
-            || (status == "waived" && gate != "independent_review")
-        {
+        if !matches!(status.as_str(), "passed" | "pending" | "not-authorized") {
             bail!("capability ledger release requirement {gate} has an invalid status");
         }
-        if release && status != "passed" && !(gate == "independent_review" && status == "waived") {
+        if release && status != "passed" {
             incomplete.push(format!("{gate} is {status}"));
         }
     }
@@ -301,27 +291,26 @@ mod tests {
     }
 
     #[test]
-    fn release_ledger_requires_acceptance_complete_scope_and_review_or_explicit_waiver() {
+    fn release_requires_stable_scope_and_every_technical_gate() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut accepted = ledger();
         accepted.status = "accepted".to_string();
         for status in accepted.release_requirements.values_mut() {
             *status = "passed".to_string();
         }
-        accepted.release_requirements.insert("independent_review".to_string(), "waived".to_string());
         for entry in &mut accepted.entries {
             if entry.release_scope == "required" {
                 entry.release_eligibility = "stable".to_string();
                 entry.issue_disposition = "close-after-merge".to_string();
             }
         }
-        validate(&root, &accepted, true).expect("accepted bounded scope with recorded review waiver");
+        validate(&root, &accepted, true).expect("accepted bounded scope");
 
         accepted.entries[0].issue_disposition = "keep-open".to_string();
         accepted.entries[0].remaining_work = vec!["Unfinished release requirement".to_string()];
         assert!(validate(&root, &accepted, true).unwrap_err().to_string().contains("incomplete"));
         accepted.entries[0].issue_disposition = "close-after-merge".to_string();
-        accepted.release_requirements.insert("independent_review".to_string(), "passed".to_string());
+        accepted.release_requirements.insert("repository_gates".into(), "pending".into());
         assert!(validate(&root, &accepted, true).unwrap_err().to_string().contains("incomplete"));
     }
 
@@ -352,6 +341,17 @@ mod tests {
     }
 
     #[test]
+    fn retired_assignment_and_waiver_fields_are_rejected() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut old: serde_json::Value = serde_json::from_str(include_str!("../../../tests/fixtures/capability_ledger.json")).unwrap();
+        old["entries"][0]["reviewer"] = "unassigned".into();
+        assert!(serde_json::from_value::<CapabilityLedger>(old).unwrap_err().to_string().contains("unknown field"));
+        let mut retired = ledger();
+        retired.release_requirements.insert("independent_review".into(), "waived".into());
+        assert!(validate(&root, &retired, false).unwrap_err().to_string().contains("every release requirement"));
+    }
+
+    #[test]
     fn previous_release_acceptance_cannot_authorize_the_current_candidate() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut previous = ledger();
@@ -360,7 +360,6 @@ mod tests {
         for status in previous.release_requirements.values_mut() {
             *status = "passed".to_string();
         }
-        previous.release_requirements.insert("independent_review".to_string(), "waived".to_string());
         assert!(validate(&root, &previous, true).unwrap_err().to_string().contains(&format!("must identify the {RELEASE_LINE} line")));
     }
 }

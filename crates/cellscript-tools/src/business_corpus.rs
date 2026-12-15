@@ -27,11 +27,10 @@ const REQUIRED_FAMILIES: [&str; 8] = [
     "order_amm",
     "temporal",
 ];
-const REQUIRED_LAYERS: [&str; 10] = [
+const REQUIRED_LAYERS: [&str; 9] = [
     "builder_signing",
     "ckb_vm",
     "deployment_identity",
-    "independent_review",
     "measurements",
     "metadata_checker",
     "node_admission",
@@ -48,7 +47,7 @@ const REQUIRED_ANCHOR_CAPABILITIES: [&str; 7] = [
     "multiple_type_and_lock_groups",
     "persistent_multi_action_policy",
 ];
-const REQUIRED_RELEASE_GATES: [&str; 7] = ["backend", "ci", "deployment", "dev", "independent_review", "node_admission", "release"];
+const REQUIRED_RELEASE_GATES: [&str; 6] = ["backend", "ci", "deployment", "dev", "node_admission", "release"];
 const REQUIRED_CRYPTO_CAPABILITIES: [&str; 10] = [
     "canonical-script-hash",
     "ckb-blake2b-256",
@@ -75,7 +74,7 @@ const REQUIRED_CRYPTO_DOMAINS: [&str; 12] = [
     "sighash-all-digest",
     "verification-result",
 ];
-const REQUIRED_CRYPTO_RELEASE_GATES: [&str; 3] = ["independent_review", "release_gate", "selected_network_deployment"];
+const REQUIRED_CRYPTO_RELEASE_GATES: [&str; 2] = ["release_gate", "selected_network_deployment"];
 const REQUIRED_CRYPTO_RESOURCE_PROFILES: [&str; 8] = [
     "bip340-verifier-fixed-envelope",
     "bounded-witness-blake2b-max-bytes",
@@ -669,12 +668,10 @@ fn validate_crypto_matrix(
         bail!("cryptographic capability matrix must classify every release requirement");
     }
     for (gate, status) in &matrix.release_requirements {
-        if !matches!(status.as_str(), "passed" | "pending" | "not-authorized" | "waived")
-            || (status == "waived" && gate != "independent_review")
-        {
+        if !matches!(status.as_str(), "passed" | "pending" | "not-authorized") {
             bail!("cryptographic capability matrix release requirement {gate} has an invalid status");
         }
-        if release && status != "passed" && !(gate == "independent_review" && status == "waived") {
+        if release && status != "passed" {
             bail!("release cryptographic capability matrix is incomplete: {gate} is {status}");
         }
     }
@@ -840,12 +837,10 @@ fn validate(
         bail!("business corpus release_requirements must classify every required gate");
     }
     for (gate, status) in &corpus.release_requirements {
-        if !matches!(status.as_str(), "passed" | "pending" | "not-authorized" | "waived")
-            || (status == "waived" && gate != "independent_review")
-        {
+        if !matches!(status.as_str(), "passed" | "pending" | "not-authorized") {
             bail!("business corpus release requirement {gate} has an invalid status");
         }
-        if release && status != "passed" && !(gate == "independent_review" && status == "waived") {
+        if release && status != "passed" {
             bail!("release corpus is incomplete: release requirement {gate} is {status}");
         }
     }
@@ -948,6 +943,11 @@ mod tests {
             *status = "passed".to_string();
         }
         assert!(validate_crypto_matrix(&candidate, &budgets, true).unwrap_err().to_string().contains("must be accepted"));
+
+        candidate.status = "accepted".into();
+        validate_crypto_matrix(&candidate, &budgets, true).expect("accepted measured matrix");
+        candidate.release_requirements.insert("independent_review".into(), "passed".into());
+        assert!(validate_crypto_matrix(&candidate, &budgets, false).unwrap_err().to_string().contains("release requirement"));
 
         let mut invalid_waiver = matrix();
         invalid_waiver.release_requirements.insert("release_gate".to_string(), "waived".to_string());

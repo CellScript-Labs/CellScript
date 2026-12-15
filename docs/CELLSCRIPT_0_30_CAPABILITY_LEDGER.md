@@ -14,10 +14,10 @@ The executable-surface registry remains authoritative for admitted compiler
 entries. This ledger references product capabilities and must not copy or
 override executable-surface statuses.
 
-The canonical machine-readable ledger is
+The [current scope and acceptance rules](CELLSCRIPT_0_40_CAPABILITY_LEDGER.md) apply to
 [`tests/fixtures/capability_ledger.json`](../tests/fixtures/capability_ledger.json).
-It records issues #7 through #27, including priority, accountable issue owner,
-reviewer assignment state, dependencies, evidence, release scope, closure
+The historical scope covered issues #7 through #27, including priority,
+accountable issue owner, dependencies, evidence, release scope, closure
 recommendation, remaining work, and non-goals. The business-corpus gate rejects
 unknown taxonomy values, duplicate or missing issues, broken local design links,
 noncanonical GitHub issue links, and any absent or research capability described
@@ -103,7 +103,7 @@ exact handles, temporal domains, committed openings, product parity, and
 deployment evidence each retain their own ledger classification.
 
 Issue creation is not feature acceptance. No capability receives a release
-promise without an owner, a reviewer, acceptance criteria, and the named
+promise without an owner, acceptance criteria, and the named
 evidence gate. The 0.25 line remains the stable predecessor unless a separately
 accepted release record says otherwise.
 
@@ -120,6 +120,6 @@ cargo run --quiet --locked -p cellscript-tools --bin cellscript-tools -- \
 Development validation accepts an honest `candidate` ledger. Release
 validation additionally requires an `accepted` ledger, all release requirements
 passed, and every required capability stable and no longer marked `keep-open`.
-An assigned reviewer is required unless independent review is explicitly waived.
+The current scope has no human review requirement.
 Both release modes run this stricter check before CI. Eligibility is a
 pre-publication contract; it does not itself authorize a tag or deployment.

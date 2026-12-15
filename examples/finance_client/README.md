@@ -619,5 +619,5 @@ standard signatures, including hostile builder cases. Generated evidence lives
 under `target/finance-protocol-evidence/`. On 2026-11-07 the maintainer cancelled
 the mandatory named outside-developer reproduction/report/transaction-evidence
 requirement in #55/#60. External reproduction is optional; these internal runs
-do not claim it. Independent security review and other requirements remain.
-No gates or CI were requested for this work; their acceptance remains pending.
+do not claim it. The [0.40 ledger](../../docs/CELLSCRIPT_0_40_CAPABILITY_LEDGER.md)
+records the current technical requirements.

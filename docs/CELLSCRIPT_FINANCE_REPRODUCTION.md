@@ -8,7 +8,7 @@ a report and transaction evidence. External reproduction is optional and no
 longer blocks programme acceptance. This guide remains available for voluntary
 reproduction. Implementation-team evidence is available; no external
 reproduction is claimed, and internal agent runs retain their actual authorship.
-Independent security review and all other evidence requirements are unchanged.
+The [0.40 acceptance scope](CELLSCRIPT_0_40_CAPABILITY_LEDGER.md) excludes mandatory human review.
 
 ## Source and tools
 
@@ -143,23 +143,20 @@ not be reported as timing acceptance when that run has violations.
 
 | Milestone | Implementation-team evidence | Remaining acceptance/disposition |
 | --- | --- | --- |
-| M0/profile | Ordinary packages, D01–D15 contracts and exact creation/identity admission boundary | Independent reviewer not assigned |
-| M1/custody and mathematics | Real asset/custody/LP supply checks, hostile transactions, wide arithmetic and independent models (#52/#53) | Scoped review and gate evidence pending |
+| M0/profile | Ordinary packages, D01–D15 contracts and exact creation/identity admission boundary | Check candidate artifact identities |
+| M1/custody and mathematics | Real asset/custody/LP supply checks, hostile transactions, wide arithmetic and independent models (#52/#53) | Check scoped gate evidence |
 | M2/AMM and public SDK | Complete pool/LP lifecycle and two actual node profiles (#54/#55) | External second-pool reproduction optional under the 2026-11-07 decision |
-| M3/orders and C1 | Real escrow, cumulative fills/cancellation and no-B-inventory settlement with user-limit/refund/recipient negatives (#56/#57) | Scope-specific review remains separate; external reproduction optional |
-| M4/C2–C4 | Shared aggregate payments, both routing amount modes, maximum cardinalities, permitted unrelated-cell layouts and hostile cases | Scope-specific review remains separate; external reproduction optional |
-| M5/operations | Recovery, actual stale submissions and 164 selected VM cases under original plus additive ceilings; historical node v2 measured-scope acceptance | Second-profile timing failures, unmeasured scopes and review remain explicit; an unmeasured stage is not a zero-cost stage |
+| M3/orders and C1 | Real escrow, cumulative fills/cancellation and no-B-inventory settlement with user-limit/refund/recipient negatives (#56/#57) | External reproduction optional |
+| M4/C2–C4 | Shared aggregate payments, both routing amount modes, maximum cardinalities, permitted unrelated-cell layouts and hostile cases | External reproduction optional |
+| M5/operations | Recovery, actual stale submissions and 164 selected VM cases under original plus additive ceilings; historical node v2 measured-scope acceptance | Retain second-profile timing failures and identify unmeasured stages |
 | M6/closure | Public guide and exact local evidence | Assess remaining M0–M6 conditions without the cancelled external-reproduction requirement |
 
-The maintainer requested no gates/CI during this implementation. No passing
-gate receipt or release waiver is inferred from that instruction. Gate/review
-requirements remain explicit in the issue acceptance map, subject to the
-external-reproduction decision above. Optional external reproduction is not an
-independent application security audit or public-network deployment evidence.
+Earlier implementation runs carry only the recorded evidence. Optional
+reproduction cannot establish a public deployment or a passing gate.
 
 No external report or external developer's transaction evidence is required for
 acceptance. Useful context for a voluntary report includes authorship,
 source/compiler/checker/SDK/node identities, commands and parameters, model and
 execution results, artifact identities and encountered difficulties. Any claimed
 result should retain its actual evidence scope; optional reports do not replace
-the locally required execution, resource, review or gate records.
+the locally required execution, resource or gate records.

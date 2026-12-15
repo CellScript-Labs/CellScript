@@ -112,8 +112,7 @@ alongside `--verify-sources`. [Verifying relocated sources](../../docs/wiki/Tuto
 
 On 2026-11-07 the maintainer made external reproduction optional, cancelling
 the mandatory named outside developer's clean-checkout report and transaction
-evidence. No external reproduction is claimed. Independent security review and
-other acceptance requirements remain; see the
+evidence. No external reproduction is claimed. The technical gates remain in the
 [current profile decision](../../docs/CELLSCRIPT_FINANCE_PROFILE.md#ownership-and-acceptance).
 
 `finance_node` runs the public Rust adapter against a temporary pinned CKB node.

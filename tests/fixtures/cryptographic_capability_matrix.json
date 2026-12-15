@@ -704,7 +704,6 @@
     "address-string decoding and network-prefix interpretation inside CKB-VM"
   ],
   "release_requirements": {
-    "independent_review": "pending",
     "release_gate": "pending",
     "selected_network_deployment": "pending"
   },
