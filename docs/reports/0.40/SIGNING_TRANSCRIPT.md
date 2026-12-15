@@ -161,6 +161,39 @@ and no third call for the crossed approval. The generated wallet
 also rejected stale responses from the opposite route, including a
 route change during final wallet review.
 
+## Ordered Co-Build and standard Lock reads
+
+The [Co-Build replay](https://github.com/CellScript-Labs/cellscript-cobuild/tree/4cfbb8a14b2b4fd77e1992b1a7552e07a5e7dca2/research/guest-reads-v17)
+and [mixed Lock replay](https://github.com/CellScript-Labs/cellscript-cobuild/tree/ddb6f46a7cd64ce7f5c16c0c47719ca8dc879337/research/mixed-reads-v17)
+used [88c25a0f](https://github.com/CellScript-Labs/CellScript/commit/88c25a0f9511b1ae1329a76b8d86f34b1320374c).
+The archive and two fresh local runs had 36 distinct confirmed spending
+transaction hashes. Each run confirmed five spends with each of the
+original and translated message Types and two in the mixed case.
+The following counts describe one run. Lock groups include individual
+replays of peers that whole-transaction verification may skip.
+
+| Cases | Groups | Lock refusals | Observed calls | Message updates | Altered traces refused |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Two message Types, three Co-Build domains | 70 | 14 | 2,134 | 604 | 840 |
+| Co-Build and standard secp256k1 | 16 | 4 | 341 | 68 | 192 |
+
+The two studies checked 28 transaction refusals per run. Each observed
+Lock matched the exit and cycles of the uninstrumented group. The checks
+bound the resolved Cells, program images and ordered bytes delivered by
+the guest syscalls to independent message reconstruction and signer
+recovery. Guest hash state writes remain outside this observation.
+Appending a second order changed the packed transaction and the first
+descriptor while preserving the first order's signed updates and digest.
+
+Both generated SDKs reproduced the final mixed burn. The two Locks
+cover the same 44-byte extra with different length prefixes, u64 for
+the standard Lock and u32 for Co-Build. The application checks equality
+with the operation in the standard group's input type. Replacing the
+entire WitnessArgs changes that operation and the standard digest.
+An additional VM control replaced only the 65-byte standard seal. Both
+digests stayed fixed, the standard Lock returned −31 and Co-Build
+accepted. Replacing only the Co-Build seal gave 0 and 5 respectively.
+
 ## Ordered post-quantum verifier reads
 
 The [ML-DSA and Falcon replay](https://github.com/CellScript-Labs/cellscript-mldsa-falcon/tree/0cba0ce902d9bdf4027884cb47128b0fa7e4d5f2/research/guest-reads-v17)
@@ -994,7 +1027,8 @@ seven-byte reservation of the new proposal.
 ## Remaining acceptance work
 
 Verify resolution and ordered reads inside the guest for the legacy
-profiles outside the [measured set](#ordered-post-quantum-verifier-reads).
+profiles outside the [Co-Build and standard Lock cases](#ordered-co-build-and-standard-lock-reads)
+and the [post-quantum cases](#ordered-post-quantum-verifier-reads).
 Extend the observed branch and bounded iteration checks
 to the remaining production candidates. Extend the checked builder binding to the remaining
 signer policies. The conditional VM and [node cases](#conditional-signing-on-local-nodes)
