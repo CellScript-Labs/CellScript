@@ -460,12 +460,21 @@ impl TypeChecker<'_> {
                 .with_code(crate::error::DiagnosticCode::E2111));
         }
 
+        // The CKB profile has no variable-width signed integer. Comparisons,
+        // division and shifts of an `isize` value would be lowered as
+        // unsigned, so the name is reserved until a signed lowering exists.
+        if base_name == "isize" {
+            return Err(CompileError::new(
+                "type 'isize' is reserved: the CKB profile has no variable-width signed integer; use i32 or u64",
+                Span::default(),
+            ));
+        }
+
         match base_name {
             "String"
             | "Range"
             | "Vec"
             | "usize"
-            | "isize"
             | CKB_SCRIPT_ARGS_TYPE
             | CKB_SCRIPT_VALUE_TYPE
             | "SourceView"

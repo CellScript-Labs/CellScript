@@ -1430,3 +1430,22 @@ pub lock reject() {
     let err = check(&stored_opening).unwrap_err();
     assert!(err.message.contains("cannot store Opening<T>"), "unexpected error: {}", err.message);
 }
+
+#[test]
+fn isize_is_reserved_in_every_position() {
+    // Its comparisons, division and shifts were lowered as unsigned.
+    for source in [
+        "module reserved; pub fn negative(value: isize) -> bool { return value < 0; }",
+        "module reserved; pub fn wide() -> isize { return 0; }",
+        "module reserved; pub struct Signed { value: isize, }",
+        "module reserved; pub action run() { let value: isize = 0; require value < 0; }",
+    ] {
+        let errors = super::diagnostics(&source_module(source));
+        assert!(errors.iter().any(|error| error.message.contains("type 'isize' is reserved")), "{source}: {errors:?}");
+    }
+    // A cast to it keeps its own diagnostic.
+    let cast =
+        source_module("module reserved; pub action run(witness value: u64) { let signed = value as isize; require signed > 0; }");
+    let errors = super::diagnostics(&cast);
+    assert!(errors.iter().any(|error| error.message.contains("variable-width signed casts are not supported")), "{errors:?}");
+}

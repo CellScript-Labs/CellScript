@@ -726,7 +726,9 @@ one of those unsigned types or `u128` also checks that the value fits the
 destination. For example, `offset as u64` requires a nonnegative `i32`
 offset, and `index as i32` requires an unsigned index at most
 `2147483647`. An out-of-range value exits with runtime error 20
-(`numeric-or-discriminant-invalid`).
+(`numeric-or-discriminant-invalid`). `isize` is reserved: the CKB profile
+has no variable-width signed integer, so a source that names it is
+rejected; use `i32` or `u64`.
 
 Decimal integers and `0x` hexadecimal integers admit single underscores only
 between digits and must fit unsigned 128-bit source values. Malformed suffixes,

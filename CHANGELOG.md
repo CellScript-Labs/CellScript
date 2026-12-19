@@ -29,6 +29,12 @@ a condition or an operation that needs it reports `unsupported`. Two
 [scenarios](docs/CELLSCRIPT_EXECUTABLE_TEST_SCENARIOS.md#simulator-decisions)
 hold the same exit on the simulator and CKB-VM backends.
 
+`isize` is reserved. The type checker accepted it, but its ordering,
+division and shifts were lowered as unsigned, so a negative value compared
+as a large positive one. A source that names `isize` in a parameter, return,
+field, binding or cast is now rejected with a diagnostic that names `i32`
+or `u64` instead. No bundled source used it.
+
 Pure helpers can return [owned payload enums wider than 16 bytes](docs/reports/0.40/FIXED_SUM_RESULTS.md).
 The caller supplies the destination for the full tagged encoding. Rebuild
 the producer and consumer together. The independent checker binds the enum
