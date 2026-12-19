@@ -265,6 +265,7 @@ impl PackageManager {
         parent_package: &str,
         parent_namespace: Option<&str>,
         base_root: &Path,
+        parent_is_local: bool,
         parent_options: &ResolutionOptions,
         parent_environment: Option<&SelectedEnvironmentContext>,
         traversal: &mut ResolutionTraversal<'_>,
@@ -308,6 +309,7 @@ impl PackageManager {
                     }
                     Ok(resolved)
                 } else if let Some(path) = &detailed.path {
+                    confine_downloaded_path_dependency(parent_is_local, &package_name, path, base_root)?;
                     self.resolve_from_path_at(&package_name, path, base_root)
                 } else if let Some(git) = &detailed.git {
                     self.resolve_from_git_with_manifest(&package_name, git, detailed)
@@ -398,6 +400,9 @@ impl PackageManager {
                 &manifest.package.name,
                 manifest.package.namespace.as_deref(),
                 &resolved.path,
+                // Only a chain of local path selections starting at the root
+                // keeps the developer's authority to name local paths.
+                matches!(resolved.source, PackageSource::Local(_)),
                 &child_options,
                 child_environment.as_ref(),
                 traversal,
@@ -414,4 +419,28 @@ impl PackageManager {
         self.resolved.insert(node_id.clone(), resolved);
         Ok(Some(node_id))
     }
+}
+
+/// The root and a chain of packages the developer selected from this machine
+/// by path may name a path dependency anywhere: that choice is the
+/// developer's. A package that arrived from a Registry or a git source may
+/// only select path dependencies that resolve inside its own directory.
+/// Otherwise a downloaded manifest could pull any package on this machine
+/// into the build by relative path.
+fn confine_downloaded_path_dependency(parent_is_local: bool, package_name: &str, path: &str, parent_root: &Path) -> Result<()> {
+    if parent_is_local {
+        return Ok(());
+    }
+    let parent = super::canonical_path(parent_root)?;
+    let requested = parent_root.join(path);
+    let resolved = super::canonical_path(&requested).map_err(|_| {
+        CompileError::without_span(format!("Dependency '{}' not found at path '{}'", package_name, requested.display()))
+    })?;
+    if resolved.starts_with(&parent) {
+        return Ok(());
+    }
+    Err(CompileError::without_span(format!(
+        "path dependency '{}' at '{}' resolves outside the package that declares it; a package downloaded from a Registry or git may select local sources only inside its own directory. Take the dependency from a Registry or a git source instead.",
+        package_name, path
+    )))
 }

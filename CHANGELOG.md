@@ -177,6 +177,19 @@ replaced by a regular file on write. A temporary name that a leftover or
 planted file already holds is left alone and the next name is used. The
 upgrade transaction writes through the same helper.
 
+A downloaded package selects local sources only inside itself. Any package
+could declare a `path` dependency, resolved from that package's directory,
+so a package taken from a Registry or a git source could name a relative
+path that reaches another package on the developer's machine and pull it
+into the build. The root manifest and a chain of packages the developer
+selected by path keep naming local paths anywhere; that choice is theirs. A
+package that arrived from a Registry or git may declare a `path` dependency
+only when it resolves inside the package's own directory, which keeps a git
+repository's internal layout working. Resolution refuses the declaration
+before anything is locked, and replaying a lockfile that records such a path
+is refused again. The rule matches the one that already keeps executable
+resolvers a root authority.
+
 Pure helpers can return [owned payload enums wider than 16 bytes](docs/reports/0.40/FIXED_SUM_RESULTS.md).
 The caller supplies the destination for the full tagged encoding. Rebuild
 the producer and consumer together. The independent checker binds the enum

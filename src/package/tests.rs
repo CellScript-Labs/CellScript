@@ -2039,7 +2039,7 @@ fn a_failed_temporary_write_leaves_the_previous_state_file() {
     let previous = std::fs::read_to_string(&lock_path).unwrap();
     let reopen = |root: &tempfile::TempDir| {
         let mut permissions = std::fs::metadata(root.path()).unwrap().permissions();
-        permissions.set_readonly(false);
+        std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o700);
         std::fs::set_permissions(root.path(), permissions).unwrap();
     };
     let mut permissions = std::fs::metadata(root.path()).unwrap().permissions();
@@ -2052,7 +2052,7 @@ fn a_failed_temporary_write_leaves_the_previous_state_file() {
         return;
     }
     lockfile.package.name = "next".into();
-    let error = lockfile.write_to_root(root.path()).err().expect("a write into a read-only directory succeeded");
+    let error = lockfile.write_to_root(root.path()).expect_err("a write into a read-only directory succeeded");
     reopen(&root);
     assert!(error.message.contains("failed to create the temporary"), "{error}");
     assert_eq!(std::fs::read_to_string(&lock_path).unwrap(), previous);
@@ -2103,4 +2103,104 @@ fn package_state_files_are_refused_and_replaced_as_regular_files() {
     assert_eq!(Lockfile::read_from_root(root.path()).unwrap().unwrap().package.name, "replaced");
     let untouched: Lockfile = toml::from_str(&std::fs::read_to_string(&real_lock).unwrap()).unwrap();
     assert_eq!(untouched.package.name, "linked");
+}
+
+/// Commits a git repository at `repo` after `prepare` has written its files.
+fn commit_git_package(repo: &Path, message: &str) {
+    for arguments in [
+        vec!["init", "-q", "--initial-branch=main"],
+        vec!["config", "user.email", "tests@cellscript.dev"],
+        vec!["config", "user.name", "CellScript Tests"],
+        vec!["config", "commit.gpgSign", "false"],
+        vec!["add", "."],
+        vec!["commit", "-q", "-m", message],
+    ] {
+        let status = std::process::Command::new("git").args(&arguments).current_dir(repo).status().unwrap();
+        assert!(status.success(), "git {arguments:?} failed");
+    }
+}
+
+fn copy_directory(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_directory(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+fn git_is_available() -> bool {
+    std::process::Command::new("git").arg("--version").output().is_ok()
+}
+
+#[test]
+fn a_downloaded_package_selects_local_sources_only_inside_itself() {
+    if !git_is_available() {
+        return;
+    }
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    let repository = root.join("bundle-repo");
+    write_path_package(root, "bundle-repo", "bundle", "1.0.0");
+    write_path_package(root, "bundle-repo/lib", "bundle_lib", "1.0.0");
+    let bundle_manifest = |path: &str, dependency: &str| {
+        format!(
+            "[package]\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\nname = \"bundle\"\nversion = \"1.0.0\"\n\n[dependencies.inner]\npackage = \"{dependency}\"\nversion = \"1.0.0\"\npath = \"{path}\"\n"
+        )
+    };
+    std::fs::write(repository.join("Cell.toml"), bundle_manifest("lib", "bundle_lib")).unwrap();
+    commit_git_package(&repository, "bundle with an inner path dependency");
+    std::fs::write(
+        root.join("Cell.toml"),
+        format!(
+            "[package]\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.bundle]\npackage = \"bundle\"\nversion = \"1.0.0\"\ngit = \"{}\"\n",
+            repository.display()
+        ),
+    )
+    .unwrap();
+
+    // A path dependency inside the downloaded package is admitted, while the
+    // graph is resolved and again while its lockfile is replayed.
+    let mut manager = PackageManager::new(root);
+    manager.resolve_dependencies().unwrap();
+    assert!(manager.get_resolved().values().any(|package| package.name == "bundle_lib"));
+    write_test_lock(root, &ResolutionOptions::default());
+    let mut locked = PackageManager::new(root);
+    locked.resolve_locked_dependencies(&ResolutionOptions::default()).unwrap();
+    assert!(locked.get_resolved().values().any(|package| package.name == "bundle_lib"));
+
+    // A lockfile that moves that path source outside the downloaded package
+    // is refused when it is replayed, even though the declaration agrees.
+    let mut lockfile = Lockfile::read_from_root(root).unwrap().unwrap();
+    let inner_id =
+        lockfile.dependencies.iter().find(|(_, node)| node.name == "bundle_lib").map(|(id, _)| id.clone()).expect("inner node");
+    let checkout = match &lockfile.dependencies[&inner_id].source {
+        LockedSource::Path { path } => root.join(path).parent().expect("checkout").to_path_buf(),
+        source => panic!("expected a path source, got {source:?}"),
+    };
+    copy_directory(&checkout.join("lib"), &root.join("moved-lib"));
+    let escaped = bundle_manifest("../../../moved-lib", "bundle_lib");
+    std::fs::write(checkout.join("Cell.toml"), &escaped).unwrap();
+    let bundle_id = lockfile.root.dependencies.values().next().expect("root edge").clone();
+    let bundle = lockfile.dependencies.get_mut(&bundle_id).unwrap();
+    bundle.manifest_digest = manifest_digest(escaped.as_bytes());
+    bundle.source_hash = Some(registry::compute_source_hash(&checkout).unwrap());
+    lockfile.dependencies.get_mut(&inner_id).unwrap().source = LockedSource::Path { path: "moved-lib".into() };
+    lockfile.write_to_root(root).unwrap();
+    let mut replayed = PackageManager::new(root);
+    let error = replayed.resolve_locked_dependencies(&ResolutionOptions::default()).unwrap_err();
+    assert!(error.message.contains("outside the package that declares it"), "{error}");
+    assert!(replayed.get_resolved().is_empty());
+
+    // The same declaration in the downloaded manifest is refused before it
+    // can be resolved or locked.
+    write_path_package(root, "outside", "outside", "1.0.0");
+    std::fs::write(repository.join("Cell.toml"), bundle_manifest("../../../outside", "outside")).unwrap();
+    commit_git_package(&repository, "bundle that reaches outside itself");
+    let error = PackageManager::new(root).resolve_dependencies().unwrap_err();
+    assert!(error.message.contains("resolves outside the package that declares it"), "{error}");
 }

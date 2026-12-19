@@ -7,7 +7,7 @@ use super::{
 };
 use crate::error::{CompileError, Result};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 impl PackageManager {
     pub fn resolve_locked_dependencies(&mut self, options: &ResolutionOptions) -> Result<()> {
@@ -120,6 +120,7 @@ impl PackageManager {
                 &alias,
                 &dependency,
                 &mut Vec::new(),
+                None,
             )?;
             self.root_dependencies.insert(alias, node_id.clone());
         }
@@ -136,6 +137,7 @@ impl PackageManager {
         edge_alias: &str,
         edge_dependency: &Dependency,
         stack: &mut Vec<String>,
+        parent: Option<(&LockedDependency, &Path)>,
     ) -> Result<()> {
         if stack.iter().any(|candidate| candidate == node_id) {
             let mut cycle = stack.clone();
@@ -147,6 +149,24 @@ impl PackageManager {
             .get(node_id)
             .ok_or_else(|| CompileError::without_span(format!("Cell.lock is missing dependency node '{}'", node_id)))?;
         let package_path = self.locked_source_path(locked, parent_options.offline)?;
+        // A package that arrived from a Registry or a git source may select
+        // local sources only inside its own directory. Resolution refuses
+        // such a declaration before it can be locked; a lockfile is checked
+        // again while it is replayed.
+        if let (LockedSource::Path { path }, Some((parent_locked, parent_path))) = (&locked.source, parent)
+            && !matches!(parent_locked.source, LockedSource::Path { .. })
+        {
+            let inside = match (super::canonical_path(&package_path), super::canonical_path(parent_path)) {
+                (Ok(package_path), Ok(parent_path)) => package_path.starts_with(&parent_path),
+                _ => false,
+            };
+            if !inside {
+                return Err(CompileError::without_span(format!(
+                    "Cell.lock dependency '{}' records path source '{}' outside the package that declares it; a package downloaded from a Registry or git may select local sources only inside its own directory. Take the dependency from a Registry or a git source and run 'cellc update'",
+                    node_id, path
+                )));
+            }
+        }
         let manifest_path = package_path.join("Cell.toml");
         let manifest_source = registry::read_regular_package_input(&manifest_path, crate::MAX_SOURCE_BYTES)?;
         let digest = manifest_digest(manifest_source.as_bytes());
@@ -285,7 +305,16 @@ impl PackageManager {
                     issues.join("; ")
                 )));
             }
-            self.materialize_locked_node(target, lockfile, &node_options, node_environment.as_ref(), &alias, &dependency, stack)?;
+            self.materialize_locked_node(
+                target,
+                lockfile,
+                &node_options,
+                node_environment.as_ref(),
+                &alias,
+                &dependency,
+                stack,
+                Some((locked, &package_path)),
+            )?;
             selected_edges.insert(alias, target.clone());
         }
         stack.pop();

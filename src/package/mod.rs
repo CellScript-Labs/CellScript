@@ -1463,6 +1463,8 @@ dist/
                     &manifest.package.name,
                     manifest.package.namespace.as_deref(),
                     &self.root.clone(),
+                    // The root manifest is the developer's own; its path choices are local authority.
+                    true,
                     options,
                     root_environment.as_ref(),
                     &mut traversal,
