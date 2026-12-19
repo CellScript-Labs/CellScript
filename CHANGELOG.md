@@ -148,6 +148,18 @@ bound, so deployment evidence was read off the wire in clear. The RPC URL now
 requires HTTPS, or `http` to a loopback development node, without credentials
 or a fragment, and the request has a deadline and a response size cap.
 
+The browser authorisation page must belong to the Registry API.
+`cellc publish --authorise` prints the page URL that the API returns and
+opens it in the desktop browser, and any HTTPS page passed, so a Registry
+that answered with another host's URL sent the wallet authorisation there.
+The page must now be served from the API host, a subdomain of it or one of
+its parent domains, which admits the deployed layout (`api.registry.cellscript.dev`
+and `cellscript.dev`). A loopback Registry may serve the page under another
+loopback name. A Registry that serves the page from a sibling host must move
+it under the API host or to a parent domain; the CLI refuses the URL and does
+not open it. Every Registry JSON answer is also read under a 2 MiB cap,
+whether or not it declares a length.
+
 Pure helpers can return [owned payload enums wider than 16 bytes](docs/reports/0.40/FIXED_SUM_RESULTS.md).
 The caller supplies the destination for the full tagged encoding. Rebuild
 the producer and consumer together. The independent checker binds the enum

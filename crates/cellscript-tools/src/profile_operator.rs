@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use crate::btc_anchor::public_btc_anchor_shape_matches_profile;
 use crate::crypto::{canonical_report_hash, ckb_blake2b256, hex0x, sha256_hex};
-use crate::novaseal_checkout::{self, EVIDENCE_PREFIX};
+use crate::novaseal_checkout::EVIDENCE_PREFIX;
 use crate::shared::{lexical_path, stable_json_compact, stable_json_pretty};
 
 const REPORT_PERSON: &[u8] = b"NovaProfileFxV0";
