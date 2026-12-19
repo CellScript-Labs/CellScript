@@ -200,6 +200,33 @@ the whole line up to its UTF-16 length, instead of ending at `u32::MAX`, an
 offset no client can place inside the line. A test holds the nesting of a
 statement inside its action and the line range.
 
+Dependencies with published advisories are moved to their patched releases.
+The root `Cargo.lock` carried twenty advisories across `rustls`,
+`rustls-webpki`, `webpki-roots`, `quinn-proto`, `quinn-udp`, `serde_json`,
+`url` and `cookie`; the lockfile now resolves each of them past its advisory,
+and also moves `tokio`, `rustix` and `anyhow` past unsound releases and
+`pin-project-lite` off a yanked one, without a manifest change.
+`cellscript-tools` and the zk private-counter contract take `k256` 0.14, the
+release that brings `crypto-bigint` out of its advisory range. The devnet
+signer follows the renamed calls, and a test now holds it to the first two
+official BIP-0340 vectors, byte for byte, so the upgrade cannot move what it
+signs. Both Registry verifiers, the CKB tx measure tool, and the zk contracts,
+client and example receive the same compatible updates; each was compiled,
+and both verifiers and the measure tool were tested against their new
+lockfiles. `cargo audit` reports no vulnerability in any of them.
+
+Three places are left as they are. `contracts/registry-type-script` keeps
+`serde_json` 1.0.151, and `contracts/zk-transition-verifier` keeps
+`ark-crypto-primitives` 0.5.0, because both are on-chain artifacts: the
+Registry API pins the Type Script's canonical ELF hash, and the zk counter
+package binds the transition verifier's data hash. Moving either is a
+canonical rebuild and a deployment update, not a lockfile edit. The zk crates
+keep `tracing-subscriber` 0.2, which arrives through `ark-relations` 0.5 and
+leaves only with an arkworks major upgrade. `paste`, `rand` 0.7, `faster-hex`,
+`lru`, `memmap2` and `proc-macro-error` arrive through the pinned `ckb-vm`
+and `ckb-sdk` releases and are unsound or unmaintained warnings, not
+vulnerabilities.
+
 Pure helpers can return [owned payload enums wider than 16 bytes](docs/reports/0.40/FIXED_SUM_RESULTS.md).
 The caller supplies the destination for the full tagged encoding. Rebuild
 the producer and consumer together. The independent checker binds the enum

@@ -2,7 +2,7 @@
 use super::{commit, devnet, funding_inputs, point};
 use cellscript_zk_private_counter::{self as counter, package};
 use ckb_types::{bytes::Bytes, core::TransactionBuilder, packed, prelude::*};
-use k256::elliptic_curve::sec1::ToEncodedPoint;
+use k256::elliptic_curve::sec1::ToSec1Point;
 use serde_json::{json, Value};
 use std::{fs, path::Path, process::Command, time::Duration};
 
@@ -25,7 +25,7 @@ pub fn run(
     let secp_type: packed::Script =
         serde_json::from_value::<ckb_jsonrpc_types::Script>(genesis["transactions"][0]["outputs"][1]["type"].clone()).unwrap().into();
     let wallet = k256::SecretKey::from_slice(&[0x45; 32]).unwrap();
-    let pubkey = wallet.public_key().to_encoded_point(true);
+    let pubkey = wallet.public_key().to_sec1_point(true);
     let args = &counter::hash(pubkey.as_bytes())[..20];
     let lock = packed::Script::new_builder()
         .code_hash(secp_type.calc_script_hash())

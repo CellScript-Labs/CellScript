@@ -115,13 +115,13 @@ pub fn packed_hash(type_name: &str, packed: &[u8]) -> [u8; 32] {
 }
 
 pub fn xonly_pubkey(secret: &[u8; 32]) -> Result<[u8; 32]> {
-    let key = SigningKey::from_bytes(secret).map_err(|error| anyhow::anyhow!("invalid BIP340 secret key: {error}"))?;
+    let key = SigningKey::from_bytes(secret.into()).map_err(|error| anyhow::anyhow!("invalid BIP340 secret key: {error}"))?;
     Ok(key.verifying_key().to_bytes().into())
 }
 
 pub fn schnorr_sign(message: &[u8; 32], secret: &[u8; 32], aux: &[u8; 32]) -> Result<([u8; 32], [u8; 64])> {
-    let key = SigningKey::from_bytes(secret).map_err(|error| anyhow::anyhow!("invalid BIP340 secret key: {error}"))?;
-    let signature = key.sign_prehash_with_aux_rand(message, aux).map_err(|error| anyhow::anyhow!("BIP340 signing failed: {error}"))?;
+    let key = SigningKey::from_bytes(secret.into()).map_err(|error| anyhow::anyhow!("invalid BIP340 secret key: {error}"))?;
+    let signature = key.sign_raw(message, aux).map_err(|error| anyhow::anyhow!("BIP340 signing failed: {error}"))?;
     Ok((key.verifying_key().to_bytes().into(), signature.to_bytes()))
 }
 
@@ -721,4 +721,47 @@ pub fn deploy_code(devnet: &mut CkbDevnet, name: &str, artifact: &[u8], always_d
     Ok(json!({"name": name, "artifact_size_bytes": artifact.len(), "data_hash": ckb_hash_hex(artifact),
         "cell_dep": {"out_point": out_point(hash, 0), "dep_type": "code"},
         "valid_deploy_dry_run": dry_run, "commit": commit}))
+}
+
+#[cfg(test)]
+mod bip340_tests {
+    use super::{schnorr_sign, xonly_pubkey};
+    use hex_literal::hex;
+
+    struct Vector {
+        secret: [u8; 32],
+        aux: [u8; 32],
+        message: [u8; 32],
+        public_key: [u8; 32],
+        signature: [u8; 64],
+    }
+
+    /// The first two official BIP-0340 vectors. The devnet signer is only a
+    /// bearer of the standard, so its output must not move with a library
+    /// upgrade.
+    #[test]
+    fn the_devnet_signer_reproduces_the_official_bip340_vectors() {
+        let vectors = [
+            Vector {
+                secret: hex!("0000000000000000000000000000000000000000000000000000000000000003"),
+                aux: hex!("0000000000000000000000000000000000000000000000000000000000000000"),
+                message: hex!("0000000000000000000000000000000000000000000000000000000000000000"),
+                public_key: hex!("F9308A019258C31049344F85F89D5229B531C845836F99B08601F113BCE036F9"),
+                signature: hex!("E907831F80848D1069A5371B402410364BDF1C5F8307B0084C55F1CE2DCA821525F66A4A85EA8B71E482A74F382D2CE5EBEEE8FDB2172F477DF4900D310536C0"),
+            },
+            Vector {
+                secret: hex!("B7E151628AED2A6ABF7158809CF4F3C762E7160F38B4DA56A784D9045190CFEF"),
+                aux: hex!("0000000000000000000000000000000000000000000000000000000000000001"),
+                message: hex!("243F6A8885A308D313198A2E03707344A4093822299F31D0082EFA98EC4E6C89"),
+                public_key: hex!("DFF1D77F2A671C5F36183726DB2341BE58FEAE1DA2DECED843240F7B502BA659"),
+                signature: hex!("6896BD60EEAE296DB48A229FF71DFE071BDE413E6D43F917DC8DCF8C78DE33418906D11AC976ABCCB20B091292BFF4EA897EFCB639EA871CFA95F6DE339E4B0A"),
+            },
+        ];
+        for vector in vectors {
+            assert_eq!(xonly_pubkey(&vector.secret).unwrap(), vector.public_key);
+            let (public_key, signature) = schnorr_sign(&vector.message, &vector.secret, &vector.aux).unwrap();
+            assert_eq!(public_key, vector.public_key);
+            assert_eq!(signature, vector.signature);
+        }
+    }
 }
