@@ -39,13 +39,17 @@ impl PackageManager {
             .as_deref()
             .ok_or_else(|| CompileError::without_span(format!("dependency '{}' has no external resolver name", alias)))?;
         let owner_manifest_path = owner_root.join("Cell.toml");
-        let owner_manifest: PackageManifest = toml::from_str(&std::fs::read_to_string(&owner_manifest_path).map_err(|error| {
-            CompileError::without_span(format!(
-                "failed to read resolver owner manifest '{}': {}",
-                owner_manifest_path.display(),
-                error
-            ))
-        })?)?;
+        let owner_manifest: PackageManifest = toml::from_str(
+            &super::registry::read_regular_package_input(&owner_manifest_path, super::registry::MAX_MANIFEST_INPUT_BYTES).map_err(
+                |error| {
+                    CompileError::without_span(format!(
+                        "failed to read resolver owner manifest '{}': {}",
+                        owner_manifest_path.display(),
+                        error
+                    ))
+                },
+            )?,
+        )?;
         let resolver = owner_manifest.resolvers.get(resolver_name).ok_or_else(|| {
             CompileError::without_span(format!("dependency '{}' selects undeclared resolver '{}'", alias, resolver_name))
         })?;

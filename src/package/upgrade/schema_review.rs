@@ -57,7 +57,10 @@ pub(super) fn source_baseline(candidate: &RootCandidate, options: &UpgradeOption
             candidate.member, candidate.member
         )));
     }
-    let bytes = std::fs::read(root.join("Cell.lock"))?;
+    let bytes = crate::package::registry::read_regular_package_bytes(
+        &root.join("Cell.lock"),
+        crate::package::registry::MAX_LOCKFILE_INPUT_BYTES,
+    )?;
     if bytes != candidate.old_content.as_bytes() {
         return Err(schema_error(format!(
             "member '{}' source baseline Cell.lock differs from the authoritative old graph",
@@ -222,7 +225,10 @@ pub(super) fn revalidate(plan: &UpgradePlan, root: &Path) -> Result<()> {
         let baseline_root = std::fs::canonicalize(&baseline.root)?;
         if crate::package::registry::compute_source_hash(&baseline_root)? != baseline.source_hash
             || transaction.old_lock.package.source_hash.as_deref() != Some(&baseline.source_hash)
-            || std::fs::read(baseline_root.join("Cell.lock"))? != transaction.old_lock_content.as_bytes()
+            || crate::package::registry::read_regular_package_bytes(
+                &baseline_root.join("Cell.lock"),
+                crate::package::registry::MAX_LOCKFILE_INPUT_BYTES,
+            )? != transaction.old_lock_content.as_bytes()
         {
             return Err(schema_error(format!("member '{}' old source baseline or graph changed after review", transaction.member)));
         }

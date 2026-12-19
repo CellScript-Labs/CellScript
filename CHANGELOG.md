@@ -160,6 +160,23 @@ it under the API host or to a parent domain; the CLI refuses the URL and does
 not open it. Every Registry JSON answer is also read under a 2 MiB cap,
 whether or not it declares a length.
 
+Package state files are read under admission and written in one step. The
+main manifest reader already refused a `Cell.toml` that was not a regular
+file or exceeded 1 MiB, while about twenty other reads of `Cell.toml`,
+`Cell.lock`, `Deployed.toml` and an upgrade plan buffered whatever was
+there, so a dependency could stall or exhaust the compiler with a device, a
+FIFO or an oversized file. Every read now goes through the same admission:
+a regular file, `Cell.toml` up to 1 MiB, `Cell.lock` and `Deployed.toml` up
+to 4 MiB, an upgrade plan up to 16 MiB, and no more than one byte past the
+cap is ever read. A missing file still reads as absent. `Cell.lock`,
+`Deployed.toml`, `Cell.toml` and `registry.json` are also written through an
+exclusively created temporary and a rename, so an interrupted write leaves
+the previous file complete instead of truncated. A symlink at one of these
+paths is no longer followed in either direction: it is refused on read and
+replaced by a regular file on write. A temporary name that a leftover or
+planted file already holds is left alone and the next name is used. The
+upgrade transaction writes through the same helper.
+
 Pure helpers can return [owned payload enums wider than 16 bytes](docs/reports/0.40/FIXED_SUM_RESULTS.md).
 The caller supplies the destination for the full tagged encoding. Rebuild
 the producer and consumer together. The independent checker binds the enum

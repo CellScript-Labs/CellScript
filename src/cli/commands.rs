@@ -1353,9 +1353,15 @@ fn publish_declared_artifact(args: PublishArgs, manifest_path: &Path) -> Result<
             "--artifact-manifest owns the publish payload and immutable bundle; do not combine it with --payload or --source-snapshot",
         ));
     }
-    let manifest_text = std::fs::read_to_string(manifest_path).map_err(|error| {
-        crate::error::CompileError::without_span(format!("failed to read artifact manifest '{}': {}", manifest_path.display(), error))
-    })?;
+    let manifest_text =
+        crate::package::registry::read_regular_package_input(manifest_path, crate::package::registry::MAX_MANIFEST_INPUT_BYTES)
+            .map_err(|error| {
+                crate::error::CompileError::without_span(format!(
+                    "failed to read artifact manifest '{}': {}",
+                    manifest_path.display(),
+                    error
+                ))
+            })?;
     let manifest: DeclaredArtifactManifest = toml::from_str(&manifest_text).map_err(|error| {
         crate::error::CompileError::without_span(format!("failed to parse artifact manifest '{}': {}", manifest_path.display(), error))
     })?;
@@ -3173,9 +3179,11 @@ fn manifest_target_profile() -> Result<Option<TargetProfile>> {
         return Ok(None);
     }
 
-    let source = std::fs::read_to_string(manifest_path).map_err(|error| {
-        crate::error::CompileError::without_span(format!("failed to read Cell.toml target profile policy: {}", error))
-    })?;
+    let source =
+        crate::package::registry::read_regular_package_input(manifest_path, crate::package::registry::MAX_MANIFEST_INPUT_BYTES)
+            .map_err(|error| {
+                crate::error::CompileError::without_span(format!("failed to read Cell.toml target profile policy: {}", error))
+            })?;
     let manifest: toml::Value = toml::from_str(&source).map_err(|error| {
         crate::error::CompileError::without_span(format!("failed to parse Cell.toml target profile policy: {}", error))
     })?;

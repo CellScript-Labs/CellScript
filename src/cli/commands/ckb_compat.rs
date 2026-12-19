@@ -137,13 +137,15 @@ impl CommandExecutor {
     }
 
     pub(super) fn verify_ckb_fixtures(args: VerifyCkbFixturesArgs) -> Result<()> {
-        let manifest_bytes = std::fs::read(&args.manifest).map_err(|error| {
-            crate::error::CompileError::without_span(format!(
-                "failed to read fixture manifest '{}': {}",
-                args.manifest.display(),
-                error
-            ))
-        })?;
+        let manifest_bytes =
+            crate::package::registry::read_regular_package_bytes(&args.manifest, crate::package::registry::MAX_LOCKFILE_INPUT_BYTES)
+                .map_err(|error| {
+                crate::error::CompileError::without_span(format!(
+                    "failed to read fixture manifest '{}': {}",
+                    args.manifest.display(),
+                    error
+                ))
+            })?;
         let manifest: serde_json::Value = serde_json::from_slice(&manifest_bytes).map_err(|error| {
             crate::error::CompileError::without_span(format!(
                 "failed to parse fixture manifest '{}': {}",

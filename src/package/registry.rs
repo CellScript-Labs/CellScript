@@ -1228,7 +1228,7 @@ pub struct RegistryPublishPayload {
 /// Hash the package's Cell.lock, if present, as `sha256:<hex>`.
 #[cfg(feature = "cli")]
 pub fn compute_lockfile_hash(package_root: &Path) -> Option<String> {
-    let bytes = std::fs::read(package_root.join("Cell.lock")).ok()?;
+    let bytes = read_regular_package_bytes(&package_root.join("Cell.lock"), MAX_LOCKFILE_INPUT_BYTES).ok()?;
     Some(snapshot_sha256(&bytes))
 }
 
@@ -1543,8 +1543,7 @@ impl RegistryIndex {
         let path = repo_dir.join("registry.json");
         let content = serde_json::to_string_pretty(self)
             .map_err(|e| CompileError::without_span(format!("failed to serialize registry.json: {}", e)))?;
-        std::fs::write(&path, content)?;
-        Ok(())
+        super::replace_package_state(&path, content.as_bytes())
     }
 
     /// Append a new version entry. If registry.json does not exist, creates it.
@@ -1680,20 +1679,60 @@ pub fn compute_source_hash(root: &Path) -> Result<String> {
     Ok(crate::hex_encode(&hash))
 }
 
-pub(crate) fn read_regular_package_input(path: &Path, limit: usize) -> Result<String> {
+/// Size caps for the state files a package, a dependency or a Registry
+/// repository controls: `Cell.toml`, `Deployed.toml` and `Cell.lock`. A file
+/// past its cap is refused instead of being buffered without bound.
+pub(crate) const MAX_MANIFEST_INPUT_BYTES: usize = crate::MAX_SOURCE_BYTES;
+pub(crate) const MAX_LOCKFILE_INPUT_BYTES: usize = 4 * crate::MAX_SOURCE_BYTES;
+pub(crate) const MAX_UPGRADE_PLAN_INPUT_BYTES: usize = 16 * crate::MAX_SOURCE_BYTES;
+
+/// Opens one package-controlled input for a bounded read. The path must name
+/// a regular file of at most `limit` bytes: a symlink, device or FIFO is
+/// refused instead of followed, and the reader yields at most `limit + 1`
+/// bytes so a file that grows past its cap is refused, not buffered.
+fn open_regular_package_input(path: &Path, limit: usize) -> std::io::Result<std::io::Take<std::fs::File>> {
     let metadata = path.symlink_metadata()?;
     if !metadata.is_file() || metadata.len() > limit as u64 {
-        return Err(CompileError::without_span(format!(
-            "package input '{}' must be a regular file of at most {limit} bytes",
-            path.display()
-        )));
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("package input '{}' must be a regular file of at most {limit} bytes", path.display()),
+        ));
     }
+    Ok(std::fs::File::open(path)?.take(limit as u64 + 1))
+}
+
+/// [`read_regular_package_input`] as an `io::Result`, for callers that tell
+/// a missing file (`ErrorKind::NotFound`) apart from a refused one.
+pub(crate) fn read_package_input(path: &Path, limit: usize) -> std::io::Result<String> {
     let mut text = String::new();
-    std::fs::File::open(path)?.take(limit as u64 + 1).read_to_string(&mut text)?;
+    open_regular_package_input(path, limit)?.read_to_string(&mut text)?;
     if text.len() > limit {
-        return Err(CompileError::without_span(format!("package input '{}' exceeds {limit} bytes", path.display())));
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("package input '{}' exceeds {limit} bytes", path.display()),
+        ));
     }
     Ok(text)
+}
+
+pub(crate) fn read_regular_package_input(path: &Path, limit: usize) -> Result<String> {
+    read_package_input(path, limit).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::InvalidInput {
+            CompileError::without_span(error.to_string())
+        } else {
+            error.into()
+        }
+    })
+}
+
+/// Reads package-controlled bytes under the admission of [`read_regular_package_input`].
+pub(crate) fn read_regular_package_bytes(path: &Path, limit: usize) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    open_regular_package_input(path, limit)?.read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err(CompileError::without_span(format!("package input '{}' exceeds {limit} bytes", path.display())));
+    }
+    Ok(bytes)
 }
 
 #[derive(Debug, Default, Deserialize)]

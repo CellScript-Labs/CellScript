@@ -1997,3 +1997,110 @@ out_point = "0x1111:0"
     let error = toml::from_str::<DeployedManifest>(toml_str).unwrap_err();
     assert!(error.to_string().contains("missing field `compatibility_profile_hash`"));
 }
+
+#[test]
+fn package_state_files_are_replaced_as_one_step() {
+    let root = tempdir().unwrap();
+    let mut lockfile = Lockfile::new();
+    lockfile.package.name = "first".into();
+    lockfile.write_to_root(root.path()).unwrap();
+    let first = std::fs::read_to_string(root.path().join("Cell.lock")).unwrap();
+    lockfile.package.name = "second".into();
+    lockfile.write_to_root(root.path()).unwrap();
+    assert_ne!(std::fs::read_to_string(root.path().join("Cell.lock")).unwrap(), first);
+    assert_eq!(Lockfile::read_from_root(root.path()).unwrap().unwrap().package.name, "second");
+    // Nothing is left beside the file that was replaced.
+    let mut entries: Vec<_> = std::fs::read_dir(root.path()).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    entries.sort();
+    assert_eq!(entries, vec![std::ffi::OsString::from("Cell.lock")]);
+}
+
+#[test]
+fn a_planted_temporary_name_is_left_alone_and_the_next_one_is_used() {
+    let root = tempdir().unwrap();
+    let lock_path = root.path().join("Cell.lock");
+    std::fs::write(&lock_path, "previous").unwrap();
+    let planted = root.path().join(format!(".Cell.lock.cellscript-{}-0.tmp", std::process::id()));
+    std::fs::write(&planted, "planted").unwrap();
+    Lockfile::new().write_to_root(root.path()).unwrap();
+    assert_eq!(std::fs::read_to_string(&planted).unwrap(), "planted");
+    assert_ne!(std::fs::read_to_string(&lock_path).unwrap(), "previous");
+    assert!(Lockfile::read_from_root(root.path()).unwrap().is_some());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_temporary_write_leaves_the_previous_state_file() {
+    let root = tempdir().unwrap();
+    let lock_path = root.path().join("Cell.lock");
+    let mut lockfile = Lockfile::new();
+    lockfile.package.name = "previous".into();
+    lockfile.write_to_root(root.path()).unwrap();
+    let previous = std::fs::read_to_string(&lock_path).unwrap();
+    let reopen = |root: &tempfile::TempDir| {
+        let mut permissions = std::fs::metadata(root.path()).unwrap().permissions();
+        permissions.set_readonly(false);
+        std::fs::set_permissions(root.path(), permissions).unwrap();
+    };
+    let mut permissions = std::fs::metadata(root.path()).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(root.path(), permissions).unwrap();
+    // Root bypasses directory permissions, so no failure can be provoked there.
+    if std::fs::File::create(root.path().join(".probe")).is_ok() {
+        let _ = std::fs::remove_file(root.path().join(".probe"));
+        reopen(&root);
+        return;
+    }
+    lockfile.package.name = "next".into();
+    let error = lockfile.write_to_root(root.path()).err().expect("a write into a read-only directory succeeded");
+    reopen(&root);
+    assert!(error.message.contains("failed to create the temporary"), "{error}");
+    assert_eq!(std::fs::read_to_string(&lock_path).unwrap(), previous);
+}
+
+#[test]
+fn package_state_readers_refuse_files_past_their_caps() {
+    let root = tempdir().unwrap();
+    let cap_message = "must be a regular file of at most";
+
+    std::fs::write(root.path().join("Cell.toml"), " ".repeat(registry::MAX_MANIFEST_INPUT_BYTES + 1)).unwrap();
+    let error = compute_manifest_digest(root.path()).unwrap_err();
+    assert!(error.message.contains(cap_message), "{error}");
+    let error = PackageManager::new(root.path()).read_manifest().unwrap_err();
+    assert!(error.message.contains(cap_message), "{error}");
+    let error = WorkspaceManifest::read_from_dir(root.path()).unwrap_err();
+    assert!(error.message.contains(cap_message), "{error}");
+    let error = crate::source_loading::explicit_manifest_entry(camino::Utf8Path::from_path(root.path()).unwrap()).unwrap_err();
+    assert!(error.message.contains(cap_message), "{error}");
+
+    std::fs::write(root.path().join("Cell.lock"), "#".repeat(registry::MAX_LOCKFILE_INPUT_BYTES + 1)).unwrap();
+    let error = Lockfile::read_from_root(root.path()).unwrap_err();
+    assert!(error.message.contains("failed to read lockfile") && error.message.contains(cap_message), "{error}");
+    assert!(Lockfile::read_for_explicit_repin(root.path()).is_err());
+
+    std::fs::write(root.path().join("Deployed.toml"), " ".repeat(registry::MAX_LOCKFILE_INPUT_BYTES + 1)).unwrap();
+    let error = DeployedManifest::read_from_root(root.path()).unwrap_err();
+    assert!(error.message.contains("failed to read Deployed.toml") && error.message.contains(cap_message), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn package_state_files_are_refused_and_replaced_as_regular_files() {
+    let root = tempdir().unwrap();
+    let elsewhere = tempdir().unwrap();
+    let real_lock = elsewhere.path().join("real.lock");
+    let mut lockfile = Lockfile::new();
+    lockfile.package.name = "linked".into();
+    std::fs::write(&real_lock, toml::to_string_pretty(&lockfile).unwrap()).unwrap();
+    std::os::unix::fs::symlink(&real_lock, root.path().join("Cell.lock")).unwrap();
+    let error = Lockfile::read_from_root(root.path()).unwrap_err();
+    assert!(error.message.contains("must be a regular file of at most"), "{error}");
+
+    // The write replaces the link itself; the file it pointed at is untouched.
+    lockfile.package.name = "replaced".into();
+    lockfile.write_to_root(root.path()).unwrap();
+    assert!(std::fs::symlink_metadata(root.path().join("Cell.lock")).unwrap().is_file());
+    assert_eq!(Lockfile::read_from_root(root.path()).unwrap().unwrap().package.name, "replaced");
+    let untouched: Lockfile = toml::from_str(&std::fs::read_to_string(&real_lock).unwrap()).unwrap();
+    assert_eq!(untouched.package.name, "linked");
+}

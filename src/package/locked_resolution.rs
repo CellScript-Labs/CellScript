@@ -48,7 +48,7 @@ impl PackageManager {
             )
         })?;
         validate_locked_root_compiler_contract(&lockfile, &manifest)?;
-        let manifest_bytes = std::fs::read(self.root.join("Cell.toml"))?;
+        let manifest_bytes = registry::read_regular_package_bytes(&self.root.join("Cell.toml"), registry::MAX_MANIFEST_INPUT_BYTES)?;
         let actual_manifest_digest = manifest_digest(&manifest_bytes);
         if lockfile.root.manifest_digest != actual_manifest_digest {
             return Err(CompileError::without_span(format!(

@@ -762,7 +762,7 @@ pub(super) fn parse_package_manifest(manifest_path: &Utf8Path, manifest_source: 
 }
 
 pub(super) fn manifest_has_table(manifest_path: &Utf8Path, table: &str) -> Result<bool> {
-    let manifest_source = std::fs::read_to_string(manifest_path)
+    let manifest_source = crate::package::registry::read_regular_package_input(manifest_path.as_std_path(), MAX_SOURCE_BYTES)
         .map_err(|e| CompileError::new(format!("failed to read manifest '{}': {}", manifest_path, e), error::Span::default()))?;
     manifest_source_has_table(manifest_path, &manifest_source, table)
 }
@@ -778,7 +778,7 @@ pub(super) fn manifest_source_has_table(manifest_path: &Utf8Path, manifest_sourc
 /// explicit-entry semantics.
 pub fn explicit_manifest_entry(package_root: &Utf8Path) -> Result<Option<String>> {
     let manifest_path = package_root.join("Cell.toml");
-    let manifest_source = std::fs::read_to_string(&manifest_path)
+    let manifest_source = crate::package::registry::read_regular_package_input(manifest_path.as_std_path(), MAX_SOURCE_BYTES)
         .map_err(|e| CompileError::new(format!("failed to read manifest '{}': {}", manifest_path, e), error::Span::default()))?;
     let manifest: toml::Value = toml::from_str(&manifest_source)
         .map_err(|e| CompileError::new(format!("failed to parse manifest '{}': {}", manifest_path, e), error::Span::default()))?;

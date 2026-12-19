@@ -264,7 +264,7 @@ fn resolve_graph_with_mode(
     force_package: bool,
 ) -> Result<ResolveGraph> {
     let root = find_manifest_root(input)?;
-    let source = std::fs::read_to_string(root.join("Cell.toml"))?;
+    let source = super::registry::read_regular_package_input(&root.join("Cell.toml"), super::registry::MAX_MANIFEST_INPUT_BYTES)?;
     let value: toml::Value = toml::from_str(&source)?;
     let is_workspace = !force_package && value.get("workspace").is_some();
     let mut effective_options = requested_options.clone();
@@ -293,7 +293,7 @@ fn resolve_graph_with_mode(
             return Err(CompileError::without_span("--package requires a [workspace] manifest"));
         }
         let manifest = PackageManager::new(&root).read_manifest()?;
-        let bytes = std::fs::read(root.join("Cell.toml"))?;
+        let bytes = super::registry::read_regular_package_bytes(&root.join("Cell.toml"), super::registry::MAX_MANIFEST_INPUT_BYTES)?;
         let digest = format!("sha256:{}", hex::encode(Sha256::digest(&bytes)));
         let root_id = package_root_id(&manifest, &digest);
         (
@@ -315,7 +315,8 @@ fn resolve_graph_with_mode(
         let manager = &mut PackageManager::new(package_root);
         let manifest = manager.read_manifest()?;
         manager.resolve_locked_dependencies(&effective_options)?;
-        let manifest_bytes = std::fs::read(package_root.join("Cell.toml"))?;
+        let manifest_bytes =
+            super::registry::read_regular_package_bytes(&package_root.join("Cell.toml"), super::registry::MAX_MANIFEST_INPUT_BYTES)?;
         let manifest_digest = format!("sha256:{}", hex::encode(Sha256::digest(&manifest_bytes)));
         let lock_snapshot = read_lock_snapshot(&root, root_id, package_root)?;
         let lock_status = if lock_snapshot.is_some() { "authoritative-current" } else { "absent-no-selected-dependencies" };
@@ -720,7 +721,7 @@ fn read_lock_snapshot(workspace_root: &Path, root_id: &str, package_root: &Path)
     let (content, document) = if let Some(document) = super::active_lockfile_override(package_root)? {
         (toml::to_string_pretty(&document)?, document)
     } else {
-        let content = std::fs::read_to_string(&path)?;
+        let content = super::registry::read_regular_package_input(&path, super::registry::MAX_LOCKFILE_INPUT_BYTES)?;
         let document = Lockfile::read_from_root(package_root)?.ok_or_else(|| CompileError::without_span("Cell.lock disappeared"))?;
         (content, document)
     };

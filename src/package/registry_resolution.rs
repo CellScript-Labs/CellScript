@@ -196,7 +196,7 @@ impl PackageManager {
             )));
         }
 
-        let content = std::fs::read_to_string(&manifest_path)?;
+        let content = super::registry::read_regular_package_input(&manifest_path, super::registry::MAX_MANIFEST_INPUT_BYTES)?;
         let manifest: PackageManifest = toml::from_str(&content)?;
         validate_declarations(&manifest.artifacts)?;
         if manifest.package.name != name {

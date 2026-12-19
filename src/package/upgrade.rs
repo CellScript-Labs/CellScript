@@ -10,7 +10,6 @@ use camino::Utf8Path;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 mod dependency_review;
@@ -273,7 +272,8 @@ pub fn create_upgrade_plan(input: &Path, options: &UpgradeOptions) -> Result<Upg
         let manifest = manager.read_manifest()?;
         let member = manifest.package.name.clone();
         let lock_path = relative_lock_path(&workspace_root, &root)?;
-        let old_content = match std::fs::read_to_string(root.join("Cell.lock")) {
+        let old_content = match super::registry::read_package_input(&root.join("Cell.lock"), super::registry::MAX_LOCKFILE_INPUT_BYTES)
+        {
             Ok(content) => content,
             Err(error)
                 if workspace_mode
@@ -706,10 +706,11 @@ pub fn apply_upgrade_plan(plan: &UpgradePlan, apply_acknowledgements: &BTreeSet<
             return Err(CompileError::without_span(format!("upgrade plan repeats lock path '{}'", transaction.lock_path))
                 .with_code(crate::error::DiagnosticCode::E2802));
         }
-        let current = std::fs::read(&path).map_err(|error| {
-            CompileError::without_span(format!("failed to read planned lock '{}': {error}", path.display()))
-                .with_code(crate::error::DiagnosticCode::E2802)
-        })?;
+        let current =
+            super::registry::read_regular_package_bytes(&path, super::registry::MAX_LOCKFILE_INPUT_BYTES).map_err(|error| {
+                CompileError::without_span(format!("failed to read planned lock '{}': {error}", path.display()))
+                    .with_code(crate::error::DiagnosticCode::E2802)
+            })?;
         if sha256(&current) != transaction.old_lock_sha256 || current != transaction.old_lock_content.as_bytes() {
             return Err(CompileError::without_span(format!(
                 "stale upgrade plan: '{}' no longer matches old lock hash {}",
@@ -743,7 +744,7 @@ pub fn apply_upgrade_plan(plan: &UpgradePlan, apply_acknowledgements: &BTreeSet<
     // Schema replay may compile a large graph. Recheck the entire transaction
     // after replay so an intervening lock edit cannot be overwritten.
     for (path, old, _) in &targets {
-        if std::fs::read(path)? != *old {
+        if super::registry::read_regular_package_bytes(path, super::registry::MAX_LOCKFILE_INPUT_BYTES)? != *old {
             return Err(CompileError::without_span(format!("stale upgrade plan: '{}' changed during schema replay", path.display()))
                 .with_code(crate::error::DiagnosticCode::E2802));
         }
@@ -762,7 +763,7 @@ pub fn apply_upgrade_plan(plan: &UpgradePlan, apply_acknowledgements: &BTreeSet<
 }
 
 pub fn read_upgrade_plan(path: &Path) -> Result<UpgradePlan> {
-    let bytes = std::fs::read(path).map_err(|error| {
+    let bytes = super::registry::read_regular_package_bytes(path, super::registry::MAX_UPGRADE_PLAN_INPUT_BYTES).map_err(|error| {
         CompileError::without_span(format!("failed to read upgrade plan '{}': {error}", path.display()))
             .with_code(crate::error::DiagnosticCode::E2802)
     })?;
@@ -1673,7 +1674,7 @@ fn lockfile_package_info(root: &Path, manifest: &PackageManifest) -> Result<Lock
 }
 
 fn package_roots(root: &Path) -> Result<Vec<PathBuf>> {
-    let source = std::fs::read_to_string(root.join("Cell.toml"))?;
+    let source = super::registry::read_regular_package_input(&root.join("Cell.toml"), super::registry::MAX_MANIFEST_INPUT_BYTES)?;
     let document: toml::Value = toml::from_str(&source)?;
     if document.get("workspace").is_some() {
         let mut roots = super::workspace::resolve_workspace_member_paths(root)?;
@@ -1689,7 +1690,7 @@ fn package_roots(root: &Path) -> Result<Vec<PathBuf>> {
 }
 
 fn manifest_has_workspace(root: &Path) -> Result<bool> {
-    let source = std::fs::read_to_string(root.join("Cell.toml"))?;
+    let source = super::registry::read_regular_package_input(&root.join("Cell.toml"), super::registry::MAX_MANIFEST_INPUT_BYTES)?;
     let document: toml::Value = toml::from_str(&source)?;
     Ok(document.get("workspace").is_some())
 }
@@ -1742,27 +1743,8 @@ fn confined_lock_path(root: &Path, relative: &str) -> Result<PathBuf> {
 }
 
 fn atomic_replace(path: &Path, content: &[u8], suffix: &str) -> Result<()> {
-    let parent = path.parent().ok_or_else(|| CompileError::without_span("lockfile has no parent directory"))?;
-    let temporary = parent.join(format!(".Cell.lock.cellscript-update-{suffix}.tmp"));
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temporary).map_err(|error| {
-        CompileError::without_span(format!("failed to create atomic lockfile temporary '{}': {error}", temporary.display()))
-    })?;
-    if let Err(error) = file.write_all(content).and_then(|_| file.sync_all()) {
-        let _ = std::fs::remove_file(&temporary);
-        return Err(CompileError::without_span(format!(
-            "failed to write atomic lockfile temporary '{}': {error}",
-            temporary.display()
-        )));
-    }
-    drop(file);
-    if let Err(error) = std::fs::rename(&temporary, path) {
-        let _ = std::fs::remove_file(&temporary);
-        return Err(CompileError::without_span(format!("failed to atomically replace '{}': {error}", path.display())));
-    }
-    if let Ok(directory) = std::fs::File::open(parent) {
-        let _ = directory.sync_all();
-    }
-    Ok(())
+    let temporary = path.with_file_name(format!(".Cell.lock.cellscript-update-{suffix}.tmp"));
+    super::replace_file_through_temporary(path, &temporary, content)
 }
 
 fn plan_hash(plan: &UpgradePlan) -> Result<String> {

@@ -265,7 +265,7 @@ impl WorkspaceResolveGraph {
 
 fn read_workspace_config(root: &Path) -> Result<(WorkspaceConfig, bool)> {
     let manifest_path = root.join("Cell.toml");
-    let source = std::fs::read_to_string(&manifest_path)
+    let source = super::registry::read_regular_package_input(&manifest_path, super::registry::MAX_MANIFEST_INPUT_BYTES)
         .map_err(|error| workspace_error(format!("failed to read workspace manifest '{}': {error}", manifest_path.display())))?;
     let value: toml::Value = toml::from_str(&source)
         .map_err(|error| workspace_error(format!("failed to parse workspace manifest '{}': {error}", manifest_path.display())))?;
@@ -301,9 +301,9 @@ fn load_members(root: &Path, config: &WorkspaceConfig) -> Result<Vec<LoadedMembe
         if !manifest_path.is_file() {
             return Err(workspace_error(format!("workspace member '{}' does not contain Cell.toml", entry)));
         }
-        let source = std::fs::read(&manifest_path).map_err(|error| {
-            workspace_error(format!("failed to read workspace member manifest '{}': {error}", manifest_path.display()))
-        })?;
+        let source = super::registry::read_regular_package_bytes(&manifest_path, super::registry::MAX_MANIFEST_INPUT_BYTES).map_err(
+            |error| workspace_error(format!("failed to read workspace member manifest '{}': {error}", manifest_path.display())),
+        )?;
         let manifest = PackageManager::new(&candidate).read_manifest().map_err(|error| {
             workspace_error(format!("workspace member manifest '{}' is invalid: {}", manifest_path.display(), error.message))
                 .with_related(vec![error])

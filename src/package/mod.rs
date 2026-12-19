@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -22,6 +22,78 @@ pub mod registry;
 #[cfg(feature = "cli")]
 pub mod upgrade;
 pub mod workspace;
+
+/// How many temporary names one state file write tries beside the file.
+const MAX_STATE_TEMPORARY_ATTEMPTS: u32 = 64;
+
+/// Creates `temporary` exclusively. `Ok(None)` means a file already holds
+/// that name; it is left untouched.
+fn create_exclusive_temporary(temporary: &Path) -> Result<Option<std::fs::File>> {
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(temporary) {
+        Ok(file) => Ok(Some(file)),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
+        Err(error) => Err(CompileError::without_span(format!("failed to create the temporary '{}': {error}", temporary.display()))),
+    }
+}
+
+/// Writes `content` through the exclusively created `file` at `temporary`
+/// and renames it over `path`. A reader sees either the previous file or the
+/// complete new one; a failed write removes the temporary and leaves the
+/// previous file in place. The replacement keeps the permissions of the file
+/// it replaces.
+fn write_state_through_temporary(path: &Path, temporary: &Path, mut file: std::fs::File, content: &[u8]) -> Result<()> {
+    if let Ok(metadata) = std::fs::symlink_metadata(path) {
+        let _ = file.set_permissions(metadata.permissions());
+    }
+    if let Err(error) = file.write_all(content).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = std::fs::remove_file(temporary);
+        return Err(CompileError::without_span(format!("failed to write the temporary '{}': {error}", temporary.display())));
+    }
+    drop(file);
+    if let Err(error) = std::fs::rename(temporary, path) {
+        let _ = std::fs::remove_file(temporary);
+        return Err(CompileError::without_span(format!("failed to replace '{}': {error}", path.display())));
+    }
+    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty())
+        && let Ok(directory) = std::fs::File::open(parent)
+    {
+        let _ = directory.sync_all();
+    }
+    Ok(())
+}
+
+/// Replaces `path` with `content` as one step through the named `temporary`.
+/// The temporary must be free: a file that already holds its name is never
+/// written through or removed, and the call fails.
+pub(crate) fn replace_file_through_temporary(path: &Path, temporary: &Path, content: &[u8]) -> Result<()> {
+    let Some(file) = create_exclusive_temporary(temporary)? else {
+        return Err(CompileError::without_span(format!(
+            "a file already holds the temporary name '{}'; remove it and run the command again",
+            temporary.display()
+        )));
+    };
+    write_state_through_temporary(path, temporary, file, content)
+}
+
+/// Replaces a package state file (`Cell.toml`, `Cell.lock`, `Deployed.toml`,
+/// `registry.json`) with `content` as one step, so an interrupted write
+/// leaves the previous file complete instead of truncated or empty. The
+/// temporary is created exclusively beside the file; an occupied name is
+/// left alone and the next one is used.
+pub(crate) fn replace_package_state(path: &Path, content: &[u8]) -> Result<()> {
+    let file_name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    for attempt in 0..MAX_STATE_TEMPORARY_ATTEMPTS {
+        let temporary = path.with_file_name(format!(".{file_name}.cellscript-{}-{attempt}.tmp", std::process::id()));
+        if let Some(file) = create_exclusive_temporary(&temporary)? {
+            return write_state_through_temporary(path, &temporary, file, content);
+        }
+    }
+    Err(CompileError::without_span(format!(
+        "no free temporary name beside '{}' after {MAX_STATE_TEMPORARY_ATTEMPTS} attempts; remove the '.{file_name}.cellscript-*.tmp' leftovers",
+        path.display()
+    )))
+}
 
 // Lockfiles bind the manifest bytes. Serialize unordered API maps in key order.
 fn serialize_manifest_map<V: Serialize, S: serde::Serializer>(
@@ -127,7 +199,7 @@ impl WorkspaceManifest {
         if !manifest_path.exists() {
             return Ok(None);
         }
-        let content = std::fs::read_to_string(&manifest_path)
+        let content = registry::read_regular_package_input(&manifest_path, registry::MAX_MANIFEST_INPUT_BYTES)
             .map_err(|e| CompileError::without_span(format!("failed to read '{}': {}", manifest_path.display(), e)))?;
         // Try parsing as a workspace-only manifest first.
         let ws: std::result::Result<WorkspaceManifest, _> = toml::from_str(&content);
@@ -144,8 +216,7 @@ impl WorkspaceManifest {
     pub fn write_to_dir(&self, dir: &Path) -> Result<()> {
         let manifest_path = dir.join("Cell.toml");
         let content = toml::to_string_pretty(self)?;
-        std::fs::write(&manifest_path, content)?;
-        Ok(())
+        replace_package_state(&manifest_path, content.as_bytes())
     }
 
     /// Resolve member paths relative to the workspace root directory.
@@ -790,7 +861,7 @@ fn manifest_digest(bytes: &[u8]) -> String {
 
 pub fn compute_manifest_digest(root: &Path) -> Result<String> {
     let path = root.join("Cell.toml");
-    let bytes = std::fs::read(&path)
+    let bytes = registry::read_regular_package_bytes(&path, registry::MAX_MANIFEST_INPUT_BYTES)
         .map_err(|error| CompileError::without_span(format!("failed to read manifest '{}': {}", path.display(), error)))?;
     Ok(manifest_digest(&bytes))
 }
@@ -1264,8 +1335,7 @@ impl PackageManager {
         validate_declarations(&manifest.artifacts)?;
         let manifest_path = self.root.join("Cell.toml");
         let content = toml::to_string_pretty(manifest)?;
-        std::fs::write(&manifest_path, content)?;
-        Ok(())
+        replace_package_state(&manifest_path, content.as_bytes())
     }
 
     pub fn init(&self, name: &str) -> Result<()> {
@@ -1626,7 +1696,7 @@ impl Lockfile {
         if !lock_path.exists() {
             return Ok(None);
         }
-        let content = std::fs::read_to_string(&lock_path)
+        let content = registry::read_regular_package_input(&lock_path, registry::MAX_LOCKFILE_INPUT_BYTES)
             .map_err(|error| CompileError::without_span(format!("failed to read lockfile '{}': {}", lock_path.display(), error)))?;
         let lockfile: Self = toml::from_str(&content)
             .map_err(|error| CompileError::without_span(format!("failed to parse lockfile '{}': {}", lock_path.display(), error)))?;
@@ -1644,7 +1714,8 @@ impl Lockfile {
             Ok(Some(lockfile)) => Ok(lockfile),
             Ok(None) => Ok(Self::new()),
             Err(error) => {
-                let source = std::fs::read_to_string(root.join("Cell.lock")).map_err(|_| error.clone())?;
+                let source = registry::read_package_input(&root.join("Cell.lock"), registry::MAX_LOCKFILE_INPUT_BYTES)
+                    .map_err(|_| error.clone())?;
                 let value: toml::Value = toml::from_str(&source).map_err(|_| error.clone())?;
                 let version = value.get("version").and_then(toml::Value::as_integer);
                 let old_generation = version.is_some_and(|version| matches!(version, 1..=4));
@@ -1661,8 +1732,7 @@ impl Lockfile {
         self.validate_schema()?;
         let lock_path = root.join("Cell.lock");
         let content = toml::to_string_pretty(self)?;
-        std::fs::write(&lock_path, content)?;
-        Ok(())
+        replace_package_state(&lock_path, content.as_bytes())
     }
 
     pub fn validate_schema(&self) -> Result<()> {
@@ -1855,7 +1925,8 @@ impl Lockfile {
         self.package.compiler_requirement = manifest.package.cellscript_version.clone();
         self.package.resolver_compiler_version = crate::VERSION.to_string();
         self.update_from_resolved(manager.get_resolved());
-        let manifest_bytes = std::fs::read(manager.root.join("Cell.toml"))?;
+        let manifest_bytes =
+            registry::read_regular_package_bytes(&manager.root.join("Cell.toml"), registry::MAX_MANIFEST_INPUT_BYTES)?;
         self.root.manifest_digest = manifest_digest(&manifest_bytes);
 
         let mut runtime = BTreeMap::new();
@@ -2385,7 +2456,7 @@ impl DeployedManifest {
         if !path.exists() {
             return Ok(None);
         }
-        let content = std::fs::read_to_string(&path)
+        let content = registry::read_regular_package_input(&path, registry::MAX_LOCKFILE_INPUT_BYTES)
             .map_err(|e| CompileError::without_span(format!("failed to read Deployed.toml '{}': {}", path.display(), e)))?;
         let manifest: Self = toml::from_str(&content)
             .map_err(|e| CompileError::without_span(format!("failed to parse Deployed.toml '{}': {}", path.display(), e)))?;
@@ -2397,8 +2468,7 @@ impl DeployedManifest {
         self.validate_schema()?;
         let path = root.join("Deployed.toml");
         let content = toml::to_string_pretty(self)?;
-        std::fs::write(&path, content)?;
-        Ok(())
+        replace_package_state(&path, content.as_bytes())
     }
 
     pub fn validate_schema(&self) -> Result<()> {
