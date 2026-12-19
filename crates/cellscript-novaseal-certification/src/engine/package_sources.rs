@@ -203,20 +203,95 @@ pub(super) fn toml_str<'a>(value: &'a toml::Value, key: &str) -> Option<&'a str>
     value.get(key).and_then(toml::Value::as_str)
 }
 
+/// The code of the `.cell` files directly under `src_root`, with comments and
+/// string contents removed. The source-pattern checks must only be satisfied
+/// by code: a guard that a comment or a message string names is not a guard.
+/// A symlinked source is refused rather than followed.
 pub(super) fn read_cell_sources(src_root: &Path) -> Result<String> {
-    if !src_root.is_dir() {
+    if symlink_metadata_optional(src_root)?.is_none() {
         return Ok(String::new());
     }
-    let mut paths = std::fs::read_dir(src_root)?
-        .filter_map(std::result::Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "cell") && path.is_file())
-        .collect::<Vec<_>>();
+    if std::fs::symlink_metadata(src_root)?.file_type().is_symlink() || !src_root.is_dir() {
+        return Ok(String::new());
+    }
+    let canonical_root = src_root.canonicalize()?;
+    let mut paths = Vec::new();
+    for entry in std::fs::read_dir(src_root)? {
+        let path = entry?.path();
+        if !path.extension().is_some_and(|ext| ext == "cell") {
+            continue;
+        }
+        let metadata = std::fs::symlink_metadata(&path)?;
+        if !metadata.is_file() && !metadata.file_type().is_symlink() {
+            continue;
+        }
+        if safe_regular_file_within_root(&canonical_root, &path)?.is_none() {
+            return Err(Error::invalid(format!(
+                "refusing to read CellScript source {}: it is a symlink or resolves outside {}; \
+                 certified sources must be regular files inside the package",
+                path.display(),
+                src_root.display()
+            )));
+        }
+        paths.push(path);
+    }
     paths.sort();
     let mut source = String::new();
     for path in paths {
-        source.push_str(&std::fs::read_to_string(path)?);
+        source.push_str(&code_only(&std::fs::read_to_string(path)?));
         source.push('\n');
     }
     Ok(source)
+}
+
+/// Removes `//` and `/* */` comments and the contents of `"..."` literals,
+/// keeping every newline so that a pattern never spans two lines of code.
+/// The certification engine lexes nothing else: an unterminated comment or
+/// string removes the rest of the file.
+fn code_only(source: &str) -> String {
+    let chars = source.chars().collect::<Vec<_>>();
+    let mut code = String::with_capacity(source.len());
+    let mut index = 0;
+    while index < chars.len() {
+        let c = chars[index];
+        match (c, chars.get(index + 1).copied()) {
+            ('/', Some('/')) => {
+                index += 2;
+                while index < chars.len() && chars[index] != '\n' {
+                    index += 1;
+                }
+            }
+            ('/', Some('*')) => {
+                index += 2;
+                while index < chars.len() {
+                    if chars[index] == '*' && chars.get(index + 1) == Some(&'/') {
+                        index += 2;
+                        break;
+                    }
+                    code.push(if chars[index] == '\n' { '\n' } else { ' ' });
+                    index += 1;
+                }
+            }
+            ('"', _) => {
+                code.push('"');
+                index += 1;
+                while index < chars.len() {
+                    if chars[index] == '\\' {
+                        index += 2;
+                    } else {
+                        index += 1;
+                        if chars[index - 1] == '"' {
+                            break;
+                        }
+                    }
+                }
+                code.push('"');
+            }
+            (c, _) => {
+                code.push(c);
+                index += 1;
+            }
+        }
+    }
+    code
 }

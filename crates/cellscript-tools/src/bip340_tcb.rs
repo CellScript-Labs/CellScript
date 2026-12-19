@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 
 use crate::crypto::sha256_hex;
 use crate::shared::{lexical_path, stable_json_pretty};
+use crate::verifier_pinning::verifier_directories;
 
 fn load(root: &Path, path: &Path) -> Result<Value> {
     if !path.exists() {
@@ -35,18 +36,18 @@ fn collect_source(root: &Path, directory: &Path, files: &mut Vec<PathBuf>, inval
             }
             collect_source(root, &path, files, invalid)?;
         } else if metadata.is_file() {
-            let name = entry.file_name();
-            if path.extension().and_then(|value| value.to_str()) == Some("rs")
-                || ["Cargo.toml", "Cargo.lock", "README.md"].iter().any(|allowed| name == *allowed)
-            {
-                files.push(path);
-            }
+            // Every regular file is reviewed: the reproducible build script
+            // shapes the release ELF as much as the Rust sources do.
+            files.push(path);
         }
     }
     Ok(())
 }
 
-fn source_inventory(root: &Path, verifier_dirs: &[PathBuf]) -> Result<Value> {
+/// The reviewed verifier inventory. Its tree hash covers the same files as
+/// `check-novaseal-verifier-pinning`, so an attestation that names one of the
+/// two hashes names the other.
+pub(crate) fn source_inventory(root: &Path, verifier_dirs: &[PathBuf]) -> Result<Value> {
     let mut files = Vec::new();
     let mut invalid = Vec::new();
     for directory in verifier_dirs {
@@ -223,12 +224,7 @@ pub fn run(root: &Path, output: Option<&Path>, pretty: bool) -> Result<i32> {
             }),
         ),
     ];
-    let verifier_dirs = [
-        core.join("verifier/novaseal_btc_verifier_core"),
-        core.join("verifier/novaseal_btc_verifier_riscv"),
-        core.join("verifier/novaseal_btc_verifier"),
-    ];
-    let inventory = source_inventory(root, &verifier_dirs)?;
+    let inventory = source_inventory(root, &verifier_directories(&core))?;
     let passed = gates.iter().all(|gate| gate["status"] == "passed") && inventory["valid"] == true;
     let report = json!({
         "schema": "novaseal-bip340-tcb-review-v0.1",

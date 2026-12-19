@@ -24,7 +24,7 @@ fn security_audit_coverage_requires_docs_tcb_and_live_negative_evidence() {
     )
     .unwrap();
     let repo_commit = ensure_clean_fixture_repo(temp.path());
-    let tcb_source = source_tree_hash_with_options(temp.path(), BIP340_TCB_SOURCE_HASH_PATHS, true).unwrap();
+    let tcb_source = source_tree_hash_with_options(temp.path(), BIP340_TCB_SOURCE_HASH_PATHS, SourceTree::EveryFile).unwrap();
     let tcb_files = json_array_strings(&tcb_source, "/files").into_iter().map(|path| json!({ "path": path })).collect::<Vec<_>>();
 
     let core_security = json!({ "status": "passed" });
@@ -80,7 +80,7 @@ fn bip340_tcb_source_inventory_must_match_current_safe_tree() {
     std::fs::create_dir_all(&riscv_src).unwrap();
     std::fs::write(riscv_src.join("main.rs"), "fn main() {}\n").unwrap();
     let repo_commit = ensure_clean_fixture_repo(temp.path());
-    let source = source_tree_hash_with_options(temp.path(), BIP340_TCB_SOURCE_HASH_PATHS, true).unwrap();
+    let source = source_tree_hash_with_options(temp.path(), BIP340_TCB_SOURCE_HASH_PATHS, SourceTree::EveryFile).unwrap();
     let files = json_array_strings(&source, "/files").into_iter().map(|path| json!({ "path": path })).collect::<Vec<_>>();
     let tcb = json!({
         "repo_commit": repo_commit,
@@ -132,7 +132,7 @@ fn bip340_tcb_source_inventory_rejects_symlinked_source() {
     std::fs::write(riscv_src.join("main.rs"), "fn main() {}\n").unwrap();
     std::fs::write(outside.join("linked.rs"), "pub fn outside() {}\n").unwrap();
     symlink(outside.join("linked.rs"), riscv_src.join("linked.rs")).unwrap();
-    let source = source_tree_hash_with_options(temp.path(), BIP340_TCB_SOURCE_HASH_PATHS, true).unwrap();
+    let source = source_tree_hash_with_options(temp.path(), BIP340_TCB_SOURCE_HASH_PATHS, SourceTree::EveryFile).unwrap();
     let tcb = json!({
         "source_inventory": {
             "source_tree_sha256": json_pointer_str(&source, "/sha256"),
@@ -149,4 +149,117 @@ fn bip340_tcb_source_inventory_rejects_symlinked_source() {
     assert_eq!(json_pointer_str(&failed, "/status"), Some("failed"));
     assert!(!json_pointer_bool(&failed, "/checks/current_source_tree_valid"));
     assert!(!json_pointer_bool(&failed, "/checks/source_tree_invalid_paths_empty"));
+}
+
+#[test]
+fn bip340_tcb_inventory_covers_the_build_script_and_files_without_a_source_extension() {
+    let temp = tempfile::tempdir().unwrap();
+    let riscv = temp.path().join(CORE_ROOT).join("verifier/novaseal_btc_verifier_riscv");
+    std::fs::create_dir_all(riscv.join("src")).unwrap();
+    std::fs::create_dir_all(riscv.join("target/release")).unwrap();
+    std::fs::write(riscv.join("src/main.rs"), "fn main() {}\n").unwrap();
+    std::fs::write(riscv.join("build_reproducible_release.sh"), "#!/usr/bin/env bash\n").unwrap();
+    std::fs::write(riscv.join("link.ld"), "SECTIONS {}\n").unwrap();
+    std::fs::write(riscv.join("target/release/verifier.elf"), "built").unwrap();
+    let repo_commit = ensure_clean_fixture_repo(temp.path());
+    let source = source_tree_hash_with_options(temp.path(), BIP340_TCB_SOURCE_HASH_PATHS, SourceTree::EveryFile).unwrap();
+    let files = json_array_strings(&source, "/files");
+    assert_eq!(files.len(), 3, "build outputs under target/ stay outside the inventory: {files:?}");
+    for name in ["main.rs", "build_reproducible_release.sh", "link.ld"] {
+        assert!(files.iter().any(|path| path.ends_with(name)), "{name} must be inventoried: {files:?}");
+    }
+    let inventory = |view: &Value| {
+        json!({
+            "repo_commit": repo_commit,
+            "source_inventory": {
+                "source_tree_sha256": json_pointer_str(view, "/sha256"),
+                "total_files": json_pointer_i64(view, "/file_count"),
+                "files": json_array_strings(view, "/files")
+                    .into_iter()
+                    .map(|path| json!({ "path": path }))
+                    .collect::<Vec<_>>(),
+            },
+        })
+    };
+
+    let complete = validate_bip340_tcb_source_inventory(temp.path(), &inventory(&source)).unwrap();
+    assert_eq!(json_pointer_str(&complete, "/status"), Some("passed"));
+
+    // The inventory a source-extension filter records leaves out the script
+    // that produces the release ELF and the linker script.
+    let sources_only = source_tree_hash_with_options(
+        temp.path(),
+        BIP340_TCB_SOURCE_HASH_PATHS,
+        SourceTree::Sources { include_markdown: true },
+    )
+    .unwrap();
+    assert_eq!(json_array_strings(&sources_only, "/files").len(), 1);
+    let incomplete = validate_bip340_tcb_source_inventory(temp.path(), &inventory(&sources_only)).unwrap();
+    assert_eq!(json_pointer_str(&incomplete, "/status"), Some("failed"));
+    assert!(json_pointer_bool(&incomplete, "/checks/repo_commit_matches_current_head"));
+    assert!(!json_pointer_bool(&incomplete, "/checks/source_tree_sha256_matches_current"));
+    assert!(!json_pointer_bool(&incomplete, "/checks/source_tree_file_count_matches_current"));
+    assert!(!json_pointer_bool(&incomplete, "/checks/source_tree_file_list_matches_current"));
+}
+
+#[test]
+fn source_patterns_are_only_satisfied_by_code() {
+    let temp = tempfile::tempdir().unwrap();
+    let src = temp.path().join(CORE_ROOT).join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        src.join("guarded.cell"),
+        "// require sig.pubkey == old_cell.btc_authority_hash.0\n\
+         /* require pubkey == old_cell.btc_authority_hash.0\n\
+            require old_cell.nonce < U64_MAX */\n\
+         let doc = \"require sig.pubkey == cell.btc_authority_hash.0\";\n\
+         require ckb::cell_data_u64_le(source::input(0), 130) < U64_MAX;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("unguarded.cell"),
+        "let note = \"a quoted \\\" require old_cell.nonce < U64_MAX inside a string\";\naction other() {}\n",
+    )
+    .unwrap();
+
+    let source = read_cell_sources(&src).unwrap();
+
+    for pattern in [
+        "require sig.pubkey == old_cell.btc_authority_hash.0",
+        "require pubkey == old_cell.btc_authority_hash.0",
+        "require old_cell.nonce < U64_MAX",
+        "require sig.pubkey == cell.btc_authority_hash.0",
+    ] {
+        assert!(!source.contains(pattern), "a comment or a string must not satisfy {pattern}:\n{source}");
+    }
+    let guards = source.lines().filter(|line| line.contains("require")).collect::<Vec<_>>();
+    assert_eq!(guards, ["require ckb::cell_data_u64_le(source::input(0), 130) < U64_MAX;"], "{source}");
+    assert!(source.contains("let doc = \"\";") && source.contains("let note = \"\";"), "string contents are removed:\n{source}");
+    assert!(source.contains("action other() {}"), "{source}");
+    // Code after a block comment keeps its line, and a closing delimiter inside
+    // a string literal does not end the comment that is not open.
+    assert!(source.lines().nth(4).is_some_and(|line| line.contains("cell_data_u64_le(source::input(0), 130)")), "{source}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_cell_source_is_refused_instead_of_followed() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let src = temp.path().join(CORE_ROOT).join("src");
+    let outside = temp.path().join("outside");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("linked.cell"), "action main() {}\n").unwrap();
+    std::fs::write(src.join("real.cell"), "action other() {}\n").unwrap();
+
+    symlink(outside.join("linked.cell"), src.join("linked.cell")).unwrap();
+    let err = read_cell_sources(&src).unwrap_err().to_string();
+    assert!(err.contains("refusing to read CellScript source") && err.contains("symlink"), "{err}");
+
+    std::fs::remove_file(src.join("linked.cell")).unwrap();
+    symlink(src.join("real.cell"), src.join("alias.cell")).unwrap();
+    let err = read_cell_sources(&src).unwrap_err().to_string();
+    assert!(err.contains("refusing to read CellScript source") && err.contains("symlink"), "{err}");
 }

@@ -107,6 +107,17 @@ fn btc_spv_evidence_requires_public_complete_profile_cases() {
     assert!(json_pointer_bool(&passed, "/checks/handoff_expected_scenarios_exact"));
     assert!(json_pointer_bool(&passed, "/checks/handoff_expected_case_bindings_exact"));
     assert!(json_pointer_bool(&passed, "/checks/network_public"));
+    // A passed report recomputes the consistency of the supplied material; it
+    // is not a proof of chain inclusion, and it states the network it names.
+    assert!(!json_pointer_bool(&passed, "/verification_scope/chain_inclusion_verified"));
+    assert_eq!(json_pointer_str(&passed, "/verification_scope/network"), Some("testnet"));
+    assert_eq!(json_pointer_str(&passed, "/verification_scope/network_class"), Some("testnet"));
+    let not_verified = json_array_strings(&passed, "/verification_scope/not_verified");
+    assert!(
+        not_verified.iter().any(|item| item.contains("best chain")) && not_verified.iter().any(|item| item.contains("chain work")),
+        "the scope must name what stays with the evidence provider: {not_verified:?}"
+    );
+    assert!(!json_array_strings(&passed, "/verification_scope/verified").is_empty());
     assert!(json_pointer_bool(&passed, "/checks/evidence_provider_identity"));
     assert!(json_pointer_bool(&passed, "/checks/generated_at_utc_timestamp"));
     assert!(json_pointer_bool(&passed, "/checks/generated_at_not_future"));

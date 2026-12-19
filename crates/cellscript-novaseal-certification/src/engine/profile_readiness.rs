@@ -13,6 +13,10 @@ pub(super) fn build_profile_production_completeness(
     let public_cell_dep_passed = json_pointer_str(public_attestation, "/status") == Some("passed");
     let external_tcb_passed = json_pointer_str(external_review, "/status") == Some("passed");
     let public_btc_spv_passed = json_pointer_str(btc_spv_evidence, "/status") == Some("passed");
+    // Public testnet evidence passes the evidence check and settles no
+    // production value, so production completeness needs the mainnet class.
+    let public_btc_spv_production =
+        public_btc_spv_passed && json_pointer_str(btc_spv_evidence, "/verification_scope/network_class") == Some("mainnet");
     let rwa_legal_passed = json_pointer_str(rwa_legal_registry_review, "/status") == Some("passed");
     let fiber_endpoint_passed = json_pointer_str(stateful_acceptance, "/external_endpoint_coverage/fiber/status") == Some("passed");
 
@@ -23,7 +27,7 @@ pub(super) fn build_profile_production_completeness(
     let btc_external = [
         ("public_shared_cell_dep_attestation", public_cell_dep_passed),
         ("external_bip340_tcb_review_attestation", external_tcb_passed),
-        ("public_btc_spv_evidence", public_btc_spv_passed),
+        ("public_btc_spv_evidence", public_btc_spv_production),
     ];
     let rwa_external = [
         ("public_shared_cell_dep_attestation", public_cell_dep_passed),
@@ -131,6 +135,14 @@ pub(super) fn build_profile_production_completeness(
         "production_complete": production_complete,
         "missing_external_evidence": missing_external_evidence,
         "failed_profiles": failed_profiles,
+        "btc_spv_evidence": {
+            "status": json_pointer_str(btc_spv_evidence, "/status"),
+            "evidence_passed": public_btc_spv_passed,
+            "network": json_pointer_str(btc_spv_evidence, "/verification_scope/network"),
+            "network_class": json_pointer_str(btc_spv_evidence, "/verification_scope/network_class"),
+            "chain_inclusion_verified": json_pointer_bool(btc_spv_evidence, "/verification_scope/chain_inclusion_verified"),
+            "production_requirement": "a passed public BTC SPV evidence report whose network class is mainnet",
+        },
         "profiles": rows,
         "boundary": "Each NovaSeal profile must have local package/lifecycle evidence and every profile-specific external production proof before production_ready can be true.",
     })

@@ -375,7 +375,10 @@ Existing command families to be aware of:
   recomputes BLAKE2b + SHA-256 hashes, and compares them against
   `Cell.toml` manifests and `proofs/*.template.json` hashes. It rejects
   symlinks inside the verifier TCB source tree and inside NovaSeal profile
-  source trees. The release ELF must be built with the verifier crate's
+  source trees. The TCB tree hash covers every regular file of the three
+  verifier crates; `bip340-tcb-review` and `cellc certify` hash the same
+  file set, so the three must agree before an external attestation can
+  match. The release ELF must be built with the verifier crate's
   `build_reproducible_release.sh`, which normalizes source paths and strips
   symbols with the pinned toolchain's `rust-objcopy`.
 - `proposals/evolving-dob/evolving-dob-profile-v1` is a submodule. NovaSeal is

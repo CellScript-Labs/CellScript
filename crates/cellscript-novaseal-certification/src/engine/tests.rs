@@ -27,6 +27,7 @@ use super::profile_packages::validate_fiber_candidate_profile_package;
 use super::provenance::provenance_summary;
 use super::provenance::source_tree_hash;
 use super::provenance::source_tree_hash_with_options;
+use super::provenance::SourceTree;
 use super::readiness::build_planned_profile_matrix;
 use super::report_files::json_load_path;
 use super::report_files::json_load_path_optional;

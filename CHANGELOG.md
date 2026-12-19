@@ -54,6 +54,31 @@ reports under `proofs/`. The business corpus
 these audit fixes edit; see the
 [gate policy](docs/CELLSCRIPT_GATE_POLICY.md#integration-and-release-evidence).
 
+The BIP340 verifier tree hash covers every regular file. Three tools hashed
+the same three verifier crates through three different extension filters, so
+`build_reproducible_release.sh`, which produces the release ELF, was outside
+the reviewed inventory and the certification hash, and the review could never
+agree with the attestation template. `check-novaseal-verifier-pinning`,
+`bip340-tcb-review` and `cellc certify` now hash the same file set; the
+template recorded at the pinned revision keeps its value. Profile source
+trees still hash by extension.
+
+A passed public BTC SPV evidence report now states its reach. The
+certification result carries a `verification_scope` that lists what was
+recomputed (header hash, merkle branch, confirmation arithmetic) and what
+stays with the evidence provider (best-chain inclusion, chain work, genesis
+linkage, the tip height), with `chain_inclusion_verified: false`. The report
+names its network class, and public testnet evidence passes the evidence
+check without completing production: endpoint coverage and the all-profile
+production matrix record `production_complete: false` until mainnet evidence
+exists.
+
+Source-pattern checks of NovaSeal certification read code only. The required
+guards were matched against the raw `.cell` text, so a guard quoted in a
+comment or a message string satisfied its check. Comments and string contents
+are removed before matching, and a symlinked source file is refused instead
+of followed.
+
 Pure helpers can return [owned payload enums wider than 16 bytes](docs/reports/0.40/FIXED_SUM_RESULTS.md).
 The caller supplies the destination for the full tagged encoding. Rebuild
 the producer and consumer together. The independent checker binds the enum

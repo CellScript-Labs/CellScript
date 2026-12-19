@@ -481,6 +481,32 @@ fn external_endpoint_coverage_requires_public_btc_spv_evidence() {
     assert!(!json_pointer_bool(&failed_local_btc, "/checks/btc_ckb_lifecycle_passed"));
     assert!(!json_pointer_bool(&failed_local_btc, "/production_complete"));
 
+    // Public testnet evidence passes the endpoint check and completes no production.
+    let btc_testnet = json!({
+        "status": "passed",
+        "verification_scope": {"network": "testnet", "network_class": "testnet", "chain_inclusion_verified": false},
+    });
+    let testnet = external_endpoint_coverage_summary(&btc_testnet, &fiber, &ckb_live, &ckb_live, &ckb_live, &ckb_live);
+    assert_eq!(json_pointer_str(&testnet, "/status"), Some("passed"));
+    assert_eq!(json_pointer_str(&testnet, "/btc/public_spv_evidence_network_class"), Some("testnet"));
+    assert!(!json_pointer_bool(&testnet, "/btc/public_spv_chain_inclusion_verified"));
+    assert!(!json_pointer_bool(&testnet, "/production_complete"));
+
+    let btc_mainnet = json!({
+        "status": "passed",
+        "verification_scope": {"network": "bitcoin-mainnet", "network_class": "mainnet", "chain_inclusion_verified": false},
+    });
+    let mainnet = external_endpoint_coverage_summary(&btc_mainnet, &fiber, &ckb_live, &ckb_live, &ckb_live, &ckb_live);
+    assert!(json_pointer_bool(&mainnet, "/production_complete"));
+    assert!(
+        !json_pointer_bool(&mainnet, "/btc/public_spv_chain_inclusion_verified"),
+        "mainnet evidence is consistent material, not an inclusion proof"
+    );
+
+    let unstated = external_endpoint_coverage_summary(&json!({"status": "passed"}), &fiber, &ckb_live, &ckb_live, &ckb_live, &ckb_live);
+    assert_eq!(json_pointer_str(&unstated, "/btc/status"), Some("passed"));
+    assert!(!json_pointer_bool(&unstated, "/production_complete"), "a passed report must state its network class");
+
     let mut missing_fiber_provenance = fiber;
     missing_fiber_provenance["checks"]["fiber_repo_git_provenance_verified"] = Value::Bool(false);
     let failed_fiber =
@@ -550,4 +576,40 @@ fn all_profile_production_matrix_keeps_btc_and_fiber_evidence_separate() {
     assert_eq!(profile_status("dual-seal-profile-v0"), "external_required");
     assert_eq!(profile_status("rwa-receipt-profile-v0"), "passed");
     assert!(json_array_strings(&matrix, "/missing_external_evidence").iter().any(|item| item == "public_btc_spv_evidence"));
+
+    fn row_status(matrix: &Value, profile: &str) -> String {
+        matrix
+            .get("profiles")
+            .and_then(Value::as_array)
+            .and_then(|profiles| profiles.iter().find(|row| json_pointer_str(row, "/profile") == Some(profile)))
+            .and_then(|row| json_pointer_str(row, "/status"))
+            .unwrap_or("missing")
+            .to_owned()
+    }
+
+    // Testnet evidence passes its check and leaves the production proof missing.
+    let testnet_spv = json!({"status": "passed", "verification_scope": {"network": "testnet", "network_class": "testnet"}});
+    let testnet =
+        build_profile_production_completeness(&profile_certification, &stateful_acceptance, &passed, &passed, &testnet_spv, &passed);
+    assert_eq!(json_pointer_str(&testnet, "/status"), Some("external_required"));
+    assert!(!json_pointer_bool(&testnet, "/production_complete"));
+    assert_eq!(row_status(&testnet, "btc-transaction-commitment-profile-v0"), "external_required");
+    assert_eq!(row_status(&testnet, "rwa-receipt-profile-v0"), "passed");
+    assert!(json_pointer_bool(&testnet, "/btc_spv_evidence/evidence_passed"));
+    assert_eq!(json_pointer_str(&testnet, "/btc_spv_evidence/network_class"), Some("testnet"));
+    assert!(json_array_strings(&testnet, "/missing_external_evidence").iter().any(|item| item == "public_btc_spv_evidence"));
+
+    let mainnet_spv = json!({"status": "passed", "verification_scope": {"network": "mainnet", "network_class": "mainnet"}});
+    let mainnet =
+        build_profile_production_completeness(&profile_certification, &stateful_acceptance, &passed, &passed, &mainnet_spv, &passed);
+    assert_eq!(json_pointer_str(&mainnet, "/status"), Some("passed"));
+    assert!(json_pointer_bool(&mainnet, "/production_complete"));
+    assert!(
+        !json_pointer_bool(&mainnet, "/btc_spv_evidence/chain_inclusion_verified"),
+        "the matrix records that inclusion stays with the evidence provider"
+    );
+
+    let unstated =
+        build_profile_production_completeness(&profile_certification, &stateful_acceptance, &passed, &passed, &passed, &passed);
+    assert_eq!(json_pointer_str(&unstated, "/status"), Some("external_required"), "a network class must be stated");
 }

@@ -19,11 +19,33 @@ fn git_files(cwd: &Path, pattern: &str) -> Result<Vec<String>> {
     Ok(String::from_utf8_lossy(&output.stdout).lines().filter(|line| !line.is_empty()).map(str::to_owned).collect())
 }
 
+/// Which regular files of a source tree a hash covers.
+#[derive(Clone, Copy)]
+enum Admission {
+    /// Every regular file. The verifier TCB takes this one: its build script,
+    /// a toolchain file or a linker script changes the artifact as much as a
+    /// `.rs` file does.
+    EveryFile,
+    /// Source files selected by extension and by exact file name.
+    Sources { extensions: &'static [&'static str], names: &'static [&'static str] },
+}
+
+impl Admission {
+    fn admits(&self, path: &Path) -> bool {
+        match self {
+            Admission::EveryFile => true,
+            Admission::Sources { extensions, names } => {
+                path.extension().and_then(|value| value.to_str()).is_some_and(|extension| extensions.contains(&extension))
+                    || path.file_name().and_then(|name| name.to_str()).is_some_and(|name| names.contains(&name))
+            }
+        }
+    }
+}
+
 fn collect_tree_files(
     root: &Path,
     directory: &Path,
-    allowed_extensions: &[&str],
-    allowed_names: &[&str],
+    admission: Admission,
     label: &str,
     files: &mut BTreeSet<PathBuf>,
     failures: &mut Vec<String>,
@@ -43,11 +65,8 @@ fn collect_tree_files(
             if ["target", "build", ".git"].iter().any(|skip| name == *skip) {
                 continue;
             }
-            collect_tree_files(root, &path, allowed_extensions, allowed_names, label, files, failures)?;
-        } else if metadata.is_file()
-            && (path.extension().and_then(|value| value.to_str()).is_some_and(|extension| allowed_extensions.contains(&extension))
-                || entry.file_name().to_str().is_some_and(|name| allowed_names.contains(&name)))
-        {
+            collect_tree_files(root, &path, admission, label, files, failures)?;
+        } else if metadata.is_file() && admission.admits(&path) {
             files.insert(path);
         }
     }
@@ -65,22 +84,18 @@ fn hash_files(root: &Path, files: impl IntoIterator<Item = PathBuf>) -> Result<S
     Ok(format!("0x{}", hex::encode(digest.finalize())))
 }
 
-fn verifier_source_tree_hash(root: &Path, core_root: &Path, failures: &mut Vec<String>) -> Result<String> {
-    let mut files = BTreeSet::new();
-    for directory in [
+pub(crate) fn verifier_directories(core_root: &Path) -> [PathBuf; 3] {
+    [
         core_root.join("verifier/novaseal_btc_verifier_core"),
         core_root.join("verifier/novaseal_btc_verifier_riscv"),
         core_root.join("verifier/novaseal_btc_verifier"),
-    ] {
-        collect_tree_files(
-            root,
-            &directory,
-            &["rs", "sh"],
-            &["Cargo.toml", "Cargo.lock", "README.md"],
-            "verifier TCB",
-            &mut files,
-            failures,
-        )?;
+    ]
+}
+
+fn verifier_source_tree_hash(root: &Path, core_root: &Path, failures: &mut Vec<String>) -> Result<String> {
+    let mut files = BTreeSet::new();
+    for directory in verifier_directories(core_root) {
+        collect_tree_files(root, &directory, Admission::EveryFile, "verifier TCB", &mut files, failures)?;
     }
     hash_files(root, files)
 }
@@ -99,8 +114,7 @@ fn profile_source_tree_hash(root: &Path, paths: &[&str], failures: &mut Vec<Stri
             collect_tree_files(
                 root,
                 &path,
-                &["cell", "schema", "toml", "py", "json", "rs"],
-                &["Cargo.lock"],
+                Admission::Sources { extensions: &["cell", "schema", "toml", "py", "json", "rs"], names: &["Cargo.lock"] },
                 "profile",
                 &mut files,
                 failures,
@@ -267,4 +281,116 @@ pub fn run(root: &Path) -> Result<i32> {
 source_tree_sha256={source_tree_hash} rwa_profile_source_tree_sha256={rwa_source_tree_hash} size_bytes={size_bytes}"
     );
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    const CORE: &str = "proposals/novaseal/v0-mvp-skeleton";
+
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new() -> Self {
+            let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+            let fixture = Self(std::env::temp_dir().join(format!("cellscript-verifier-pinning-{}-{nonce}", std::process::id())));
+            fixture.write("novaseal_btc_verifier_core/src/lib.rs", "pub fn verify() {}\n");
+            fixture.write("novaseal_btc_verifier_core/Cargo.toml", "[package]\n");
+            fixture.write("novaseal_btc_verifier_riscv/src/main.rs", "fn main() {}\n");
+            fixture.write("novaseal_btc_verifier_riscv/build_reproducible_release.sh", "#!/usr/bin/env bash\n");
+            fixture.write("novaseal_btc_verifier_riscv/memory.x", "MEMORY = ORIGIN(0x0)");
+            fixture.write("novaseal_btc_verifier_riscv/target/release/verifier.elf", "built");
+            fixture.write("novaseal_btc_verifier/Cargo.toml", "[package]\n");
+            fixture
+        }
+
+        fn write(&self, relative: &str, contents: &str) {
+            let path = self.0.join(CORE).join("verifier").join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, contents).unwrap();
+        }
+
+        fn pinned_hash(&self, failures: &mut Vec<String>) -> String {
+            verifier_source_tree_hash(&self.0, &self.0.join(CORE), failures).unwrap()
+        }
+
+        fn reviewed_hash(&self) -> String {
+            crate::bip340_tcb::source_inventory(&self.0, &verifier_directories(&self.0.join(CORE))).unwrap()["source_tree_sha256"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        }
+
+        fn reviewed_paths(&self) -> Vec<String> {
+            crate::bip340_tcb::source_inventory(&self.0, &verifier_directories(&self.0.join(CORE))).unwrap()["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["path"].as_str().unwrap().to_owned())
+                .collect()
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            if self.0.parent() == Some(std::env::temp_dir().as_path())
+                && self
+                    .0
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("cellscript-verifier-pinning-"))
+            {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+    }
+
+    #[test]
+    fn the_pinned_and_reviewed_verifier_trees_cover_every_file_and_agree() {
+        let fixture = Fixture::new();
+        let mut failures = Vec::new();
+        let pinned = fixture.pinned_hash(&mut failures);
+        assert!(failures.is_empty(), "{failures:?}");
+        assert_eq!(fixture.reviewed_hash(), pinned);
+
+        let reviewed = fixture.reviewed_paths();
+        assert_eq!(reviewed.len(), 6, "the ELF under target/ is a build output: {reviewed:?}");
+        for name in ["build_reproducible_release.sh", "memory.x", "Cargo.toml", "lib.rs", "main.rs"] {
+            assert!(reviewed.iter().any(|path| path.ends_with(name)), "{name} must be reviewed: {reviewed:?}");
+        }
+    }
+
+    #[test]
+    fn a_linker_script_added_after_the_review_changes_both_hashes() {
+        let fixture = Fixture::new();
+        let reviewed = fixture.reviewed_hash();
+        fixture.write("novaseal_btc_verifier_riscv/link.ld", "SECTIONS {}\n");
+        let mut failures = Vec::new();
+        let pinned = fixture.pinned_hash(&mut failures);
+        assert_ne!(pinned, reviewed);
+        assert_eq!(fixture.reviewed_hash(), pinned);
+        assert!(fixture.reviewed_paths().iter().any(|path| path.ends_with("link.ld")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_in_the_verifier_tree_is_reported_and_never_hashed() {
+        let fixture = Fixture::new();
+        std::os::unix::fs::symlink(
+            fixture.0.join(CORE).join("verifier/novaseal_btc_verifier_riscv/src/main.rs"),
+            fixture.0.join(CORE).join("verifier/novaseal_btc_verifier_riscv/src/lib.rs"),
+        )
+        .unwrap();
+        let mut failures = Vec::new();
+        fixture.pinned_hash(&mut failures);
+        assert!(
+            failures.iter().any(|failure| failure.contains("is a symlink inside the NovaSeal verifier TCB source tree")),
+            "{failures:?}"
+        );
+        let inventory = crate::bip340_tcb::source_inventory(&fixture.0, &verifier_directories(&fixture.0.join(CORE))).unwrap();
+        assert_eq!(inventory["valid"], false);
+        assert_eq!(inventory["invalid_paths"].as_array().unwrap().len(), 1);
+    }
 }

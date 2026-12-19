@@ -1,10 +1,10 @@
 use super::bitcoin_anchors::{expected_btc_spv_scenario, handoff_expected_bindings_exact};
 use super::bitcoin_proofs::{validate_btc_spv_case_proof, validate_btc_transaction_binding};
 use super::evidence_adapters::{handoff_case, handoff_case_expected_values};
-use super::provenance::{git_commit, source_tree_hash, source_tree_hash_with_options};
+use super::provenance::{git_commit, source_tree_hash, source_tree_hash_with_options, SourceTree};
 use super::report_files::{json_load, json_load_path};
 use super::report_origins::{
-    contains_local_only_token, contains_placeholder_token, is_external_identity, is_https_report_uri, is_public_network,
+    contains_local_only_token, contains_placeholder_token, is_external_identity, is_https_report_uri, is_public_network, network_class,
 };
 use super::timestamps::{is_utc_date, is_utc_date_not_future, is_utc_timestamp_z, is_utc_timestamp_z_not_future};
 use super::{
@@ -28,6 +28,35 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+/// What the public BTC SPV evidence check establishes.
+pub(super) const BTC_SPV_VERIFIED: &[&str] = &[
+    "block_hash is the double-SHA-256 of the supplied block header",
+    "the merkle branch links the txid to the merkle root of the supplied header",
+    "confirmations equal observed_tip_height - block_height + 1",
+    "spv_proof_hash is the hash of the supplied proof material",
+];
+
+/// What it leaves to the evidence provider. The engine holds no chain state.
+pub(super) const BTC_SPV_NOT_VERIFIED: &[&str] = &[
+    "the block header belongs to the Bitcoin best chain",
+    "the chain work and difficulty target of the block header",
+    "the linkage of the block header to the genesis block",
+    "the observed tip height, which the evidence provider supplies",
+];
+
+/// States the reach of a `passed` BTC SPV evidence result so that no reader
+/// takes it for a proof of chain inclusion.
+pub(super) fn btc_spv_verification_scope(network: Option<&str>) -> Value {
+    json!({
+        "network": network,
+        "network_class": network_class(network),
+        "chain_inclusion_verified": false,
+        "verified": BTC_SPV_VERIFIED,
+        "not_verified": BTC_SPV_NOT_VERIFIED,
+        "trust": "The evidence provider is trusted for chain inclusion, chain work and the tip height; this engine recomputes the consistency of the supplied material only.",
+    })
+}
+
 pub(super) fn validate_btc_spv_evidence(repo_root: &Path, rel_path: &str, external_evidence_handoff: &Value) -> Result<Value> {
     let path = repo_root.join(rel_path);
     if !path.is_file() {
@@ -38,6 +67,7 @@ pub(super) fn validate_btc_spv_evidence(repo_root: &Path, rel_path: &str, extern
             "template": PUBLIC_BTC_SPV_EVIDENCE_TEMPLATE,
             "required_handoff": EXTERNAL_EVIDENCE_HANDOFF,
             "required_profiles": EXPECTED_BTC_SPV_EVIDENCE_PROFILES,
+            "verification_scope": btc_spv_verification_scope(None),
         }));
     }
     let payload = json_load(repo_root, rel_path)?;
@@ -253,6 +283,7 @@ pub(super) fn validate_btc_spv_evidence(repo_root: &Path, rel_path: &str, extern
         "extra_profiles": extra_profiles,
         "checks": checks,
         "case_checks": case_checks,
+        "verification_scope": btc_spv_verification_scope(json_pointer_str(&payload, "/network")),
         "evidence": payload,
     }))
 }
@@ -636,7 +667,7 @@ pub(super) fn validate_attestation_templates(
 }
 
 pub(super) fn validate_bip340_tcb_source_inventory(repo_root: &Path, tcb: &Value) -> Result<Value> {
-    let current_source = source_tree_hash_with_options(repo_root, BIP340_TCB_SOURCE_HASH_PATHS, true)?;
+    let current_source = source_tree_hash_with_options(repo_root, BIP340_TCB_SOURCE_HASH_PATHS, SourceTree::EveryFile)?;
     let recorded_repo_commit = json_pointer_str(tcb, "/repo_commit");
     let current_repo_commit = git_commit(repo_root);
     let recorded_files = tcb

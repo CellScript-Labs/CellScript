@@ -71,11 +71,23 @@ pub(super) fn provenance_summary(report: &Value, repo_root: &Path, source_paths:
     }))
 }
 
-pub(super) fn source_tree_hash(repo_root: &Path, paths: &[&str]) -> Result<Value> {
-    source_tree_hash_with_options(repo_root, paths, false)
+/// Which files of a tree a source hash covers.
+#[derive(Clone, Copy)]
+pub(super) enum SourceTree {
+    /// `.cell`, `.schema`, `.toml`, `.py`, `.json` and `.rs` files plus
+    /// `Cargo.lock`, and `README.md` when `include_markdown` is set.
+    Sources { include_markdown: bool },
+    /// Every regular file. The BIP340 verifier TCB takes this one: its
+    /// reproducible build script or a linker script shapes the release ELF as
+    /// much as a `.rs` file does.
+    EveryFile,
 }
 
-pub(super) fn source_tree_hash_with_options(repo_root: &Path, paths: &[&str], include_markdown: bool) -> Result<Value> {
+pub(super) fn source_tree_hash(repo_root: &Path, paths: &[&str]) -> Result<Value> {
+    source_tree_hash_with_options(repo_root, paths, SourceTree::Sources { include_markdown: false })
+}
+
+pub(super) fn source_tree_hash_with_options(repo_root: &Path, paths: &[&str], source_tree: SourceTree) -> Result<Value> {
     let canonical_repo_root = repo_root.canonicalize()?;
     let mut files = BTreeSet::new();
     let mut invalid_paths = BTreeSet::new();
@@ -94,15 +106,7 @@ pub(super) fn source_tree_hash_with_options(repo_root: &Path, paths: &[&str], in
             }
         } else if metadata.is_dir() {
             if safe_directory_within_root(&canonical_repo_root, &path)?.is_some() {
-                collect_source_tree_files(
-                    repo_root,
-                    &canonical_repo_root,
-                    &path,
-                    &path,
-                    include_markdown,
-                    &mut files,
-                    &mut invalid_paths,
-                )?;
+                collect_source_tree_files(repo_root, &canonical_repo_root, &path, &path, source_tree, &mut files, &mut invalid_paths)?;
             } else {
                 invalid_paths.insert(rel(repo_root, &path));
             }
@@ -133,7 +137,7 @@ fn collect_source_tree_files(
     canonical_repo_root: &Path,
     root: &Path,
     path: &Path,
-    include_markdown: bool,
+    source_tree: SourceTree,
     files: &mut BTreeSet<PathBuf>,
     invalid_paths: &mut BTreeSet<String>,
 ) -> Result<()> {
@@ -149,11 +153,11 @@ fn collect_source_tree_files(
             invalid_paths.insert(rel(repo_root, &child));
         } else if metadata.is_dir() {
             if safe_directory_within_root(canonical_repo_root, &child)?.is_some() {
-                collect_source_tree_files(repo_root, canonical_repo_root, root, &child, include_markdown, files, invalid_paths)?;
+                collect_source_tree_files(repo_root, canonical_repo_root, root, &child, source_tree, files, invalid_paths)?;
             } else {
                 invalid_paths.insert(rel(repo_root, &child));
             }
-        } else if metadata.is_file() && source_tree_file_allowed(&child, include_markdown) {
+        } else if metadata.is_file() && source_tree_file_allowed(&child, source_tree) {
             if safe_regular_file_within_root(canonical_repo_root, &child)?.is_some() {
                 files.insert(child);
             } else {
@@ -164,13 +168,18 @@ fn collect_source_tree_files(
     Ok(())
 }
 
-fn source_tree_file_allowed(path: &Path, include_markdown: bool) -> bool {
-    path.file_name().is_some_and(|name| name == "Cargo.lock")
-        || (include_markdown && path.file_name().is_some_and(|name| name == "README.md"))
-        || path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| matches!(ext, "cell" | "schema" | "toml" | "py" | "json" | "rs"))
+fn source_tree_file_allowed(path: &Path, source_tree: SourceTree) -> bool {
+    match source_tree {
+        SourceTree::EveryFile => true,
+        SourceTree::Sources { include_markdown } => {
+            path.file_name().is_some_and(|name| name == "Cargo.lock")
+                || (include_markdown && path.file_name().is_some_and(|name| name == "README.md"))
+                || path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| matches!(ext, "cell" | "schema" | "toml" | "py" | "json" | "rs"))
+        }
+    }
 }
 
 pub(super) fn git_commit(repo_root: &Path) -> Option<String> {

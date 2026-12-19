@@ -298,6 +298,7 @@ pub(super) fn external_endpoint_coverage_summary(
     let public_btc_spv_status = json_pointer_str(btc_spv_evidence, "/status").unwrap_or("missing");
     let public_btc_spv_passed = public_btc_spv_status == "passed";
     let public_btc_spv_external_required = public_btc_spv_status == "external_required";
+    let public_btc_spv_mainnet = json_pointer_str(btc_spv_evidence, "/verification_scope/network_class") == Some("mainnet");
     let fiber_ckb_lifecycle_passed = json_pointer_bool(live_fiber_candidate, "/required_live_checks_passed");
     let fiber_git_provenance_verified = json_pointer_bool(fiber_node_experiments, "/checks/fiber_repo_git_provenance_verified");
     let fiber_node_workflows_passed =
@@ -335,6 +336,8 @@ pub(super) fn external_endpoint_coverage_summary(
             "ckb_profile_lifecycle_passed": btc_ckb_lifecycle_passed,
             "public_spv_evidence_passed": public_btc_spv_passed,
             "public_spv_evidence_status": public_btc_spv_status,
+            "public_spv_evidence_network_class": json_pointer_str(btc_spv_evidence, "/verification_scope/network_class"),
+            "public_spv_chain_inclusion_verified": json_pointer_bool(btc_spv_evidence, "/verification_scope/chain_inclusion_verified"),
             "required_profiles": EXPECTED_BTC_SPV_EVIDENCE_PROFILES,
             "evidence": {
                 "status": public_btc_spv_status,
@@ -342,7 +345,7 @@ pub(super) fn external_endpoint_coverage_summary(
                 "reason": json_pointer_str(btc_spv_evidence, "/reason"),
                 "template": json_pointer_str(btc_spv_evidence, "/template"),
             },
-            "boundary": "CKB live lifecycle evidence only proves the NovaSeal BTC-facing profile transitions and BIP340 intent verification. Production requires public BTC SPV evidence for inclusion, spend validity, and confirmation depth.",
+            "boundary": "CKB live lifecycle evidence only proves the NovaSeal BTC-facing profile transitions and BIP340 intent verification. Production requires public BTC SPV evidence for inclusion, spend validity, and confirmation depth. A passed evidence report recomputes the consistency of the supplied header, branch and heights; chain inclusion stays with the evidence provider, and public testnet evidence settles no production value.",
         },
         "fiber": {
             "status": fiber_status,
@@ -360,7 +363,7 @@ pub(super) fn external_endpoint_coverage_summary(
             "fiber_git_provenance_verified": fiber_git_provenance_verified,
             "fiber_node_workflows_passed": fiber_node_workflows_passed,
         },
-        "production_complete": status == "passed",
-        "boundary": "This is stricter than local stateful CKB acceptance: BTC and Fiber external endpoint evidence is reported explicitly and production fails closed while public BTC SPV evidence is missing.",
+        "production_complete": status == "passed" && public_btc_spv_mainnet,
+        "boundary": "This is stricter than local stateful CKB acceptance: BTC and Fiber external endpoint evidence is reported explicitly and production fails closed while public BTC SPV evidence is missing. Public testnet evidence passes the endpoint check and does not complete production.",
     })
 }

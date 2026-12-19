@@ -20,12 +20,21 @@ pub(super) fn is_public_network(value: &str) -> bool {
     {
         return false;
     }
-    lower == "mainnet"
-        || lower == "testnet"
-        || lower.ends_with("-mainnet")
-        || lower.ends_with("-testnet")
-        || lower.ends_with(" mainnet")
-        || lower.ends_with(" testnet")
+    network_class(Some(trimmed)).is_some()
+}
+
+/// The class a public network name states: `mainnet` or `testnet`. Public
+/// testnet evidence is accepted evidence, but it settles no production value,
+/// so production completeness reads the class instead of only `is_public_network`.
+pub(super) fn network_class(value: Option<&str>) -> Option<&'static str> {
+    let lower = value?.to_ascii_lowercase();
+    if lower == "mainnet" || lower.ends_with("-mainnet") || lower.ends_with(" mainnet") {
+        Some("mainnet")
+    } else if lower == "testnet" || lower.ends_with("-testnet") || lower.ends_with(" testnet") {
+        Some("testnet")
+    } else {
+        None
+    }
 }
 
 pub(super) fn contains_placeholder_token(value: &str) -> bool {
