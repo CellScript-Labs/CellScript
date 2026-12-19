@@ -1,7 +1,8 @@
 use serde_json::{json, Value};
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 const MCP_PROTOCOL_VERSION: &str = "2025-11-25";
 const MAX_DOC_BYTES_PER_FILE: usize = 12_000;
@@ -150,7 +151,7 @@ fn constraints_tool(arguments: Value) -> anyhow::Result<Value> {
     let mut args = vec!["constraints".to_string(), "--json".to_string()];
     push_optional_flag(&mut args, &arguments, "target", "--target");
     push_optional_flag(&mut args, &arguments, "target_profile", "--target-profile");
-    push_positional_input(&mut args, &arguments);
+    push_positional_input(&mut args, &arguments)?;
     run_cellc_vec(args, cwd_from_arguments(&arguments)?, "compile-only")
 }
 
@@ -158,7 +159,7 @@ fn metadata_tool(arguments: Value) -> anyhow::Result<Value> {
     let mut args = vec!["metadata".to_string()];
     push_optional_flag(&mut args, &arguments, "target", "--target");
     push_optional_flag(&mut args, &arguments, "target_profile", "--target-profile");
-    push_positional_input(&mut args, &arguments);
+    push_positional_input(&mut args, &arguments)?;
     run_cellc_vec(args, cwd_from_arguments(&arguments)?, "compile-only")
 }
 
@@ -181,7 +182,7 @@ fn protocol_graph_tool(arguments: Value) -> anyhow::Result<Value> {
     let mut args = vec!["explain".to_string(), "graph".to_string(), "--json".to_string()];
     push_optional_flag(&mut args, &arguments, "target", "--target");
     push_optional_flag(&mut args, &arguments, "target_profile", "--target-profile");
-    push_positional_input(&mut args, &arguments);
+    push_positional_input(&mut args, &arguments)?;
     run_cellc_vec(args, cwd_from_arguments(&arguments)?, "compile-only")
 }
 
@@ -401,28 +402,93 @@ fn string_schema(description: &str) -> Value {
     })
 }
 
+/// Wall-clock budget for one read-only `cellc` analysis. The server answers
+/// one request at a time, so an input that stalls the child would hold every
+/// later request as well.
+const CELLC_ANALYSIS_BUDGET: Duration = Duration::from_secs(120);
+/// Output returned from one analysis. Larger output is cut and reported as
+/// truncated instead of growing the JSON-RPC line without bound.
+const MAX_ANALYSIS_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
+/// How long the output readers may finish after the child has exited.
+const OUTPUT_DRAIN_GRACE: Duration = Duration::from_secs(5);
+
+fn analysis_budget() -> Duration {
+    match std::env::var("CELLSCRIPT_MCP_ANALYSIS_BUDGET_MS").ok().and_then(|value| value.parse::<u64>().ok()) {
+        Some(millis) if (100..=3_600_000).contains(&millis) => Duration::from_millis(millis),
+        _ => CELLC_ANALYSIS_BUDGET,
+    }
+}
+
+/// Reads one child stream to its end, keeping at most
+/// `MAX_ANALYSIS_OUTPUT_BYTES`. The reader keeps draining past the limit so
+/// the child never blocks on a full pipe.
+fn drain<R: Read + Send + 'static>(mut reader: R) -> std::sync::mpsc::Receiver<(Vec<u8>, bool)> {
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let mut kept = Vec::new();
+        let mut discarded = false;
+        let mut buffer = [0_u8; 16 * 1024];
+        loop {
+            let count = match reader.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(count) => count,
+            };
+            let room = MAX_ANALYSIS_OUTPUT_BYTES.saturating_sub(kept.len());
+            kept.extend_from_slice(&buffer[..count.min(room)]);
+            discarded |= count > room;
+        }
+        let _ = sender.send((kept, discarded));
+    });
+    receiver
+}
+
 fn run_cellc_vec(args: Vec<String>, cwd: Option<PathBuf>, evidence_level: &str) -> anyhow::Result<Value> {
+    let budget = analysis_budget();
+    let command_line = ["cellc"].into_iter().chain(args.iter().map(String::as_str)).collect::<Vec<_>>();
     let mut command = Command::new(cellc_path());
     command.args(&args);
     // Advertised tools are read-only analysis: the child must not fetch
     // dependencies over the network or mutate the persistent incremental
     // cache while answering.
     command.env("CELLSCRIPT_OFFLINE", "1");
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
     }
-    let output = command.output()?;
-    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-    let command_line = ["cellc"].into_iter().chain(args.iter().map(String::as_str)).collect::<Vec<_>>();
+    let mut child = command.spawn().map_err(|error| anyhow::anyhow!("failed to start cellc: {error}"))?;
+    let stdout = drain(child.stdout.take().expect("piped stdout"));
+    let stderr = drain(child.stderr.take().expect("piped stderr"));
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|error| anyhow::anyhow!("failed to wait for cellc: {error}"))? {
+            break Some(status);
+        }
+        if started.elapsed() >= budget {
+            // A stalled analysis is stopped, not waited out.
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let (stdout, stdout_cut) = stdout.recv_timeout(OUTPUT_DRAIN_GRACE).unwrap_or_default();
+    let (stderr, stderr_cut) = stderr.recv_timeout(OUTPUT_DRAIN_GRACE).unwrap_or_default();
+    let timed_out = status.is_none();
+    let stderr_text = if timed_out {
+        format!("cellc was stopped after exceeding the {} second analysis budget", budget.as_secs())
+    } else {
+        String::from_utf8_lossy(&stderr).into_owned()
+    };
     Ok(json!({
-        "status": if output.status.success() { "ok" } else { "failed" },
+        "status": if status.as_ref().is_some_and(|status| status.success()) { "ok" } else { "failed" },
         "evidence_level": evidence_level,
         "writes": false,
         "command": command_line,
-        "exit_code": output.status.code(),
-        "stdout": stdout,
-        "stderr": stderr
+        "exit_code": status.as_ref().and_then(|status| status.code()),
+        "timed_out": timed_out,
+        "output_truncated": stdout_cut || stderr_cut,
+        "stdout": String::from_utf8_lossy(&stdout),
+        "stderr": stderr_text
     }))
 }
 
@@ -440,19 +506,52 @@ fn cellc_path() -> PathBuf {
 }
 
 fn cwd_from_arguments(arguments: &Value) -> anyhow::Result<Option<PathBuf>> {
-    Ok(optional_string(arguments, "cwd")?.map(PathBuf::from))
+    let cwd = optional_string(arguments, "cwd")?;
+    confined(cwd.as_deref(), None)?;
+    Ok(cwd.map(PathBuf::from))
 }
 
-fn input_arg(arguments: &Value) -> String {
-    optional_string(arguments, "input").unwrap_or(None).unwrap_or_else(|| ".".to_string())
+fn input_arg(arguments: &Value) -> anyhow::Result<String> {
+    let input = optional_string(arguments, "input")?.unwrap_or_else(|| ".".to_string());
+    confined(Some(&input), optional_string(arguments, "cwd")?.as_deref())?;
+    Ok(input)
+}
+
+/// An operator who sets `CELLSCRIPT_MCP_ROOT` confines the server: `cwd` and
+/// `input` must resolve inside that directory after following symlinks.
+/// Unset, the server reaches whatever its own user already can.
+fn confined(value: Option<&str>, cwd: Option<&str>) -> anyhow::Result<()> {
+    let Some(value) = value else { return Ok(()) };
+    let Ok(root) = std::env::var("CELLSCRIPT_MCP_ROOT") else { return Ok(()) };
+    let root = PathBuf::from(root);
+    let root = root
+        .canonicalize()
+        .map_err(|error| anyhow::anyhow!("CELLSCRIPT_MCP_ROOT '{}' is not a directory: {error}", root.display()))?;
+    let base = match cwd {
+        Some(cwd) => std::env::current_dir()?.join(cwd),
+        None => std::env::current_dir()?,
+    };
+    let candidate = base.join(value);
+    let resolved = candidate
+        .canonicalize()
+        .map_err(|_| anyhow::anyhow!("'{}' does not exist inside the MCP root '{}'", candidate.display(), root.display()))?;
+    if !resolved.starts_with(&root) {
+        return Err(anyhow::anyhow!(
+            "'{}' is outside the MCP root '{}'; start the server with CELLSCRIPT_MCP_ROOT set to a directory that holds it",
+            candidate.display(),
+            root.display()
+        ));
+    }
+    Ok(())
 }
 
 /// Positional inputs cross from MCP JSON into the cellc argv. Terminating
 /// the option surface with `--` keeps an option-shaped `input`/`code` value
 /// from being reinterpreted as a flag (for example an output override).
-fn push_positional_input(args: &mut Vec<String>, arguments: &Value) {
+fn push_positional_input(args: &mut Vec<String>, arguments: &Value) -> anyhow::Result<()> {
     args.push("--".to_string());
-    args.push(input_arg(arguments));
+    args.push(input_arg(arguments)?);
+    Ok(())
 }
 
 fn push_optional_flag(args: &mut Vec<String>, arguments: &Value, key: &str, flag: &str) {

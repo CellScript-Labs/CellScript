@@ -107,6 +107,16 @@ environment `GIT_ALLOW_PROTOCOL` narrows the list and cannot widen it. A
 source that is only reachable another way must be mirrored and served over
 `https`, `ssh` or a local path.
 
+The MCP server bounds each `cellc` analysis. `cellscript-mcp` waited for its
+child without a deadline and returned its whole output, so one stalled
+analysis held the single request loop and every later request. An analysis
+is stopped after 120 seconds, which `CELLSCRIPT_MCP_ANALYSIS_BUDGET_MS`
+tunes from 100 ms to one hour, and reports `timed_out`. Output past 4 MiB is
+cut and reported as `output_truncated`. An operator who sets
+`CELLSCRIPT_MCP_ROOT` confines `cwd` and `input` to that directory once
+symlinks are followed; without it the server reaches what its own user
+already could.
+
 Pure helpers can return [owned payload enums wider than 16 bytes](docs/reports/0.40/FIXED_SUM_RESULTS.md).
 The caller supplies the destination for the full tagged encoding. Rebuild
 the producer and consumer together. The independent checker binds the enum
