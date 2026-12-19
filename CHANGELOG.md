@@ -117,6 +117,12 @@ cut and reported as `output_truncated`. An operator who sets
 symlinks are followed; without it the server reaches what its own user
 already could.
 
+`wait_committed` no longer reports commitment without a block. The CKB
+adapter replaced a missing `block_hash` with the zero hash, so a node
+response that said `committed` and named no block still produced evidence
+that a caller could record. The call now fails and states that the response
+is not commitment evidence.
+
 Pure helpers can return [owned payload enums wider than 16 bytes](docs/reports/0.40/FIXED_SUM_RESULTS.md).
 The caller supplies the destination for the full tagged encoding. Rebuild
 the producer and consumer together. The independent checker binds the enum

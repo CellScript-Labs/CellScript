@@ -2009,22 +2009,10 @@ impl<'a> TransactionSubmitter<'a> {
     }
 
     /// Wait for a transaction to be committed, polling up to `max_attempts` times
-    /// with `delay_ms` between attempts.
+    /// with `delay_ms` between attempts. A node that reports `committed`
+    /// without the block hash has not produced commitment evidence.
     pub fn wait_committed(&self, tx_hash: &H256, max_attempts: u32, delay_ms: u64) -> Result<CommittedEvidence> {
-        for _ in 0..max_attempts {
-            if let Some(response) = self.get_transaction_status(tx_hash)? {
-                let tx_status = response.tx_status;
-                if tx_status.status == Status::Committed {
-                    let block_hash = tx_status.block_hash.unwrap_or_default();
-                    return Ok(CommittedEvidence { tx_hash: tx_hash.clone(), block_hash, status: "committed".to_string() });
-                }
-                if tx_status.status == Status::Rejected {
-                    bail!("transaction {:?} was rejected by the node", tx_hash);
-                }
-            }
-            std::thread::sleep(std::time::Duration::from_millis(delay_ms));
-        }
-        bail!("transaction {:?} was not committed within {} attempts", tx_hash, max_attempts)
+        wait_committed_with(tx_hash, max_attempts, delay_ms, |tx_hash| self.get_transaction_status(tx_hash))
     }
 
     /// Get the tip block number from the node.
@@ -2032,6 +2020,33 @@ impl<'a> TransactionSubmitter<'a> {
         let header = self.client.get_tip_header()?;
         Ok(header.inner.number.value())
     }
+}
+
+fn wait_committed_with(
+    tx_hash: &H256,
+    max_attempts: u32,
+    delay_ms: u64,
+    mut status: impl FnMut(&H256) -> std::result::Result<Option<TransactionWithStatusResponse>, ckb_sdk::RpcError>,
+) -> Result<CommittedEvidence> {
+    for _ in 0..max_attempts {
+        if let Some(response) = status(tx_hash)? {
+            let tx_status = response.tx_status;
+            if tx_status.status == Status::Committed {
+                let block_hash = tx_status.block_hash.ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "node reported transaction {:?} as committed without a block hash; the response is not commitment evidence",
+                        tx_hash
+                    )
+                })?;
+                return Ok(CommittedEvidence { tx_hash: tx_hash.clone(), block_hash, status: "committed".to_string() });
+            }
+            if tx_status.status == Status::Rejected {
+                bail!("transaction {:?} was rejected by the node", tx_hash);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+    }
+    bail!("transaction {:?} was not committed within {} attempts", tx_hash, max_attempts)
 }
 
 /// Evidence that a transaction has been committed on-chain.
@@ -2776,6 +2791,40 @@ mod tests {
         assert!(observe(Some(ResponseFormat::hex(Bytes::from_static(b"short"))), committed.clone()).is_err());
         assert!(observe(None, committed).is_err());
         assert!(observe(None, TxStatus::pending()).unwrap().is_none());
+    }
+
+    #[test]
+    fn commitment_evidence_requires_the_block_hash() {
+        use ckb_jsonrpc_types::TxStatus;
+        let tx_hash = H256::from([7u8; 32]);
+        let block_hash = H256::from([9u8; 32]);
+        let reply = |tx_status: TxStatus| {
+            Some(TransactionWithStatusResponse {
+                transaction: None,
+                tx_status,
+                cycles: None,
+                time_added_to_pool: None,
+                fee: None,
+                min_replace_fee: None,
+            })
+        };
+        let evidence =
+            wait_committed_with(&tx_hash, 3, 0, |_| Ok(reply(TxStatus::committed(12u64.into(), block_hash.clone(), 3u32.into()))))
+                .unwrap();
+        assert_eq!(evidence.tx_hash, tx_hash);
+        assert_eq!(evidence.block_hash, block_hash);
+        assert_eq!(evidence.status, "committed");
+
+        let mut headless = TxStatus::committed(12u64.into(), block_hash.clone(), 3u32.into());
+        headless.block_hash = None;
+        let error = wait_committed_with(&tx_hash, 3, 0, |_| Ok(reply(headless.clone()))).unwrap_err().to_string();
+        assert!(error.contains("without a block hash"), "{error}");
+
+        let rejected =
+            wait_committed_with(&tx_hash, 3, 0, |_| Ok(reply(TxStatus::rejected("duplicate".into())))).unwrap_err().to_string();
+        assert!(rejected.contains("was rejected by the node"), "{rejected}");
+        let pending = wait_committed_with(&tx_hash, 2, 0, |_| Ok(reply(TxStatus::pending()))).unwrap_err().to_string();
+        assert!(pending.contains("was not committed within 2 attempts"), "{pending}");
     }
 
     #[test]
