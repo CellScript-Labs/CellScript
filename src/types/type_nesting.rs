@@ -208,9 +208,11 @@ fn exceedance(roots: &[String], mut children: impl FnMut(&str) -> Vec<String>, l
             visit_sum = visit_sum.saturating_add(visits[target]);
         }
         let size = components[component].len();
-        reach[component] = size + best;
-        paths[component] = (size as u64).saturating_mul(1 + path_sum);
-        visits[component] = (size as u64).saturating_mul(1 + visit_sum);
+        // Saturating throughout: a dense graph drives these past `u64`, and a
+        // wrapped sum would read as a small graph and admit the walks.
+        reach[component] = size.saturating_add(best);
+        paths[component] = (size as u64).saturating_mul(path_sum.saturating_add(1));
+        visits[component] = (size as u64).saturating_mul(visit_sum.saturating_add(1));
         if reach[component] > reach[deepest] {
             deepest = component;
         }
@@ -239,6 +241,16 @@ fn exceedance(roots: &[String], mut children: impl FnMut(&str) -> Vec<String>, l
         return Ok(Some(Excess::Steps(total)));
     }
     Ok(None)
+}
+
+/// A saturated total is reported as a lower bound, never as the exact number
+/// `u64::MAX`.
+fn counted(total: u64) -> String {
+    if total == u64::MAX {
+        format!("more than {}", u64::MAX - 1)
+    } else {
+        total.to_string()
+    }
 }
 
 fn named_references(ty: &Type, references: &mut Vec<String>) {
@@ -364,16 +376,18 @@ impl TypeChecker<'_> {
             }
             Excess::Paths { count, start } => (
                 format!(
-                    "type references exceed the compiler limit of {MAX_NAMED_TYPE_PATHS} nested paths from one record: '{}' has {count}; \
+                    "type references exceed the compiler limit of {MAX_NAMED_TYPE_PATHS} nested paths from one record: '{}' has {}; \
                      let fewer records share the same nested records by value",
-                    display(module, &start)
+                    display(module, &start),
+                    counted(count)
                 ),
                 start,
             ),
             Excess::Steps(total) => (
                 format!(
-                    "type references exceed the compiler limit of {MAX_NESTED_RECORD_STEPS} nested record steps in one module: {total}; \
-                     declare fewer or shallower nested record types"
+                    "type references exceed the compiler limit of {MAX_NESTED_RECORD_STEPS} nested record steps in one module: {}; \
+                     declare fewer or shallower nested record types",
+                    counted(total)
                 ),
                 String::new(),
             ),
@@ -536,6 +550,45 @@ mod tests {
         assert!(start.starts_with("0_"));
     }
 
+    /// A graph dense enough to drive the path count past `u64` is still the
+    /// wide one. The count used to be formed as `1 + sum`, which overflowed
+    /// once the sum saturated and then read as a graph without excess.
+    #[test]
+    fn a_saturated_path_count_is_still_an_excess() {
+        let (roots, edges) = layered_graph(20, 20);
+        let Excess::Paths { count, start } =
+            exceedance(&roots, edges, limits(100, 8_192, u64::MAX)).expect("bounded graph").expect("the layered graph is too wide")
+        else {
+            panic!("a saturated path count must exceed the path budget");
+        };
+        assert_eq!(count, u64::MAX);
+        // The record named is the first one past the count, found from the
+        // leaves up: layer 4 here, with 21 to the 15th paths.
+        assert!(start.starts_with("4_"), "{start}");
+        // The visit total saturates with it and still exceeds the step budget.
+        let (roots, edges) = layered_graph(20, 20);
+        assert!(matches!(
+            exceedance(&roots, edges, limits(100, u64::MAX, 25_000)).expect("bounded graph"),
+            Some(Excess::Steps(u64::MAX))
+        ));
+    }
+
+    /// Roots and edges of records in layers, each holding every record of the
+    /// next layer.
+    fn layered_graph(layers: usize, width: usize) -> (Vec<String>, impl Fn(&str) -> Vec<String>) {
+        let roots = (0..width).map(|member| format!("0_{member}")).collect::<Vec<_>>();
+        let edges = move |name: &str| {
+            let (layer, _) = name.split_once('_').expect("layer_member");
+            let layer = number(layer);
+            if layer + 1 < layers {
+                (0..width).map(|next| format!("{}_{}", layer + 1, next)).collect()
+            } else {
+                Vec::new()
+            }
+        };
+        (roots, edges)
+    }
+
     #[test]
     fn many_deep_chains_are_bounded_by_steps() {
         // A walk from a record visits one node per level below it, so one
@@ -615,6 +668,28 @@ mod tests {
     #[test]
     fn a_module_within_the_walk_budget_compiles_unchanged() {
         crate::compile(&widely_named_diamond(), crate::CompileOptions::default()).expect("the walks stay within the budget");
+    }
+
+    /// The same layered graph as a module: the audit refuses it before any
+    /// walk, with a count that says it stopped counting.
+    #[test]
+    fn compiling_rejects_a_layered_module_whose_path_count_saturates() {
+        let mut source = String::from("module layered;\n\n");
+        for member in 0..20 {
+            source.push_str(&format!("pub struct N0_{member} {{ v: u64 }}\n"));
+        }
+        for layer in 1..20 {
+            for member in 0..20 {
+                let fields = (0..20).map(|next| format!("f{next}: N{}_{}", layer - 1, next)).collect::<Vec<_>>().join(", ");
+                source.push_str(&format!("pub struct N{layer}_{member} {{ {fields} }}\n"));
+            }
+        }
+        source.push_str("pub fn f(value: N0_0) -> u64 {\n    return 0;\n}\n");
+        let error = crate::compile(&source, crate::CompileOptions::default()).expect_err("the layered graph exceeds the path limit");
+        assert!(
+            error.message.contains("nested paths from one record: 'N15_0' has more than 18446744073709551614; let fewer records"),
+            "{error}"
+        );
     }
 
     #[test]

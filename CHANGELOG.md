@@ -19,7 +19,9 @@ and call site share a budget of 2000000 steps per module compile. Each limit
 produces one diagnostic that names the record and the limit. Nominal identity
 resolution indexes a module's declarations once, so a module with thousands
 of records compiles in time linear in its size. Sources within the limits
-compile to unchanged artifacts.
+compile to unchanged artifacts. The audit's own counts saturate: a graph with
+more paths or visits than a `u64` holds is reported as over the limit instead
+of wrapping past it.
 
 The simulator no longer passes a requirement the VM would fail. Division by
 zero and a shift by the width of its value exit with the VM's runtime errors,
