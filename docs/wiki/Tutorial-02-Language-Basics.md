@@ -118,6 +118,10 @@ Hash
 Use fixed-size byte arrays when a value must live in a predictable persistent
 schema or CKB data layout.
 
+`isize` is reserved. A source that names it in a parameter, a return value, a
+field, a binding or a cast is rejected with a diagnostic that names `i32` or
+`u64` instead.
+
 ### String and byte-string escapes
 
 Ordinary strings may use single or double quotes. Both forms accept the same

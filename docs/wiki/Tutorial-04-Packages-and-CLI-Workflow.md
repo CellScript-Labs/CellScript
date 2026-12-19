@@ -381,6 +381,10 @@ Pass a `.cell` path to format just that source. Pass a package directory or
 its `Cell.toml` to select the package's own sources. `--check` uses the same
 selection when reporting which files would change.
 
+Each rewrite is staged in a temporary the formatter creates beside the file
+and renamed over it. The formatter removes only a file it created: a leftover
+`.cellscript-fmt-*.tmp` is left alone and the next name is used.
+
 Generate package docs:
 
 ```bash
@@ -526,6 +530,17 @@ development, but `cellc lock`/`update` immediately normalizes it to a full
 40-hex commit and immutable cache. A later branch movement does not affect
 builds until the next explicit repin.
 
+Git sources are cloned over `https`, `ssh` or a local `file` path only. An
+environment `GIT_ALLOW_PROTOCOL` can narrow that list and cannot widen it; a
+source reachable only another way has to be mirrored first.
+
+A package that arrives from a Registry or a git source may declare a `path`
+dependency only when it resolves inside the package's own directory. Your
+root manifest, and the packages you selected by path, keep naming local paths
+anywhere. The rule keeps a downloaded manifest from pulling another package on
+your machine into the build, and matches the one that keeps executable
+resolvers a root authority.
+
 Remove it:
 
 ```bash
@@ -535,6 +550,12 @@ cellc remove my_lib
 `add`, `install`, and normal dependency removal refresh the lockfile so direct
 and transitive local path dependencies stay consistent. `update` instead emits
 a plan unless `--apply-plan` names a reviewed receipt.
+
+`Cell.toml`, `Cell.lock`, `Deployed.toml` and `registry.json` are written in
+one step: the new content goes to a temporary beside the file and is renamed
+over it, so a reader sees either the previous file or the complete new one.
+They are read as regular files under a cap: 1 MiB for a manifest, 4 MiB for a
+lockfile or a deployment record.
 
 `Cell.lock` v5 is a graph rather than a flat list. It declares the
 `single-package-coordinate-v1` resolver model and binds the exact root
@@ -723,6 +744,12 @@ authorises a wallet-rooted delegated key, and resumes the publish after the
 Registry returns the matching key ID. `--no-open` supports remote terminals.
 Later `cellc publish` calls use the active scoped key.
 
+The authorisation page has to be served from the Registry API's own host, a
+subdomain of it or one of its parent domains, and `cellc` does not open a page
+on any other host. [Tutorial 12](https://github.com/CellScript-Labs/CellScript/wiki/Tutorial-12-Phase1-Registry-End-to-End)
+shows the session end to end. Every Registry JSON answer is read under a 2 MiB
+cap.
+
 For CI, recovery, or an external-wallet handoff, `cellc auth capability create
 --principal-type <joyid_ckb|ckb_secp256k1> --principal-id <principal_id>` creates
 the wallet payload; submit the wallet signature and claim the namespace before
@@ -752,6 +779,11 @@ redirects are disabled. DNS and HTTP each have a 30-second timeout. Plain HTTP
 is allowed only for loopback destinations with an explicitly selected loopback
 Registry; selecting a private-network Registry is not a private-download
 exemption. Registry API transport keeps its existing behavior.
+
+Locked and public Registry source snapshots take the same admission. A
+snapshot whose digest differs from the locked or published one is discarded,
+and the message names the expected digest and the next action, not the bytes
+that arrived.
 
 For LS-IDL Lock Scripts, `cellc artifact ls-idl validate|bind|bundle` prepares
 the byte-exact interface contract and `fetch` resolves it by chain-verified

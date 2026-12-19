@@ -168,6 +168,13 @@ The default tool set is read-only:
 The server does not expose signing, publish, deployment submission, registry
 mutation, or editor/shell configuration mutation by default.
 
+Each analysis is bounded. `cellscript-mcp` stops a `cellc` run after 120
+seconds and reports `timed_out`; `CELLSCRIPT_MCP_ANALYSIS_BUDGET_MS` tunes
+that from 100 ms to one hour. Output past 4 MiB is cut and reported as
+`output_truncated`. An operator who sets `CELLSCRIPT_MCP_ROOT` confines the
+`cwd` and `input` arguments to that directory once symlinks are followed;
+without it the server reaches what its own user already could.
+
 ## CellScript Programming Skills
 
 The 0.21 repository also ships six read-oriented programming skills under

@@ -916,6 +916,15 @@ separate: profile docs must still name any required CellDep attestation,
 external BIP340 TCB review, public BTC SPV/indexer report, or RWA legal/registry
 review.
 
+Every `cellscript-tools` command that hashes NovaSeal sources first requires a
+checkout at the revision in `scripts/novaseal_pin.json`, with that repository
+as its origin and no change to the tree apart from ignored build outputs and
+the generated evidence under `proofs/`. The verifier pinning check, the BIP340
+TCB review and `cellc certify` hash the same set: every regular file of the
+three verifier crates. A passed public BTC SPV report states what it recomputed
+and that best-chain inclusion stays with the evidence provider, so testnet
+evidence passes without completing production.
+
 The production gate compiles the seven production checked-in top-level example
 contracts directly: token, NFT, timelock, multisig, vesting, AMM pool, and
 launch. Those files are the single canonical production business source and the

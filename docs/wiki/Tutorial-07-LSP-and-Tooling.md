@@ -53,6 +53,9 @@ contract:
 - code actions for lowering diagnostics;
 - incremental document sync using LSP UTF-16 positions.
 
+A selection range outside every item is the whole line, up to the line's
+real UTF-16 length.
+
 Run the server over stdio:
 
 ```bash
@@ -262,6 +265,10 @@ cellc gen-builder . --target typescript --output target/cellscript-builder/types
 npm --prefix target/cellscript-builder/typescript install --ignore-scripts
 npm --prefix target/cellscript-builder/typescript test
 ```
+
+`cellc registry verify --live` contacts the CKB RPC over HTTPS, or `http` for
+a loopback development node, without redirects, with a deadline and a
+response size cap.
 
 This loop gives fast feedback first, then more formal evidence as the contract
 gets closer to review.

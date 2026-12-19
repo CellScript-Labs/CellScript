@@ -137,6 +137,12 @@ A successful checker result is not proof that arbitrary source is equivalent
 to arbitrary RISC-V. It is also not RPC admission, deployment, commitment, or
 confirmation evidence.
 
+Its budgets are explicit, among them a fixed-width type spelling of at most 32
+nested brackets and 4096 items. An entry that needs the explicit parameter
+ABI is lowered to a fixed startup stub that exits with
+`entry-witness-abi-invalid` (25); the checker admits exactly those two
+instruction words and nothing that exits any other way.
+
 ## Add an Executable Scenario
 
 Place a `*.scenario.json` file under the package's `tests/` directory. The v1
@@ -198,6 +204,14 @@ The simulator is deterministic development feedback and is labelled
 `authoritative-runtime`. `cellc test` cannot report executed success without a
 backend and an executable scenario; `--no-run` is the explicit compile-only
 escape hatch.
+
+The simulator follows the VM where it used to be more forgiving. Division by
+zero and a shift by the width of the value exit with the VM's runtime errors,
+unsigned arithmetic wraps to the width its operands state, and an overflow of
+`u128` exits. A traced value such as a created Cell is not counted as true: a
+condition or an operation that needs one reports `unsupported`. Two
+scenarios in the executable-test documentation hold the same exit on both
+backends.
 
 The v1 runner validates multi-step live-Cell bookkeeping: consumed names become
 dead, declared outputs become live, and `prior_output` must name a Cell consumed

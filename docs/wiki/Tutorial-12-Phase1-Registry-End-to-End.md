@@ -29,6 +29,13 @@ to the polling CLI for 24 hours so an approval committed near the deadline can
 be recovered. A local polling timeout preserves the pending key unless the
 Registry confirms cancellation or pending-session expiry.
 
+The authorisation page has to be served from the Registry API's own host, a
+subdomain of it or one of its parent domains: the deployed layout is
+`api.registry.cellscript.dev` for the API and `cellscript.dev` for the page.
+`cellc` refuses a page on any other host and does not open it, so a Registry
+cannot send the wallet authorisation elsewhere. Every Registry JSON answer
+is read under a 2 MiB cap.
+
 The production site has no network selector and accepts mainnet evidence only.
 Pudge testing uses `https://testnet.registry.cellscript.dev/registry`, with a
 different API origin, database, object store, signing identity, wallet state,
