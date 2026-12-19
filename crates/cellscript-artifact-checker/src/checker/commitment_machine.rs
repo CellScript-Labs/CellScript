@@ -425,7 +425,22 @@ pub(super) fn validate_one_commitment_commit_machine_contract(
     Ok(())
 }
 
+/// Brackets one type spelling may nest and items one width query may visit.
+/// The other fixed-layout traversals stop at the same bounds.
+const TYPE_WIDTH_MAX_DEPTH: usize = 32;
+const TYPE_WIDTH_MAX_VISITS: usize = 4096;
+
+/// Width of a fixed value type, spelled as the typed record spells it. A
+/// spelling beyond the bounds has no width: the compiler admits none.
 pub(crate) fn committed_state_type_width(ty: &str, types: &[TypedSemanticType]) -> Option<u64> {
+    committed_state_type_width_within(ty, types, 0, &mut 0)
+}
+
+fn committed_state_type_width_within(ty: &str, types: &[TypedSemanticType], depth: usize, visits: &mut usize) -> Option<u64> {
+    *visits += 1;
+    if depth > TYPE_WIDTH_MAX_DEPTH || *visits > TYPE_WIDTH_MAX_VISITS {
+        return None;
+    }
     let ty = canonical_abi_type(ty);
     let primitive = match ty.as_str() {
         "unit" => Some(0),
@@ -445,13 +460,13 @@ pub(crate) fn committed_state_type_width(ty: &str, types: &[TypedSemanticType]) 
     }
     if let Some(body) = ty.strip_prefix('[').and_then(|value| value.strip_suffix(']')) {
         let (element, length) = split_top_level_once(body, ';')?;
-        return committed_state_type_width(element, types)?.checked_mul(length.parse::<u64>().ok()?);
+        return committed_state_type_width_within(element, types, depth + 1, visits)?.checked_mul(length.parse::<u64>().ok()?);
     }
     if let Some(body) = ty.strip_prefix('(').and_then(|value| value.strip_suffix(')')) {
         return split_top_level(body, ',')
             .into_iter()
             .filter(|item| !item.is_empty())
-            .try_fold(0u64, |total, item| total.checked_add(committed_state_type_width(item, types)?));
+            .try_fold(0u64, |total, item| total.checked_add(committed_state_type_width_within(item, types, depth + 1, visits)?));
     }
     None
 }

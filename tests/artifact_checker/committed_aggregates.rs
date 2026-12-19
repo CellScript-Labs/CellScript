@@ -373,3 +373,19 @@ fn authenticated_array_copy_cannot_substitute_digest_bytes_for_the_opening() {
         std::fs::write(output.join("main.elf.sourcemap.json"), canonical_bytes(&changed.source_map).unwrap()).unwrap();
     }
 }
+
+#[test]
+fn a_type_spelling_beyond_the_nesting_bound_is_rejected_without_being_followed() {
+    let valid = Fixture::new();
+    valid.check().unwrap();
+    // The compiler admits 31 nested type brackets. A record that claims more
+    // is rejected before any layout traversal, and one deep enough to exhaust
+    // the host stack is rejected the same way instead of being followed.
+    for depth in [33usize, 200_000] {
+        let mut changed = valid.clone();
+        let entry = changed.record.typed_semantics.entries.iter_mut().find(|entry| entry.id == "action:main").unwrap();
+        entry.params[0].ty = format!("{}u64{}", "(".repeat(depth), ")".repeat(depth));
+        changed.rebind_layered_identities();
+        assert_eq!(changed.check(), Err(CheckerRejectionCode::V2419TypedSemanticsInvalid), "a parameter type {depth} brackets deep");
+    }
+}

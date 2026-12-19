@@ -35,6 +35,13 @@ as a large positive one. A source that names `isize` in a parameter, return,
 field, binding or cast is now rejected with a diagnostic that names `i32`
 or `u64` instead. No bundled source used it.
 
+The independent checker follows a fixed-width type spelling through at most
+32 nested brackets and 4096 items. `committed_state_type_width` recursed
+without a bound, so a metadata type string nested 200 thousand brackets deep
+aborted the checker process. The compiler admits 31 nested brackets; the
+other layout traversals already stopped at the same
+[bounds](docs/CELLSCRIPT_VERIFIED_ARTIFACT_BOUNDARY.md#default-budgets).
+
 Pure helpers can return [owned payload enums wider than 16 bytes](docs/reports/0.40/FIXED_SUM_RESULTS.md).
 The caller supplies the destination for the full tagged encoding. Rebuild
 the producer and consumer together. The independent checker binds the enum

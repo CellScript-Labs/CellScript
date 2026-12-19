@@ -2453,6 +2453,23 @@ mod tests {
     }
 
     #[test]
+    fn committed_state_width_stops_at_its_nesting_and_work_bounds() {
+        let layouts = [TypedSemanticType { name: "State".to_string(), encoded_size: Some(19), ..TypedSemanticType::default() }];
+        let nested = |depth: usize| format!("{}u64{}", "(".repeat(depth), ")".repeat(depth));
+        // A spelling deep enough to exhaust the host stack is only rejected.
+        assert_eq!(committed_state_type_width(&nested(200_000), &layouts), None);
+        // Thirty-two brackets deep is a fixed u64; one more has no width.
+        assert_eq!(committed_state_type_width(&nested(32), &layouts), Some(8));
+        assert_eq!(committed_state_type_width(&nested(33), &layouts), None);
+        // A wide tuple exhausts the visit bound without nesting.
+        let tuple = |items: usize| format!("({})", vec!["u8"; items].join(","));
+        assert_eq!(committed_state_type_width(&tuple(4095), &layouts), Some(4095));
+        assert_eq!(committed_state_type_width(&tuple(4096), &layouts), None);
+        // A spelling deep enough to exhaust the host stack is only rejected.
+        assert_eq!(committed_state_type_width(&nested(200_000), &layouts), None);
+    }
+
+    #[test]
     fn script_projection_moves_accept_only_closed_cell_views_and_internal_references() {
         for source in ["InputView<Token>", "OutputView<Token>", "CellDepView", "SourceView"] {
             assert!(script_view_retyping_move(source, "__ckb_lock_script_ref"));

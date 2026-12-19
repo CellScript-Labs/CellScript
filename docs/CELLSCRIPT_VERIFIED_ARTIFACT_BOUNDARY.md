@@ -530,7 +530,9 @@ apply a stricter compatible policy.
 The lowering-record byte ceiling also applies independently to metadata.
 Native verification commands enforce the ceilings as they read the files.
 The assembly-only verification path has a separate 64 MiB artifact ceiling
-for text output.
+for text output. A fixed-width type spelling is followed through at most 32
+nested brackets and 4096 items. The compiler admits 31 nested brackets, so a
+spelling beyond the bounds has no fixed width instead of being recursed into.
 
 Budget exhaustion is `V2400`. Input-derived counts are checked before graph
 traversal, diagnostic text is bounded, and invalid input must return an error
