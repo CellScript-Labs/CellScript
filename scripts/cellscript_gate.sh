@@ -716,6 +716,9 @@ run_commit_gate() {
         run cargo fmt --manifest-path "$manifest" --check
         if [[ "$manifest" == crates/cellscript-wasm/Cargo.toml ]]; then
             run cargo check --locked --manifest-path "$manifest" --all-targets --features wasm
+        elif [[ "$manifest" == contracts/zk-transition-verifier/Cargo.toml ]]; then
+            # The zk child is a no_std RISC-V binary and has no host build.
+            run cargo check --locked --manifest-path "$manifest" --bins --target riscv64imac-unknown-none-elf
         else
             run cargo check --locked --manifest-path "$manifest" --all-targets
         fi

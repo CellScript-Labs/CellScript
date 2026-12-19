@@ -215,17 +215,30 @@ client and example receive the same compatible updates; each was compiled,
 and both verifiers and the measure tool were tested against their new
 lockfiles. `cargo audit` reports no vulnerability in any of them.
 
-Three places are left as they are. `contracts/registry-type-script` keeps
-`serde_json` 1.0.151, and `contracts/zk-transition-verifier` keeps
-`ark-crypto-primitives` 0.5.0, because both are on-chain artifacts: the
-Registry API pins the Type Script's canonical ELF hash, and the zk counter
-package binds the transition verifier's data hash. Moving either is a
-canonical rebuild and a deployment update, not a lockfile edit. The zk crates
-keep `tracing-subscriber` 0.2, which arrives through `ark-relations` 0.5 and
-leaves only with an arkworks major upgrade. `paste`, `rand` 0.7, `faster-hex`,
-`lru`, `memmap2` and `proc-macro-error` arrive through the pinned `ckb-vm`
-and `ckb-sdk` releases and are unsound or unmaintained warnings, not
-vulnerabilities.
+The two on-chain lockfiles are updated without moving the Registry Type
+Script. In `contracts/registry-type-script`, `serde_json` and the other
+updated crates reach the lockfile only through the host-side `ckb-testtool`;
+the canonical rebuild from the updated lockfile is byte-identical to the
+tracked artifact, so its data hash is unchanged. In
+`contracts/zk-transition-verifier`, `ark-crypto-primitives` 0.5.0 was both
+advised and yanked, and the lockfile now takes 0.5.1. That crate is in the
+child's RISC-V build, so the zk child ELF changes. The counter package binds
+the child's data hash through the scheduler, node and reproducibility
+evidence it generates, none of which is tracked: regenerate that evidence and
+redeploy the child before the next admission run. The host harness and the
+parent-child scheduler test pass against the rebuilt child. The commit gate
+now checks this `no_std` child for its RISC-V target instead of a host build
+it does not have.
+
+Two groups stay, and the reason is upstream in both. `tracing-subscriber` 0.2
+arrives through the `std` feature of arkworks 0.5, which the host provers
+need; arkworks 0.6 no longer has the `r1cs` module the circuits are written
+against, and the on-chain zk child is verified by third-party `verifier-core`
+at a revision that stays on arkworks 0.5. `paste`, `rand` 0.7, `faster-hex`,
+`lru`, `memmap2` and `proc-macro-error` arrive through `ckb-vm` and `ckb-sdk`,
+whose newest releases still require them (`ckb-vm` 0.24.15, `ckb-sdk-rust`
+v5.1.0, `ckb-script` 1.2.1, `ckb-chain-spec` 1.1.3). They are unsound or
+unmaintained warnings, not vulnerabilities.
 
 Pure helpers can return [owned payload enums wider than 16 bytes](docs/reports/0.40/FIXED_SUM_RESULTS.md).
 The caller supplies the destination for the full tagged encoding. Rebuild
