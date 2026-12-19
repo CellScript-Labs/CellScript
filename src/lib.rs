@@ -44,6 +44,7 @@ mod source_loading;
 mod source_provenance;
 mod template_metadata;
 mod transaction_requirements;
+mod type_walk;
 mod verifier_obligations;
 mod wire;
 
@@ -2904,7 +2905,22 @@ pub fn compile_metadata_with_diagnostics(
     CompileMetadataDiagnosticReport { metadata: Some(metadata), diagnostics }
 }
 
+/// Every phase walks named types, so one budget covers the whole report.
 pub fn compile_sources_metadata_with_diagnostics(
+    sources: &[InMemorySource],
+    entry_path: &str,
+    edition: CellScriptEdition,
+    target: Option<String>,
+) -> CompileMetadataDiagnosticReport {
+    let budget = type_walk::Scope::start(type_walk::MAX_TYPE_WALK_STEPS);
+    let report = compile_sources_metadata_within_budget(sources, entry_path, edition, target);
+    if budget.refused() {
+        return CompileMetadataDiagnosticReport { metadata: None, diagnostics: vec![type_walk::refusal()] };
+    }
+    report
+}
+
+fn compile_sources_metadata_within_budget(
     sources: &[InMemorySource],
     entry_path: &str,
     edition: CellScriptEdition,

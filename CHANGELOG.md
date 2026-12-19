@@ -10,6 +10,17 @@ select additional checks on the same grammar. Rebuild all packages and
 artifact sidecars together for metadata 82, typed semantics v19 and
 capability registry and entailment v2. The [build plan](docs/CELLSCRIPT_PACKAGE_INSPECTION.md) uses schema v3.
 
+Security audit of the `0.40` compiler changes: deep or densely shared records
+no longer crash or stall the compiler. A record reference graph is rejected
+before the first recursive walk when a chain exceeds 64 records, one record
+has more than 8192 downward reference paths or a module declares more than
+25000 reference steps; the walks that every phase restarts from each signature
+and call site share a budget of 2000000 steps per module compile. Each limit
+produces one diagnostic that names the record and the limit. Nominal identity
+resolution indexes a module's declarations once, so a module with thousands
+of records compiles in time linear in its size. Sources within the limits
+compile to unchanged artifacts.
+
 Pure helpers can return [owned payload enums wider than 16 bytes](docs/reports/0.40/FIXED_SUM_RESULTS.md).
 The caller supplies the destination for the full tagged encoding. Rebuild
 the producer and consumer together. The independent checker binds the enum

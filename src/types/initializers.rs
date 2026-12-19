@@ -91,7 +91,13 @@ impl TypeChecker<'_> {
             | Type::Address
             | Type::Hash => true,
             Type::Array(item, count) => **item == Type::U8 && *count > 0,
-            Type::Named(name) if self.resolve_resource_policy(name).is_none() => {
+            Type::Named(name) => {
+                if !crate::type_walk::step() {
+                    return false;
+                }
+                if self.resolve_resource_policy(name).is_some() {
+                    return false;
+                }
                 if let Some(variants) = self.resolve_enum_variant_fields(name) {
                     return variants.values().all(Vec::is_empty);
                 }

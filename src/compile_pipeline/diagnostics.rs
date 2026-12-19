@@ -38,8 +38,24 @@ pub(crate) fn compile_file_metadata_with_diagnostics(
 }
 
 /// The caller owns discovery and source-record acquisition. Compiler phases
-/// consume the prepared graph without reading source bytes again.
+/// consume the prepared graph without reading source bytes again. Every phase
+/// walks named types, so one budget covers them all.
 pub(crate) fn compile_loaded_metadata_with_diagnostics(
+    project: &LoadedProject,
+    options: &CompileOptions,
+    manifest: Option<&PackageManifest>,
+    artifact_name: Option<&str>,
+    source_units: impl FnOnce(&LoadedProject) -> Result<Vec<SourceUnitMetadata>>,
+) -> CompileMetadataDiagnosticReport {
+    let budget = crate::type_walk::Scope::start(crate::type_walk::MAX_TYPE_WALK_STEPS);
+    let report = compile_loaded_metadata_within_budget(project, options, manifest, artifact_name, source_units);
+    if budget.refused() {
+        return CompileMetadataDiagnosticReport { metadata: None, diagnostics: vec![crate::type_walk::refusal()] };
+    }
+    report
+}
+
+fn compile_loaded_metadata_within_budget(
     project: &LoadedProject,
     options: &CompileOptions,
     manifest: Option<&PackageManifest>,

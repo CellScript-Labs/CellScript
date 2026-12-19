@@ -565,7 +565,13 @@ impl TypeChecker<'_> {
             Type::Tuple(items) => items.iter().all(|item| self.bounded_list_element_is_fixed_width(item, visiting)),
             Type::Named(name) => {
                 let base = name.as_str();
-                if matches!(base, "String" | "Vec" | "BoundedList" | "BoundedCellSet") || !visiting.insert(base.to_string()) {
+                if matches!(base, "String" | "Vec" | "BoundedList" | "BoundedCellSet") {
+                    return false;
+                }
+                if !crate::type_walk::step() {
+                    return false;
+                }
+                if !visiting.insert(base.to_string()) {
                     return false;
                 }
                 let fixed = if self.resolve_enum_variant_fields(base).is_some() {

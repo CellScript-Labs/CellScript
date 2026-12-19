@@ -1869,7 +1869,18 @@ impl<'scope> IrGenerator<'scope> {
         Ok(ir)
     }
 
-    pub(crate) fn lower_diagnostics(mut self, ast: &Module) -> std::result::Result<IrModule, Vec<CompileError>> {
+    /// Lowering walks named types again from every field and call site, so it
+    /// runs inside the walk budget and rejects a module whose walk was refused.
+    pub(crate) fn lower_diagnostics(self, ast: &Module) -> std::result::Result<IrModule, Vec<CompileError>> {
+        let budget = crate::type_walk::Scope::start(crate::type_walk::MAX_TYPE_WALK_STEPS);
+        let lowered = self.lower_diagnostics_within_budget(ast);
+        if budget.refused() {
+            return Err(vec![crate::type_walk::refusal()]);
+        }
+        lowered
+    }
+
+    fn lower_diagnostics_within_budget(mut self, ast: &Module) -> std::result::Result<IrModule, Vec<CompileError>> {
         for (name, identity) in crate::resolve::nominal_identities(ast, None) {
             self.module.nominal_identities.entry(name).or_insert(identity);
         }

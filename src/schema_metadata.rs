@@ -650,6 +650,9 @@ pub(super) fn ir_type_encoded_size(
         }),
         ir::IrType::Unit => Some(0),
         ir::IrType::Named(name) => {
+            if !crate::type_walk::step() {
+                return None;
+            }
             if !visiting.insert(name.clone()) {
                 return None;
             }

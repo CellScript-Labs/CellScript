@@ -33,6 +33,7 @@ mod spawn_ipc;
 mod statement_checks;
 mod transaction_views;
 mod type_containment;
+mod type_nesting;
 mod type_validation;
 pub(crate) use interface_roles::validate_source_open_handle_roles;
 use interface_roles::OpenHandleRoleContext;
@@ -623,7 +624,19 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
+    /// The walks that follow named types are budgeted for the whole module.
+    /// A refused walk leaves later checks incomplete, so it is the only
+    /// diagnostic reported.
     pub fn check_module_diagnostics(&mut self, module: &Module) -> Vec<CompileError> {
+        let budget = crate::type_walk::Scope::start(crate::type_walk::MAX_TYPE_WALK_STEPS);
+        let diagnostics = self.check_module_diagnostics_within_budget(module);
+        if budget.refused() {
+            return vec![crate::type_walk::refusal()];
+        }
+        diagnostics
+    }
+
+    fn check_module_diagnostics_within_budget(&mut self, module: &Module) -> Vec<CompileError> {
         let mut diagnostics = Vec::new();
         // Reject ambiguous representation labels before collecting fields or
         // inferring builtin properties, including unused generic templates.
@@ -644,6 +657,11 @@ impl<'a> TypeChecker<'a> {
         }
         if !diagnostics.is_empty() {
             return diagnostics;
+        }
+        // Later walks follow record references recursively. Bound them before
+        // the first one runs.
+        if let Err(error) = self.check_named_type_nesting(module) {
+            return vec![error];
         }
         self.nominal_identities = crate::resolve::nominal_identities(module, self.resolver);
         self.nested_descriptions = Default::default();

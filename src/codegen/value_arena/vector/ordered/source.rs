@@ -28,6 +28,9 @@ impl CodeGenerator {
             return fixed_byte_width(ty, type_static_length(ty)).filter(|width| (1..=64).contains(width));
         }
         let IrType::Named(name) = ty else { unreachable!() };
+        if !crate::type_walk::step() {
+            return None;
+        }
         if self.cell_type_names.contains(name)
             || self.enum_layouts.contains_key(name)
             || visiting.len() >= 32

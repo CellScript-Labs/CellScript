@@ -135,6 +135,9 @@ impl TypeChecker<'_> {
             Type::Array(inner, _) | Type::Ref(inner) | Type::MutRef(inner) => self.type_contains_opening_with_seen(inner, visiting),
             Type::Tuple(items) => items.iter().any(|item| self.type_contains_opening_with_seen(item, visiting)),
             Type::Named(name) => {
+                if !crate::type_walk::step() {
+                    return false;
+                }
                 let base = name.as_str();
                 if !visiting.insert(base.to_string()) {
                     return false;
@@ -169,6 +172,9 @@ impl TypeChecker<'_> {
             Type::Array(inner, _) | Type::Ref(inner) | Type::MutRef(inner) => self.type_contains_commitment_with_seen(inner, visiting),
             Type::Tuple(items) => items.iter().any(|item| self.type_contains_commitment_with_seen(item, visiting)),
             Type::Named(name) => {
+                if !crate::type_walk::step() {
+                    return false;
+                }
                 let base = name.as_str();
                 if !visiting.insert(base.to_string()) {
                     return false;
@@ -212,6 +218,9 @@ impl TypeChecker<'_> {
             Type::Array(inner, _) => self.type_contains_cell_backed_value_with_seen(inner, visiting),
             Type::Tuple(items) => items.iter().any(|item| self.type_contains_cell_backed_value_with_seen(item, visiting)),
             Type::Named(name) => {
+                if !crate::type_walk::step() {
+                    return false;
+                }
                 if self.resolve_resource_policy(name).is_some() {
                     return true;
                 }

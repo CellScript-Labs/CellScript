@@ -690,6 +690,17 @@ The parser limits the combined depth of nested casts, calls, indexing, and
 field access to 64 wrappers per expression path. Sibling arguments and
 elements have independent paths through that limit.
 
+Records that hold other records by value form a reference graph, and records
+are counted by declaration: an alias, a qualified spelling or a reference
+through another module neither lengthens nor shortens a chain. A chain of
+distinct records may be at most 64 deep, one record may have at most 8192
+downward reference paths, and one module may declare at most 25000 reference
+steps in total. Later phases follow these references again from every
+signature and call site that names a record; those walks share a budget of
+2000000 steps per module compile. A graph beyond a limit is rejected before
+the first walk, with one diagnostic that names the record and the limit.
+Every bundled example stays far below these limits.
+
 The `and { a, b, }` and `or { a, b, }` blocks use the same rule over two
 or more comma-separated terms. Pure Boolean combinations are valid in
 `require` and type validity predicates. Use separate requirement statements

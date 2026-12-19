@@ -1,7 +1,7 @@
 //! Semantic keys for concrete nominal values. Labels and layouts remain
 //! separate: a specialization is its template owner plus resolved arguments.
 use super::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ResolvedTypeIdentity {
@@ -58,9 +58,32 @@ pub(crate) fn resolved_type_identity(
     scope: &str,
     ty: &Type,
 ) -> Option<ResolvedTypeIdentity> {
+    resolve_identity(root, resolver, None, scope, ty)
+}
+
+/// Names of the nominal declarations written in `module`. Callers that
+/// resolve many names of one module pass this index: without it, and without
+/// a resolver, every resolution scans the module's items again.
+fn local_nominal_names(module: &Module) -> BTreeSet<&str> {
+    module
+        .items
+        .iter()
+        .filter(|item| matches!(item, Item::Resource(_) | Item::Struct(_) | Item::Enum(_)))
+        .filter_map(Item::name)
+        .collect()
+}
+
+fn resolve_identity<'a>(
+    root: &Module,
+    resolver: Option<&ModuleResolver>,
+    locals: Option<&'a BTreeSet<&'a str>>,
+    scope: &str,
+    ty: &Type,
+) -> Option<ResolvedTypeIdentity> {
     struct Context<'a> {
         root: &'a Module,
         resolver: Option<&'a ModuleResolver>,
+        locals: Option<&'a BTreeSet<&'a str>>,
         visiting: HashSet<DeclarationIdentity>,
         remaining: usize,
     }
@@ -70,13 +93,15 @@ pub(crate) fn resolved_type_identity(
                 return resolver.resolve_type_identity(scope, name);
             }
             let local = name.strip_prefix(&format!("{}::", self.root.name)).unwrap_or(name);
-            (scope == self.root.name
-                && self
+            let declared = match self.locals {
+                Some(names) => names.contains(local),
+                None => self
                     .root
                     .items
                     .iter()
-                    .any(|item| matches!(item, Item::Resource(_) | Item::Struct(_) | Item::Enum(_)) && item.name() == Some(local)))
-            .then(|| DeclarationIdentity { module: scope.into(), name: local.into() })
+                    .any(|item| matches!(item, Item::Resource(_) | Item::Struct(_) | Item::Enum(_)) && item.name() == Some(local)),
+            };
+            (scope == self.root.name && declared).then(|| DeclarationIdentity { module: scope.into(), name: local.into() })
         }
 
         fn resolve(&mut self, scope: &str, ty: &Type, depth: usize) -> Option<ResolvedTypeIdentity> {
@@ -145,7 +170,7 @@ pub(crate) fn resolved_type_identity(
             Some(key)
         }
     }
-    let mut context = Context { root, resolver, visiting: HashSet::new(), remaining: 4096 };
+    let mut context = Context { root, resolver, locals, visiting: HashSet::new(), remaining: 4096 };
     context.resolve(scope, ty, 0)
 }
 
@@ -171,10 +196,11 @@ pub(crate) fn nominal_identities(root: &Module, resolver: Option<&ModuleResolver
             _ => {}
         }
     }
+    let locals = resolver.is_none().then(|| local_nominal_names(root));
     names
         .into_iter()
         .map(|name| {
-            let identity = resolved_type_identity(root, resolver, &root.name, &Type::Named(name.clone()));
+            let identity = resolve_identity(root, resolver, locals.as_ref(), &root.name, &Type::Named(name.clone()));
             (name, identity)
         })
         .collect()

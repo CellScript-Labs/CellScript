@@ -10,6 +10,9 @@ impl TypeChecker<'_> {
             return Some(width);
         }
         let Type::Named(name) = ty else { return None };
+        if !crate::type_walk::step() {
+            return None;
+        }
         if visiting.len() >= 32 || !visiting.insert(name.clone()) {
             return None;
         }

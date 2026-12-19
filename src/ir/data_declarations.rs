@@ -158,6 +158,9 @@ impl IrGenerator<'_> {
         if let Some(layout) = layouts.get(name) {
             return Some(layout.clone());
         }
+        if !crate::type_walk::step() {
+            return None;
+        }
         if !visiting.insert(name.to_string()) {
             return None;
         }
@@ -233,6 +236,9 @@ impl IrGenerator<'_> {
                     layouts.insert(base_name.to_string(), layout);
                     return Some(result);
                 }
+                if !crate::type_walk::step() {
+                    return None;
+                }
                 if !visiting.insert(base_name.to_string()) {
                     return None;
                 }
@@ -276,6 +282,9 @@ impl IrGenerator<'_> {
                 let base_name = name.as_str();
                 if let Some(size) = self.module.enum_fixed_sizes.get(base_name).copied() {
                     return Some(size);
+                }
+                if !crate::type_walk::step() {
+                    return None;
                 }
                 if !seen.insert(base_name.to_string()) {
                     return None;

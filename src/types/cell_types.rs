@@ -194,6 +194,9 @@ impl TypeChecker<'_> {
             Type::Array(inner, _) => self.is_linear_type_with_seen(inner, visiting),
             Type::Tuple(items) => items.iter().any(|item| self.is_linear_type_with_seen(item, visiting)),
             Type::Named(name) => {
+                if !crate::type_walk::step() {
+                    return false;
+                }
                 let base_name = name.as_str();
                 if self.linear_types.contains(base_name)
                     || self

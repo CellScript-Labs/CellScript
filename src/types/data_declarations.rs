@@ -645,6 +645,9 @@ impl TypeChecker<'_> {
                 if name.contains('<') {
                     return None;
                 }
+                if !crate::type_walk::step() {
+                    return None;
+                }
                 if self.resolve_resource_policy(name).is_some() {
                     return Some(8);
                 }
@@ -687,6 +690,9 @@ impl TypeChecker<'_> {
             Type::Array(inner, _) | Type::ArrayBound(inner, _) => self.enum_type_contains_linear_payload(inner, visiting),
             Type::Tuple(items) => items.iter().any(|item| self.enum_type_contains_linear_payload(item, visiting)),
             Type::Named(name) => {
+                if !crate::type_walk::step() {
+                    return false;
+                }
                 if !visiting.insert(name.clone()) {
                     return false;
                 }

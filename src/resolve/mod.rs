@@ -365,7 +365,13 @@ impl ModuleResolver {
             .collect()
     }
 
-    fn resolve_type_binding<'a>(&'a self, module: &str, name: &str) -> Option<(&'a str, &'a TypeDef)> {
+    /// Every registered type declaration as an owner/name pair, without
+    /// cloning declarations. Audits use it to bound what any module can reach.
+    pub(crate) fn declared_types(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.symbol_tables.iter().flat_map(|(owner, table)| table.types.keys().map(move |name| (owner.as_str(), name.as_str())))
+    }
+
+    pub(crate) fn resolve_type_binding<'a>(&'a self, module: &str, name: &str) -> Option<(&'a str, &'a TypeDef)> {
         if let Some((target_module, symbol)) = name.rsplit_once("::") {
             if !self.symbol_accessible(module, target_module, symbol) {
                 return None;

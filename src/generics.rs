@@ -1139,6 +1139,9 @@ impl<'bounds> Monomorphizer<'bounds> {
                     .or_else(|| self.enums.get(base).map(|def| &def.abilities))
                 {
                     let mut result = abilities.iter().copied().collect::<HashSet<_>>();
+                    if !crate::type_walk::step() {
+                        return HashSet::new();
+                    }
                     if !visiting.insert(name.clone()) {
                         return HashSet::new();
                     }

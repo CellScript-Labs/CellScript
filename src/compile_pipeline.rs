@@ -146,7 +146,27 @@ fn prepare_compile_ir_with_arena_inlining(
     Ok(PreparedIr { optimized_ast, ir })
 }
 
+/// Every phase of a module compile walks named types. One budget for all of
+/// them keeps a compile from spending it again in each phase.
 pub(super) fn compile_ast_with_build(
+    ast: &ast::Module,
+    options: &CompileOptions,
+    resolver: Option<(&ModuleResolver, &str)>,
+    build: Option<&BuildConfig>,
+    ckb_deploy: Option<&package::CkbDeployConfig>,
+    entry_scope: Option<&CompileEntryScope>,
+    executable_surface_policy: ExecutableSurfacePolicy,
+) -> Result<CompileResult> {
+    let budget = crate::type_walk::Scope::start(crate::type_walk::MAX_TYPE_WALK_STEPS);
+    let result =
+        compile_ast_with_build_within_budget(ast, options, resolver, build, ckb_deploy, entry_scope, executable_surface_policy);
+    if budget.refused() {
+        return Err(crate::type_walk::refusal());
+    }
+    result
+}
+
+fn compile_ast_with_build_within_budget(
     ast: &ast::Module,
     options: &CompileOptions,
     resolver: Option<(&ModuleResolver, &str)>,
