@@ -131,6 +131,16 @@ while returning success, and no test covered the branch. The comment now
 says what the stub is, and a test runs it in CKB-VM (exit 25) and shows that
 any other exit code in those two words, including 0, is rejected.
 
+CKB-VM evidence for the unaligned exact read, and two assembler bounds. An
+eight-byte exact Cell read lowers to one `ld` at the requested offset, and
+the backend relied on CKB-VM accepting an unaligned load without a test that
+held it. `tests/runtime_read_bounds.rs` now reads `u64` and `u32` values at
+every alignment in the VM and checks the refused reads past the end.
+`encode_u_type` rejects an immediate outside the signed twenty-bit range
+instead of dropping its top bits, and `align_up` saturates instead of
+wrapping near `usize::MAX`. Sources within the existing limits encode
+unchanged.
+
 Pure helpers can return [owned payload enums wider than 16 bytes](docs/reports/0.40/FIXED_SUM_RESULTS.md).
 The caller supplies the destination for the full tagged encoding. Rebuild
 the producer and consumer together. The independent checker binds the enum

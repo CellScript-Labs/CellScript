@@ -1466,7 +1466,7 @@ fn encode_fixed_li_sequence(out: &mut Vec<u8>, rd: u8, imm: i128) -> Result<()> 
         && li_fits_lui_addi_rv64(signed)
     {
         let (hi, lo) = split_hi_lo(signed)?;
-        out.extend_from_slice(&encode_u_type(0x37, rd, hi).to_le_bytes());
+        out.extend_from_slice(&encode_u_type(0x37, rd, hi)?.to_le_bytes());
         out.extend_from_slice(&encode_i_type(0x13, rd, 0b000, rd, lo)?.to_le_bytes());
         return Ok(());
     }
@@ -1482,7 +1482,7 @@ fn encode_immediate_steps(out: &mut Vec<u8>, rd: u8, steps: &[immediate::Step]) 
     for &step in steps {
         let word = match step {
             immediate::Step::AddFromZero(value) => encode_i_type(0x13, rd, 0b000, 0, value)?,
-            immediate::Step::LoadUpper(value) => encode_u_type(0x37, rd, value),
+            immediate::Step::LoadUpper(value) => encode_u_type(0x37, rd, value)?,
             immediate::Step::ShiftLeft(value) => encode_i_type(0x13, rd, 0b001, rd, i64::from(value))?,
             immediate::Step::Add(value) => encode_i_type(0x13, rd, 0b000, rd, value)?,
             immediate::Step::ShiftRight(value) => encode_i_type(0x13, rd, 0b101, rd, i64::from(value))?,
@@ -1519,14 +1519,14 @@ fn li_bits(imm: i128) -> Result<u64> {
 
 fn encode_address_sequence(out: &mut Vec<u8>, rd: u8, pc: u64, target: u64) -> Result<()> {
     let (hi, lo) = split_hi_lo(relative_offset(pc, target)?)?;
-    out.extend_from_slice(&encode_u_type(0x17, rd, hi).to_le_bytes());
+    out.extend_from_slice(&encode_u_type(0x17, rd, hi)?.to_le_bytes());
     out.extend_from_slice(&encode_i_type(0x13, rd, 0b000, rd, lo)?.to_le_bytes());
     Ok(())
 }
 
 fn encode_call_sequence(out: &mut Vec<u8>, pc: u64, target: u64) -> Result<()> {
     let (hi, lo) = split_hi_lo(relative_offset(pc, target)?)?;
-    out.extend_from_slice(&encode_u_type(0x17, 1, hi).to_le_bytes());
+    out.extend_from_slice(&encode_u_type(0x17, 1, hi)?.to_le_bytes());
     out.extend_from_slice(&encode_i_type(0x67, 1, 0b000, 1, lo)?.to_le_bytes());
     Ok(())
 }
@@ -1912,8 +1912,14 @@ fn encode_b_type(opcode: u32, funct3: u32, rs1: u8, rs2: u8, imm: i64) -> Result
         | opcode)
 }
 
-fn encode_u_type(opcode: u32, rd: u8, imm: i64) -> u32 {
-    (((imm as i32 as u32) & 0x000f_ffff) << 12) | ((rd as u32) << 7) | opcode
+/// A U-type immediate is the signed high part of a 32-bit value. A value
+/// outside the twenty-bit range would lose its top bits silently and encode
+/// another address.
+fn encode_u_type(opcode: u32, rd: u8, imm: i64) -> Result<u32> {
+    if !(-0x80000..=0x7ffff).contains(&imm) {
+        return Err(CompileError::new(format!("lui/auipc immediate '{imm}' does not fit 20 bits"), crate::error::Span::default()));
+    }
+    Ok((((imm as i32 as u32) & 0x000f_ffff) << 12) | ((rd as u32) << 7) | opcode)
 }
 
 fn encode_j_type(opcode: u32, rd: u8, imm: i64) -> Result<u32> {
@@ -1979,11 +1985,13 @@ fn relative_offset(pc: u64, target: u64) -> Result<i64> {
         .map_err(|_| CompileError::new("relative offset overflowed i64", crate::error::Span::default()))
 }
 
+/// Rounds `value` up to `align`. Saturating: an offset near `usize::MAX` must
+/// not wrap to a small address.
 pub(super) const fn align_up(value: usize, align: usize) -> usize {
     if align <= 1 {
         return value;
     }
-    (value + align - 1) & !(align - 1)
+    value.saturating_add(align - 1) & !(align - 1)
 }
 
 pub(super) const fn align_frame(value: usize) -> usize {
@@ -2530,6 +2538,24 @@ mod tests {
     fn signed_immediate_parser_accepts_explicit_plus() {
         assert_eq!(parse_immediate("+12").unwrap(), 12);
         assert_eq!(parse_immediate("+0x7ff").unwrap(), 0x7ff);
+    }
+
+    #[test]
+    fn u_type_immediates_reject_values_that_would_lose_bits() {
+        assert_eq!(encode_u_type(0x37, 10, 0x7ffff).unwrap() >> 12, 0x7ffff);
+        assert_eq!(encode_u_type(0x37, 10, -0x80000).unwrap() >> 12, 0x80000);
+        assert!(encode_u_type(0x37, 10, 0x80000).is_err());
+        assert!(encode_u_type(0x17, 1, -0x80001).is_err());
+        assert!(encode_u_type(0x37, 10, 1 << 40).is_err());
+    }
+
+    #[test]
+    fn align_up_saturates_instead_of_wrapping() {
+        assert_eq!(align_up(usize::MAX, 16), usize::MAX - 15);
+        assert_eq!(align_up(usize::MAX - 3, 8), usize::MAX - 7);
+        assert_eq!(align_up(17, 16), 32);
+        assert_eq!(align_up(16, 16), 16);
+        assert_eq!(align_up(17, 1), 17);
     }
 
     #[test]

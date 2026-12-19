@@ -270,8 +270,10 @@ impl CodeGenerator {
         }
         self.emit(format!("j {success}"));
         self.emit_label(&load8);
-        // CKB-VM permits an unaligned little-endian read. Both the hit
-        // and miss paths have checked all eight bytes against the window.
+        // CKB-VM permits an unaligned little-endian read; the exact offset is
+        // the requested one. `tests/runtime_read_bounds.rs` pins that on the
+        // VM at every alignment. Both the hit and miss paths have checked all
+        // eight bytes against the window.
         self.emit_load(LoadOp::Double, "a0", "t0", 0);
         self.emit_label(&success);
         self.emit("li a1, 0");

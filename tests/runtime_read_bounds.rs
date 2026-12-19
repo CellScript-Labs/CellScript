@@ -342,3 +342,36 @@ fn streaming_and_consensus_data_hash_keep_distinct_empty_contracts_without_a_512
         }
     }
 }
+
+#[test]
+fn exact_scalar_reads_hold_at_every_alignment_on_ckb_vm() {
+    // An 8-byte exact read lowers to one `ld` at the requested offset. This
+    // pins on CKB-VM, instead of assuming, that the unaligned load returns the
+    // little-endian bytes at that offset.
+    let data: Vec<u8> = (0u8..64).collect();
+    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        for offset in 0..=40u64 {
+            let wide = u64::from_le_bytes(data[offset as usize..offset as usize + 8].try_into().unwrap());
+            let narrow = u32::from_le_bytes(data[offset as usize..offset as usize + 4].try_into().unwrap());
+            let source = format!(
+                "module unaligned;\npub action inspect() -> u64 {{ let wide = ckb::cell_data_u64_le(source::input(0), {offset}); require wide == {wide}; let narrow = ckb::cell_data_u32_le(source::input(0), {offset}); require narrow == {narrow}; return 0; }}"
+            );
+            let result = compile_read(&source, diagnostics);
+            let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+            fixture.inputs[0].data = data.clone().into();
+            let execution = ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, &fixture);
+            assert_eq!(execution.exit_code, 0, "{diagnostics}, offset={offset}: {execution:?}");
+        }
+        // A read that would cross the end of the data is refused, at any alignment.
+        for offset in [57u64, 58, 63, 64, 100] {
+            let source = format!(
+                "module unaligned;\npub action inspect() -> u64 {{ let wide = ckb::cell_data_u64_le(source::input(0), {offset}); require wide == 0; return 0; }}"
+            );
+            let result = compile_read(&source, diagnostics);
+            let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+            fixture.inputs[0].data = data.clone().into();
+            let execution = ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, &fixture);
+            assert_ne!(execution.exit_code, 0, "{diagnostics}, offset={offset}: {execution:?}");
+        }
+    }
+}
