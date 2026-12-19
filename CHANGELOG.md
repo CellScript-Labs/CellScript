@@ -202,6 +202,22 @@ the whole line up to its UTF-16 length, instead of ending at `u32::MAX`, an
 offset no client can place inside the line. A test holds the nesting of a
 statement inside its action and the line range.
 
+The optimizer stops inlining at fixed limits. Inlining splices a callee's
+body under the call, and nothing bounded the result. Sixty functions whose
+bodies are `f(x) + 1 + ...` made a 1860-link expression that overflowed the
+compiler's stack in a release build, and twenty-four functions that each call
+the next one twice were inlined into 33 million nodes: twenty-four seconds of
+work for a source of one and a half kilobytes. One module's walk now stops at
+256 nested expressions and 4000000 steps; past either, a call stays a call and
+the rest of the module costs what its own size costs. The deepest parsed
+expression is about 300 nodes, the largest bundled example takes about eight
+and a half thousand steps and a source at the byte limit made of array
+literals about half a million, so no source within the parser's limits is
+affected. `cellc` also compiles on a thread with a 64 MiB stack and the
+language server gives its analysis threads the same. A debug build needs
+11 MiB for an expression at the parser's limits, more than the 8 MiB a process
+usually gets and several times the 2 MiB a spawned thread gets by default.
+
 Dependencies with published advisories are moved to their patched releases.
 The root `Cargo.lock` carried twenty advisories across `rustls`,
 `rustls-webpki`, `webpki-roots`, `quinn-proto`, `quinn-udp`, `serde_json`,

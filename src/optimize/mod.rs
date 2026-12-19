@@ -84,6 +84,26 @@ fn callable_body(item: &Item) -> Option<&[Stmt]> {
     }
 }
 
+/// Nested `optimize_expr` calls one module's walk may reach. The parser admits
+/// 32 nested expressions and 256 binary links, so a parsed expression is never
+/// deeper than about 300 nodes. Inlining splices a callee's body under the
+/// caller's call, and a chain of one-line functions walks deeper than any
+/// parsed source: sixty functions whose bodies are `f(x) + 1 + ...` overflowed
+/// an 8 MiB stack. Past the limit a subtree is kept as written. Every rewrite
+/// here is optional, so that result is valid; it is never deeper than this
+/// limit plus the deepest parsed expression.
+const MAX_OPTIMIZER_WALK_DEPTH: usize = 256;
+
+/// `optimize_expr` calls one module's walk may make. Inlining is the only
+/// rewrite whose result is walked again, and a callee reached from two callers
+/// is substituted at both: twenty-four functions that each call the next one
+/// twice took twenty-four seconds, and four more would have taken seven
+/// minutes. The largest bundled example takes about eight and a half thousand
+/// steps and a source at the byte limit made of array literals about half a
+/// million. Past the budget calls stay calls, so the rest of the module costs
+/// what its own size costs.
+const MAX_OPTIMIZER_STEPS: u64 = 4_000_000;
+
 /// Syntax-local optimizer.
 pub struct Optimizer {
     diagnostics: CompilerDiagnostics,
@@ -92,6 +112,8 @@ pub struct Optimizer {
     scopes: Vec<HashMap<String, Option<ConstValue>>>,
     pure_functions: HashSet<String>,
     inline_functions: HashMap<String, InlineFunction>,
+    walk_depth: usize,
+    steps: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -110,7 +132,14 @@ enum InlineMode {
 
 impl Optimizer {
     pub fn new(diagnostics: CompilerDiagnostics) -> Self {
-        Self { diagnostics, scopes: vec![HashMap::new()], pure_functions: HashSet::new(), inline_functions: HashMap::new() }
+        Self {
+            diagnostics,
+            scopes: vec![HashMap::new()],
+            pure_functions: HashSet::new(),
+            inline_functions: HashMap::new(),
+            walk_depth: 0,
+            steps: 0,
+        }
     }
 
     pub fn optimize_module(&mut self, module: &mut Module) -> Result<()> {
@@ -366,6 +395,19 @@ impl Optimizer {
     }
 
     fn optimize_expr(&mut self, expr: &Expr) -> Result<Expr> {
+        // Inlining can take this walk deeper and longer than any parsed
+        // expression. Past the depth limit the subtree is kept as written.
+        if self.walk_depth >= MAX_OPTIMIZER_WALK_DEPTH {
+            return Ok(expr.clone());
+        }
+        self.steps += 1;
+        self.walk_depth += 1;
+        let result = self.optimize_expr_within_walk(expr);
+        self.walk_depth -= 1;
+        result
+    }
+
+    fn optimize_expr_within_walk(&mut self, expr: &Expr) -> Result<Expr> {
         match expr {
             Expr::Integer(_) | Expr::Bool(_) | Expr::String(_) | Expr::ByteString(_) => Ok(expr.clone()),
             Expr::Identifier(name) => Ok(if self.diagnostics.enabled(OptimizationPass::ConstantFolding) {
@@ -702,6 +744,11 @@ impl Optimizer {
     }
 
     fn inline_call(&mut self, name: &str, args: &[Expr]) -> Result<Option<Expr>> {
+        // A substituted body is walked again, so past the step budget a call
+        // stays a call and the walk stays proportional to the module.
+        if self.steps >= MAX_OPTIMIZER_STEPS {
+            return Ok(None);
+        }
         let Some(function) = self.inline_functions.get(name).cloned() else {
             return Ok(None);
         };
@@ -1911,5 +1958,129 @@ pub action check() -> u64 {
             assert_eq!(action.body.len(), 1);
             assert!(matches!(action.body[0], Stmt::Return(ReturnStmt { value: Some(Expr::Integer(42)), .. })));
         }
+    }
+
+    /// A deep walk needs far more than a test thread's stack in a debug build.
+    fn on_a_wide_stack<T: Send + 'static>(body: impl FnOnce() -> T + Send + 'static) -> T {
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(body)
+            .expect("spawn the walk thread")
+            .join()
+            .expect("the walk does not panic")
+    }
+
+    fn optimized(source: &str, diagnostics: CompilerDiagnostics, prepare: impl FnOnce(&mut Optimizer)) -> Module {
+        let mut module = crate::frontend::parse(source, crate::CellScriptEdition::Edition2027).unwrap();
+        let mut optimizer = Optimizer::new(diagnostics);
+        prepare(&mut optimizer);
+        optimizer.optimize_module(&mut module).unwrap();
+        module
+    }
+
+    fn returned_expression<'a>(module: &'a Module, name: &str) -> &'a Expr {
+        let body = module
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Function(function) if function.name == name => Some(&function.body),
+                Item::Action(action) if action.name == name => Some(&action.body),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{name} is retained"));
+        let [Stmt::Return(ReturnStmt { value: Some(value), .. })] = body.as_slice() else {
+            panic!("{name} does not return one expression");
+        };
+        value
+    }
+
+    /// Nested operators along the deepest path: the recursion a later phase takes.
+    fn operator_depth(expr: &Expr) -> usize {
+        match expr {
+            Expr::Binary(binary) => 1 + operator_depth(&binary.left).max(operator_depth(&binary.right)),
+            Expr::Call(call) => 1 + operator_depth(&call.func),
+            _ => 0,
+        }
+    }
+
+    fn call_targets(expr: &Expr) -> Vec<String> {
+        let mut names = Vec::new();
+        collect_call_names_from_expr(expr, &mut names);
+        names
+    }
+
+    #[test]
+    fn a_chain_of_inlined_calls_stops_at_the_walk_limit() {
+        on_a_wide_stack(|| {
+            // Six hundred one-line functions, each returning the next one's result.
+            let mut source = String::from("module call_chain;\n");
+            for index in 0..600 {
+                source.push_str(&format!("pub fn f{index}() -> u64 {{\n    return f{}();\n}}\n", index + 1));
+            }
+            source.push_str("pub fn f600() -> u64 {\n    return 0;\n}\n");
+            let diagnostics = CompilerDiagnostics::default().without(OptimizationPass::DeadCode);
+            let module = optimized(&source, diagnostics, |_| {});
+            // One level for the call's own frame, then one per inlined function.
+            let reach = MAX_OPTIMIZER_WALK_DEPTH + 1;
+            let first_cut = format!("f{reach}");
+            let second_cut = format!("f{}", 2 * reach);
+
+            // The call past the limit stays a call, and each function starts its own walk from the top.
+            assert_eq!(call_targets(returned_expression(&module, "f0")), [first_cut.as_str()]);
+            assert_eq!(call_targets(returned_expression(&module, &first_cut)), [second_cut.as_str()]);
+            assert!(matches!(returned_expression(&module, &second_cut), Expr::Integer(0)));
+        });
+    }
+
+    #[test]
+    fn an_inlined_expression_stays_near_the_walk_limit() {
+        on_a_wide_stack(|| {
+            // Sixty functions whose bodies are thirty-one `|` links ending in the
+            // next call. Bitwise links are total, so the call is inlined for `x`.
+            let mut source = String::from("module wide_chain;\n");
+            for index in 0..60 {
+                let links = " | 1".repeat(31);
+                source.push_str(&format!("pub fn f{index}(x: u64) -> u64 {{\n    return f{}(x){links};\n}}\n", index + 1));
+            }
+            source.push_str("pub fn f60(x: u64) -> u64 {\n    return x;\n}\n");
+            let diagnostics = CompilerDiagnostics::default().without(OptimizationPass::DeadCode);
+            let module = optimized(&source, diagnostics, |_| ());
+
+            // Inlined to the end this is a 1,860-link expression. The walk stops
+            // at its limit, the rest of the chain stays calls, and no later phase
+            // sees more than the limit plus one body.
+            let first = returned_expression(&module, "f0");
+            let depth = operator_depth(first);
+            assert!(depth > MAX_OPTIMIZER_WALK_DEPTH, "the walk must reach its limit, not stop at depth {depth}");
+            assert!(depth <= MAX_OPTIMIZER_WALK_DEPTH + 32, "an inlined body runs {depth} operators deep");
+            assert_eq!(call_targets(first), ["f9".to_string()]);
+            assert_eq!(call_targets(returned_expression(&module, "f9")), ["f18".to_string()]);
+        });
+    }
+
+    #[test]
+    fn inlining_stops_at_the_step_budget() {
+        on_a_wide_stack(|| {
+            // Ten functions that each call the next one twice. Checked links
+            // are total only for a literal, so the diamond is walked in `go`:
+            // 1,024 leaves once inlined.
+            let mut source = String::from("module diamond;\n");
+            for index in 0..10 {
+                source.push_str(&format!(
+                    "pub fn f{index}(x: u64) -> u64 {{\n    return f{}(x) + f{}(x);\n}}\n",
+                    index + 1,
+                    index + 1
+                ));
+            }
+            source.push_str("pub fn f10(x: u64) -> u64 {\n    return x;\n}\n");
+            source.push_str("pub action go() -> u64 {\n    return f0(1);\n}\n");
+            let diagnostics = CompilerDiagnostics::default().without(OptimizationPass::DeadCode);
+
+            let full = optimized(&source, diagnostics, |_| ());
+            assert!(matches!(returned_expression(&full, "go"), Expr::Integer(1024)), "the whole diamond folds");
+
+            let cut = optimized(&source, diagnostics, |optimizer| optimizer.steps = MAX_OPTIMIZER_STEPS - 1_000);
+            assert_eq!(call_targets(returned_expression(&cut, "go")), ["f0".to_string()], "a call past the budget stays a call");
+        });
     }
 }

@@ -561,14 +561,26 @@ pub async fn run_lsp_server() {
     Server::new(stdin, stdout, socket).serve(service).await;
 }
 
-/// Blocking entry point for use from synchronous `main`.
-pub fn run_lsp_server_blocking() -> crate::error::Result<()> {
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|error| {
+/// Stack of each thread that analyses documents in the background. The
+/// compiler's walks are bounded by the parser's limits, and a debug build
+/// needs tens of MiB for an expression at those limits. A spawned thread gets
+/// 2 MiB by default, whatever stack the process itself was started with.
+pub(crate) const ANALYSIS_STACK_BYTES: usize = 64 * 1024 * 1024;
+
+/// The runtime the server's requests run on. Compiling happens on its
+/// blocking threads, which are spawned with the analysis stack.
+pub(crate) fn analysis_runtime() -> crate::error::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread().enable_all().thread_stack_size(ANALYSIS_STACK_BYTES).build().map_err(|error| {
         crate::error::CompileError::without_span(format!("failed to build Tokio runtime for LSP: {error}"))
             .with_code(crate::error::DiagnosticCode::LSP0001)
             .with_category(crate::error::CompileErrorCategory::Io)
             .with_source(error)
-    })?;
+    })
+}
+
+/// Blocking entry point for use from synchronous `main`.
+pub fn run_lsp_server_blocking() -> crate::error::Result<()> {
+    let runtime = analysis_runtime()?;
     runtime.block_on(run_lsp_server());
     Ok(())
 }
@@ -594,6 +606,22 @@ mod tests {
         }
         let error = convert_location(location("relative/main.cell")).unwrap_err();
         assert_eq!(error.code, tower_lsp::jsonrpc::ErrorCode::InvalidParams);
+    }
+
+    #[test]
+    fn analysis_threads_get_the_analysis_stack() {
+        fn descend(remaining: usize) -> usize {
+            // Eight KiB a frame, and each frame stays live across the call below it.
+            let frame = [0u8; 8192];
+            let depth = if remaining == 0 { 0 } else { descend(remaining - 1) + 1 };
+            std::hint::black_box(&frame);
+            depth
+        }
+
+        let runtime = analysis_runtime().unwrap();
+        // 1,024 frames take 8 MiB: four times what a spawned thread gets by default.
+        let depth = runtime.block_on(async { tokio::task::spawn_blocking(|| descend(1024)).await }).unwrap();
+        assert_eq!(depth, 1024);
     }
 
     #[test]

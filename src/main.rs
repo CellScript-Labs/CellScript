@@ -97,7 +97,27 @@ struct Cli {
     lsp: bool,
 }
 
+/// Stack the compiler's work runs on. Its walks are bounded by the parser's
+/// limits: a release build needs about two MiB for an expression at those
+/// limits, and a debug build, whose frames are several times larger, needs
+/// tens. A process gets whatever stack limit its caller has, so the work runs
+/// on a thread with a known stack instead of the one it was started with.
+const COMPILE_STACK_BYTES: usize = 64 * 1024 * 1024;
+
 fn main() {
+    let worker = std::thread::Builder::new().name("main".to_string()).stack_size(COMPILE_STACK_BYTES).spawn(run);
+    match worker {
+        Ok(worker) => {
+            if let Err(payload) = worker.join() {
+                std::panic::resume_unwind(payload);
+            }
+        }
+        // Without room for the thread, the caller's own stack has to do.
+        Err(_) => run(),
+    }
+}
+
+fn run() {
     let requested_color = requested_color();
     cellscript::cli::apply_color_policy(requested_color.as_deref());
     let requested_message_format = requested_output_format();

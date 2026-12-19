@@ -398,3 +398,50 @@ fn cellc_check_primitive_strict_018_rejects_stale_xudt_helper_gap() {
         "unexpected stderr: {stderr}"
     );
 }
+
+#[test]
+fn cellc_compiles_an_expression_chain_at_the_parser_limit() {
+    // A 255-link chain is the deepest expression the parser admits. A debug
+    // build needs more than the 8 MiB a process usually gets to walk it.
+    let terms = std::iter::repeat_n("x", 255).collect::<Vec<_>>().join(" + ");
+    let source = format!("module chain;\n\npub fn f(x: u64) -> u64 {{\n    return {terms};\n}}\n");
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("main.cell");
+    let elf = dir.path().join("main.elf");
+    std::fs::write(&input, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_cellc"))
+        .arg(&input)
+        .args(["--target", "riscv64-elf", "-o"])
+        .arg(&elf)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(elf.is_file(), "no artifact was written");
+}
+
+#[test]
+fn cellc_compiles_an_inlined_call_chain_without_overflowing_the_stack() {
+    // Sixty functions whose bodies are thirty-one links ending in the next
+    // call. Inlined from `go` this was a 1,860-link expression, which
+    // overflowed an 8 MiB stack in a release build.
+    let mut source = String::from("module wide_chain;\n");
+    for index in 0..60 {
+        source.push_str(&format!("pub fn f{index}(x: u64) -> u64 {{\n    return f{}(x){};\n}}\n", index + 1, " + 1".repeat(31)));
+    }
+    source.push_str("pub fn f60(x: u64) -> u64 {\n    return x;\n}\n");
+    source.push_str("pub fn go() -> u64 {\n    return f0(1);\n}\n");
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("main.cell");
+    let elf = dir.path().join("main.elf");
+    std::fs::write(&input, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_cellc"))
+        .arg(&input)
+        .args(["--target", "riscv64-elf", "-o"])
+        .arg(&elf)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(elf.is_file(), "no artifact was written");
+}
