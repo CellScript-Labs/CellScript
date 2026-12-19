@@ -1727,9 +1727,15 @@ fn collect_hash_source_files(root: &Path, manifest: &SourceHashManifest) -> Resu
 // Git helpers (reused from PackageManager)
 // ---------------------------------------------------------------------------
 
+/// Transports a dependency or Registry clone may use. `https` and `ssh` are
+/// authenticated and integrity-protected and `file` serves local development.
+/// The `git://` daemon and plaintext `http` carry no integrity, so a
+/// dependency fetched through them is whatever the network delivers.
+const GIT_TRANSPORTS: [&str; 3] = ["file", "https", "ssh"];
+
 pub(super) fn git_transport_command(directory: Option<&Path>) -> std::result::Result<std::process::Command, String> {
     let mut git = std::process::Command::new("git");
-    let allowed = ["file", "git", "http", "https", "ssh"];
+    let allowed = GIT_TRANSPORTS;
     if let Some(directory) = directory {
         git.current_dir(directory);
     }
@@ -2457,6 +2463,23 @@ left = "a"
         let refusal = snapshot_hash_mismatch("public Registry source snapshot", "sha256:expected", "run `cellc update`").to_string();
         assert!(refusal.contains("expected 'sha256:expected'") && refusal.contains("run `cellc update`"), "{refusal}");
         assert!(!refusal.contains("got"), "the received digest describes a response the caller may never see: {refusal}");
+    }
+
+    #[test]
+    fn git_transports_never_include_unauthenticated_protocols() {
+        // A caller's GIT_ALLOW_PROTOCOL can only narrow the list.
+        let command = git_transport_command(None).unwrap();
+        let policy = command
+            .get_envs()
+            .find(|(key, _)| *key == std::ffi::OsStr::new("GIT_ALLOW_PROTOCOL"))
+            .map(|(_, value)| value.map(|value| value.to_string_lossy().into_owned()).unwrap_or_default())
+            .unwrap_or_default();
+        let protocols = policy.split(':').filter(|item| !item.is_empty()).collect::<Vec<_>>();
+        assert!(protocols.iter().all(|protocol| GIT_TRANSPORTS.contains(protocol)), "{policy}");
+        assert!(!protocols.is_empty(), "{policy}");
+        for refused in ["git", "http", "ext"] {
+            assert!(!protocols.contains(&refused), "{refused} must not be a dependency transport: {policy}");
+        }
     }
 
     #[test]

@@ -99,6 +99,14 @@ guard then deleted the existing file. The guard now wraps only a file the
 formatter created; an occupied name is left alone and the next one is used,
 and formatting stops with the offending name when none is free.
 
+Dependency and Registry clones use `https`, `ssh` and local `file` paths
+only. `cellc` pinned Git's `GIT_ALLOW_PROTOCOL` to five transports, among
+them the unauthenticated `git://` daemon and plaintext `http`, so a manifest
+or a Registry entry could name a transport that carries no integrity. An
+environment `GIT_ALLOW_PROTOCOL` narrows the list and cannot widen it. A
+source that is only reachable another way must be mirrored and served over
+`https`, `ssh` or a local path.
+
 Pure helpers can return [owned payload enums wider than 16 bytes](docs/reports/0.40/FIXED_SUM_RESULTS.md).
 The caller supplies the destination for the full tagged encoding. Rebuild
 the producer and consumer together. The independent checker binds the enum
