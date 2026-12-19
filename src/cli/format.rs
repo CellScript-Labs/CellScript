@@ -8,11 +8,39 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
 
+/// How many staging names one file may try before formatting stops.
+const MAX_STAGING_ATTEMPTS: u64 = 256;
+
+/// A staging file this process created. Only a file that `create_new` created
+/// is wrapped, so dropping the guard never removes something that was
+/// already there.
 struct Temporary(Utf8PathBuf);
 impl Drop for Temporary {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
     }
+}
+
+/// Creates a new staging file next to `path`. A leftover of an earlier run or
+/// a planted file keeps its name: the next name is tried instead.
+fn stage_file(parent: &camino::Utf8Path, path: &Utf8PathBuf) -> std::io::Result<(Temporary, std::fs::File)> {
+    let mut refused = None;
+    for _ in 0..MAX_STAGING_ATTEMPTS {
+        let nonce = NEXT_TEMPORARY.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!(".cellscript-fmt-{}-{nonce}.tmp", std::process::id()));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&candidate) {
+            Ok(file) => return Ok((Temporary(candidate), file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => refused = Some(candidate),
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        format!(
+            "no free staging name next to {path} after {MAX_STAGING_ATTEMPTS} attempts; remove the '{}' leftovers",
+            refused.map(|candidate| candidate.file_name().unwrap_or("<none>").to_owned()).unwrap_or_default()
+        ),
+    ))
 }
 
 fn unchanged(path: &Utf8PathBuf, original: &str) -> Result<()> {
@@ -40,9 +68,7 @@ fn write_sources_with_replace(
     let mut staged = Vec::new();
     for (path, (_, candidate)) in changes {
         let parent = path.parent().ok_or_else(|| CompileError::without_span("format source has no parent directory"))?;
-        let nonce = NEXT_TEMPORARY.fetch_add(1, Ordering::Relaxed);
-        let temporary = Temporary(parent.join(format!(".cellscript-fmt-{}-{nonce}.tmp", std::process::id())));
-        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temporary.0)?;
+        let (temporary, mut file) = stage_file(parent, path)?;
         file.write_all(candidate.as_bytes())?;
         file.set_permissions(std::fs::metadata(path)?.permissions())?;
         file.sync_all()?;
@@ -86,6 +112,51 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "first");
         assert_eq!(std::fs::read_to_string(&b).unwrap(), "newer edit");
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn a_pre_existing_staging_name_is_kept_and_the_next_name_is_used() {
+        let directory = tempfile::tempdir().unwrap();
+        let a = Utf8PathBuf::from_path_buf(directory.path().join("a.cell")).unwrap();
+        std::fs::write(&a, "first").unwrap();
+        let first = NEXT_TEMPORARY.load(Ordering::Relaxed);
+        let planted = (first..first + 32)
+            .map(|nonce| {
+                (
+                    nonce,
+                    Utf8PathBuf::from_path_buf(directory.path().join(format!(".cellscript-fmt-{}-{nonce}.tmp", std::process::id())))
+                        .unwrap(),
+                )
+            })
+            .collect::<Vec<_>>();
+        for (nonce, path) in &planted {
+            std::fs::write(path, format!("unrelated {nonce}")).unwrap();
+        }
+        let changes = BTreeMap::from([(a.clone(), ("first".into(), "formatted first".into()))]);
+        write_sources(&changes).unwrap();
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "formatted first");
+        for (nonce, path) in &planted {
+            assert_eq!(
+                std::fs::read_to_string(path).unwrap(),
+                format!("unrelated {nonce}"),
+                "a file this run did not create was removed"
+            );
+        }
+    }
+
+    #[test]
+    fn exhausted_staging_names_stop_formatting_without_touching_the_source() {
+        let directory = tempfile::tempdir().unwrap();
+        let a = Utf8PathBuf::from_path_buf(directory.path().join("a.cell")).unwrap();
+        std::fs::write(&a, "first").unwrap();
+        let first = NEXT_TEMPORARY.load(Ordering::Relaxed);
+        for nonce in first..first + MAX_STAGING_ATTEMPTS + 64 {
+            std::fs::write(directory.path().join(format!(".cellscript-fmt-{}-{nonce}.tmp", std::process::id())), "taken").unwrap();
+        }
+        let changes = BTreeMap::from([(a.clone(), ("first".into(), "formatted first".into()))]);
+        let error = write_sources(&changes).unwrap_err();
+        assert!(error.message.contains("no free staging name") && error.message.contains(".cellscript-fmt-"), "{error}");
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "first");
     }
 
     #[test]

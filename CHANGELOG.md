@@ -92,6 +92,13 @@ expected digest and the next action, not the received one. A namespace or
 package name may only contain ASCII letters, digits, `-`, `_` and `.` before
 it becomes a Registry URL path segment.
 
+`cellc fmt` no longer removes a file it did not create. The formatter built
+its cleanup guard around a staging name before creating the file, so a
+leftover or planted file with that name made the create step fail and the
+guard then deleted the existing file. The guard now wraps only a file the
+formatter created; an occupied name is left alone and the next one is used,
+and formatting stops with the offending name when none is free.
+
 Pure helpers can return [owned payload enums wider than 16 bytes](docs/reports/0.40/FIXED_SUM_RESULTS.md).
 The caller supplies the destination for the full tagged encoding. Rebuild
 the producer and consumer together. The independent checker binds the enum
