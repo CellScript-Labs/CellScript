@@ -79,6 +79,19 @@ comment or a message string satisfied its check. Comments and string contents
 are removed before matching, and a symlinked source file is refused instead
 of followed.
 
+Registry snapshot downloads take the same admission as immutable bundles.
+The locked and the selected source-snapshot paths accepted any `http(s)` URL,
+resolved it through the system resolver and honored proxy settings, so a
+lockfile or a public Registry could send the request to loopback, private or
+link-local space. The hash-mismatch message then reported the digest of
+whatever came back. Both paths now require HTTPS without credentials, refuse
+loopback and private targets unless the selected Registry itself runs on
+loopback, resolve the host once and admit the whole answer, and connect only
+to that answer with redirects and proxies disabled. A hash mismatch names the
+expected digest and the next action, not the received one. A namespace or
+package name may only contain ASCII letters, digits, `-`, `_` and `.` before
+it becomes a Registry URL path segment.
+
 Pure helpers can return [owned payload enums wider than 16 bytes](docs/reports/0.40/FIXED_SUM_RESULTS.md).
 The caller supplies the destination for the full tagged encoding. Rebuild
 the producer and consumer together. The independent checker binds the enum

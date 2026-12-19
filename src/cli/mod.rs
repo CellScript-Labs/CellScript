@@ -5,6 +5,7 @@ mod artifact;
 mod certification;
 mod collection_budget;
 pub mod commands;
+pub(crate) mod download_admission;
 mod entry_witness_builder;
 mod format;
 mod interface_diff;

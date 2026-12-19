@@ -461,6 +461,8 @@ fn lookup_public_registry(
     namespace: &str,
     name: &str,
 ) -> Result<(DiscoveryEntry, RegistryIndex, BTreeMap<String, PublicRegistrySourceSnapshot>)> {
+    validate_registry_url_component(namespace, "registry namespace")?;
+    validate_registry_url_component(name, "registry package name")?;
     let url = format!("{}/v1/artifacts/{}/{}", registry_url.trim_end_matches('/'), namespace, name);
     let response = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
@@ -687,6 +689,18 @@ pub fn validate_cache_path_component(value: &str, label: &str) -> Result<()> {
     Ok(())
 }
 
+/// A namespace or package name that becomes one path segment of a Registry
+/// URL. Only ASCII letters, digits, `-`, `_` and `.` are accepted, so no
+/// separator, query, fragment or percent escape can move the request to
+/// another path on the Registry.
+pub fn validate_registry_url_component(value: &str, label: &str) -> Result<()> {
+    validate_cache_path_component(value, label)?;
+    if value.bytes().any(|byte| !(byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))) {
+        return Err(CompileError::without_span(format!("{label} '{value}' may only contain ASCII letters, digits, '-', '_' and '.'")));
+    }
+    Ok(())
+}
+
 /// Download, authenticate, and atomically materialize a public Registry source
 /// snapshot. The current source-package profile accepts only the generated JSON
 /// snapshot shape; opaque archives remain publish evidence but are not executed
@@ -700,11 +714,34 @@ pub fn materialize_public_source_snapshot(
     version: &str,
     expected_source_hash: &str,
 ) -> Result<PathBuf> {
+    materialize_public_source_snapshot_from(
+        &resolver_registry_url(),
+        snapshot,
+        cache_root,
+        namespace,
+        name,
+        version,
+        expected_source_hash,
+    )
+}
+
+/// `registry_origin` is the Registry that supplied the snapshot descriptor; it
+/// decides whether the download URL may use the loopback development path.
+#[cfg(feature = "cli")]
+pub(crate) fn materialize_public_source_snapshot_from(
+    registry_origin: &str,
+    snapshot: &PublicRegistrySourceSnapshot,
+    cache_root: &Path,
+    namespace: &str,
+    name: &str,
+    version: &str,
+    expected_source_hash: &str,
+) -> Result<PathBuf> {
     validate_cache_path_component(namespace, "registry namespace")?;
     validate_cache_path_component(name, "registry package name")?;
     validate_cache_path_component(version, "registry package version")?;
     validate_public_source_snapshot_descriptor(snapshot, expected_source_hash)?;
-    let bytes = download_public_source_snapshot(snapshot)?;
+    let bytes = download_public_source_snapshot(registry_origin, snapshot)?;
     std::fs::create_dir_all(cache_root).map_err(|error| {
         CompileError::without_span(format!("failed to create source snapshot cache '{}': {error}", cache_root.display()))
     })?;
@@ -743,6 +780,33 @@ pub fn materialize_locked_public_source_snapshot(
     version: &str,
     expected_source_hash: &str,
 ) -> Result<PathBuf> {
+    materialize_locked_public_source_snapshot_from(
+        &resolver_registry_url(),
+        url,
+        snapshot_hash,
+        cache_root,
+        namespace,
+        name,
+        version,
+        expected_source_hash,
+    )
+}
+
+/// The lockfile URL is transport only, but it is still data that a Registry
+/// put into the lockfile. It takes the same admission as a Registry-supplied
+/// download: `registry_origin` is the selected Registry.
+#[cfg(feature = "cli")]
+pub(crate) fn materialize_locked_public_source_snapshot_from(
+    registry_origin: &str,
+    url: &str,
+    snapshot_hash: &str,
+    cache_root: &Path,
+    namespace: &str,
+    name: &str,
+    version: &str,
+    expected_source_hash: &str,
+) -> Result<PathBuf> {
+    use crate::cli::download_admission::{self, LOCKED_SNAPSHOT};
     validate_cache_path_component(namespace, "registry namespace")?;
     validate_cache_path_component(name, "registry package name")?;
     validate_cache_path_component(version, "registry package version")?;
@@ -752,27 +816,16 @@ pub fn materialize_locked_public_source_snapshot(
     if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(CompileError::without_span("locked Registry snapshot hash must contain 32 bytes of hex"));
     }
-    let parsed = reqwest::Url::parse(url)
-        .map_err(|error| CompileError::without_span(format!("locked Registry snapshot URL is invalid: {error}")))?;
-    if !matches!(parsed.scheme(), "http" | "https")
-        || !parsed.username().is_empty()
-        || parsed.password().is_some()
-        || parsed.fragment().is_some()
-    {
-        return Err(CompileError::without_span("locked Registry snapshot URL must be HTTP(S) without credentials or a fragment"));
-    }
+    let (download, addresses) =
+        download_admission::resolve_download_url(url, registry_origin, LOCKED_SNAPSHOT).map_err(CompileError::without_span)?;
     std::fs::create_dir_all(cache_root)?;
     let target = cache_root.join(format!("{name}-snapshot-{digest}"));
     if target.exists() {
         return Ok(target);
     }
-    let client = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|error| CompileError::without_span(format!("failed to initialize locked snapshot client: {error}")))?;
+    let client = download_admission::download_client(&download, &addresses, LOCKED_SNAPSHOT).map_err(CompileError::without_span)?;
     let response = client
-        .get(url)
+        .get(download)
         .header(reqwest::header::ACCEPT, "application/vnd.cellscript.source-snapshot+json")
         .header(reqwest::header::USER_AGENT, format!("cellc/{}", env!("CARGO_PKG_VERSION")))
         .send()
@@ -791,12 +844,12 @@ pub fn materialize_locked_public_source_snapshot(
     if bytes.is_empty() || bytes.len() as u64 > MAX_PUBLIC_SOURCE_SNAPSHOT_BYTES {
         return Err(CompileError::without_span("locked Registry snapshot exceeds the bounded source contract"));
     }
-    let actual = format!("sha256:{}", hex::encode(Sha256::digest(&bytes)));
-    if !actual.eq_ignore_ascii_case(snapshot_hash) {
-        return Err(CompileError::without_span(format!(
-            "locked Registry snapshot hash mismatch: expected '{}', got '{}'",
-            snapshot_hash, actual
-        )));
+    if !format!("sha256:{}", hex::encode(Sha256::digest(&bytes))).eq_ignore_ascii_case(snapshot_hash) {
+        return Err(snapshot_hash_mismatch(
+            "locked Registry snapshot",
+            snapshot_hash,
+            "run `cellc update` only after the package maintainer confirms a new release",
+        ));
     }
     let temporary = unique_snapshot_temp_dir(cache_root, name)?;
     let result = (|| {
@@ -909,15 +962,21 @@ fn validate_public_source_snapshot_descriptor(snapshot: &PublicRegistrySourceSna
     Ok(())
 }
 
+/// The refusal for a snapshot whose bytes do not hash to the pinned digest.
+/// The received digest is not reported: the request may have reached a host
+/// the caller never chose, and the digest would describe that response.
+fn snapshot_hash_mismatch(kind: &str, expected: &str, next: &str) -> CompileError {
+    CompileError::without_span(format!("{kind} hash mismatch: expected '{expected}'; the content was discarded. {next}"))
+}
+
 #[cfg(feature = "cli")]
-fn download_public_source_snapshot(snapshot: &PublicRegistrySourceSnapshot) -> Result<Vec<u8>> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|error| CompileError::without_span(format!("failed to initialize source snapshot client: {error}")))?;
+fn download_public_source_snapshot(registry_origin: &str, snapshot: &PublicRegistrySourceSnapshot) -> Result<Vec<u8>> {
+    use crate::cli::download_admission::{self, PUBLIC_SNAPSHOT};
+    let (target, addresses) = download_admission::resolve_download_url(&snapshot.url, registry_origin, PUBLIC_SNAPSHOT)
+        .map_err(CompileError::without_span)?;
+    let client = download_admission::download_client(&target, &addresses, PUBLIC_SNAPSHOT).map_err(CompileError::without_span)?;
     let response = client
-        .get(&snapshot.url)
+        .get(target)
         .header(reqwest::header::ACCEPT, snapshot.content_type.as_str())
         .header(reqwest::header::USER_AGENT, format!("cellc/{}", env!("CARGO_PKG_VERSION")))
         .send()
@@ -940,12 +999,12 @@ fn download_public_source_snapshot(snapshot: &PublicRegistrySourceSnapshot) -> R
     if bytes.len() as u64 != snapshot.size_bytes {
         return Err(CompileError::without_span("downloaded public registry source snapshot size does not match its descriptor"));
     }
-    let actual = format!("sha256:{}", hex::encode(Sha256::digest(&bytes)));
-    if actual != snapshot.snapshot_hash.to_ascii_lowercase() {
-        return Err(CompileError::without_span(format!(
-            "public registry source snapshot hash mismatch: expected '{}', got '{actual}'",
-            snapshot.snapshot_hash
-        )));
+    if format!("sha256:{}", hex::encode(Sha256::digest(&bytes))) != snapshot.snapshot_hash.to_ascii_lowercase() {
+        return Err(snapshot_hash_mismatch(
+            "public Registry source snapshot",
+            &snapshot.snapshot_hash,
+            "run `cellc update` to select a consistent Registry release",
+        ));
     }
     Ok(bytes)
 }
@@ -2336,8 +2395,16 @@ left = "a"
             content_type: "application/vnd.cellscript.source-snapshot+json".to_string(),
         };
         let cache = tempfile::tempdir().unwrap();
-        let materialized =
-            materialize_public_source_snapshot(&descriptor, cache.path(), "cellscript", "demo", "1.2.3", &source_hash).unwrap();
+        let materialized = materialize_public_source_snapshot_from(
+            &format!("http://{address}"),
+            &descriptor,
+            cache.path(),
+            "cellscript",
+            "demo",
+            "1.2.3",
+            &source_hash,
+        )
+        .unwrap();
         server.join().unwrap();
         assert_eq!(compute_source_hash(&materialized).unwrap(), source_hash);
         assert_eq!(std::fs::read(materialized.join("src/main.cell")).unwrap(), source);
@@ -2346,6 +2413,60 @@ left = "a"
             .unwrap()
             .to_string_lossy()
             .contains(snapshot_hash.trim_start_matches("sha256:").get(..16).unwrap()));
+    }
+
+    #[test]
+    fn snapshot_downloads_take_the_same_admission_as_immutable_bundles() {
+        use crate::cli::download_admission::{validate_download_url, PUBLIC_SNAPSHOT};
+
+        let public_registry = "https://api.registry.example";
+        // A public Registry, or a lockfile pinned through one, cannot point a
+        // snapshot download at loopback, private space or plaintext HTTP.
+        for url in [
+            "http://127.0.0.1:8787/snapshots/demo.json",
+            "https://127.0.0.1/snapshots/demo.json",
+            "http://snapshots.example/demo.json",
+            "https://10.1.2.3/demo.json",
+            "https://169.254.169.254/latest/meta-data",
+            "https://user:secret@snapshots.example/demo.json",
+            "file:///etc/passwd",
+        ] {
+            assert!(validate_download_url(url, public_registry, PUBLIC_SNAPSHOT).is_err(), "{url}");
+        }
+        assert!(validate_download_url("https://snapshots.example/demo.json", public_registry, PUBLIC_SNAPSHOT).is_ok());
+        // A loopback development Registry may serve its snapshots over HTTP on loopback.
+        let dev_registry = "http://127.0.0.1:8787";
+        assert!(validate_download_url("http://127.0.0.1:8787/snapshots/demo.json", dev_registry, PUBLIC_SNAPSHOT).is_ok());
+        assert!(validate_download_url("https://10.1.2.3/demo.json", dev_registry, PUBLIC_SNAPSHOT).is_err());
+        assert!(download_public_source_snapshot(public_registry, &admitted_descriptor("https://127.0.0.1/demo.json")).is_err());
+    }
+
+    fn admitted_descriptor(url: &str) -> PublicRegistrySourceSnapshot {
+        PublicRegistrySourceSnapshot {
+            schema: "cellscript-registry-immutable-bundle".to_string(),
+            url: url.to_string(),
+            snapshot_hash: format!("sha256:{}", "00".repeat(32)),
+            source_hash: format!("0x{}", "00".repeat(32)),
+            size_bytes: 1,
+            content_type: "application/vnd.cellscript.source-snapshot+json".to_string(),
+        }
+    }
+
+    #[test]
+    fn snapshot_hash_mismatch_does_not_report_what_was_received() {
+        let refusal = snapshot_hash_mismatch("public Registry source snapshot", "sha256:expected", "run `cellc update`").to_string();
+        assert!(refusal.contains("expected 'sha256:expected'") && refusal.contains("run `cellc update`"), "{refusal}");
+        assert!(!refusal.contains("got"), "the received digest describes a response the caller may never see: {refusal}");
+    }
+
+    #[test]
+    fn registry_url_components_cannot_move_the_request() {
+        for admitted in ["cellscript", "cellscript-labs", "a.b", "A1_"] {
+            assert!(validate_registry_url_component(admitted, "registry namespace").is_ok(), "{admitted}");
+        }
+        for refused in ["", ".", "..", "a/b", "a\\b", "x?admin=1", "x#frag", "%2e%2e", "a b", "x:y", "a\0b", "名字"] {
+            assert!(validate_registry_url_component(refused, "registry namespace").is_err(), "{refused:?}");
+        }
     }
 
     #[test]
