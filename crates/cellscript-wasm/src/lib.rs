@@ -1324,11 +1324,30 @@ pub action inspect() -> bool {
         let compile: serde_json::Value = serde_json::from_str(&compile_metadata_json(&source, "2027", None)).unwrap();
         assert!(compile["error"].as_str().is_some_and(|message| message.contains("source exceeds")));
 
+        // The single-source diagnostic entry takes the same input and relies on
+        // the same first lexer step, so it is bounded by the same limit.
+        let diagnostics: serde_json::Value = serde_json::from_str(&compile_metadata_json_diagnostics(&source, "2027", None)).unwrap();
+        assert_eq!(diagnostics["error_count"], 1, "{diagnostics}");
+        assert!(diagnostics["metadata"].is_null(), "{diagnostics}");
+        assert!(diagnostics["diagnostics"][0]["message"].as_str().is_some_and(|message| message.contains("source exceeds")));
+
         #[cfg(feature = "language-service")]
         {
             let language: serde_json::Value = serde_json::from_str(&language_service_json(&source, 0, 0)).unwrap();
             assert!(language["error"].as_str().is_some_and(|message| message.contains("source exceeds")));
         }
+    }
+
+    #[test]
+    fn wasm_multi_source_entrypoint_rejects_oversized_json_before_parsing_it() {
+        let oversized = serde_json::json!([{ "path": "a.cell", "source": "x".repeat(MAX_SOURCE_SET_JSON_BYTES) }]).to_string();
+        let result: serde_json::Value =
+            serde_json::from_str(&compile_metadata_json_sources(&oversized, "a.cell", "2027", None)).unwrap();
+        assert_eq!(result["error_count"], 1, "{result}");
+        assert!(result["metadata"].is_null(), "{result}");
+        assert!(result["diagnostics"][0]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("source set JSON exceeds the") && message.contains("byte WASM input limit")));
     }
 
     #[test]
