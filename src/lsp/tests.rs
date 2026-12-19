@@ -2241,3 +2241,29 @@ fn failure_abi_checks_names_and_offers_mapped_guard_snippets() {
     server.open_document_with_edition(uri.into(), source.replace("::Denied", "::Unknown"), crate::CURRENT_EDITION);
     assert!(server.get_diagnostics(uri).iter().any(|d| d.message.contains("unknown failure")));
 }
+
+#[test]
+fn selection_range_nests_a_statement_inside_its_action() {
+    let mut server = LspServer::new();
+    let uri = "file:///selection.cell".to_string();
+    let tail = "// 尾注: non-ASCII tail";
+    let source = format!("module selection;\npub action ok() -> bool {{\n  return true;\n}}\n{tail}\n");
+    server.open_document(uri.clone(), source.clone());
+    assert!(server.ast_cache.contains_key(&uri), "the action must parse: {:?}", server.get_diagnostics(&uri));
+
+    let statement = server.selection_range(&uri, Position { line: 2, character: 4 }).expect("a statement range");
+    assert_eq!((statement.range.start.line, statement.range.end.line), (2, 2), "{:?}", statement.range);
+    let action = statement.parent.expect("the action encloses the statement");
+    assert_eq!((action.range.start.line, action.range.end.line), (1, 3), "{:?}", action.range);
+    assert!(action.parent.is_none(), "the action is the outermost range");
+
+    // Outside every item the range is the whole line, ended at its UTF-16
+    // length rather than at an offset past the line.
+    let line = server.selection_range(&uri, Position { line: 4, character: 3 }).expect("a line range");
+    assert!(line.parent.is_none());
+    assert_eq!(line.range.start, Position { line: 4, character: 0 });
+    assert_eq!(line.range.end, Position { line: 4, character: tail.encode_utf16().count() as u32 });
+
+    // A position past the end of its line has no range.
+    assert!(server.selection_range(&uri, Position { line: 4, character: u32::MAX }).is_none());
+}

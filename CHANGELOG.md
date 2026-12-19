@@ -190,6 +190,16 @@ before anything is locked, and replaying a lockfile that records such a path
 is refused again. The rule matches the one that already keeps executable
 resolvers a root authority.
 
+The LSP selection range is ordered without arithmetic, and its line range
+ends inside the line. The comparator that was meant to put enclosing ranges
+first computed the same value for both sides, so the order came from
+insertion alone, and it subtracted line numbers directly, which underflows
+in a debug build once two ranges are not in insertion order. Ranges are now
+ordered by start and then by the wider end. Outside every item the range is
+the whole line up to its UTF-16 length, instead of ending at `u32::MAX`, an
+offset no client can place inside the line. A test holds the nesting of a
+statement inside its action and the line range.
+
 Pure helpers can return [owned payload enums wider than 16 bytes](docs/reports/0.40/FIXED_SUM_RESULTS.md).
 The caller supplies the destination for the full tagged encoding. Rebuild
 the producer and consumer together. The independent checker binds the enum

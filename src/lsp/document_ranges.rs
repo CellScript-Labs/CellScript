@@ -107,17 +107,22 @@ impl LspServer {
         }
 
         if ranges.is_empty() {
-            let line_range = Range {
-                start: Position { line: position.line, character: 0 },
-                end: Position { line: position.line, character: u32::MAX },
-            };
-            ranges.push(line_range);
+            // The whole line, ended at its real UTF-16 length rather than at
+            // an offset no client can place inside the line.
+            let line_start = position_to_offset(content, Position { line: position.line, character: 0 })?;
+            let line_end = content[line_start..].find('\n').map_or(content.len(), |newline| line_start + newline);
+            let line_end = if line_end > line_start && content.as_bytes()[line_end - 1] == b'\r' { line_end - 1 } else { line_end };
+            ranges.push(Range { start: Position { line: position.line, character: 0 }, end: offset_to_position(content, line_end) });
         }
 
+        // Enclosing ranges first: a range that starts earlier wraps the
+        // others, and among equal starts the one that ends later is wider.
+        // The chain below is built from the first range outward, so the
+        // innermost range has to come last.
         ranges.sort_by(|a, b| {
-            let a_size = (b.start.line - a.start.line) * 10000 + b.start.character.saturating_sub(a.start.character);
-            let b_size = (b.start.line - a.start.line) * 10000 + b.start.character.saturating_sub(a.start.character);
-            a_size.cmp(&b_size)
+            (a.start.line, a.start.character)
+                .cmp(&(b.start.line, b.start.character))
+                .then((b.end.line, b.end.character).cmp(&(a.end.line, a.end.character)))
         });
 
         let mut result = SelectionRange { range: ranges[0], parent: None };
