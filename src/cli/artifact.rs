@@ -1760,7 +1760,9 @@ fn parse_dep_group_out_points(content: &str) -> Result<Vec<(String, u32)>> {
         .collect())
 }
 
-fn ckb_rpc_call(rpc_url: &str, method: &str, params: Value) -> Result<Value> {
+/// The one CKB JSON-RPC client of the CLI: HTTPS (or loopback for
+/// development), no redirects, a deadline and a bounded response.
+pub(in crate::cli) fn ckb_rpc_call(rpc_url: &str, method: &str, params: Value) -> Result<Value> {
     validate_rpc_url(rpc_url)?;
     let client = super::commands::registry_http_client()?;
     let mut response = client

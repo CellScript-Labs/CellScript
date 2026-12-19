@@ -1,8 +1,5 @@
 use super::deployment_status_violation;
 use crate::error::Result;
-use std::io::{Read, Write};
-use std::net::TcpStream;
-use std::time::Duration;
 
 pub(super) fn verify_live_deployments(
     deployed: &crate::package::DeployedManifest,
@@ -10,7 +7,7 @@ pub(super) fn verify_live_deployments(
     network_filter: Option<&str>,
     violations: &mut Vec<String>,
 ) -> Result<serde_json::Value> {
-    let chain_info = ckb_rpc_call(rpc_url, "get_blockchain_info", serde_json::json!([]))?;
+    let chain_info = crate::cli::artifact::ckb_rpc_call(rpc_url, "get_blockchain_info", serde_json::json!([]))?;
     let chain = chain_info.get("chain").or_else(|| chain_info.get("chain_id")).and_then(|value| value.as_str()).map(str::to_string);
     let mut evidence = Vec::new();
     let mut checked = 0usize;
@@ -38,7 +35,7 @@ pub(super) fn verify_live_deployments(
             "tx_hash": deployment.tx_hash,
             "index": format!("0x{:x}", deployment.output_index),
         });
-        let live = ckb_rpc_call(rpc_url, "get_live_cell", serde_json::json!([out_point, true]))?;
+        let live = crate::cli::artifact::ckb_rpc_call(rpc_url, "get_live_cell", serde_json::json!([out_point, true]))?;
         let rpc_status = live.get("status").and_then(|value| value.as_str()).unwrap_or("unknown").to_string();
         if rpc_status != "live" {
             deployment_violations.push(format!(
@@ -216,81 +213,6 @@ pub(in crate::cli) fn ckb_script_hash_from_json(script: &serde_json::Value) -> R
     Ok(format!("0x{}", crate::hex_encode(&crate::ckb_blake2b256(&serialized))))
 }
 
-fn ckb_rpc_call(rpc_url: &str, method: &str, params: serde_json::Value) -> Result<serde_json::Value> {
-    let endpoint = parse_http_rpc_url(rpc_url)?;
-    let body = serde_json::to_string(&serde_json::json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": method,
-        "params": params,
-    }))
-    .map_err(|error| crate::error::CompileError::without_span(format!("failed to serialize JSON-RPC request: {}", error)))?;
-
-    let mut stream = TcpStream::connect((endpoint.host.as_str(), endpoint.port))
-        .map_err(|error| crate::error::CompileError::without_span(format!("failed to connect to CKB RPC '{}': {}", rpc_url, error)))?;
-    stream.set_read_timeout(Some(Duration::from_secs(10))).ok();
-    stream.set_write_timeout(Some(Duration::from_secs(10))).ok();
-    let request = format!(
-        "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        endpoint.path,
-        endpoint.host_header,
-        body.len(),
-        body
-    );
-    stream.write_all(request.as_bytes()).map_err(|error| {
-        crate::error::CompileError::without_span(format!("failed to write CKB RPC request '{}': {}", method, error))
-    })?;
-
-    let mut response = String::new();
-    stream.read_to_string(&mut response).map_err(|error| {
-        crate::error::CompileError::without_span(format!("failed to read CKB RPC response '{}': {}", method, error))
-    })?;
-    let Some((headers, body)) = response.split_once("\r\n\r\n") else {
-        return Err(crate::error::CompileError::without_span("CKB RPC returned malformed HTTP response"));
-    };
-    let status_line = headers.lines().next().unwrap_or_default();
-    if !status_line.contains(" 200 ") {
-        return Err(crate::error::CompileError::without_span(format!("CKB RPC '{}' returned HTTP status '{}'", method, status_line)));
-    }
-    let value: serde_json::Value = serde_json::from_str(body).map_err(|error| {
-        crate::error::CompileError::without_span(format!("failed to parse CKB RPC response '{}': {}", method, error))
-    })?;
-    if let Some(error) = value.get("error") {
-        return Err(crate::error::CompileError::without_span(format!("CKB RPC '{}' failed: {}", method, error)));
-    }
-    value
-        .get("result")
-        .cloned()
-        .ok_or_else(|| crate::error::CompileError::without_span(format!("CKB RPC '{}' returned no result", method)))
-}
-
-struct HttpRpcEndpoint {
-    host: String,
-    host_header: String,
-    port: u16,
-    path: String,
-}
-
-fn parse_http_rpc_url(url: &str) -> Result<HttpRpcEndpoint> {
-    let rest = url
-        .strip_prefix("http://")
-        .ok_or_else(|| crate::error::CompileError::without_span("only http:// CKB RPC URLs are supported"))?;
-    let (host_port, path) = rest.split_once('/').map_or((rest, "/"), |(host_port, path)| (host_port, path));
-    let path = if path == "/" { "/".to_string() } else { format!("/{path}") };
-    let (host, port) = if let Some((host, port)) = host_port.rsplit_once(':') {
-        let port = port
-            .parse::<u16>()
-            .map_err(|error| crate::error::CompileError::without_span(format!("invalid CKB RPC port '{}': {}", port, error)))?;
-        (host.to_string(), port)
-    } else {
-        (host_port.to_string(), 80)
-    };
-    if host.is_empty() {
-        return Err(crate::error::CompileError::without_span("CKB RPC host is empty"));
-    }
-    Ok(HttpRpcEndpoint { host, host_header: host_port.to_string(), port, path })
-}
-
 fn chain_id_matches(rpc_chain: &str, expected: &str) -> bool {
     let rpc = normalize_chain_id(rpc_chain);
     let expected = normalize_chain_id(expected);
@@ -317,5 +239,76 @@ fn ckb_hash_type_byte(value: &str) -> Option<u8> {
         "data1" => Some(2),
         "data2" => Some(4),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::verify_live_deployments;
+    use crate::edition::CURRENT_EDITION;
+    use crate::package::{DeployedManifest, DeployedPackageInfo, DeploymentRecord, DEPLOYED_MANIFEST_SCHEMA};
+
+    fn deployed() -> DeployedManifest {
+        DeployedManifest {
+            version: DeployedManifest::CURRENT_VERSION,
+            schema: DEPLOYED_MANIFEST_SCHEMA.to_string(),
+            package: DeployedPackageInfo {
+                edition: CURRENT_EDITION,
+                name: "amm_pool".to_string(),
+                version: "1.0.0".to_string(),
+                source_hash: None,
+            },
+            build: None,
+            deployments: vec![DeploymentRecord {
+                edition: CURRENT_EDITION,
+                compatibility_profile_hash: "profile".to_string(),
+                network: "ckb-mainnet".to_string(),
+                chain_id: "ckb-mainnet".to_string(),
+                tx_hash: "0xaaaa".to_string(),
+                output_index: 0,
+                code_hash: "0xbbbb".to_string(),
+                hash_type: "data".to_string(),
+                dep_type: "code".to_string(),
+                data_hash: "0xcccc".to_string(),
+                out_point: "0xaaaa:0".to_string(),
+                artifact_hash: None,
+                metadata_hash: None,
+                schema_hash: None,
+                cell_data_codec_manifest_hash: None,
+                abi_hash: None,
+                constraints_hash: None,
+                compiler_version: None,
+                type_id: None,
+                script_role: None,
+                status: None,
+                upgrade_lineage: None,
+                audit_report_hash: None,
+                publisher_signature: None,
+                cell_deps: Vec::new(),
+            }],
+        }
+    }
+
+    /// Every refusal below happens before a request is built, so the test
+    /// never depends on the network.
+    #[test]
+    fn live_verification_refuses_rpc_urls_before_any_request() {
+        let cases = [
+            ("http://ckb.example.com/rpc", "CKB RPC URL must use HTTPS"),
+            ("http://192.168.1.4:8114", "CKB RPC URL must use HTTPS"),
+            ("http://localhost.example.com/rpc", "CKB RPC URL must use HTTPS"),
+            ("ftp://ckb.example.com/rpc", "CKB RPC URL must use HTTPS"),
+            ("https://user:secret@ckb.example.com/rpc", "CKB RPC URL must not contain credentials or a fragment"),
+            ("https://ckb.example.com/rpc#fragment", "CKB RPC URL must not contain credentials or a fragment"),
+            ("not a url", "CKB RPC URL is invalid"),
+        ];
+        for (rpc_url, expected) in cases {
+            let mut violations = Vec::new();
+            let error = verify_live_deployments(&deployed(), rpc_url, None, &mut violations)
+                .err()
+                .unwrap_or_else(|| panic!("'{rpc_url}' was admitted"));
+            assert!(error.message.contains(expected), "'{rpc_url}': {error}");
+            assert!(violations.is_empty(), "'{rpc_url}' reported violations: {violations:?}");
+        }
     }
 }

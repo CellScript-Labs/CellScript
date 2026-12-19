@@ -141,6 +141,13 @@ instead of dropping its top bits, and `align_up` saturates instead of
 wrapping near `usize::MAX`. Sources within the existing limits encode
 unchanged.
 
+`cellc registry verify --live` uses the shared CKB JSON-RPC client. The
+command carried its own client that accepted plaintext `http` only, opened a
+raw TCP connection without a deadline and read the whole response without a
+bound, so deployment evidence was read off the wire in clear. The RPC URL now
+requires HTTPS, or `http` to a loopback development node, without credentials
+or a fragment, and the request has a deadline and a response size cap.
+
 Pure helpers can return [owned payload enums wider than 16 bytes](docs/reports/0.40/FIXED_SUM_RESULTS.md).
 The caller supplies the destination for the full tagged encoding. Rebuild
 the producer and consumer together. The independent checker binds the enum
