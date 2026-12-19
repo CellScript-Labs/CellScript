@@ -34,7 +34,10 @@ pub(super) fn validate_startup(record: &VerifiedLoweringRecord, elf: &ParsedElf)
     if words[2].word != 0x000008b7 || words[3].word != 0x05d88893 || words[4].word != 0x00000073 {
         return Err(invalid());
     }
-    // Explicit-parameter ABI fallback is a terminal rejection, never success.
+    // An entry that needs the explicit parameter ABI gets a fixed stub instead
+    // of the call: load exit code 25 (`entry-witness-abi-invalid`) and exit.
+    // The stub enters no user code, so its exact encoding is all the checker
+    // binds. It is a terminal rejection at run time and never reports success.
     if words[0].word == 0x00000537 && words[1].word == 0x01950513 {
         return Ok(());
     }

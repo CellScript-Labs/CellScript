@@ -78,6 +78,28 @@ fn loaded_image_rejects_unbacked_sections_overlaps_and_entry_skips() {
 }
 
 #[test]
+fn the_explicit_parameter_startup_stub_is_bound_exactly_and_never_succeeds() {
+    let valid = rejecting_entry();
+    assert_eq!(execute(&valid), 7);
+    let entry = parse_elf(&valid.artifact, CheckerBudgets::default().instructions).unwrap().entry;
+    // li a0, 0; addi a0, a0, 25; then the fixed exit sequence every startup shares.
+    let mut stub = valid.clone();
+    stub.replace_machine_words(&[(entry, 0x00000537), (entry + 4, 0x01950513)]);
+    assert_eq!(execute(&stub), 25, "the stub must exit with entry-witness-abi-invalid");
+    assert!(stub.check().is_ok(), "the fixed rejection stub is an admitted startup: {:?}", stub.check());
+
+    // Any other exit code, including a silent success, is not the stub.
+    for (offset, word) in [(entry, 0x00000513), (entry + 4, 0x01900513), (entry + 4, 0x00000513)] {
+        let mut changed = stub.clone();
+        changed.replace_machine_words(&[(offset, word)]);
+        assert_eq!(changed.check(), Err(CheckerRejectionCode::V2414ControlFlowInvalid), "{offset:#x} := {word:#x}");
+    }
+    let mut success = stub.clone();
+    success.replace_machine_words(&[(entry + 4, 0x00000513)]);
+    assert_eq!(execute(&success), 0, "the attack must reach a success exit in the VM");
+}
+
+#[test]
 fn startup_cannot_call_a_different_checked_entry() {
     let valid =
         Fixture::from_source_with_diagnostics(FIXTURE_SOURCE, CompilerDiagnostics::default().without(OptimizationPass::Inlining));

@@ -123,6 +123,14 @@ response that said `committed` and named no block still produced evidence
 that a caller could record. The call now fails and states that the response
 is not commitment evidence.
 
+The independent checker states what its one admitted startup stub is. An
+entry that needs the explicit parameter ABI is lowered to a fixed stub that
+exits with `entry-witness-abi-invalid` (25) instead of calling user code.
+The checker accepted the stub under a comment that called it a rejection
+while returning success, and no test covered the branch. The comment now
+says what the stub is, and a test runs it in CKB-VM (exit 25) and shows that
+any other exit code in those two words, including 0, is rejected.
+
 Pure helpers can return [owned payload enums wider than 16 bytes](docs/reports/0.40/FIXED_SUM_RESULTS.md).
 The caller supplies the destination for the full tagged encoding. Rebuild
 the producer and consumer together. The independent checker binds the enum
