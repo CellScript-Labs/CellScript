@@ -1,0 +1,15 @@
+// cellscript-test: expect-success
+// cellscript-test: target: riscv64-elf
+module scenario_overflow_guard;
+
+fn largest() -> u64 {
+
+        return 18446744073709551615;
+}
+
+pub action main() {
+
+        let value: u64 = largest();
+        let sum: u64 = value + 1;
+        require sum >= value, "a wrapped sum is below its operand";
+}

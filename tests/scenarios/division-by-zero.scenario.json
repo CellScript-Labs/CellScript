@@ -1,0 +1,35 @@
+{
+  "schema": "cellscript-test-scenario-v1",
+  "name": "division-by-zero-exits",
+  "source": "division-by-zero.cell",
+  "target_profile": "ckb",
+  "entry": {
+    "kind": "action",
+    "name": "main",
+    "args": []
+  },
+  "initial_cells": [],
+  "steps": [
+    {
+      "name": "divide-by-zero",
+      "consumes": [],
+      "outputs": [],
+      "cell_deps": [],
+      "header_deps": [],
+      "since": {},
+      "witnesses": [],
+      "expectation": {
+        "status": "runtime-error",
+        "result": null,
+        "runtime_error": {"code": 20, "name": "numeric-or-discriminant-invalid"}
+      }
+    }
+  ],
+  "limits": {
+    "max_steps": 1000,
+    "max_cycles": 10000000,
+    "max_transaction_bytes": 65536,
+    "minimum_cell_capacity": 100000000
+  },
+  "oracle": null
+}

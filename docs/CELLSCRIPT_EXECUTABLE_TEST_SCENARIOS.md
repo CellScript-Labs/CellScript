@@ -65,6 +65,22 @@ entries; entries that require transaction syscalls or arguments must reference
 the separate stateful oracle and remain outside this v1 runner until a
 transaction syscall harness is promoted.
 
+## Simulator Decisions
+
+The simulator computes unsigned arithmetic at the width the source states for
+its operands, as the VM does. A sum of two `u8` values wraps to eight bits, a
+`u128` overflow exits, division by zero exits with
+`numeric-or-discriminant-invalid` (`20`), and a shift by the width of the
+value or more exits with `shift-amount-invalid` (`65`). An expression whose
+width no operand states is computed as 64 bits, and a result above 64 bits is
+not guessed. A value the simulator only traced, such as a created Cell or a
+`read_ref` result, has no truth and no bits: a condition or an operation that
+needs it reports `unsupported` instead of a result. It never passes a
+requirement the VM would have failed.
+`tests/scenarios/division-by-zero.scenario.json` and
+`tests/scenarios/overflow-guard.scenario.json` expect the same exit on both
+backends.
+
 ## Exact Failures And Coverage
 
 The runner validates both the numeric `CellScriptRuntimeError` and its stable

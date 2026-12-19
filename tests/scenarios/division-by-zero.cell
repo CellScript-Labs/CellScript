@@ -1,0 +1,14 @@
+// cellscript-test: expect-success
+// cellscript-test: target: riscv64-elf
+module scenario_division_by_zero;
+
+fn zero() -> u64 {
+
+        return 0;
+}
+
+pub action main() {
+
+        let divisor: u64 = zero();
+        require 3 / divisor == 3;
+}

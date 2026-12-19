@@ -21,6 +21,14 @@ resolution indexes a module's declarations once, so a module with thousands
 of records compiles in time linear in its size. Sources within the limits
 compile to unchanged artifacts.
 
+The simulator no longer passes a requirement the VM would fail. Division by
+zero and a shift by the width of its value exit with the VM's runtime errors,
+unsigned arithmetic wraps to the width its operands state, and an overflow of
+`u128` exits. A traced value such as a created Cell no longer counts as true:
+a condition or an operation that needs it reports `unsupported`. Two
+[scenarios](docs/CELLSCRIPT_EXECUTABLE_TEST_SCENARIOS.md#simulator-decisions)
+hold the same exit on the simulator and CKB-VM backends.
+
 Pure helpers can return [owned payload enums wider than 16 bytes](docs/reports/0.40/FIXED_SUM_RESULTS.md).
 The caller supplies the destination for the full tagged encoding. Rebuild
 the producer and consumer together. The independent checker binds the enum
