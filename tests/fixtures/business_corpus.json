@@ -1204,7 +1204,7 @@
       ]
     }
   ],
-  "inventory_sha256": "0x53859c913436064ae9bc6cbf19bcf4b4176d452a4809a474da713e62094c278c",
+  "inventory_sha256": "0x96cde575bfbe55bbd6b3fac0678047e1b49d2d4657a96ebe9938f347caab47b5",
   "release_requirements": {
     "backend": "pending",
     "ci": "pending",
