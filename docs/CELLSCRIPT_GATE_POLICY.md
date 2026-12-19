@@ -514,12 +514,30 @@ accidental dependencies on CLI crates. Native source-compiled ProtocolBundle
 admission remains available to library consumers. The executables, REPL and
 incremental session require `cli`.
 
-NovaSeal is maintained in its own Git repository. The `dev`, `ci` and
-`backend` business corpus uses a sibling `../NovaSeal` checkout by default.
-Set `CELLSCRIPT_NOVASEAL_ROOT` to use a different location. With neither
-checkout available, these gates fetch the pinned sources into CellScript's
-ignored `target/` directory. `./scripts/checkout_novaseal.sh ../NovaSeal`
-creates a persistent sibling checkout at the same revision.
+NovaSeal is maintained in its own Git repository.
+`scripts/novaseal_pin.json` is the tracked pin: it states the repository and
+the full revision, and `./scripts/checkout_novaseal.sh` reads it to prepare a
+checkout. No other file names the revision.
+
+Every `cellscript-tools` command that hashes NovaSeal sources requires a
+checkout that matches the pin before it reads anything: `check-business-corpus`
+and `profile-operator-fixtures` through the resolver below, and
+`check-novaseal-verifier-pinning`, the external attestation, BTC SPV and
+BIP340 TCB tools, the evidence handoff and the NovaSeal devnet commands
+through the release-layout `proposals/novaseal` checkout. The checkout's
+`HEAD` and `origin` must equal the pin, and its tree must match the pinned
+revision apart from ignored build outputs and the four generated evidence
+reports under `proofs/`. A checkout at another revision, fetched from another
+repository or holding local changes is refused, and the message names the pin
+and the script. To move the pin, edit the pin file, prepare a checkout with
+the script, run `check-business-corpus --write` and commit them together.
+
+The `dev`, `ci` and `backend` business corpus uses a sibling `../NovaSeal`
+checkout by default. Set `CELLSCRIPT_NOVASEAL_ROOT` to use a different
+location. With neither checkout available, these gates fetch the pinned
+sources into CellScript's ignored `target/` directory.
+`./scripts/checkout_novaseal.sh ../NovaSeal` creates a persistent sibling
+checkout at the same revision.
 
 The `profile-operator-fixtures` command uses the same checkout resolver for
 profile inputs and retains the recorded `proposals/novaseal/` hash paths.
@@ -529,7 +547,8 @@ The NovaSeal-specific certification and release evidence tools retain their
 recorded relative paths. In a disposable CellScript integration workspace, run
 `./scripts/checkout_novaseal.sh proposals/novaseal` before running `release`
 or `release-quick`. The release gate prepares that independent clone on
-GitHub Actions.
+GitHub Actions, and `check_novaseal_acceptance_boundaries` requires the pin
+file, the checkout script and the tools to keep verifying it.
 
 The 0.32 dev, backend and CI paths also rebuild the pinned fixed byte-context
 child twice with Rust 1.97.1 and `riscv64imac-unknown-none-elf`. Runtime tests

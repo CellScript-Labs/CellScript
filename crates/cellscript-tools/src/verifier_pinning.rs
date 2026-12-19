@@ -119,7 +119,10 @@ fn relative(root: &Path, path: &Path) -> String {
 }
 
 pub fn run(root: &Path) -> Result<i32> {
-    let core_root = root.join("proposals/novaseal/v0-mvp-skeleton");
+    // The ELF and every hash below are read from the checkout, so it has to be
+    // the clean pinned revision before any of them describes pinned evidence.
+    let novaseal_root = crate::novaseal_pin::release_checkout(root)?;
+    let core_root = novaseal_root.join("v0-mvp-skeleton");
     let release_elf =
         core_root.join("verifier/novaseal_btc_verifier_riscv/target/riscv64imac-unknown-none-elf/release/novaseal_btc_verifier_riscv");
     if !release_elf.is_file() {
@@ -135,7 +138,6 @@ pub fn run(root: &Path) -> Result<i32> {
     for tracked in git_files(root, "proposals/novaseal/**/Cell.toml")? {
         manifests.insert(root.join(tracked));
     }
-    let novaseal_root = root.join("proposals/novaseal");
     if novaseal_root.is_dir() {
         for tracked in git_files(&novaseal_root, "**/Cell.toml")? {
             manifests.insert(novaseal_root.join(tracked));

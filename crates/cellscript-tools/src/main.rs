@@ -29,6 +29,7 @@ mod finance_assurance;
 mod novaseal_agreement_live;
 mod novaseal_checkout;
 mod novaseal_core_live;
+mod novaseal_pin;
 mod novaseal_planned_btc_tx;
 mod novaseal_planned_btc_utxo;
 mod novaseal_planned_dual;
@@ -571,6 +572,13 @@ fn failure(error: anyhow::Error) -> ExitCode {
     ExitCode::FAILURE
 }
 
+/// Release-layout NovaSeal evidence hashes sources under `proposals/novaseal`
+/// of `repo_root`; that checkout must be the clean revision that
+/// `scripts/novaseal_pin.json` under the CellScript `root` pins.
+fn pinned_novaseal(root: &std::path::Path, repo_root: &std::path::Path) -> anyhow::Result<()> {
+    novaseal_pin::verify(root, &repo_root.join(novaseal_pin::RELEASE_CHECKOUT))
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let root = match shared::resolve_repo_root(cli.root.as_deref()) {
@@ -957,39 +965,47 @@ fn main() -> ExitCode {
             Err(error) => failure(error),
         },
         Command::ExternalAttestationAdapter { tcb_review, public_template, external_template, output, pretty } => {
-            match external_attestation::run(
-                &root,
-                tcb_review.as_deref(),
-                public_template.as_deref(),
-                external_template.as_deref(),
-                output.as_deref(),
-                pretty,
-            ) {
+            match pinned_novaseal(&root, &root).and_then(|()| {
+                external_attestation::run(
+                    &root,
+                    tcb_review.as_deref(),
+                    public_template.as_deref(),
+                    external_template.as_deref(),
+                    output.as_deref(),
+                    pretty,
+                )
+            }) {
                 Ok(0) => ExitCode::SUCCESS,
                 Ok(_) => ExitCode::FAILURE,
                 Err(error) => failure(error),
             }
         }
         Command::BtcSpvEvidenceAdapter { service_builder_fixtures, template, output, pretty } => {
-            match btc_spv_adapter::run(&root, service_builder_fixtures.as_deref(), template.as_deref(), output.as_deref(), pretty) {
+            match pinned_novaseal(&root, &root).and_then(|()| {
+                btc_spv_adapter::run(&root, service_builder_fixtures.as_deref(), template.as_deref(), output.as_deref(), pretty)
+            }) {
                 Ok(0) => ExitCode::SUCCESS,
                 Ok(_) => ExitCode::FAILURE,
                 Err(error) => failure(error),
             }
         }
-        Command::Bip340TcbReview { output, pretty } => match bip340_tcb::run(&root, output.as_deref(), pretty) {
-            Ok(0) => ExitCode::SUCCESS,
-            Ok(_) => ExitCode::FAILURE,
-            Err(error) => failure(error),
-        },
+        Command::Bip340TcbReview { output, pretty } => {
+            match pinned_novaseal(&root, &root).and_then(|()| bip340_tcb::run(&root, output.as_deref(), pretty)) {
+                Ok(0) => ExitCode::SUCCESS,
+                Ok(_) => ExitCode::FAILURE,
+                Err(error) => failure(error),
+            }
+        }
         Command::ExternalEvidenceHandoff { btc_spv_adapter, external_attestation_adapter, output, pretty } => {
-            match external_handoff::run(
-                &root,
-                btc_spv_adapter.as_deref(),
-                external_attestation_adapter.as_deref(),
-                output.as_deref(),
-                pretty,
-            ) {
+            match pinned_novaseal(&root, &root).and_then(|()| {
+                external_handoff::run(
+                    &root,
+                    btc_spv_adapter.as_deref(),
+                    external_attestation_adapter.as_deref(),
+                    output.as_deref(),
+                    pretty,
+                )
+            }) {
                 Ok(0) => ExitCode::SUCCESS,
                 Ok(_) => ExitCode::FAILURE,
                 Err(error) => failure(error),
@@ -1039,30 +1055,36 @@ fn main() -> ExitCode {
             Err(error) => failure(error),
         },
         Command::NovasealCoreDevnet { repo_root, ckb_repo, ckb_bin, output, run_dir, pretty, keep_node } => {
-            match novaseal_core_live::run(
-                repo_root.as_deref().unwrap_or(&root),
-                ckb_repo.as_deref(),
-                ckb_bin.as_deref(),
-                output.as_deref(),
-                run_dir.as_deref(),
-                pretty,
-                keep_node,
-            ) {
+            let repo_root = repo_root.as_deref().unwrap_or(&root);
+            match pinned_novaseal(&root, repo_root).and_then(|()| {
+                novaseal_core_live::run(
+                    repo_root,
+                    ckb_repo.as_deref(),
+                    ckb_bin.as_deref(),
+                    output.as_deref(),
+                    run_dir.as_deref(),
+                    pretty,
+                    keep_node,
+                )
+            }) {
                 Ok(0) => ExitCode::SUCCESS,
                 Ok(_) => ExitCode::FAILURE,
                 Err(error) => failure(error),
             }
         }
         Command::NovasealAgreementDevnet { repo_root, ckb_repo, ckb_bin, output, run_dir, pretty, keep_node } => {
-            match novaseal_agreement_live::run(
-                repo_root.as_deref().unwrap_or(&root),
-                ckb_repo.as_deref(),
-                ckb_bin.as_deref(),
-                output.as_deref(),
-                run_dir.as_deref(),
-                pretty,
-                keep_node,
-            ) {
+            let repo_root = repo_root.as_deref().unwrap_or(&root);
+            match pinned_novaseal(&root, repo_root).and_then(|()| {
+                novaseal_agreement_live::run(
+                    repo_root,
+                    ckb_repo.as_deref(),
+                    ckb_bin.as_deref(),
+                    output.as_deref(),
+                    run_dir.as_deref(),
+                    pretty,
+                    keep_node,
+                )
+            }) {
                 Ok(0) => ExitCode::SUCCESS,
                 Ok(_) => ExitCode::FAILURE,
                 Err(error) => failure(error),
@@ -1080,22 +1102,27 @@ fn main() -> ExitCode {
             list_contract,
             prepare_artifacts,
             live,
-        } => match novaseal_planned_live::run(
-            repo_root.as_deref().unwrap_or(&root),
-            &profile,
-            output.as_deref(),
-            ckb_repo.as_deref(),
-            ckb_bin.as_deref(),
-            run_dir.as_deref(),
-            pretty,
-            keep_node,
-            list_contract,
-            prepare_artifacts,
-            live,
-        ) {
-            Ok(0) => ExitCode::SUCCESS,
-            Ok(_) => ExitCode::FAILURE,
-            Err(error) => failure(error),
-        },
+        } => {
+            let repo_root = repo_root.as_deref().unwrap_or(&root);
+            match pinned_novaseal(&root, repo_root).and_then(|()| {
+                novaseal_planned_live::run(
+                    repo_root,
+                    &profile,
+                    output.as_deref(),
+                    ckb_repo.as_deref(),
+                    ckb_bin.as_deref(),
+                    run_dir.as_deref(),
+                    pretty,
+                    keep_node,
+                    list_contract,
+                    prepare_artifacts,
+                    live,
+                )
+            }) {
+                Ok(0) => ExitCode::SUCCESS,
+                Ok(_) => ExitCode::FAILURE,
+                Err(error) => failure(error),
+            }
+        }
     }
 }

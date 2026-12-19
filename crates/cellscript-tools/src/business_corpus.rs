@@ -683,7 +683,7 @@ fn validate_crypto_matrix(
 
 fn inventory_digest(root: &Path, paths: &BTreeSet<String>) -> Result<String> {
     let mut digest = Sha256::new();
-    let novaseal_root = crate::novaseal_checkout::root(root);
+    let novaseal_root = crate::novaseal_checkout::verified_root(root)?;
     for relative in paths {
         let path = match relative.strip_prefix(crate::novaseal_checkout::EVIDENCE_PREFIX) {
             Some(path) => novaseal_root.join(path),
@@ -854,7 +854,7 @@ fn validate(
         bail!("business corpus evidence_files is stale; run check-business-corpus --write");
     }
     let tracked = tracked_files(root)?;
-    let novaseal_root = crate::novaseal_checkout::root(root);
+    let novaseal_root = crate::novaseal_checkout::verified_root(root)?;
     let novaseal_tracked = tracked_files(&novaseal_root)
         .with_context(|| format!("standalone NovaSeal checkout is unavailable at {}", novaseal_root.display()))?;
     for relative in &evidence {

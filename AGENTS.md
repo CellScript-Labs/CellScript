@@ -123,7 +123,7 @@ a per-commit requirement. Backend/release modes require extra tooling.
 | `dev` | Explicit workspace-package formatting and checks for the compiler, standalone artifact checker, Fiber adapter, CKB adapter, WASM crate, CKB SDK builder example, `cellscript-tools`, and both independent Registry verifiers; checker mutation/Myelin handoff tests; simulator package scenarios; reproducible Registry Type Script build and CKB-VM tests; native source-policy enforcement; focused backend quick tests with explicit owners and nonzero execution; syntax combo audit (quick); parity-gated skill-pack freshness; `git diff --check`. Run at integration checkpoints, not before every commit. |
 | `ci` | `dev` coverage plus tests and clippy for every workspace package, `cellscript-tools`, both Registry verifiers, and the Registry Type Script; simulator and CKB-VM package scenarios; Registry API tests plus Node API/verifier bundles; full package contents check, website build check (requires `npm`), shell syntax and native source-policy checks, parity-gated skill-pack freshness, and trailing-whitespace check. Run before claiming merge-readiness. |
 | `backend` | Before integration-readiness claims for IR / codegen / assembler / ABI / ELF / RISC-V changes: explicit workspace-package format checking, compiler/checker tests and clippy, both package-scenario backends, standalone-checker dependency enforcement, the full syntax-combination audit, direct CKB stateful acceptance via `cellscript_ckb_stateful_scenarios.sh`, the separately ignored counter-node acceptance, and `git diff --check`. |
-| `release` / `release-quick` | Everything `ci` does plus release-auxiliary checks (CKB acceptance, NovaSeal pinning, NovaSeal Rust tooling for RISC-V, fresh WASM + VS Code packaging, CKB tx measure tool, etc.) and the CKB acceptance harness (`scripts/ckb_cellscript_acceptance.sh`). These modes need the pinned sibling CKB checkout from `scripts/ckb_acceptance_pin.json`, the NovaSeal submodule, a sibling `ckb-sdk-rust` checkout at tag `v5.1.0`, Docker for the canonical Linux/amd64 WASM build, and `riscv64imac-unknown-none-elf` for NovaSeal verifier builds. Do not run them casually. |
+| `release` / `release-quick` | Everything `ci` does plus release-auxiliary checks (CKB acceptance, NovaSeal pinning, NovaSeal Rust tooling for RISC-V, fresh WASM + VS Code packaging, CKB tx measure tool, etc.) and the CKB acceptance harness (`scripts/ckb_cellscript_acceptance.sh`). These modes need the pinned sibling CKB checkout from `scripts/ckb_acceptance_pin.json`, the NovaSeal checkout pinned by `scripts/novaseal_pin.json`, a sibling `ckb-sdk-rust` checkout at tag `v5.1.0`, Docker for the canonical Linux/amd64 WASM build, and `riscv64imac-unknown-none-elf` for NovaSeal verifier builds. Do not run them casually. |
 
 Focused commands are still useful while debugging — `cargo check --locked -p
 cellscript --all-targets`, `cargo test --locked -p cellscript`, clippy with
@@ -359,6 +359,16 @@ Existing command families to be aware of:
   hardening gate (`final_production_hardening_gate`) are referenced by
   string from the gate script; if you rename them, update
   `check_ckb_acceptance_boundaries` in `scripts/cellscript_gate.sh` too.
+- The NovaSeal revision has one home: `scripts/novaseal_pin.json` states the
+  repository and the full revision, and `./scripts/checkout_novaseal.sh`
+  reads it. Every `cellscript-tools` command that hashes NovaSeal sources
+  (`check-business-corpus`, `profile-operator-fixtures`,
+  `check-novaseal-verifier-pinning`, the external attestation, BTC SPV and
+  BIP340 TCB tools and the NovaSeal devnet commands) first requires a checkout
+  whose `HEAD` and `origin` equal the pin and whose tree matches the pinned
+  revision apart from ignored build outputs and the generated evidence reports
+  under `proofs/`. To move the pin, edit the pin file, prepare a checkout with
+  the script, run `check-business-corpus --write` and commit them together.
 - The NovaSeal verifier pinning check (`check_novaseal_verifier_pinning` in
   the gate) reads the build ELF at
   `proposals/novaseal/v0-mvp-skeleton/verifier/novaseal_btc_verifier_riscv/target/riscv64imac-unknown-none-elf/release/novaseal_btc_verifier_riscv`,
@@ -368,8 +378,10 @@ Existing command families to be aware of:
   source trees. The release ELF must be built with the verifier crate's
   `build_reproducible_release.sh`, which normalizes source paths and strips
   symbols with the pinned toolchain's `rust-objcopy`.
-- `proposals/novaseal` is a submodule (`NovaSeal.git`, branch `main`). Same
-  for `proposals/evolving-dob/evolving-dob-profile-v1`.
+- `proposals/evolving-dob/evolving-dob-profile-v1` is a submodule. NovaSeal is
+  not: the tools read `CELLSCRIPT_NOVASEAL_ROOT`, an in-tree
+  `proposals/novaseal` checkout, or the sibling `../NovaSeal`, in that order
+  (`docs/CELLSCRIPT_GATE_POLICY.md` describes the gate wiring).
 - `tools/ckb-tx-measure` depends on `../ckb/util/jsonrpc-types` and
   `../ckb/util/types`; the gate builds the helper with CellScript's pinned
   Rust 1.97.1 toolchain so its declared `rust-version` remains enforceable.

@@ -42,6 +42,18 @@ aborted the checker process. The compiler admits 31 nested brackets; the
 other layout traversals already stopped at the same
 [bounds](docs/CELLSCRIPT_VERIFIED_ARTIFACT_BOUNDARY.md#default-budgets).
 
+The NovaSeal revision has a tracked pin. It lived only in
+`scripts/checkout_novaseal.sh`, and the tools that hash NovaSeal sources read
+whatever checkout they found. `scripts/novaseal_pin.json` now states the
+repository and the full revision, the checkout script reads it, and every
+`cellscript-tools` command that hashes NovaSeal sources first requires a
+checkout whose `HEAD` and `origin` equal the pin and whose tree matches the
+pinned revision apart from ignored build outputs and the generated evidence
+reports under `proofs/`. The business corpus
+[inventory](tests/fixtures/business_corpus.json) is refreshed for the files
+these audit fixes edit; see the
+[gate policy](docs/CELLSCRIPT_GATE_POLICY.md#integration-and-release-evidence).
+
 Pure helpers can return [owned payload enums wider than 16 bytes](docs/reports/0.40/FIXED_SUM_RESULTS.md).
 The caller supplies the destination for the full tagged encoding. Rebuild
 the producer and consumer together. The independent checker binds the enum
