@@ -93,6 +93,14 @@ pub(crate) fn verify(root: &Path, checkout: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Resolves the checkout that the integration evidence reads and confirms
+/// that it is the clean pinned revision.
+pub(crate) fn verified_checkout(cellscript_root: &Path) -> Result<PathBuf> {
+    let checkout = crate::novaseal_checkout::root(cellscript_root);
+    verify(cellscript_root, &checkout)?;
+    Ok(checkout)
+}
+
 /// The release-layout checkout under `root`, confirmed against the pin.
 pub(crate) fn release_checkout(root: &Path) -> Result<PathBuf> {
     let checkout = root.join(RELEASE_CHECKOUT);

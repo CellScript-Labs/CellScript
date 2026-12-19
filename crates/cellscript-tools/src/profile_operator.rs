@@ -389,7 +389,7 @@ fn build_report(root: &Path, evidence_root: &Path) -> Result<Value> {
 pub fn run(root: &Path, evidence_root: Option<&Path>, output: Option<&Path>, pretty: bool) -> Result<i32> {
     let default_output = root.join("target/novaseal-profile-operator-fixtures.json");
     let output = lexical_path(output.unwrap_or(&default_output));
-    let report = build_report(&novaseal_checkout::verified_root(root)?, evidence_root.unwrap_or(root))?;
+    let report = build_report(&crate::novaseal_pin::verified_checkout(root)?, evidence_root.unwrap_or(root))?;
     let parent = output.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent).with_context(|| format!("failed to create {}", parent.display()))?;
     fs::write(&output, format!("{}\n", stable_json_pretty(&report)?))

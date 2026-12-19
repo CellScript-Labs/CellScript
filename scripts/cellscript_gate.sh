@@ -310,7 +310,7 @@ check_novaseal_acceptance_boundaries() {
         'crates/cellscript-tools/src/novaseal_pin.rs::rev-parse'
         'crates/cellscript-tools/src/novaseal_pin.rs::"remote", "get-url", "origin"'
         'crates/cellscript-tools/src/novaseal_pin.rs::--untracked-files=all'
-        'crates/cellscript-tools/src/novaseal_checkout.rs::novaseal_pin::verify'
+        'crates/cellscript-tools/src/novaseal_pin.rs::novaseal_checkout::root'
         'crates/cellscript-tools/src/verifier_pinning.rs::novaseal_pin::release_checkout'
         'crates/cellscript-tools/src/main.rs::pinned_novaseal(&root, repo_root)'
         'scripts/novaseal_devnet_stateful_acceptance.sh::novaseal-acceptance-summary'

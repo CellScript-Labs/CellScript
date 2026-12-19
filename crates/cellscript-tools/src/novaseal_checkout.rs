@@ -1,8 +1,6 @@
 //! Location of the independent NovaSeal checkout used by integration evidence.
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
-
 pub(crate) const EVIDENCE_PREFIX: &str = "proposals/novaseal/";
 
 pub(crate) fn root(cellscript_root: &Path) -> PathBuf {
@@ -15,12 +13,4 @@ pub(crate) fn root(cellscript_root: &Path) -> PathBuf {
         return release_checkout;
     }
     cellscript_root.join("../NovaSeal")
-}
-
-/// Resolves the checkout and confirms that it is the clean revision pinned by
-/// `scripts/novaseal_pin.json`.
-pub(crate) fn verified_root(cellscript_root: &Path) -> Result<PathBuf> {
-    let checkout = root(cellscript_root);
-    crate::novaseal_pin::verify(cellscript_root, &checkout)?;
-    Ok(checkout)
 }
