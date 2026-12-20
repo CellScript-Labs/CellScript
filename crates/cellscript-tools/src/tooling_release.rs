@@ -466,7 +466,13 @@ pub fn run(root: &Path) -> Result<()> {
             "npm run check:deploy",
         ],
     )?;
-    require_contains(root, "website/src/pages/index.astro", &[r#"href="/registry""#, r#"data-i18n="nav.registryBrowse""#])?;
+    // The shared header renders the same navigation targets on desktop and mobile.
+    require_contains(root, "website/src/pages/index.astro", &[r#"<SiteHeader page="home""#])?;
+    require_contains(
+        root,
+        "website/src/components/SiteHeader.astro",
+        &[r#"["registry", "/registry", "registryBrowse","#, "destinations.map", "href={href}", r#"data-i18n={`nav.${key}`}"#],
+    )?;
     require_contains(
         root,
         "scripts/cellscript_gate.sh",

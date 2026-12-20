@@ -10,7 +10,7 @@ homepage = "https://github.com/CellScript-Labs/NovaSeal"
 documentation = "README.md"
 keywords = ["ckb", "novaseal", "fiber", "candidate"]
 categories = ["protocol", "application", "audit"]
-cellscript_version = ">=0.33.0-alpha.2"
+cellscript_version = ">=0.40.0-alpha.1"
 entry = "src/nova_fiber_candidate_type.cell"
 
 source_roots = ["src"]

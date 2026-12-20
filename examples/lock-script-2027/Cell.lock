@@ -6,11 +6,11 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "lock-script-2027"
 version = "0.1.0"
-source_hash = "8f8647fc76d255b939d648115c04a2848f0eddf32af1e3a7fd3d7b363e5053ee"
-compiler_requirement = ">=0.33.0-alpha.2"
-resolver_compiler_version = "0.33.0-alpha.2"
+source_hash = "0ca41bb446ee90d339bf59903d803ad8426b54627c60f4e5e9e79b516437641a"
+compiler_requirement = ">=0.40.0-alpha.1"
+resolver_compiler_version = "0.40.0-alpha.1"
 
 [root]
-manifest_digest = "sha256:b7f692fa0a05c4685527710e3e7a407859e13de1ce0eeb1608b9efe61215b105"
+manifest_digest = "sha256:92a29e2ed3d27293b3d29743bcb80288f119bba936669be963b9c27eaf2bd70e"
 
 [dependencies]

@@ -6,11 +6,11 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "token"
 version = "0.1.0"
-source_hash = "396fde98fe3db42868760f404b204fdf6a48c69cfc32c270e8ec6b74c767743d"
-compiler_requirement = ">=0.33.0-alpha.2"
-resolver_compiler_version = "0.33.0-alpha.2"
+source_hash = "1220060c4262826c50e2eb4a9d99850cde62adcfb8b9113af1ef55315b4288c2"
+compiler_requirement = ">=0.40.0-alpha.1"
+resolver_compiler_version = "0.40.0-alpha.1"
 
 [root]
-manifest_digest = "sha256:5abfb74e29a42540afa04b28ab2caa466646753f47657c559125cb83f9c2a5df"
+manifest_digest = "sha256:c54be0977fb582d6218757db967c6fadfe4c71e8d3d1c8c8672ac6cc680660a9"
 
 [dependencies]

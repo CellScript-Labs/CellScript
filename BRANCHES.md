@@ -1,6 +1,6 @@
 # Branch Context
 
-## 0.40 — current development branch
+## 0.40 — first preview
 
 Current source uses authoring-v17. See the [one-way migration](tools/authoring-migration/README.md)
 for v14 packages. Regenerate interfaces, builders and artifacts together.
@@ -11,9 +11,9 @@ compiler and Registry hardening, and the matching browser compiler.
 The previous branch tip was `1f4652965`. Records under `docs/reports/0.36/`
 retain their original scope and revisions.
 
-The branch name is independent of the Cargo version (`0.33.0-alpha.2`),
-authoring-v14 source contract and published releases. The rename does not
-publish packages, deploy a website or expand the scope of prior acceptance.
+The [0.40.0-alpha.1 preview](docs/releases/CELLSCRIPT_0_40_ALPHA_1_RELEASE_NOTES.md)
+packages this work for testing. The [acceptance record](docs/CELLSCRIPT_0_40_CAPABILITY_LEDGER.md)
+tracks the remaining checks separately.
 
 ## 0.36 — compiler consistency, explicit source and machine lowering
 

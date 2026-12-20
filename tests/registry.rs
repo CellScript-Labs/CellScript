@@ -227,7 +227,7 @@ fn git_tag(repo_dir: &Path, tag: &str) {
 fn create_minimal_package(dir: &Path, name: &str, version: &str, namespace: Option<&str>) {
     std::fs::create_dir_all(dir.join("src")).unwrap();
 
-    let mut toml = String::from("[package]\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\n");
+    let mut toml = String::from("[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\n");
     toml.push_str(&format!("name = \"{}\"\n", name));
     toml.push_str(&format!("version = \"{}\"\n", version));
     if let Some(ns) = namespace {
@@ -274,7 +274,7 @@ fn compute_source_hash_includes_cell_toml() {
 
     let hash1 = compute_source_hash(temp.path()).unwrap();
 
-    let mut toml = String::from("[package]\ncellscript_version = \">=0.33.0-alpha.1\"\n");
+    let mut toml = String::from("[package]\ncellscript_version = \">=0.40.0-alpha.1\"\n");
     toml.push_str("name = \"hash-test\"\n");
     toml.push_str("version = \"0.2.0\"\n");
     std::fs::write(temp.path().join("Cell.toml"), toml).unwrap();
@@ -291,7 +291,7 @@ fn compute_source_hash_includes_configured_source_roots() {
         temp.path().join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "hash-test"
 version = "0.1.0"
@@ -338,7 +338,7 @@ fn registry_index_write_read_round_trip() {
             yanked_reason: None,
             replaced_by: None,
             audit: None,
-            compiler_requirement: ">=0.33.0-alpha.1".to_string(),
+            compiler_requirement: ">=0.40.0-alpha.1".to_string(),
         }],
     };
 
@@ -376,7 +376,7 @@ fn registry_index_append_version_creates_new_file() {
         yanked_reason: None,
         replaced_by: None,
         audit: None,
-        compiler_requirement: ">=0.33.0-alpha.1".to_string(),
+        compiler_requirement: ">=0.40.0-alpha.1".to_string(),
     };
 
     RegistryIndex::append_version(temp.path(), "my_pkg", "my_ns", version).unwrap();
@@ -410,7 +410,7 @@ fn registry_index_append_version_updates_existing() {
         yanked_reason: None,
         replaced_by: None,
         audit: None,
-        compiler_requirement: ">=0.33.0-alpha.1".to_string(),
+        compiler_requirement: ">=0.40.0-alpha.1".to_string(),
     };
     RegistryIndex::append_version(temp.path(), "pkg", "ns", v1).unwrap();
 
@@ -432,7 +432,7 @@ fn registry_index_append_version_updates_existing() {
         yanked_reason: None,
         replaced_by: None,
         audit: None,
-        compiler_requirement: ">=0.33.0-alpha.1".to_string(),
+        compiler_requirement: ">=0.40.0-alpha.1".to_string(),
     };
     RegistryIndex::append_version(temp.path(), "pkg", "ns", v2).unwrap();
 
@@ -458,7 +458,7 @@ fn registry_index_append_version_updates_existing() {
         yanked_reason: None,
         replaced_by: None,
         audit: None,
-        compiler_requirement: ">=0.33.0-alpha.1".to_string(),
+        compiler_requirement: ">=0.40.0-alpha.1".to_string(),
     };
     RegistryIndex::append_version(temp.path(), "pkg", "ns", v1_updated).unwrap();
 
@@ -496,7 +496,7 @@ fn registry_index_with_dependencies_and_audit() {
         yanked_reason: None,
         replaced_by: None,
         audit: Some(RegistryAuditInfo { report_hash: Some("0x5555".to_string()), acceptance_gate: Some("passed".to_string()) }),
-        compiler_requirement: ">=0.33.0-alpha.1".to_string(),
+        compiler_requirement: ">=0.40.0-alpha.1".to_string(),
     };
 
     RegistryIndex::append_version(temp.path(), "amm", "cellscript", version).unwrap();
@@ -683,7 +683,7 @@ fn deployed_manifest_rejects_legacy_minimal() {
 version = 1
 
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "minimal"
 version = "0.1.0"
@@ -725,7 +725,7 @@ fn lockfile_with_build_and_deployment_round_trip() {
         namespace: Some("cellscript".to_string()),
         source_hash: Some("blake2b:0xfeed".to_string()),
         compiler_source_hash: None,
-        compiler_requirement: ">=0.33.0-alpha.1".to_string(),
+        compiler_requirement: ">=0.40.0-alpha.1".to_string(),
         resolver_compiler_version: cellscript::VERSION.to_string(),
     };
     lockfile.package_build = Some(LockedBuildInfo {
@@ -772,7 +772,7 @@ fn lockfile_with_build_and_deployment_round_trip() {
                 constraints_hash: Some("blake2b:0xtoken_constraints".to_string()),
                 ..Default::default()
             }),
-            compiler_requirement: ">=0.33.0-alpha.1".to_string(),
+            compiler_requirement: ">=0.40.0-alpha.1".to_string(),
             resolver_compiler_version: cellscript::VERSION.to_string(),
         },
     );
@@ -805,7 +805,7 @@ fn lockfile_consistency_with_registry_source() {
     let manifest: PackageManifest = toml::from_str(
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "app"
 version = "0.1.0"
@@ -837,7 +837,7 @@ namespace = "cellscript"
             manifest_digest: "sha256:test-token-manifest".to_string(),
             dependencies: BTreeMap::new(),
             build: None,
-            compiler_requirement: ">=0.33.0-alpha.1".to_string(),
+            compiler_requirement: ">=0.40.0-alpha.1".to_string(),
             resolver_compiler_version: cellscript::VERSION.to_string(),
         },
     );
@@ -879,7 +879,7 @@ fn publish_flow_computes_source_hash_and_writes_registry_json() {
         yanked_reason: None,
         replaced_by: None,
         audit: None,
-        compiler_requirement: ">=0.33.0-alpha.1".to_string(),
+        compiler_requirement: ">=0.40.0-alpha.1".to_string(),
     };
 
     RegistryIndex::append_version(pkg_dir, "my-lib", "myns", version).unwrap();
@@ -927,7 +927,7 @@ fn full_publish_install_verify_flow_with_local_git() {
         yanked_reason: None,
         replaced_by: None,
         audit: None,
-        compiler_requirement: ">=0.33.0-alpha.1".to_string(),
+        compiler_requirement: ">=0.40.0-alpha.1".to_string(),
     };
     RegistryIndex::append_version(&source_repo, "token", "cellscript", version).unwrap();
 
@@ -999,7 +999,7 @@ fn package_manager_resolves_artifact_api_dependency_with_source_hash() {
             yanked_reason: None,
             replaced_by: None,
             audit: None,
-            compiler_requirement: ">=0.33.0-alpha.1".to_string(),
+            compiler_requirement: ">=0.40.0-alpha.1".to_string(),
         },
     )
     .unwrap();
@@ -1026,7 +1026,7 @@ fn package_manager_resolves_artifact_api_dependency_with_source_hash() {
         consumer.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "consumer"
 version = "0.1.0"
@@ -1086,7 +1086,7 @@ fn package_manager_rejects_unverified_registry_entry_by_default() {
             yanked_reason: None,
             replaced_by: None,
             audit: None,
-            compiler_requirement: ">=0.33.0-alpha.1".to_string(),
+            compiler_requirement: ">=0.40.0-alpha.1".to_string(),
         },
     )
     .unwrap();
@@ -1113,7 +1113,7 @@ fn package_manager_rejects_unverified_registry_entry_by_default() {
         consumer.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "consumer"
 version = "0.1.0"
@@ -1165,7 +1165,7 @@ fn package_manager_persists_unverified_registry_policy_in_dependency_manifest() 
             yanked_reason: None,
             replaced_by: None,
             audit: None,
-            compiler_requirement: ">=0.33.0-alpha.1".to_string(),
+            compiler_requirement: ">=0.40.0-alpha.1".to_string(),
         },
     )
     .unwrap();
@@ -1192,7 +1192,7 @@ fn package_manager_persists_unverified_registry_policy_in_dependency_manifest() 
         consumer.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "consumer"
 version = "0.1.0"
@@ -1244,7 +1244,7 @@ fn package_manager_rejects_registry_source_hash_mismatch() {
             yanked_reason: None,
             replaced_by: None,
             audit: None,
-            compiler_requirement: ">=0.33.0-alpha.1".to_string(),
+            compiler_requirement: ">=0.40.0-alpha.1".to_string(),
         },
     )
     .unwrap();
@@ -1271,7 +1271,7 @@ fn package_manager_rejects_registry_source_hash_mismatch() {
         consumer.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "consumer"
 version = "0.1.0"
@@ -1318,7 +1318,7 @@ fn package_verify_detects_missing_source_hash() {
         namespace: None,
         source_hash: Some("deliberately_wrong_hash".to_string()),
         compiler_source_hash: None,
-        compiler_requirement: ">=0.33.0-alpha.1".to_string(),
+        compiler_requirement: ">=0.40.0-alpha.1".to_string(),
         resolver_compiler_version: cellscript::VERSION.to_string(),
     };
     lockfile.write_to_root(temp.path()).unwrap();
@@ -1337,7 +1337,7 @@ fn lockfile_consistency_rejects_wrong_registry_namespace() {
     let manifest: PackageManifest = toml::from_str(
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "app"
 version = "0.1.0"
@@ -1368,7 +1368,7 @@ namespace = "cellscript"
             manifest_digest: "sha256:test-token-manifest".to_string(),
             dependencies: BTreeMap::new(),
             build: None,
-            compiler_requirement: ">=0.33.0-alpha.1".to_string(),
+            compiler_requirement: ">=0.40.0-alpha.1".to_string(),
             resolver_compiler_version: cellscript::VERSION.to_string(),
         },
     );
@@ -1389,7 +1389,7 @@ fn lockfile_consistency_accepts_matching_registry_source() {
     let manifest: PackageManifest = toml::from_str(
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "app"
 version = "0.1.0"
@@ -1421,7 +1421,7 @@ namespace = "cellscript"
             manifest_digest: "sha256:test-token-manifest".to_string(),
             dependencies: BTreeMap::new(),
             build: None,
-            compiler_requirement: ">=0.33.0-alpha.1".to_string(),
+            compiler_requirement: ">=0.40.0-alpha.1".to_string(),
             resolver_compiler_version: cellscript::VERSION.to_string(),
         },
     );

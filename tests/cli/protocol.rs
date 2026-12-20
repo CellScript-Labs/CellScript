@@ -675,7 +675,7 @@ fn cellc_action_build_emits_builder_plan_json() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -806,7 +806,7 @@ fn cellc_action_build_emits_runtime_required_scan_selectors() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -878,7 +878,7 @@ fn cellc_action_build_emits_cellfabric_intent_envelope() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -1003,7 +1003,7 @@ fn cellc_gen_builder_typescript_emits_package_scaffold() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -1211,7 +1211,7 @@ fn cellc_gen_builder_preserves_typed_temporal_scalar_domains() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "temporal-builder"
 version = "0.1.0"
@@ -1312,7 +1312,7 @@ fn cellc_gen_builder_preserves_dynamic_runtime_index_bounds() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "dynamic-index-builder"
 version = "0.1.0"
@@ -1401,7 +1401,7 @@ fn cellc_gen_builder_emits_executable_bounded_output_plan_contract() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "bounded-output-builder"
 version = "0.1.0"
@@ -1468,7 +1468,7 @@ fn cellc_gen_builder_preserves_bounded_witness_owner_contract() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "bounded-witness-builder"
 version = "0.1.0"
@@ -1564,7 +1564,7 @@ fn cellc_gen_builder_preserves_zero_lock_signing_message_domain() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "sighash-zero-lock-builder"
 version = "0.1.0"
@@ -1641,7 +1641,7 @@ fn cellc_gen_builder_typescript_declares_raw_cell_data_codec_manifest() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "raw-codec-demo"
 version = "0.1.0"
@@ -1848,7 +1848,7 @@ fn cellc_gen_builder_lockfile_identity_fails_closed() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -2170,7 +2170,7 @@ fn cellc_gen_builder_matches_an_explicit_frozen_action_build() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.2"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "scoped-builder"
 version = "0.1.0"

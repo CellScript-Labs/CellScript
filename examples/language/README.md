@@ -1,5 +1,9 @@
 # Language Examples
 
+Run `cellc check --frozen` here to check the core examples. The package
+entry is [canonical_style.cell](core/canonical_style.cell). Other directories
+contain standalone examples, some with their own schema requirements.
+
 The checked-in language examples are organized by the behavior they teach or
 verify. Directory names and `.cell` filenames are semantic and stable across
 release lines:

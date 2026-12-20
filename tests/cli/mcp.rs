@@ -104,7 +104,7 @@ fn cellscript_mcp_check_tool_preserves_structured_boundaries() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "mcp-demo"
 version = "0.1.0"
@@ -255,7 +255,7 @@ fn mcp_demo_package(root: &std::path::Path) {
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(
         root.join("Cell.toml"),
-        "[package]\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\nname = \"mcp-demo\"\nversion = \"0.1.0\"\n",
+        "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"mcp-demo\"\nversion = \"0.1.0\"\n",
     )
     .unwrap();
     std::fs::write(

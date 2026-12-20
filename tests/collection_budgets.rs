@@ -71,7 +71,7 @@ fn collection_budget_reports_match_reference_and_vm_byte_event_thresholds() {
     std::fs::create_dir(root.join("src")).unwrap();
     std::fs::write(
         root.join("Cell.toml"),
-        "[package]\ncellscript_version = \">=0.33.0-alpha.1\"\nname = \"budget_execution\"\nversion = \"0.1.0\"\nedition = \"2027\"\n",
+        "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nname = \"budget_execution\"\nversion = \"0.1.0\"\nedition = \"2027\"\n",
     )
     .unwrap();
     let mut executions = 0;

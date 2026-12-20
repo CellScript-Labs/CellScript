@@ -6,23 +6,23 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "vesting"
 version = "0.1.0"
-source_hash = "c2fbeacc1a825b5a1642c2a73449dc3062541f34d34a02614f20a55a37186baa"
-compiler_requirement = ">=0.33.0-alpha.2"
-resolver_compiler_version = "0.33.0-alpha.2"
+source_hash = "6d99550e411d2ec2261964e616a12901b752311284499e71e854ea27106b1d0e"
+compiler_requirement = ">=0.40.0-alpha.1"
+resolver_compiler_version = "0.40.0-alpha.1"
 
 [root]
-manifest_digest = "sha256:d4eb744b207e287be7066ed42d997eb20c66f2b0413960cd6dee9025d8704bb0"
+manifest_digest = "sha256:db66f0607db911f0a48cb521cd92ed472f27fd5fae67e92fdf45355fd1b76717"
 
 [root.dependencies]
-token = "token@0.1.0|path:../token|compiler=3e3d302e33332e302d616c7068612e32|env=default|features=default"
+token = "token@0.1.0|path:../token|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default"
 
-[dependencies."token@0.1.0|path:../token|compiler=3e3d302e33332e302d616c7068612e32|env=default|features=default"]
+[dependencies."token@0.1.0|path:../token|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default"]
 name = "token"
 version = "0.1.0"
-source_hash = "303b25f3da7dbe38cf8687c4ad9e58fcafc5df88cd3984cbeec22874f3856201"
-manifest_digest = "sha256:5abfb74e29a42540afa04b28ab2caa466646753f47657c559125cb83f9c2a5df"
-compiler_requirement = ">=0.33.0-alpha.2"
-resolver_compiler_version = "0.33.0-alpha.2"
+source_hash = "1220060c4262826c50e2eb4a9d99850cde62adcfb8b9113af1ef55315b4288c2"
+manifest_digest = "sha256:c54be0977fb582d6218757db967c6fadfe4c71e8d3d1c8c8672ac6cc680660a9"
+compiler_requirement = ">=0.40.0-alpha.1"
+resolver_compiler_version = "0.40.0-alpha.1"
 
-[dependencies."token@0.1.0|path:../token|compiler=3e3d302e33332e302d616c7068612e32|env=default|features=default".source.Path]
+[dependencies."token@0.1.0|path:../token|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default".source.Path]
 path = "../token"

@@ -92,7 +92,7 @@ pub(super) fn compile_package(
         std::fs::create_dir_all(package.join("src")).unwrap();
         std::fs::write(
             package.join("Cell.toml"),
-            format!("[package]\ncellscript_version = \">=0.33.0-alpha.1\"\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2027\"\n{dependencies}"),
+            format!("[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2027\"\n{dependencies}"),
         )
         .unwrap();
         std::fs::write(package.join("src/main.cell"), source).unwrap();

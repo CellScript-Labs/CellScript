@@ -283,7 +283,7 @@ pub action create_config(witness admin: Address, witness enabled: bool) -> Confi
             root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "deploy_manifest"
 version = "0.1.0"
@@ -355,7 +355,7 @@ pub action add(witness a: u64, witness b: u64) -> u64 {
             root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "conflicting_cell_dep_location"
 version = "0.1.0"
@@ -403,7 +403,7 @@ pub action add(witness a: u64, witness b: u64) -> u64 {
             root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "incomplete_cell_dep_location"
 version = "0.1.0"
@@ -449,7 +449,7 @@ pub action add(witness a: u64, witness b: u64) -> u64 {
             root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "bad_deploy_manifest"
 version = "0.1.0"
@@ -489,7 +489,7 @@ pub action add(witness a: u64, witness b: u64) -> u64 {
             root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "bad_hash_type_manifest"
 version = "0.1.0"
@@ -529,7 +529,7 @@ pub action add(witness a: u64, witness b: u64) -> u64 {
             root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "vm1_deploy_manifest"
 version = "0.1.0"

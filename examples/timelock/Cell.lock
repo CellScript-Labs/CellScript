@@ -6,23 +6,23 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "timelock"
 version = "0.1.0"
-source_hash = "1549138b56d78db3e98018445a233f6434e0f1cbb0b2db9f7b45093494223bee"
-compiler_requirement = ">=0.33.0-alpha.2"
-resolver_compiler_version = "0.33.0-alpha.2"
+source_hash = "b306b770b812eb8c62892b134a3a20826d66fceb6136ded5ed64d418ecadc688"
+compiler_requirement = ">=0.40.0-alpha.1"
+resolver_compiler_version = "0.40.0-alpha.1"
 
 [root]
-manifest_digest = "sha256:7104cdee48548d2cbd0c562c8e0092096818689ca8c882fab57d5e4f9e8f8594"
+manifest_digest = "sha256:4b088cb1b9d2dcd6e13684c8103e469ece193c5a0004c3b2f2db32f9fbcd7daf"
 
 [root.dependencies]
-token = "token@0.1.0|path:../token|compiler=3e3d302e33332e302d616c7068612e32|env=default|features=default"
+token = "token@0.1.0|path:../token|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default"
 
-[dependencies."token@0.1.0|path:../token|compiler=3e3d302e33332e302d616c7068612e32|env=default|features=default"]
+[dependencies."token@0.1.0|path:../token|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default"]
 name = "token"
 version = "0.1.0"
-source_hash = "303b25f3da7dbe38cf8687c4ad9e58fcafc5df88cd3984cbeec22874f3856201"
-manifest_digest = "sha256:5abfb74e29a42540afa04b28ab2caa466646753f47657c559125cb83f9c2a5df"
-compiler_requirement = ">=0.33.0-alpha.2"
-resolver_compiler_version = "0.33.0-alpha.2"
+source_hash = "1220060c4262826c50e2eb4a9d99850cde62adcfb8b9113af1ef55315b4288c2"
+manifest_digest = "sha256:c54be0977fb582d6218757db967c6fadfe4c71e8d3d1c8c8672ac6cc680660a9"
+compiler_requirement = ">=0.40.0-alpha.1"
+resolver_compiler_version = "0.40.0-alpha.1"
 
-[dependencies."token@0.1.0|path:../token|compiler=3e3d302e33332e302d616c7068612e32|env=default|features=default".source.Path]
+[dependencies."token@0.1.0|path:../token|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default".source.Path]
 path = "../token"

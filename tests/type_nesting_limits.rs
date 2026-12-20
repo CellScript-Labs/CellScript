@@ -201,7 +201,7 @@ fn a_chain_through_another_module_is_measured_once() {
         std::fs::create_dir(root.join("src")).unwrap();
         std::fs::write(
             root.join("Cell.toml"),
-            "[package]\ncellscript_version = \">=0.33.0-alpha.2\"\nedition = \"2027\"\nname = \"nest_probe\"\nversion = \"0.1.0\"\n\n[build]\ntarget = \"riscv64-elf\"\ntarget_profile = \"ckb\"\n",
+            "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"nest_probe\"\nversion = \"0.1.0\"\n\n[build]\ntarget = \"riscv64-elf\"\ntarget_profile = \"ckb\"\n",
         )
         .unwrap();
         std::fs::write(root.join("src/nest_lower.cell"), &lower).unwrap();

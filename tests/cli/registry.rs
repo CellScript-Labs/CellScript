@@ -51,7 +51,7 @@ fn cellc_auth_capability_create_infers_only_the_exact_publish_scope() {
     std::fs::write(
         temp.path().join("Cell.toml"),
         r#"[package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "amm"
 version = "0.1.0"
@@ -1144,7 +1144,7 @@ fn cellc_install_path_updates_lockfile_and_remove_prunes_it() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -1155,7 +1155,7 @@ version = "0.1.0"
         dep_root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "math"
 version = "0.2.0"
@@ -1172,7 +1172,7 @@ path = "../util"
         util_root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "util"
 version = "0.1.0"
@@ -1249,7 +1249,7 @@ fn cellc_install_rejects_self_path_dependency() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -1303,7 +1303,7 @@ fn cellc_install_rejects_self_name_dependency() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"

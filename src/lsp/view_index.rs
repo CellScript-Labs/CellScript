@@ -605,7 +605,7 @@ mod tests {
         std::fs::create_dir(&src).unwrap();
         std::fs::write(
             root.path().join("Cell.toml"),
-            "[package]\nname = \"role_latency\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\n",
+            "[package]\nname = \"role_latency\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\n",
         )
         .unwrap();
         let dependency = src.join("schema.cell");
@@ -663,7 +663,7 @@ mod tests {
         std::fs::create_dir(&src).unwrap();
         std::fs::write(
             root.path().join("Cell.toml"),
-            "[package]\nname = \"batch_reads\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\n",
+            "[package]\nname = \"batch_reads\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\n",
         )
         .unwrap();
         let mut server = LspServer::new();
@@ -700,7 +700,7 @@ mod tests {
         std::fs::create_dir(&src).unwrap();
         std::fs::write(
             root.path().join("Cell.toml"),
-            "[package]\nname = \"shared_graph\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\n",
+            "[package]\nname = \"shared_graph\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\n",
         )
         .unwrap();
         let mut server = LspServer::new();

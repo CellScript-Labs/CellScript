@@ -166,7 +166,7 @@ fn cli_fmt_and_check_obey_the_package_edition_without_rewriting_rejected_input()
     for (edition, source) in [("2027", ORDINARY), ("2027", NATIVE_TYPE), ("2027", NATIVE_LOCK)] {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir(root.path().join("src")).unwrap();
-        std::fs::write(root.path().join("Cell.toml"), format!("[package]\nname = \"format_example\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"{edition}\"\n")).unwrap();
+        std::fs::write(root.path().join("Cell.toml"), format!("[package]\nname = \"format_example\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"{edition}\"\n")).unwrap();
         let path = root.path().join("src/main.cell");
         std::fs::write(&path, source).unwrap();
         let dirty = common::cellc_command().current_dir(root.path()).args(["fmt", "--check", "--json"]).output().unwrap();
@@ -182,7 +182,7 @@ fn cli_fmt_and_check_obey_the_package_edition_without_rewriting_rejected_input()
     for (edition, source) in [("2027", "module invalid;\npub fn f() {"), ("2099", ORDINARY)] {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir(root.path().join("src")).unwrap();
-        std::fs::write(root.path().join("Cell.toml"), format!("[package]\nname = \"format_rejected\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"{edition}\"\n")).unwrap();
+        std::fs::write(root.path().join("Cell.toml"), format!("[package]\nname = \"format_rejected\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"{edition}\"\n")).unwrap();
         let path = root.path().join("src/main.cell");
         std::fs::write(&path, source).unwrap();
         let rejected = common::cellc_command().current_dir(root.path()).args(["fmt", "--json"]).output().unwrap();
@@ -204,7 +204,7 @@ fn cli_fmt_scopes_explicit_files_and_still_formats_selected_packages() {
         let sources = if packaged { root.join("src") } else { root.clone() };
         std::fs::create_dir_all(&sources).unwrap();
         if packaged {
-            std::fs::write(root.join("Cell.toml"), "[package]\nname = \"format_scope\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\n").unwrap();
+            std::fs::write(root.join("Cell.toml"), "[package]\nname = \"format_scope\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\n").unwrap();
         }
         let selected = sources.join("main.cell");
         let sibling = sources.join("other.cell");

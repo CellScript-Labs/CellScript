@@ -131,7 +131,7 @@ witness round_up: bool, witness expected_a: u128, witness expected_b: u128) {
     fs::write(
         package.join("Cell.toml"),
         format!(
-            "[package]\ncellscript_version = \">=0.33.0-alpha.2\"\nedition = \"2027\"\nname = \"range_quote\"\nversion = \"0.1.0\"\n[dependencies]\nfinance_concentrated_math = {{ path = \"{}\" }}\n",
+            "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"range_quote\"\nversion = \"0.1.0\"\n[dependencies]\nfinance_concentrated_math = {{ path = \"{}\" }}\n",
             math.display()
         ),
     )
@@ -240,7 +240,7 @@ fn concentrated_math_matches_exact_bigint_vectors_in_ckb_vm() {
     fs::write(
         package.join("Cell.toml"),
         format!(
-            "[package]\ncellscript_version = \">=0.33.0-alpha.2\"\nedition = \"2027\"\nname = \"finance_concentrated_math_vectors\"\nversion = \"0.1.0\"\n[dependencies]\nfinance_concentrated_math = {{ path = \"{}\" }}\n",
+            "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"finance_concentrated_math_vectors\"\nversion = \"0.1.0\"\n[dependencies]\nfinance_concentrated_math = {{ path = \"{}\" }}\n",
             math.display()
         ),
     )

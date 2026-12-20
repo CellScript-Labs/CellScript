@@ -203,7 +203,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let src = root.path().join("src");
         std::fs::create_dir(&src).unwrap();
-        std::fs::write(root.path().join("Cell.toml"), "[package]\nname = \"workspace_reads\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\n").unwrap();
+        std::fs::write(root.path().join("Cell.toml"), "[package]\nname = \"workspace_reads\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\n").unwrap();
         let state: SharedSession = Arc::default();
         let mut uris = Vec::new();
         for index in 0..6 {

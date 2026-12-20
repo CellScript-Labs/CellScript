@@ -2,8 +2,7 @@
 
 The [ledger](../tests/fixtures/capability_ledger.json) covers Authoring v17
 on the 0.40 development line. Its [implementation baseline](https://github.com/CellScript-Labs/CellScript/commit/88c25a0f9511b1ae1329a76b8d86f34b1320374c)
-precedes the acceptance changes. The package version can remain at 0.33.0-alpha.2
-during review. The exact Git commit under test belongs in the gate and
+precedes the acceptance changes. The first preview uses 0.40.0-alpha.1. The exact Git commit under test belongs in the gate and
 test receipts. The baseline does not select a final release commit.
 
 ## Acceptance scope

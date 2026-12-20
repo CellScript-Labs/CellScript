@@ -111,7 +111,7 @@ fn imported_cell_record_arrays_keep_the_declaring_row_type() {
         std::fs::create_dir_all(package.join("src")).unwrap();
         std::fs::write(
             package.join("Cell.toml"),
-            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2027\"\ncellscript_version = \">=0.33.0-alpha.2\"\n{dependencies}"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2027\"\ncellscript_version = \">=0.40.0-alpha.1\"\n{dependencies}"),
         )
         .unwrap();
     }

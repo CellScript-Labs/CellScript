@@ -2037,7 +2037,7 @@ mod tests {
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(
             root.join("Cell.toml"),
-            b"[package]\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\nname = \"demo\"\nnamespace = \"cellscript\"\nversion = \"1.2.3\"\nentry = \"src/main.cell\"\n",
+            b"[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"demo\"\nnamespace = \"cellscript\"\nversion = \"1.2.3\"\nentry = \"src/main.cell\"\n",
         )
         .unwrap();
         std::fs::write(root.join("src/main.cell"), b"module demo;\n").unwrap();
@@ -2220,7 +2220,7 @@ mod tests {
     fn package_manifest_hash_is_independent_of_map_insertion_order() {
         let first: PackageManifest = toml::from_str(
             r#"[package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "demo"
 version = "1.2.3"
@@ -2237,7 +2237,7 @@ right = "b"
         .unwrap();
         let second: PackageManifest = toml::from_str(
             r#"[package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "demo"
 version = "1.2.3"
@@ -2343,7 +2343,7 @@ left = "a"
     fn generated_source_snapshot_materialization_checks_paths_and_file_hashes() {
         use base64::Engine as _;
 
-        let manifest = b"[package]\ncellscript_version = \">=0.33.0-alpha.1\"\nname = \"demo\"\nversion = \"1.2.3\"\nnamespace = \"cellscript\"\nedition = \"2027\"\nentry = \"src/main.cell\"\n";
+        let manifest = b"[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nname = \"demo\"\nversion = \"1.2.3\"\nnamespace = \"cellscript\"\nedition = \"2027\"\nentry = \"src/main.cell\"\n";
         let source = b"script Demo {}\n";
         let file = |path: &str, content: &[u8]| {
             serde_json::json!({
@@ -2398,7 +2398,7 @@ left = "a"
 
         let source_root = tempfile::tempdir().unwrap();
         std::fs::create_dir(source_root.path().join("src")).unwrap();
-        let manifest = b"[package]\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\nname = \"demo\"\nnamespace = \"cellscript\"\nversion = \"1.2.3\"\nentry = \"src/main.cell\"\n";
+        let manifest = b"[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"demo\"\nnamespace = \"cellscript\"\nversion = \"1.2.3\"\nentry = \"src/main.cell\"\n";
         let source = b"script Demo {}\n";
         std::fs::write(source_root.path().join("Cell.toml"), manifest).unwrap();
         std::fs::write(source_root.path().join("src/main.cell"), source).unwrap();

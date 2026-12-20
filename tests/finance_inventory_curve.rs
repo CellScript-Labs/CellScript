@@ -282,7 +282,7 @@ fn linked_inventory_quotes_match_the_integer_oracle_in_ckb_vm() {
     fs::write(
         package.join("Cell.toml"),
         format!(
-            "[package]\ncellscript_version = \">=0.33.0-alpha.2\"\nedition = \"2027\"\nname = \"finance_inventory_curve_vectors\"\nversion = \"0.1.0\"\n[dependencies]\nfinance_inventory_curve = {{ path = \"{}\" }}\n",
+            "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"finance_inventory_curve_vectors\"\nversion = \"0.1.0\"\n[dependencies]\nfinance_inventory_curve = {{ path = \"{}\" }}\n",
             library.display(),
         ),
     )

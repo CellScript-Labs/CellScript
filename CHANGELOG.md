@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.40.0-alpha.1 - 2026-12-20
+
+You can now connect several actions in one transaction and check who receives
+each output before signing. Try a token transfer in the browser, then follow
+a swap or a two-channel payment in the new walkthroughs.
+
+**Upgrading from 0.33?** Update the compiler and editor together, select the
+new version in each package and rebuild. Contracts that burn assets must say
+how the burn is checked. The [release notes](docs/releases/CELLSCRIPT_0_40_ALPHA_1_RELEASE_NOTES.md)
+include a working example and the upgrade steps.
+
+### Compiler and tooling details
 
 Edition 2027 [authoring-v17](docs/CELLSCRIPT_AUTHORING_GRAMMAR.md)
 requires explicit destruction policies. Declare `consume, burn` and select

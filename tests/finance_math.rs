@@ -143,7 +143,7 @@ fn application(root: &Path) -> std::path::PathBuf {
     std::fs::create_dir_all(application.join("src")).unwrap();
     let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/finance_math");
     std::fs::write(application.join("Cell.toml"), format!(
-        "[package]\ncellscript_version = \">=0.33.0-alpha.2\"\nedition = \"2027\"\nname = \"finance_math_checks\"\nversion = \"0.1.0\"\n[dependencies]\nfinance_math = {{ path = \"{}\" }}\n",
+        "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"finance_math_checks\"\nversion = \"0.1.0\"\n[dependencies]\nfinance_math = {{ path = \"{}\" }}\n",
         library.display()
     )).unwrap();
     std::fs::write(application.join("src/main.cell"), APPLICATION).unwrap();

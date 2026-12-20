@@ -11,7 +11,7 @@ fn cellc_test_subcommand_compiles_test_sources() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -77,7 +77,7 @@ fn cellc_test_subcommand_supports_expected_compile_failures() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -129,7 +129,7 @@ fn cellc_test_subcommand_rejects_missing_expected_error_text() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -180,7 +180,7 @@ fn cellc_test_subcommand_supports_target_directive() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -232,7 +232,7 @@ fn cellc_test_subcommand_supports_policy_directives() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -296,7 +296,7 @@ fn cellc_test_subcommand_supports_runtime_metadata_directives() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -364,7 +364,7 @@ fn cellc_test_subcommand_rejects_missing_runtime_metadata() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -415,7 +415,7 @@ fn cellc_test_subcommand_supports_entrypoint_metadata_directives() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -479,7 +479,7 @@ fn cellc_test_subcommand_rejects_missing_entrypoint_metadata() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -530,7 +530,7 @@ fn cellc_test_subcommand_rejects_unknown_directives() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -582,7 +582,7 @@ fn cellc_test_subcommand_rejects_conflicting_expectations() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.33.0-alpha.1"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"

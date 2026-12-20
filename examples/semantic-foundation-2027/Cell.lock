@@ -6,11 +6,11 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "semantic-foundation-2027"
 version = "0.1.0"
-source_hash = "d1270426563989e8a4e934e61a551792fa526c7fd3b3ab8546e825805f36a17c"
-compiler_requirement = ">=0.33.0-alpha.2"
-resolver_compiler_version = "0.33.0-alpha.2"
+source_hash = "02c3161b7d8f8d0596e11e6410b76f57697d73563d655a8e9bc14e58821f20af"
+compiler_requirement = ">=0.40.0-alpha.1"
+resolver_compiler_version = "0.40.0-alpha.1"
 
 [root]
-manifest_digest = "sha256:2ab04646983afd956da41acb2653b93bb2dffb1d7a84c39e87aade1cc18e95ec"
+manifest_digest = "sha256:db3f63a4f355259ac36d6114bef62494dd31fc1ed0a31d78f9c42d9e22656d43"
 
 [dependencies]

@@ -222,7 +222,7 @@ fn imported_digest_aliases_and_local_wrappers_retain_deferred_execution() {
             std::fs::write(
                 temp.path().join("Cell.toml"),
                 format!(
-                    "[package]\ncellscript_version = \">=0.33.0-alpha.1\"\nname = \"deferred_test\"\nversion = \"0.1.0\"\nedition = \"{}\"\n",
+                    "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nname = \"deferred_test\"\nversion = \"0.1.0\"\nedition = \"{}\"\n",
                     edition.as_str()
                 ),
             )

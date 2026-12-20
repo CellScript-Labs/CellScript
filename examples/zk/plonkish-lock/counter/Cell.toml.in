@@ -2,7 +2,7 @@
 name = "plonkish_counter"
 edition = "2027"
 version = "0.1.0"
-cellscript_version = ">=0.33.0-alpha.2"
+cellscript_version = ">=0.40.0-alpha.1"
 entry = "src/main.cell"
 
 [build]

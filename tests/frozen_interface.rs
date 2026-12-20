@@ -25,7 +25,7 @@ fn package(root: &Path, name: &str, source: &str, extra: &str) {
 }
 fn package_on(root: &Path, name: &str, source: &str, extra: &str, chain: &str, genesis: &str) {
     std::fs::create_dir_all(root.join("src")).unwrap();
-    std::fs::write(root.join("Cell.toml"), format!("[package]\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\nname = \"{name}\"\nversion = \"1.0.0\"\n[environments.dev]\nchain_id = \"{chain}\"\ngenesis_hash = \"{genesis}\"\n{extra}")).unwrap();
+    std::fs::write(root.join("Cell.toml"), format!("[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"{name}\"\nversion = \"1.0.0\"\n[environments.dev]\nchain_id = \"{chain}\"\ngenesis_hash = \"{genesis}\"\n{extra}")).unwrap();
     std::fs::write(root.join("src/main.cell"), source).unwrap();
 }
 fn lock(root: &Path) {

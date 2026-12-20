@@ -21,7 +21,7 @@ certification engine behind the non-default `novaseal-certification` feature.
 The website submodule under `website/` ships an Astro + WASM playground that
 loads the prebuilt bundle.
 
-Version line: the workspace `Cargo.toml` pins `version = "0.33.0-alpha.2"`, Rust
+Version line: the workspace `Cargo.toml` pins `version = "0.40.0-alpha.1"`, Rust
 Edition 2024, and `rust-version = "1.97.1"`. `rust-toolchain.toml` and CI pin
 that exact toolchain. The maintainer authorized the 0.33.0-alpha.1 version bump
 and publication without CI/peripheral review on 2026-10-28; see the alpha
@@ -30,7 +30,7 @@ release notes. Do not inherit that exception for future versions.
 ## Current source edition on dev
 
 Edition 2027 is the sole source contract. Its current source semantics are
-`cellscript-source-semantics-2027-0.33-authoring-v14`: ordinary statements and
+`cellscript-source-semantics-2027-0.33-authoring-v17`: ordinary statements and
 policy clauses require semicolons, lists require commas, value construction
 uses `new`, and generic calls use `::<...>`. Ordinary private functions derive
 ordered, optional call labels from their parameter names. There is no legacy grammar mode.

@@ -13,7 +13,7 @@ fn non_importable_dependency_callables_do_not_displace_required_nominal_bindings
     let root = tempfile::tempdir().unwrap();
     let src = root.path().join("src");
     std::fs::create_dir(&src).unwrap();
-    std::fs::write(root.path().join("Cell.toml"), "[package]\nname = \"alias_entry_catalog\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\n").unwrap();
+    std::fs::write(root.path().join("Cell.toml"), "[package]\nname = \"alias_entry_catalog\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\n").unwrap();
     let mut dependency = String::from(
         "module dependency;\npub struct Value { amount: u64, }\npub fn amount(value: Value) -> u64 { return value.amount; }\n",
     );
@@ -60,7 +60,7 @@ fn selected_entry_keeps_required_root_nominal_signatures_with_many_private_sibli
     let root = tempfile::tempdir().unwrap();
     let src = root.path().join("src");
     std::fs::create_dir(&src).unwrap();
-    std::fs::write(root.path().join("Cell.toml"), "[package]\nname = \"root_entry_catalog\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\n").unwrap();
+    std::fs::write(root.path().join("Cell.toml"), "[package]\nname = \"root_entry_catalog\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\n").unwrap();
     std::fs::write(src.join("dependency.cell"), "module dependency;\npub struct Value { amount: u64, }\n").unwrap();
     let mut source = String::from(
         "module root_entry_catalog;\nuse dependency::Value as Item;\nuse dependency::Value as Alias;\n\
@@ -99,7 +99,7 @@ fn selected_entry_keeps_required_root_nominal_signatures_with_many_private_sibli
 fn prelude_option_never_erases_nominal_argument_owners_after_rebinding() {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir(root.path().join("src")).unwrap();
-    std::fs::write(root.path().join("Cell.toml"), "[package]\nname = \"option_argument_owners\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\n").unwrap();
+    std::fs::write(root.path().join("Cell.toml"), "[package]\nname = \"option_argument_owners\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\n").unwrap();
     for owner in ["left", "right"] {
         std::fs::write(
             root.path().join(format!("src/{owner}.cell")),
@@ -208,7 +208,7 @@ pub action verify() -> u64 {
 fn specialized_alias_calls_reject_distinct_argument_and_template_owners() {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir(root.path().join("src")).unwrap();
-    std::fs::write(root.path().join("Cell.toml"), "[package]\nname = \"specialized_calls\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\n").unwrap();
+    std::fs::write(root.path().join("Cell.toml"), "[package]\nname = \"specialized_calls\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\n").unwrap();
     std::fs::write(
         root.path().join("src/main.cell"),
         r#"
@@ -277,7 +277,7 @@ fn nested_specializations_reject_owner_template_and_bound_substitution_after_reb
     std::fs::create_dir(root.path().join("src")).unwrap();
     std::fs::write(
         root.path().join("Cell.toml"),
-        "[package]\nname = \"nested_calls\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.33.0-alpha.2\"\nedition = \"2027\"\n",
+        "[package]\nname = \"nested_calls\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\n",
     )
     .unwrap();
     std::fs::write(
@@ -384,7 +384,7 @@ pub action verify(
 fn nominal_collection_operands_require_same_owner_evidence_after_rebinding() {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir(root.path().join("src")).unwrap();
-    std::fs::write(root.path().join("Cell.toml"), "[package]\nname = \"nominal_operations\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\n").unwrap();
+    std::fs::write(root.path().join("Cell.toml"), "[package]\nname = \"nominal_operations\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\n").unwrap();
     std::fs::write(
         root.path().join("src/main.cell"),
         r#"
@@ -490,7 +490,7 @@ pub action burn(input token: Token, witness value: First) {
     std::fs::create_dir_all(root.path().join("src")).unwrap();
     std::fs::write(
         root.path().join("Cell.toml"),
-        "[package]\nname = \"nominal_calls\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\n",
+        "[package]\nname = \"nominal_calls\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\n",
     )
     .unwrap();
     for source in &sources {

@@ -12,7 +12,7 @@ use std::{
 
 fn package(root: &Path, name: &str, source: &str, dependencies: &str) {
     std::fs::create_dir_all(root.join("src")).unwrap();
-    std::fs::write(root.join("Cell.toml"), format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\n{dependencies}")).unwrap();
+    std::fs::write(root.join("Cell.toml"), format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\n{dependencies}")).unwrap();
     std::fs::write(root.join("src/main.cell"), source).unwrap();
 }
 

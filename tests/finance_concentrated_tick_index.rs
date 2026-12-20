@@ -616,7 +616,7 @@ fn locked_probe(name: &str, source: &str, dependencies: &[(&str, &str)]) -> temp
     fs::create_dir(package.join("src")).unwrap();
     fs::write(package.join("src/main.cell"), source).unwrap();
     let mut manifest = format!(
-        "[package]\ncellscript_version = \">=0.33.0-alpha.2\"\nedition = \"2027\"\nname = \"{name}\"\nversion = \"0.1.0\"\n[dependencies]\n"
+        "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"{name}\"\nversion = \"0.1.0\"\n[dependencies]\n"
     );
     for (name, path) in dependencies {
         writeln!(manifest, "{name} = {{ path = \"{}\" }}", finance.join(path).display()).unwrap();

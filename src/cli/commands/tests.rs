@@ -53,7 +53,7 @@ fn publish_snapshot_carries_exactly_the_authoritative_source_files() {
     std::fs::create_dir_all(root.path().join("src")).unwrap();
     std::fs::write(
             root.path().join("Cell.toml"),
-            b"[package]\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\nname = \"demo\"\nnamespace = \"cellscript\"\nversion = \"1.2.3\"\nentry = \"src/main.cell\"\n",
+            b"[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"demo\"\nnamespace = \"cellscript\"\nversion = \"1.2.3\"\nentry = \"src/main.cell\"\n",
         )
         .unwrap();
     std::fs::write(root.path().join("src/main.cell"), b"module demo;\n").unwrap();

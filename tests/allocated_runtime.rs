@@ -586,7 +586,7 @@ fn allocated_records_import_generic_values_and_helpers_without_losing_identity()
     let root = camino::Utf8Path::from_path(directory.path()).unwrap();
     std::fs::write(
         root.join("Cell.toml"),
-        "[package]\ncellscript_version = \">=0.33.0-alpha.1\"\nname = \"imported-records\"\nversion = \"1.0.0\"\nedition = \"2027\"\n",
+        "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nname = \"imported-records\"\nversion = \"1.0.0\"\nedition = \"2027\"\n",
     )
     .unwrap();
     let sources = root.join("src");

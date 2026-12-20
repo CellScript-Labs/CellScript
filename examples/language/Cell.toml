@@ -1,5 +1,7 @@
 [package]
-cellscript_version = ">=0.33.0-alpha.2"
+cellscript_version = ">=0.40.0-alpha.1"
 edition = "2027"
 name = "language"
 version = "0.1.0"
+entry = "core/canonical_style.cell"
+source_roots = ["core"]
