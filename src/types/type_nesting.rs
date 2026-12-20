@@ -24,7 +24,7 @@ pub const MAX_NAMED_TYPE_NESTING: usize = 64;
 /// Most downward reference paths one record may have. Every walk of a record
 /// follows each of them.
 pub const MAX_NAMED_TYPE_PATHS: u64 = 8_192;
-/// Most path steps one walk of every declared record may take in total. The
+/// Most path steps one walk of every record declared by one module may take. The
 /// later phases take about forty walk steps for each of these, and their own
 /// budget admits two million.
 pub const MAX_NESTED_RECORD_STEPS: u64 = 25_000;
@@ -38,7 +38,8 @@ const UNVISITED: usize = usize::MAX;
 const KEY_SEPARATOR: char = '\u{1}';
 
 /// Budgets that together bound the work of every recursive type walk.
-struct Limits {
+struct Limits<'a> {
+    owner: &'a str,
     depth: usize,
     paths: u64,
     steps: u64,
@@ -80,7 +81,7 @@ fn split(key: &str) -> (&str, &str) {
 /// bound every chain, every path count and every walk the recursive follow-ups
 /// can take. Component figures multiply by the component size, which
 /// over-approximates a cycle that lacks a path through all of its members.
-fn exceedance(roots: &[String], mut children: impl FnMut(&str) -> Vec<String>, limits: Limits) -> Audit {
+fn exceedance(roots: &[String], mut children: impl FnMut(&str) -> Vec<String>, limits: Limits<'_>) -> Audit {
     struct Nodes {
         names: Vec<String>,
         ids: HashMap<String, usize>,
@@ -191,28 +192,30 @@ fn exceedance(roots: &[String], mut children: impl FnMut(&str) -> Vec<String>, l
     let mut reach = vec![0usize; components.len()];
     let mut onward = vec![usize::MAX; components.len()];
     let mut paths = vec![1u64; components.len()];
-    // Nodes one walk visits when it starts at each member of a component.
-    let mut visits = vec![1u64; components.len()];
+    let mut total = 0u64;
     let mut deepest = 0usize;
     let mut widest = 0usize;
     for component in 0..components.len() {
         let mut best = 0usize;
         let mut path_sum = 0u64;
-        let mut visit_sum = 0u64;
         for (_, target) in component_edges(component) {
             if reach[target] > best {
                 best = reach[target];
                 onward[component] = target;
             }
             path_sum = path_sum.saturating_add(paths[target]);
-            visit_sum = visit_sum.saturating_add(visits[target]);
         }
         let size = components[component].len();
         // Saturating throughout: a dense graph drives these past `u64`, and a
         // wrapped sum would read as a small graph and admit the walks.
         reach[component] = size.saturating_add(best);
-        paths[component] = (size as u64).saturating_mul(path_sum.saturating_add(1));
-        visits[component] = (size as u64).saturating_mul(visit_sum.saturating_add(1));
+        let per_member = path_sum.saturating_add(1);
+        paths[component] = (size as u64).saturating_mul(per_member);
+        // Depth and paths cover the entire graph, including imported types.
+        // Charge a declaration's whole walk (including imported descendants)
+        // only to the module where that walk starts.
+        let local_members = components[component].iter().filter(|&&id| split(&nodes.names[id]).0 == limits.owner).count() as u64;
+        total = total.saturating_add(local_members.saturating_mul(per_member));
         if reach[component] > reach[deepest] {
             deepest = component;
         }
@@ -236,7 +239,6 @@ fn exceedance(roots: &[String], mut children: impl FnMut(&str) -> Vec<String>, l
         let start = nodes.names[*components[widest].last().expect("a component is not empty")].clone();
         return Ok(Some(Excess::Paths { count: paths[widest], start }));
     }
-    let total = visits.iter().fold(0u64, |total, visits| total.saturating_add(*visits));
     if total > limits.steps {
         return Ok(Some(Excess::Steps(total)));
     }
@@ -352,7 +354,12 @@ impl TypeChecker<'_> {
             Some(resolver) => resolver.declared_types().map(|(owner, name)| key(owner, name)).collect(),
             None => module.items.iter().filter_map(|item| declaration_name(item).map(|(name, _)| key("", name))).collect(),
         };
-        let limits = Limits { depth: MAX_NAMED_TYPE_NESTING, paths: MAX_NAMED_TYPE_PATHS, steps: MAX_NESTED_RECORD_STEPS };
+        let limits = Limits {
+            owner: if self.resolver.is_some() { &module.name } else { "" },
+            depth: MAX_NAMED_TYPE_NESTING,
+            paths: MAX_NAMED_TYPE_PATHS,
+            steps: MAX_NESTED_RECORD_STEPS,
+        };
         let locals = LocalDeclarations::new(module);
         let excess = match exceedance(&roots, |node| self.nested_type_references(module, &locals, node), limits) {
             Ok(None) => return Ok(()),
@@ -445,8 +452,8 @@ mod tests {
         nodes.iter().map(|name| name.to_string()).collect()
     }
 
-    fn limits(depth: usize, paths: u64, steps: u64) -> Limits {
-        Limits { depth, paths, steps }
+    fn limits(depth: usize, paths: u64, steps: u64) -> Limits<'static> {
+        Limits { owner: "", depth, paths, steps }
     }
 
     fn number(name: &str) -> usize {

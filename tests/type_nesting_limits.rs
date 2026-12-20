@@ -5,7 +5,7 @@ mod common;
 
 use std::time::Instant;
 
-use cellscript::{CellScriptEdition, CompileOptions, CompilerDiagnostics, ExecutableSurfacePolicy};
+use cellscript::{CellScriptEdition, CompileOptions, CompilerDiagnostics, ExecutableSurfacePolicy, InMemorySource};
 
 const DEPTH_LIMIT: usize = 64;
 const PATH_LIMIT: u64 = 8_192;
@@ -24,13 +24,21 @@ fn chain(count: usize, depth: usize) -> String {
 }
 
 fn diamond(layers: usize) -> String {
-    let mut source = String::from("module diamond;\n\npub struct N0_0 { v: u64 }\npub struct N0_1 { v: u64 }\n");
+    let mut source = String::from("module diamond;\n\n");
+    add_diamond(&mut source, "N", layers);
+    source
+}
+
+fn add_diamond(source: &mut String, prefix: &str, layers: usize) {
+    for member in 0..2 {
+        source.push_str(&format!("pub struct {prefix}0_{member} {{ v: u64 }}\n"));
+    }
     for layer in 1..layers {
+        let child = layer - 1;
         for member in 0..2 {
-            source.push_str(&format!("pub struct N{layer}_{member} {{ left: N{}_0, right: N{}_1 }}\n", layer - 1, layer - 1));
+            source.push_str(&format!("pub struct {prefix}{layer}_{member} {{ left: {prefix}{child}_0, right: {prefix}{child}_1 }}\n"));
         }
     }
-    source
 }
 
 fn diagnostics(source: &str) -> Vec<String> {
@@ -139,6 +147,37 @@ fn many_deep_chains_are_rejected_by_the_step_limit() {
     );
     assert!(messages[0].contains("27040"), "{messages:?}");
     assert!(compiles(&chain(4, DEPTH_LIMIT)), "four chains take 8320 steps");
+}
+
+#[test]
+fn independent_modules_do_not_share_the_declaration_step_limit() {
+    let input = |path: &str, source: &str| InMemorySource { path: path.into(), source: source.into(), role: None };
+    let mut sources = [
+        input("main.cell", "module app; use left::L0_0; use right::R0_0; pub action main() { require true; }"),
+        input("left.cell", "module left;\n"),
+        input("right.cell", "module right;\n"),
+    ];
+    // Each module declares 16,356 steps. Neither owns the other's roots.
+    add_diamond(&mut sources[1].source, "L", 12);
+    add_diamond(&mut sources[2].source, "R", 12);
+    let check = |sources: &[InMemorySource]| {
+        cellscript::compile_sources_metadata_with_diagnostics(sources, "main.cell", CellScriptEdition::Edition2027, None)
+    };
+    let report = check(&sources);
+    assert!(report.metadata.is_some(), "{:?}", report.diagnostics);
+
+    // A local walk still includes its imported descendants. Seven local
+    // records with 4,095 imported steps apiece cost 7 * 4,096 in app alone.
+    sources[0].source = "module app; use left::L11_0; pub action main() { require true; }\n".into();
+    for i in 0..7 {
+        sources[0].source.push_str(&format!("pub struct Local{i} {{ value: L11_0, }}\n"));
+    }
+    let report = check(&sources);
+    assert!(report.metadata.is_none());
+    assert_eq!(report.diagnostics.len(), 1, "{:?}", report.diagnostics);
+    let error = &report.diagnostics[0];
+    assert!(error.message.contains("28672"), "{error:?}");
+    assert!(error.file.as_ref().is_some_and(|path| path.ends_with("main.cell")), "{error:?}");
 }
 
 #[test]

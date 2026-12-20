@@ -46,6 +46,21 @@ function check(source, { error, records = {} } = {}) {
 
 test("wide quote result and mapped require let", () => check(read("quantity_quote.cell")));
 
+test("the distributed compiler rejects isize and excessive record nesting", () => {
+  const parameter = type => `module reserved;
+    pub fn negative(value: ${type}) -> bool { return value < 0; }
+    pub action main() { require true; }`;
+  check(parameter("i32"));
+  check(parameter("isize"), { error: /type 'isize' is reserved/ });
+
+  const records = Array.from({ length: 65 }, (_, i) =>
+    `pub struct R${i} { value: ${i === 0 ? "u64" : `R${i - 1}`}, }`
+  ).join("\n");
+  check(`module nested;\n${records}\npub action main() { require true; }`, {
+    error: /type nesting exceeds the compiler limit of 64/,
+  });
+});
+
 test("ordered and multi-batch field projections retain their encoded widths", () => {
   check(`module browser_batch;
     ${read("finance_batch_wire_schema.inc")}

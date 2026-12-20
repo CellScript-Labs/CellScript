@@ -67,19 +67,18 @@ transaction syscall harness is promoted.
 
 ## Simulator Decisions
 
-The simulator computes unsigned arithmetic at the width the source states for
-its operands, as the VM does. A sum of two `u8` values wraps to eight bits, a
-`u128` overflow exits, division by zero exits with
-`numeric-or-discriminant-invalid` (`20`), and a shift by the width of the
-value or more exits with `shift-amount-invalid` (`65`). An expression whose
-width no operand states is computed as 64 bits, and a result above 64 bits is
-not guessed. A value the simulator only traced, such as a created Cell or a
-`read_ref` result, has no truth and no bits: a condition or an operation that
-needs it reports `unsupported` instead of a result. It never passes a
-requirement the VM would have failed.
-`tests/scenarios/division-by-zero.scenario.json` and
-`tests/scenarios/overflow-guard.scenario.json` expect the same exit on both
-backends.
+Unsigned addition, subtraction and multiplication wrap at the operand width
+through `u64`. A binding such as `let b = a;` retains the known width of `a`.
+Arithmetic overflow or underflow on `u128` and division by zero exit with
+`numeric-or-discriminant-invalid` (`20`). Left shifts discard bits beyond the
+value's width. A shift count at least as large as that width exits with
+`shift-amount-invalid` (`65`).
+
+The simulator reports `unsupported` when it cannot determine whether a wide
+result wraps or fails, or when a decision needs a value it only traced, such
+as a created Cell or a `read_ref` result. The `unsigned-width`,
+`division-by-zero` and `overflow-guard` scenarios in `tests/scenarios/`
+check these arithmetic results on both backends.
 
 ## Exact Failures And Coverage
 

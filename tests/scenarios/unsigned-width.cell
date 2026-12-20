@@ -1,0 +1,21 @@
+// cellscript-test: expect-success
+// cellscript-test: target: riscv64-elf
+module scenario_unsigned_width;
+
+fn zero() -> u64 {
+    return 0;
+}
+
+fn highest_bit() -> u8 {
+    return 128;
+}
+
+pub action main() {
+    let start: u64 = zero();
+    require start - 1 == 18446744073709551615, "u64 subtraction wraps";
+    let high: u8 = highest_bit();
+    let shifted: u8 = high << 1;
+    require shifted == 0, "left shift discards the high bit";
+    let alias = high;
+    require alias + 128 == 0, "inferred bindings preserve u8 arithmetic";
+}

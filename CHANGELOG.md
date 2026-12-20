@@ -23,19 +23,21 @@ compile to unchanged artifacts. The audit's own counts saturate: a graph with
 more paths or visits than a `u64` holds is reported as over the limit instead
 of wrapping past it.
 
-The simulator no longer passes a requirement the VM would fail. Division by
-zero and a shift by the width of its value exit with the VM's runtime errors,
-unsigned arithmetic wraps to the width its operands state, and an overflow of
-`u128` exits. A traced value such as a created Cell no longer counts as true:
-a condition or an operation that needs it reports `unsupported`. Two
+The simulator retains unsigned widths through inferred bindings. Subtraction
+wraps through `u64`, left shifts discard high bits, and arithmetic overflow
+or underflow on `u128` exits. Division by zero and out-of-range shifts report
+the VM's runtime errors. Conditions that need a traced Cell value report
+`unsupported`. Three
 [scenarios](docs/CELLSCRIPT_EXECUTABLE_TEST_SCENARIOS.md#simulator-decisions)
-hold the same exit on the simulator and CKB-VM backends.
+check the results on both the simulator and CKB-VM.
 
 `isize` is reserved. The type checker accepted it, but its ordering,
 division and shifts were lowered as unsigned, so a negative value compared
 as a large positive one. A source that names `isize` in a parameter, return,
 field, binding or cast is now rejected with a diagnostic that names `i32`
-or `u64` instead. No bundled source used it.
+or `u64` instead. No bundled source used it. The compiler invalidates older
+incremental results and the distributed playground compiler applies the
+same type restrictions.
 
 The independent checker follows a fixed-width type spelling through at most
 32 nested brackets and 4096 items. `committed_state_type_width` recursed

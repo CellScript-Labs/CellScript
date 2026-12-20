@@ -118,8 +118,7 @@ impl std::fmt::Display for SimulateResult {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TailValue {
     Discard,
-    Inferred,
-    I32,
+    Value(Context),
 }
 
 enum AssignmentProjection<'a> {
@@ -131,8 +130,7 @@ impl TailValue {
     fn callable(return_type: Option<&Type>) -> Self {
         match return_type {
             None => Self::Discard,
-            Some(Type::I32) => Self::I32,
-            Some(_) => Self::Inferred,
+            Some(_) => Self::Value(Context::of(return_type)),
         }
     }
 }
@@ -180,10 +178,15 @@ fn mask(width: u8) -> u128 {
 /// An arithmetic result at the width its operands state. The VM wraps a
 /// result to that width and exits on a `u128` overflow. A result above 64
 /// bits of undecided width could be either, so it is not decided here.
-fn wrapped(result: Option<u128>, width: Option<u8>) -> Result<u128, SimulateError> {
-    let value = result.ok_or_else(SimulateInterpreter::numeric_range_error)?;
+fn wrapped((value, overflow): (u128, bool), width: Option<u8>) -> Result<u128, SimulateError> {
     match width {
+        // A borrow is an error for checked u128 subtraction. Narrower
+        // operations keep the low bits of the difference, even on borrow.
+        Some(128) if overflow => Err(SimulateInterpreter::numeric_range_error()),
         Some(width) => Ok(value & mask(width)),
+        None if overflow => Err(SimulateError::Unsupported {
+            description: "arithmetic overflow with no operand width to decide whether to wrap or reject".into(),
+        }),
         None if value <= u128::from(u64::MAX) => Ok(value),
         None => Err(SimulateError::Unsupported {
             description: format!("result {value} exceeds 64 bits and no operand states whether the VM wraps or rejects it"),
@@ -208,7 +211,7 @@ fn binary_result_type(op: BinaryOp, left: Option<Type>, right: Option<Type>) -> 
 
 pub struct SimulateInterpreter {
     env: HashMap<String, SimValue>,
-    /// Declared types of unsigned, record and Cell bindings. Arithmetic is
+    /// Declared or inferred types of unsigned, record and Cell bindings. Arithmetic is
     /// wrapped to the width of its operands, as the VM wraps it.
     binding_types: HashMap<String, Type>,
     return_types: HashMap<String, Type>,
@@ -265,7 +268,8 @@ impl SimulateInterpreter {
                     );
                 }
                 Item::Lock(l) => {
-                    functions.insert(format!("lock::{}", l.name), (l.params.clone(), l.body.clone(), TailValue::Inferred));
+                    functions
+                        .insert(format!("lock::{}", l.name), (l.params.clone(), l.body.clone(), TailValue::Value(Context::default())));
                 }
                 _ => {}
             }
@@ -429,6 +433,9 @@ impl SimulateInterpreter {
                 self.exec_stmts(&statements, TailValue::Discard)
             }
             Stmt::Let(let_stmt) => {
+                // Resolve the initializer before binding the new name. An alias
+                // inherits its source's width even when it shadows that source.
+                let binding_type = let_stmt.ty.clone().or_else(|| self.expr_type(&let_stmt.value));
                 let value = self.eval_in_context(&let_stmt.value, Context::of(let_stmt.ty.as_ref()))?;
                 match &let_stmt.pattern {
                     BindingPattern::Record(pattern) => {
@@ -453,11 +460,10 @@ impl SimulateInterpreter {
                     }
                     pattern => self.bind_pattern(pattern, value),
                 }
-                // A typed binding keeps its width for the arithmetic done on it.
-                if let (Some(ty), BindingPattern::Name(name)) = (&let_stmt.ty, &let_stmt.pattern)
-                    && (unsigned_width(ty).is_some() || matches!(ty, Type::Named(_)))
+                if let (Some(ty), BindingPattern::Name(name)) = (binding_type, &let_stmt.pattern)
+                    && (unsigned_width(&ty).is_some() || matches!(ty, Type::Named(_)))
                 {
-                    self.binding_types.insert(name.clone(), ty.clone());
+                    self.binding_types.insert(name.clone(), ty);
                 }
                 Ok(None)
             }
@@ -476,7 +482,10 @@ impl SimulateInterpreter {
                 Ok(if matches!(value, SimValue::LoopBreak(_) | SimValue::LoopContinue(_)) { Some(value) } else { None })
             }
             Stmt::Expr(expr) => {
-                let value = self.eval_in_context(expr, Context::of((tail == TailValue::I32).then_some(&Type::I32)))?;
+                let value = match tail {
+                    TailValue::Discard => self.eval_expr(expr)?,
+                    TailValue::Value(context) => self.eval_in_context(expr, context)?,
+                };
                 // Only a callable's final expression (including a final if's
                 // branches) supplies its implicit return. Intermediate values
                 // and loop-body expressions are ordinary discarded statements.
@@ -559,12 +568,11 @@ impl SimulateInterpreter {
                     .cloned()
                     .ok_or_else(|| SimulateError::UndefinedVariable { name: borrow_stmt.root.clone() })?;
                 let root_type = self.binding_types.get(&borrow_stmt.root).cloned();
-                let previous = self.env.insert(borrow_stmt.binding.clone(), root);
+                let previous = self.take_binding(&borrow_stmt.binding);
+                self.env.insert(borrow_stmt.binding.clone(), root);
                 // The borrowed value has the type of its root.
                 if let Some(ty) = root_type {
                     self.binding_types.insert(borrow_stmt.binding.clone(), ty);
-                } else {
-                    self.binding_types.remove(&borrow_stmt.binding);
                 }
                 let result = self.exec_stmts(&borrow_stmt.body, TailValue::Discard);
                 self.restore_binding(&borrow_stmt.binding, previous);
@@ -695,7 +703,7 @@ impl SimulateInterpreter {
                 Ok(SimValue::Bool(true))
             }
             Expr::Block(stmts) => {
-                let result = self.exec_stmts(stmts, TailValue::Inferred)?;
+                let result = self.exec_stmts(stmts, TailValue::Value(Context::default()))?;
                 Ok(result.unwrap_or(SimValue::Unit))
             }
             Expr::Tuple(exprs) => {
@@ -770,7 +778,7 @@ impl SimulateInterpreter {
                 }
                 for arm in &value.arms {
                     if let Some(bindings) = Self::match_value(&arm.pattern, &scrutinee) {
-                        let saved = bindings.iter().map(|(name, _)| (name.clone(), self.env.get(name).cloned())).collect::<Vec<_>>();
+                        let saved = bindings.iter().map(|(name, _)| (name.clone(), self.take_binding(name))).collect::<Vec<_>>();
                         self.bind_values(bindings);
                         let result = self.eval_expr(&arm.value);
                         for (name, prior) in saved {
@@ -812,11 +820,7 @@ impl SimulateInterpreter {
 
     fn eval_assignment(&mut self, assignment: &AssignExpr) -> Result<SimValue, SimulateError> {
         let signed = matches!(self.assignment_shape(&assignment.target), Some(SimValue::I32(_)));
-        let root = match assignment.target.as_ref() {
-            Expr::Identifier(name) => self.binding_types.get(name.as_str()),
-            _ => None,
-        };
-        let width = if signed { None } else { root.and_then(unsigned_width) };
+        let width = if signed { None } else { self.expr_width(&assignment.target) };
         let rhs = self.eval_in_context(&assignment.value, Context { signed, width })?;
         let mut projections = Vec::new();
         let name = self.eval_assignment_place(&assignment.target, &mut projections)?;
@@ -970,7 +974,7 @@ impl SimulateInterpreter {
                 }
                 Expr::Block(statements) => {
                     self.bump_steps()?;
-                    let value = self.exec_stmts(statements, TailValue::I32)?.unwrap_or(SimValue::Unit);
+                    let value = self.exec_stmts(statements, TailValue::Value(context))?.unwrap_or(SimValue::Unit);
                     Self::cast_i32(value)
                 }
                 _ => Self::cast_i32(self.eval_expr(expr)?),
@@ -995,7 +999,7 @@ impl SimulateInterpreter {
                 }
                 Expr::Block(statements) => {
                     self.bump_steps()?;
-                    let value = self.exec_stmts(statements, TailValue::Inferred)?.unwrap_or(SimValue::Unit);
+                    let value = self.exec_stmts(statements, TailValue::Value(context))?.unwrap_or(SimValue::Unit);
                     Self::conform(value, context.width)
                 }
                 _ => Self::conform(self.eval_expr(expr)?, context.width.or(self.expr_width(expr))),
@@ -1029,8 +1033,7 @@ impl SimulateInterpreter {
         self.expr_type(expr).and_then(|ty| unsigned_width(&ty))
     }
 
-    /// Binds a value. A binding without a stated type has an undecided width
-    /// until the source states one.
+    /// A new binding must not inherit a shadowed binding's width.
     fn set_binding(&mut self, name: &str, value: SimValue) {
         self.binding_types.remove(name);
         self.env.insert(name.to_string(), value);
@@ -1059,9 +1062,9 @@ impl SimulateInterpreter {
         }
         match (left, right) {
             (SimValue::Integer(l), SimValue::Integer(r)) => Ok(match op {
-                BinaryOp::Add => SimValue::Integer(wrapped(l.checked_add(*r), width)?),
-                BinaryOp::Sub => SimValue::Integer(wrapped(l.checked_sub(*r), width)?),
-                BinaryOp::Mul => SimValue::Integer(wrapped(l.checked_mul(*r), width)?),
+                BinaryOp::Add => SimValue::Integer(wrapped(l.overflowing_add(*r), width)?),
+                BinaryOp::Sub => SimValue::Integer(wrapped(l.overflowing_sub(*r), width)?),
+                BinaryOp::Mul => SimValue::Integer(wrapped(l.overflowing_mul(*r), width)?),
                 BinaryOp::Div => {
                     if *r == 0 {
                         return Err(Self::numeric_range_error());
@@ -1091,7 +1094,7 @@ impl SimulateInterpreter {
                         let error = crate::runtime_errors::CellScriptRuntimeError::ShiftAmountInvalid;
                         return Err(SimulateError::RuntimeError { code: error.code(), name: error.name().to_string() });
                     }
-                    SimValue::Integer(if *op == BinaryOp::Shl { l << r } else { l >> r })
+                    SimValue::Integer(if *op == BinaryOp::Shl { wrapped(l.overflowing_shl(*r as u32), width)? } else { l >> r })
                 }
             }),
             (SimValue::Bool(l), SimValue::Bool(r)) => Ok(match op {
@@ -1335,7 +1338,7 @@ impl SimulateInterpreter {
         }
 
         self.has_cell_ops = true;
-        let previous = self.env.get(binding).cloned();
+        let previous = self.take_binding(binding);
         for item in items {
             self.bump_steps()?;
             self.trace.push(TraceEvent::Consume { description: item.to_string() });
@@ -1386,7 +1389,7 @@ impl SimulateInterpreter {
         }
 
         self.has_cell_ops = true;
-        let previous = self.env.get(binding).cloned();
+        let previous = self.take_binding(binding);
         for item in items {
             self.bump_steps()?;
             self.set_binding(binding, item);
@@ -1410,12 +1413,18 @@ impl SimulateInterpreter {
         Ok(SimValue::Unit)
     }
 
-    fn restore_binding(&mut self, binding: &str, previous: Option<SimValue>) {
-        if let Some(previous) = previous {
-            self.set_binding(binding, previous);
-        } else {
-            self.binding_types.remove(binding);
-            self.env.remove(binding);
+    fn take_binding(&mut self, binding: &str) -> Option<(SimValue, Option<Type>)> {
+        let value = self.env.remove(binding)?;
+        Some((value, self.binding_types.remove(binding)))
+    }
+
+    fn restore_binding(&mut self, binding: &str, previous: Option<(SimValue, Option<Type>)>) {
+        self.take_binding(binding);
+        if let Some((value, ty)) = previous {
+            self.env.insert(binding.into(), value);
+            if let Some(ty) = ty {
+                self.binding_types.insert(binding.into(), ty);
+            }
         }
     }
 
@@ -1857,6 +1866,30 @@ pub action wide(witness a: u128) -> u128 {
         assert_eq!(run("wide", &[u128::from(u64::MAX) + 1]).unwrap().return_value, SimValue::Integer(2 * (u128::from(u64::MAX) + 1)));
         let error = run("wide", &[u128::MAX]).unwrap_err();
         assert!(matches!(error, SimulateError::RuntimeError { code: 20, .. }), "{error:?}");
+    }
+
+    #[test]
+    fn unsigned_aliases_preserve_width_for_subtraction_addition_and_shifts() {
+        for width in [8, 16, 32, 64, 128] {
+            let source = format!(
+                "module aliases;
+                 fn identity(x: u{width}) -> u{width} {{ x }}
+                 pub action difference(witness a: u{width}) -> u{width} {{ let b = identity(a); b - 1 }}
+                 pub action shifted(witness a: u{width}) -> u{width} {{ let b = a; b << 1 }}
+                 pub action check(witness a: u{width}) {{ let b = a; let c = b; require c + 1 > 0; }}"
+            );
+            let module = parse_module(&source);
+            let run = |entry, n| SimulateInterpreter::new(&module, 1000).simulate_action(entry, &[SimValue::Integer(n)]);
+            let max = u128::MAX >> (128 - width);
+            assert_eq!(run("shifted", 1u128 << (width - 1)).unwrap().return_value, SimValue::Integer(0));
+            if width == 128 {
+                assert!(matches!(run("difference", 0), Err(SimulateError::RuntimeError { code: 20, .. })));
+                assert!(matches!(run("check", max), Err(SimulateError::RuntimeError { code: 20, .. })));
+            } else {
+                assert_eq!(run("difference", 0).unwrap().return_value, SimValue::Integer(max));
+                assert!(matches!(run("check", max), Err(SimulateError::RuntimeError { code: 5, .. })));
+            }
+        }
     }
 
     #[test]

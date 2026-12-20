@@ -1,7 +1,7 @@
 //! Persistent compile results, source-set identity, suppression and safe eviction.
 use super::*;
 
-const ARTIFACT_CACHE_VERSION: &str = "project-source-set-v398-guarded-enum-results";
+const ARTIFACT_CACHE_VERSION: &str = "project-source-set-v399-named-type-admission";
 
 thread_local! {
     static INCREMENTAL_CACHE_SUPPRESSION_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
@@ -364,6 +364,10 @@ pub(super) fn create_incremental_cache_components(cache_dir: &Utf8Path) -> bool 
 }
 
 pub(super) fn incremental_cache_key(cache_units: &[SourceUnitMetadata], options: &CompileOptions) -> String {
+    cache_key_for_generation(cache_units, options, ARTIFACT_CACHE_VERSION)
+}
+
+fn cache_key_for_generation(cache_units: &[SourceUnitMetadata], options: &CompileOptions, generation: &str) -> String {
     let mut key_input = String::new();
     key_input.push_str("cellscript-incremental-cache-v2");
     key_input.push_str(&format!("-compiler-{}", VERSION));
@@ -372,7 +376,7 @@ pub(super) fn incremental_cache_key(cache_units: &[SourceUnitMetadata], options:
         "-metadata-components-{}-{}-{}",
         SOURCE_METADATA_SCHEMA_VERSION, ARTIFACT_METADATA_SCHEMA_VERSION, CONSTRAINTS_METADATA_SCHEMA_VERSION
     ));
-    key_input.push_str(&format!("-artifact-cache-{}", ARTIFACT_CACHE_VERSION));
+    key_input.push_str(&format!("-artifact-cache-{generation}"));
     key_input.push_str(&format!(
         "-checker-{}-lowering-{}-{}-source-map-{}-{}",
         CHECKER_VERSION,
@@ -398,6 +402,22 @@ pub(super) fn incremental_cache_key(cache_units: &[SourceUnitMetadata], options:
     });
     key_input.push_str(&format!("-primitive-{}", options.primitive_assurance.as_deref().unwrap_or("default")));
     hex_encode(&ckb_blake2b256(key_input.as_bytes()))
+}
+
+#[test]
+fn incremental_cache_ignores_results_from_before_named_type_admission() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = Utf8Path::from_path(temp.path()).unwrap();
+    let source = root.join("entry.cell");
+    std::fs::write(&source, "module sample; pub action main() { require true; }").unwrap();
+    let options = CompileOptions::default();
+    let first = compile_file(&source, options.clone()).unwrap();
+    let cache = incremental_cache_dir(&source).unwrap();
+    let units = collect_cache_units_for_compile_file(&source, &first.metadata.source_units).unwrap();
+    let old_key = cache_key_for_generation(&units, &options, "project-source-set-v398-guarded-enum-results");
+    std::fs::rename(cache.join(incremental_cache_key(&units, &options)), cache.join(old_key)).unwrap();
+    assert!(!compile_file(&source, options.clone()).unwrap().cache_hit);
+    assert!(compile_file(&source, options).unwrap().cache_hit);
 }
 
 pub(super) fn source_set_hash(cache_units: &[SourceUnitMetadata]) -> String {
