@@ -3,7 +3,7 @@
 </p>
 
 [![Development: 0.40](https://img.shields.io/badge/development-0.40-5865f2.svg)](BRANCHES.md)
-[![Prerelease: v0.40.0-alpha.1](https://img.shields.io/badge/prerelease-v0.40.0--alpha.1-d99b27.svg)](https://github.com/CellScript-Labs/CellScript/releases/tag/v0.40.0-alpha.1)
+[![Prerelease: v0.40.0-alpha.1](https://img.shields.io/badge/prerelease-v0.40.0--alpha.1-d99b27.svg)](docs/releases/CELLSCRIPT_0_40_ALPHA_1_RELEASE_NOTES.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE-MIT)
 [![Rust 1.97.1](https://img.shields.io/badge/rust-1.97.1-orange.svg)](rust-toolchain.toml)
 
@@ -81,7 +81,7 @@ measurements that describe the delivered work.
 | Development branch | `0.40`, formerly `0.36` | Ongoing development |
 | Native workspace version | `0.40.0-alpha.1` | The version in the current Cargo manifests |
 | Source edition | `2027` | The sole current source contract across native and browser analysis |
-| Prerelease | [`v0.40.0-alpha.1`](https://github.com/CellScript-Labs/CellScript/releases/tag/v0.40.0-alpha.1) | First 0.40 preview |
+| Prerelease | [`0.40.0-alpha.1`](docs/releases/CELLSCRIPT_0_40_ALPHA_1_RELEASE_NOTES.md) | First 0.40 preview |
 | Latest stable-tagged release | [`v0.33.0`](https://github.com/CellScript-Labs/CellScript/releases/tag/v0.33.0) | A separately versioned release with its own source and evidence |
 | Rust toolchain | `1.97.1` | Pinned by [rust-toolchain.toml](rust-toolchain.toml) |
 
@@ -130,7 +130,7 @@ parent directory where the two repositories can be siblings. An existing
 `../ckb-sdk-rust` checkout must match the documented `v5.1.0` pin.
 
 ~~~bash
-git clone --branch v0.40.0-alpha.1 --single-branch https://github.com/CellScript-Labs/CellScript.git
+git clone --branch 0.40 --single-branch https://github.com/CellScript-Labs/CellScript.git
 git clone --branch v5.1.0 --depth 1 https://github.com/nervosnetwork/ckb-sdk-rust.git
 cd CellScript
 
@@ -189,9 +189,7 @@ Use `cellc --help` and `cellc <command> --help` for command-specific arguments.
 
 ### Use a published binary
 
-Download the compiler and standalone checker from the [0.40 Alpha 1 release](https://github.com/CellScript-Labs/CellScript/releases/tag/v0.40.0-alpha.1).
-Verify the archive against the attached `SHA256SUMS` before unpacking it.
-For the stable version, use the [0.33.0 release](https://github.com/CellScript-Labs/CellScript/releases/tag/v0.33.0)
+Build the 0.40 preview from the source above. For the stable version, use the [0.33.0 release](https://github.com/CellScript-Labs/CellScript/releases/tag/v0.33.0)
 with its own source and instructions.
 
 ## Language example
