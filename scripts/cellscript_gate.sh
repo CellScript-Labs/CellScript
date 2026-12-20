@@ -821,6 +821,10 @@ run_ci_gate() {
     require_cmd rg
     require_cmd npm
     require_node_22
+    # Debug frames are several times the size of release frames. A test that
+    # compiles a bundled example in process needs more than the 2 MiB a test
+    # thread gets by default, so the compiler's tests name the stack they take.
+    local -x RUST_MIN_STACK="${RUST_MIN_STACK:-33554432}"
 
     prepare_novaseal_checkout
     run_byte_context_child_build
@@ -902,6 +906,8 @@ run_backend_gate() {
     # The final counter test consumes the receipt made by the stateful
     # scenario command and needs the same pinned checkout.
     local -x CELLSCRIPT_CKB_REPO="${CELLSCRIPT_CKB_REPO:-$ROOT_DIR/../ckb}"
+    # See run_ci_gate: the compiler's tests name the stack their threads take.
+    local -x RUST_MIN_STACK="${RUST_MIN_STACK:-33554432}"
 
     prepare_novaseal_checkout
     check_source_policy

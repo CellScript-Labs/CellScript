@@ -89,6 +89,12 @@ for private bundled-example copies, behavior-file ownership and the explicit
 unapproved iCKB candidate exporter. File splitting does not relax gate thread
 counts or production-equivalence requirements.
 
+The `ci` and `backend` gates run the compiler's tests with 32 MiB test threads
+(`RUST_MIN_STACK`). Debug frames are several times the size of release frames,
+and a test that compiles a bundled example in process needs more than the
+2 MiB a test thread gets by default. A `RUST_MIN_STACK` set outside the gate
+is kept.
+
 The CKB acceptance build selects `--entry-lock lock_id_commitment` for the
 Timelock deployment. Its borrowed fixed-size hash requires a verified caller
 context. The production validator requires the same ELF hash for the bundled
