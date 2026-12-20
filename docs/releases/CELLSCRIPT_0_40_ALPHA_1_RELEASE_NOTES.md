@@ -54,3 +54,17 @@ Use this preview with test assets. The [0.40 acceptance record](../CELLSCRIPT_0_
 still has open checks, including validation on a selected network. The
 [website guide](https://cellscript.dev/docs/whats-new/) and
 [changelog](../../CHANGELOG.md) cover more examples and compiler changes.
+
+## Checks for this preview
+
+On December 20, 2026 the maintainer approved this preview after local
+validation. The compiler passed 1,370 unit tests and 281 CLI tests. The
+standalone checker passed 148 tests with one ignored. The 22 locked examples
+passed 23 checks, including both environments of the dependency graph.
+The browser compiler, VS Code package, bilingual site and commit checks passed.
+
+**The full release gate stopped.** The 0.40 ledger still lists 18 capabilities
+awaiting acceptance. Independent review, complete repository gates and
+selected-network evidence remain open. Download the validation archive and
+`publication-receipt.json` from the [release page](https://github.com/CellScript-Labs/CellScript/releases/tag/v0.40.0-alpha.1)
+to see the test results and the gate output.

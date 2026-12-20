@@ -110,6 +110,15 @@ and be preserved on the successor. This evidence covers the field bound only.
 Exact multiplication, payment to a recipient and balances across Cells need
 independent checks.
 
+## 0.40.0-alpha.1 preview publication — 2026-12-20
+
+The maintainer authorized this preview after local tests, the website build
+and commit checks. The release gate stopped at the 0.40 capability ledger.
+The [release notes](releases/CELLSCRIPT_0_40_ALPHA_1_RELEASE_NOTES.md) and
+attached validation archive record the open checks. The standard CI and
+release workflows remain enabled. Manual publication applies only to this
+preview. No later tag inherits this exception.
+
 ## One-version alpha publication exception — 2026-10-28
 
 The maintainer authorized `v0.33.0-alpha.1` publication after compiler integration
