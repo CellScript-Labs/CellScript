@@ -1,32 +1,32 @@
 {
   "policy-dense-1-width-8": {
     "elf_bytes": 4048,
-    "positive_cycles": 10726,
-    "group_positive_cycles": 10112,
+    "positive_cycles": 11778,
+    "group_positive_cycles": 11196,
     "group_rejection_cycles": 9017,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11424
   },
   "policy-dense-2-width-8": {
     "elf_bytes": 5208,
-    "positive_cycles": 11020,
-    "group_positive_cycles": 10406,
+    "positive_cycles": 12133,
+    "group_positive_cycles": 11551,
     "group_rejection_cycles": 9311,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11424
   },
   "policy-dense-4-width-8": {
     "elf_bytes": 7536,
-    "positive_cycles": 11610,
-    "group_positive_cycles": 10996,
+    "positive_cycles": 12845,
+    "group_positive_cycles": 12263,
     "group_rejection_cycles": 9901,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11424
   },
   "policy-dense-8-width-8": {
     "elf_bytes": 12192,
-    "positive_cycles": 12790,
-    "group_positive_cycles": 12176,
+    "positive_cycles": 14269,
+    "group_positive_cycles": 13687,
     "group_rejection_cycles": 11081,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11424
@@ -57,40 +57,40 @@
   },
   "policy-dense-1-width-32": {
     "elf_bytes": 3984,
-    "positive_cycles": 12206,
-    "group_positive_cycles": 11592,
+    "positive_cycles": 13258,
+    "group_positive_cycles": 12676,
     "group_rejection_cycles": 10503,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11472
   },
   "policy-dense-2-width-32": {
     "elf_bytes": 5080,
-    "positive_cycles": 12484,
-    "group_positive_cycles": 11870,
+    "positive_cycles": 13597,
+    "group_positive_cycles": 13015,
     "group_rejection_cycles": 10781,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11472
   },
   "policy-dense-4-width-32": {
     "elf_bytes": 7280,
-    "positive_cycles": 13042,
-    "group_positive_cycles": 12428,
+    "positive_cycles": 14277,
+    "group_positive_cycles": 13695,
     "group_rejection_cycles": 11339,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11472
   },
   "policy-dense-8-width-32": {
     "elf_bytes": 11680,
-    "positive_cycles": 14158,
-    "group_positive_cycles": 13544,
+    "positive_cycles": 15637,
+    "group_positive_cycles": 15055,
     "group_rejection_cycles": 12455,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11472
   },
   "policy-dense-16-width-32": {
     "elf_bytes": 20480,
-    "positive_cycles": 16390,
-    "group_positive_cycles": 15776,
+    "positive_cycles": 18357,
+    "group_positive_cycles": 17775,
     "group_rejection_cycles": 14687,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11472
@@ -113,40 +113,40 @@
   },
   "policy-dense-1-width-128": {
     "elf_bytes": 3984,
-    "positive_cycles": 17894,
-    "group_positive_cycles": 17280,
+    "positive_cycles": 18946,
+    "group_positive_cycles": 18364,
     "group_rejection_cycles": 16215,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11568
   },
   "policy-dense-2-width-128": {
     "elf_bytes": 5080,
-    "positive_cycles": 18172,
-    "group_positive_cycles": 17558,
+    "positive_cycles": 19285,
+    "group_positive_cycles": 18703,
     "group_rejection_cycles": 16493,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11568
   },
   "policy-dense-4-width-128": {
     "elf_bytes": 7280,
-    "positive_cycles": 18730,
-    "group_positive_cycles": 18116,
+    "positive_cycles": 19965,
+    "group_positive_cycles": 19383,
     "group_rejection_cycles": 17051,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11568
   },
   "policy-dense-8-width-128": {
     "elf_bytes": 11680,
-    "positive_cycles": 19846,
-    "group_positive_cycles": 19232,
+    "positive_cycles": 21325,
+    "group_positive_cycles": 20743,
     "group_rejection_cycles": 18167,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11568
   },
   "policy-dense-16-width-128": {
     "elf_bytes": 20480,
-    "positive_cycles": 22078,
-    "group_positive_cycles": 21464,
+    "positive_cycles": 24045,
+    "group_positive_cycles": 23463,
     "group_rejection_cycles": 20399,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11568
@@ -169,8 +169,8 @@
   },
   "policy-sparse-8-width-32": {
     "elf_bytes": 11712,
-    "positive_cycles": 14174,
-    "group_positive_cycles": 13560,
+    "positive_cycles": 15653,
+    "group_positive_cycles": 15071,
     "group_rejection_cycles": 12471,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11472
@@ -193,8 +193,8 @@
   },
   "policy-high-8-width-32": {
     "elf_bytes": 12128,
-    "positive_cycles": 14382,
-    "group_positive_cycles": 13768,
+    "positive_cycles": 15862,
+    "group_positive_cycles": 15280,
     "group_rejection_cycles": 12679,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11472
@@ -217,112 +217,112 @@
   },
   "records-1-first-matching-common": {
     "elf_bytes": 11824,
-    "positive_cycles": 14255,
-    "group_positive_cycles": 13641,
+    "positive_cycles": 15734,
+    "group_positive_cycles": 15152,
     "group_rejection_cycles": 12552,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11472
   },
   "records-1-first-mixed-common": {
     "elf_bytes": 12320,
-    "positive_cycles": 14678,
-    "group_positive_cycles": 14064,
+    "positive_cycles": 16158,
+    "group_positive_cycles": 15576,
     "group_rejection_cycles": 12968,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11488
   },
   "records-2-first-matching-common": {
     "elf_bytes": 11824,
-    "positive_cycles": 15554,
-    "group_positive_cycles": 14940,
+    "positive_cycles": 17033,
+    "group_positive_cycles": 16451,
     "group_rejection_cycles": 13867,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11472
   },
   "records-2-first-mixed-common": {
     "elf_bytes": 12320,
-    "positive_cycles": 15977,
-    "group_positive_cycles": 15363,
+    "positive_cycles": 17457,
+    "group_positive_cycles": 16875,
     "group_rejection_cycles": 14283,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11488
   },
   "records-2-last-matching-common": {
     "elf_bytes": 11824,
-    "positive_cycles": 15554,
-    "group_positive_cycles": 14940,
+    "positive_cycles": 17033,
+    "group_positive_cycles": 16451,
     "group_rejection_cycles": 13867,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11472
   },
   "records-2-last-mixed-common": {
     "elf_bytes": 12320,
-    "positive_cycles": 15977,
-    "group_positive_cycles": 15363,
+    "positive_cycles": 17457,
+    "group_positive_cycles": 16875,
     "group_rejection_cycles": 14283,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11488
   },
   "records-4-first-matching-common": {
     "elf_bytes": 11824,
-    "positive_cycles": 19268,
-    "group_positive_cycles": 18654,
+    "positive_cycles": 20747,
+    "group_positive_cycles": 20165,
     "group_rejection_cycles": 17613,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11472
   },
   "records-4-first-mixed-common": {
     "elf_bytes": 12320,
-    "positive_cycles": 19691,
-    "group_positive_cycles": 19077,
+    "positive_cycles": 21171,
+    "group_positive_cycles": 20589,
     "group_rejection_cycles": 18029,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11488
   },
   "records-4-last-matching-common": {
     "elf_bytes": 11824,
-    "positive_cycles": 19268,
-    "group_positive_cycles": 18654,
+    "positive_cycles": 20747,
+    "group_positive_cycles": 20165,
     "group_rejection_cycles": 17613,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11472
   },
   "records-4-last-mixed-common": {
     "elf_bytes": 12320,
-    "positive_cycles": 19691,
-    "group_positive_cycles": 19077,
+    "positive_cycles": 21171,
+    "group_positive_cycles": 20589,
     "group_rejection_cycles": 18029,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11488
   },
   "records-8-first-matching-common": {
     "elf_bytes": 11824,
-    "positive_cycles": 26696,
-    "group_positive_cycles": 26082,
+    "positive_cycles": 28175,
+    "group_positive_cycles": 27593,
     "group_rejection_cycles": 25106,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11472
   },
   "records-8-first-mixed-common": {
     "elf_bytes": 12320,
-    "positive_cycles": 27119,
-    "group_positive_cycles": 26505,
+    "positive_cycles": 28599,
+    "group_positive_cycles": 28017,
     "group_rejection_cycles": 25522,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11488
   },
   "records-8-last-matching-common": {
     "elf_bytes": 11824,
-    "positive_cycles": 26696,
-    "group_positive_cycles": 26082,
+    "positive_cycles": 28175,
+    "group_positive_cycles": 27593,
     "group_rejection_cycles": 25106,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11472
   },
   "records-8-last-mixed-common": {
     "elf_bytes": 12320,
-    "positive_cycles": 27119,
-    "group_positive_cycles": 26505,
+    "positive_cycles": 28599,
+    "group_positive_cycles": 28017,
     "group_rejection_cycles": 25522,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11488

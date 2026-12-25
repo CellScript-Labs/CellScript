@@ -370,7 +370,7 @@
       "groups": [
         {
           "artifact": "migration",
-          "cycles": 34167,
+          "cycles": 34135,
           "declared_frames": {
             "action:migrate": 8816,
             "helper:migrate_document": 13376,
@@ -386,22 +386,22 @@
             "wrapper:_cellscript_entry": 5376
           },
           "elf_bytes": 20072,
-          "elf_sha256": "16fde3baa1da841396d25e5ed4922e29ce0c2c83a37ae6e49b86add0e2b592f4",
+          "elf_sha256": "d458a100c39bca7714e4a28765d05b1cb1639b9ab3ce37b2555578095288e8cd",
           "exit_code": 0,
           "instruction_cycles": 28979,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 27472,
           "role": "type",
-          "scheduler_and_loading_cycles": 4950,
+          "scheduler_and_loading_cycles": 4918,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 238,
-          "touched_guest_page_bytes": 53248,
+          "touched_guest_page_bytes": 49152,
           "vm_version": 2
         },
         {
           "artifact": "registry",
-          "cycles": 5449,
+          "cycles": 5416,
           "declared_frames": {
             "action:verify": 1312,
             "runtime:__cellscript_abort": 0,
@@ -416,22 +416,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1784,
-          "elf_sha256": "64e13aba02f8a1938596268dc0c2d88f77772a3942d1eb4bfb46529c382f2c1c",
+          "elf_sha256": "081f7d722d4e097acf4a39577516f325bab76f5e56019d25d166faa12011171b",
           "exit_code": 0,
           "instruction_cycles": 5051,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1376,
           "role": "type",
-          "scheduler_and_loading_cycles": 378,
+          "scheduler_and_loading_cycles": 345,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 20,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -443,17 +443,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -461,14 +461,14 @@
       "occupied_output_capacity_shannons": 25600000000,
       "raw_witness_args_bytes": 82,
       "transaction_bytes": 968,
-      "transaction_cycles": 40242,
+      "transaction_cycles": 40144,
       "transaction_sha256": "9988ea1dc56456759cf7e725229ae65f1a752e01df381a111cab41cb40c1c964"
     },
     "Bytes-1-true-valid": {
       "groups": [
         {
           "artifact": "migration",
-          "cycles": 34167,
+          "cycles": 34135,
           "declared_frames": {
             "action:migrate": 8816,
             "helper:migrate_document": 13376,
@@ -484,22 +484,22 @@
             "wrapper:_cellscript_entry": 5376
           },
           "elf_bytes": 20072,
-          "elf_sha256": "16fde3baa1da841396d25e5ed4922e29ce0c2c83a37ae6e49b86add0e2b592f4",
+          "elf_sha256": "d458a100c39bca7714e4a28765d05b1cb1639b9ab3ce37b2555578095288e8cd",
           "exit_code": 0,
           "instruction_cycles": 28979,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 27472,
           "role": "type",
-          "scheduler_and_loading_cycles": 4950,
+          "scheduler_and_loading_cycles": 4918,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 238,
-          "touched_guest_page_bytes": 53248,
+          "touched_guest_page_bytes": 49152,
           "vm_version": 2
         },
         {
           "artifact": "registry",
-          "cycles": 5449,
+          "cycles": 5416,
           "declared_frames": {
             "action:verify": 1312,
             "runtime:__cellscript_abort": 0,
@@ -514,22 +514,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1784,
-          "elf_sha256": "64e13aba02f8a1938596268dc0c2d88f77772a3942d1eb4bfb46529c382f2c1c",
+          "elf_sha256": "081f7d722d4e097acf4a39577516f325bab76f5e56019d25d166faa12011171b",
           "exit_code": 0,
           "instruction_cycles": 5051,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1376,
           "role": "type",
-          "scheduler_and_loading_cycles": 378,
+          "scheduler_and_loading_cycles": 345,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 20,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -541,17 +541,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -559,14 +559,14 @@
       "occupied_output_capacity_shannons": 25600000000,
       "raw_witness_args_bytes": 82,
       "transaction_bytes": 968,
-      "transaction_cycles": 40242,
+      "transaction_cycles": 40144,
       "transaction_sha256": "d08b2eb0cd412e64c7732495886533b74a72622693abad2c9228b8a7b2b5afb8"
     },
     "Bytes-3-false-valid": {
       "groups": [
         {
           "artifact": "migration",
-          "cycles": 73070,
+          "cycles": 73038,
           "declared_frames": {
             "action:migrate": 8816,
             "helper:migrate_document": 13376,
@@ -582,22 +582,22 @@
             "wrapper:_cellscript_entry": 5376
           },
           "elf_bytes": 20072,
-          "elf_sha256": "16fde3baa1da841396d25e5ed4922e29ce0c2c83a37ae6e49b86add0e2b592f4",
+          "elf_sha256": "d458a100c39bca7714e4a28765d05b1cb1639b9ab3ce37b2555578095288e8cd",
           "exit_code": 0,
           "instruction_cycles": 67454,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 27472,
           "role": "type",
-          "scheduler_and_loading_cycles": 4950,
+          "scheduler_and_loading_cycles": 4918,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 666,
-          "touched_guest_page_bytes": 53248,
+          "touched_guest_page_bytes": 49152,
           "vm_version": 2
         },
         {
           "artifact": "registry",
-          "cycles": 5449,
+          "cycles": 5416,
           "declared_frames": {
             "action:verify": 1312,
             "runtime:__cellscript_abort": 0,
@@ -612,22 +612,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1784,
-          "elf_sha256": "64e13aba02f8a1938596268dc0c2d88f77772a3942d1eb4bfb46529c382f2c1c",
+          "elf_sha256": "081f7d722d4e097acf4a39577516f325bab76f5e56019d25d166faa12011171b",
           "exit_code": 0,
           "instruction_cycles": 5051,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1376,
           "role": "type",
-          "scheduler_and_loading_cycles": 378,
+          "scheduler_and_loading_cycles": 345,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 20,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -639,17 +639,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -657,14 +657,14 @@
       "occupied_output_capacity_shannons": 58400000000,
       "raw_witness_args_bytes": 114,
       "transaction_bytes": 1568,
-      "transaction_cycles": 79145,
+      "transaction_cycles": 79047,
       "transaction_sha256": "abeda59641eab3e2663f8635ce996446fd5d13b9644d1ae0fdf38a4420f88541"
     },
     "Bytes-3-true-valid": {
       "groups": [
         {
           "artifact": "migration",
-          "cycles": 73070,
+          "cycles": 73038,
           "declared_frames": {
             "action:migrate": 8816,
             "helper:migrate_document": 13376,
@@ -680,22 +680,22 @@
             "wrapper:_cellscript_entry": 5376
           },
           "elf_bytes": 20072,
-          "elf_sha256": "16fde3baa1da841396d25e5ed4922e29ce0c2c83a37ae6e49b86add0e2b592f4",
+          "elf_sha256": "d458a100c39bca7714e4a28765d05b1cb1639b9ab3ce37b2555578095288e8cd",
           "exit_code": 0,
           "instruction_cycles": 67454,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 27472,
           "role": "type",
-          "scheduler_and_loading_cycles": 4950,
+          "scheduler_and_loading_cycles": 4918,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 666,
-          "touched_guest_page_bytes": 53248,
+          "touched_guest_page_bytes": 49152,
           "vm_version": 2
         },
         {
           "artifact": "registry",
-          "cycles": 5449,
+          "cycles": 5416,
           "declared_frames": {
             "action:verify": 1312,
             "runtime:__cellscript_abort": 0,
@@ -710,22 +710,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1784,
-          "elf_sha256": "64e13aba02f8a1938596268dc0c2d88f77772a3942d1eb4bfb46529c382f2c1c",
+          "elf_sha256": "081f7d722d4e097acf4a39577516f325bab76f5e56019d25d166faa12011171b",
           "exit_code": 0,
           "instruction_cycles": 5051,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1376,
           "role": "type",
-          "scheduler_and_loading_cycles": 378,
+          "scheduler_and_loading_cycles": 345,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 20,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -737,17 +737,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -755,14 +755,14 @@
       "occupied_output_capacity_shannons": 58400000000,
       "raw_witness_args_bytes": 114,
       "transaction_bytes": 1568,
-      "transaction_cycles": 79145,
+      "transaction_cycles": 79047,
       "transaction_sha256": "e519d765faf17f1ccc82991b518e99f27e16e1a3ceb7cf5479424cf8ba56d63e"
     },
     "Bytes-8-false-late-note": {
       "groups": [
         {
           "artifact": "migration",
-          "cycles": 1703517,
+          "cycles": 1703485,
           "declared_frames": {
             "action:migrate": 8816,
             "helper:migrate_document": 13376,
@@ -778,22 +778,22 @@
             "wrapper:_cellscript_entry": 5376
           },
           "elf_bytes": 20072,
-          "elf_sha256": "16fde3baa1da841396d25e5ed4922e29ce0c2c83a37ae6e49b86add0e2b592f4",
+          "elf_sha256": "d458a100c39bca7714e4a28765d05b1cb1639b9ab3ce37b2555578095288e8cd",
           "exit_code": 5,
           "instruction_cycles": 1665786,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 27472,
           "role": "type",
-          "scheduler_and_loading_cycles": 4950,
+          "scheduler_and_loading_cycles": 4918,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 32781,
-          "touched_guest_page_bytes": 53248,
+          "touched_guest_page_bytes": 49152,
           "vm_version": 2
         },
         {
           "artifact": "registry",
-          "cycles": 5449,
+          "cycles": 5416,
           "declared_frames": {
             "action:verify": 1312,
             "runtime:__cellscript_abort": 0,
@@ -808,22 +808,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1784,
-          "elf_sha256": "64e13aba02f8a1938596268dc0c2d88f77772a3942d1eb4bfb46529c382f2c1c",
+          "elf_sha256": "081f7d722d4e097acf4a39577516f325bab76f5e56019d25d166faa12011171b",
           "exit_code": 0,
           "instruction_cycles": 5051,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1376,
           "role": "type",
-          "scheduler_and_loading_cycles": 378,
+          "scheduler_and_loading_cycles": 345,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 20,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -835,17 +835,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -860,7 +860,7 @@
       "groups": [
         {
           "artifact": "migration",
-          "cycles": 1703579,
+          "cycles": 1703547,
           "declared_frames": {
             "action:migrate": 8816,
             "helper:migrate_document": 13376,
@@ -876,22 +876,22 @@
             "wrapper:_cellscript_entry": 5376
           },
           "elf_bytes": 20072,
-          "elf_sha256": "16fde3baa1da841396d25e5ed4922e29ce0c2c83a37ae6e49b86add0e2b592f4",
+          "elf_sha256": "d458a100c39bca7714e4a28765d05b1cb1639b9ab3ce37b2555578095288e8cd",
           "exit_code": 0,
           "instruction_cycles": 1665848,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 27472,
           "role": "type",
-          "scheduler_and_loading_cycles": 4950,
+          "scheduler_and_loading_cycles": 4918,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 32781,
-          "touched_guest_page_bytes": 53248,
+          "touched_guest_page_bytes": 49152,
           "vm_version": 2
         },
         {
           "artifact": "registry",
-          "cycles": 5449,
+          "cycles": 5416,
           "declared_frames": {
             "action:verify": 1312,
             "runtime:__cellscript_abort": 0,
@@ -906,22 +906,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1784,
-          "elf_sha256": "64e13aba02f8a1938596268dc0c2d88f77772a3942d1eb4bfb46529c382f2c1c",
+          "elf_sha256": "081f7d722d4e097acf4a39577516f325bab76f5e56019d25d166faa12011171b",
           "exit_code": 0,
           "instruction_cycles": 5051,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1376,
           "role": "type",
-          "scheduler_and_loading_cycles": 378,
+          "scheduler_and_loading_cycles": 345,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 20,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -933,17 +933,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -951,14 +951,14 @@
       "occupied_output_capacity_shannons": 1792600000000,
       "raw_witness_args_bytes": 448,
       "transaction_bytes": 19844,
-      "transaction_cycles": 1709654,
+      "transaction_cycles": 1709556,
       "transaction_sha256": "41cdda95faf1b8b3846eb417a93dcf5001acb8ce09014b28d4df67c8d259260d"
     },
     "Bytes-8-true-valid": {
       "groups": [
         {
           "artifact": "migration",
-          "cycles": 1703579,
+          "cycles": 1703547,
           "declared_frames": {
             "action:migrate": 8816,
             "helper:migrate_document": 13376,
@@ -974,22 +974,22 @@
             "wrapper:_cellscript_entry": 5376
           },
           "elf_bytes": 20072,
-          "elf_sha256": "16fde3baa1da841396d25e5ed4922e29ce0c2c83a37ae6e49b86add0e2b592f4",
+          "elf_sha256": "d458a100c39bca7714e4a28765d05b1cb1639b9ab3ce37b2555578095288e8cd",
           "exit_code": 0,
           "instruction_cycles": 1665848,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 27472,
           "role": "type",
-          "scheduler_and_loading_cycles": 4950,
+          "scheduler_and_loading_cycles": 4918,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 32781,
-          "touched_guest_page_bytes": 53248,
+          "touched_guest_page_bytes": 49152,
           "vm_version": 2
         },
         {
           "artifact": "registry",
-          "cycles": 5449,
+          "cycles": 5416,
           "declared_frames": {
             "action:verify": 1312,
             "runtime:__cellscript_abort": 0,
@@ -1004,22 +1004,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1784,
-          "elf_sha256": "64e13aba02f8a1938596268dc0c2d88f77772a3942d1eb4bfb46529c382f2c1c",
+          "elf_sha256": "081f7d722d4e097acf4a39577516f325bab76f5e56019d25d166faa12011171b",
           "exit_code": 0,
           "instruction_cycles": 5051,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1376,
           "role": "type",
-          "scheduler_and_loading_cycles": 378,
+          "scheduler_and_loading_cycles": 345,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 20,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -1031,17 +1031,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -1049,14 +1049,14 @@
       "occupied_output_capacity_shannons": 1792600000000,
       "raw_witness_args_bytes": 448,
       "transaction_bytes": 19844,
-      "transaction_cycles": 1709654,
+      "transaction_cycles": 1709556,
       "transaction_sha256": "de94738be1337652c4971a94effd12e26d8dbee1627df12047c5e1c98e11230f"
     },
     "BytesScan-8-input33": {
       "groups": [
         {
           "artifact": "migration",
-          "cycles": 31140,
+          "cycles": 31108,
           "declared_frames": {
             "action:migrate": 8816,
             "helper:migrate_document": 13376,
@@ -1072,22 +1072,22 @@
             "wrapper:_cellscript_entry": 5376
           },
           "elf_bytes": 20072,
-          "elf_sha256": "16fde3baa1da841396d25e5ed4922e29ce0c2c83a37ae6e49b86add0e2b592f4",
+          "elf_sha256": "d458a100c39bca7714e4a28765d05b1cb1639b9ab3ce37b2555578095288e8cd",
           "exit_code": 21,
           "instruction_cycles": 26023,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 13952,
           "role": "type",
-          "scheduler_and_loading_cycles": 4950,
+          "scheduler_and_loading_cycles": 4918,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 167,
-          "touched_guest_page_bytes": 36864,
+          "touched_guest_page_bytes": 32768,
           "vm_version": 2
         },
         {
           "artifact": "registry",
-          "cycles": 5449,
+          "cycles": 5416,
           "declared_frames": {
             "action:verify": 1312,
             "runtime:__cellscript_abort": 0,
@@ -1102,22 +1102,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1784,
-          "elf_sha256": "64e13aba02f8a1938596268dc0c2d88f77772a3942d1eb4bfb46529c382f2c1c",
+          "elf_sha256": "081f7d722d4e097acf4a39577516f325bab76f5e56019d25d166faa12011171b",
           "exit_code": 0,
           "instruction_cycles": 5051,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1376,
           "role": "type",
-          "scheduler_and_loading_cycles": 378,
+          "scheduler_and_loading_cycles": 345,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 20,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -1129,17 +1129,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -1154,7 +1154,7 @@
       "groups": [
         {
           "artifact": "migration",
-          "cycles": 1775061,
+          "cycles": 1775029,
           "declared_frames": {
             "action:migrate": 8816,
             "helper:migrate_document": 13376,
@@ -1170,22 +1170,22 @@
             "wrapper:_cellscript_entry": 5376
           },
           "elf_bytes": 20072,
-          "elf_sha256": "16fde3baa1da841396d25e5ed4922e29ce0c2c83a37ae6e49b86add0e2b592f4",
+          "elf_sha256": "d458a100c39bca7714e4a28765d05b1cb1639b9ab3ce37b2555578095288e8cd",
           "exit_code": 5,
           "instruction_cycles": 1736890,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 27472,
           "role": "type",
-          "scheduler_and_loading_cycles": 4950,
+          "scheduler_and_loading_cycles": 4918,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 33221,
-          "touched_guest_page_bytes": 53248,
+          "touched_guest_page_bytes": 49152,
           "vm_version": 2
         },
         {
           "artifact": "registry",
-          "cycles": 5449,
+          "cycles": 5416,
           "declared_frames": {
             "action:verify": 1312,
             "runtime:__cellscript_abort": 0,
@@ -1200,22 +1200,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1784,
-          "elf_sha256": "64e13aba02f8a1938596268dc0c2d88f77772a3942d1eb4bfb46529c382f2c1c",
+          "elf_sha256": "081f7d722d4e097acf4a39577516f325bab76f5e56019d25d166faa12011171b",
           "exit_code": 0,
           "instruction_cycles": 5051,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1376,
           "role": "type",
-          "scheduler_and_loading_cycles": 378,
+          "scheduler_and_loading_cycles": 345,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 20,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -1227,17 +1227,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -1252,7 +1252,7 @@
       "groups": [
         {
           "artifact": "migration",
-          "cycles": 49042,
+          "cycles": 49010,
           "declared_frames": {
             "action:migrate": 8816,
             "helper:migrate_document": 13376,
@@ -1268,22 +1268,22 @@
             "wrapper:_cellscript_entry": 5376
           },
           "elf_bytes": 20072,
-          "elf_sha256": "16fde3baa1da841396d25e5ed4922e29ce0c2c83a37ae6e49b86add0e2b592f4",
+          "elf_sha256": "d458a100c39bca7714e4a28765d05b1cb1639b9ab3ce37b2555578095288e8cd",
           "exit_code": 21,
           "instruction_cycles": 43861,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 13952,
           "role": "type",
-          "scheduler_and_loading_cycles": 4950,
+          "scheduler_and_loading_cycles": 4918,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 231,
-          "touched_guest_page_bytes": 36864,
+          "touched_guest_page_bytes": 32768,
           "vm_version": 2
         },
         {
           "artifact": "registry",
-          "cycles": 5449,
+          "cycles": 5416,
           "declared_frames": {
             "action:verify": 1312,
             "runtime:__cellscript_abort": 0,
@@ -1298,22 +1298,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1784,
-          "elf_sha256": "64e13aba02f8a1938596268dc0c2d88f77772a3942d1eb4bfb46529c382f2c1c",
+          "elf_sha256": "081f7d722d4e097acf4a39577516f325bab76f5e56019d25d166faa12011171b",
           "exit_code": 0,
           "instruction_cycles": 5051,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1376,
           "role": "type",
-          "scheduler_and_loading_cycles": 378,
+          "scheduler_and_loading_cycles": 345,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 20,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -1325,17 +1325,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -1350,7 +1350,7 @@
       "groups": [
         {
           "artifact": "migration",
-          "cycles": 1775123,
+          "cycles": 1775091,
           "declared_frames": {
             "action:migrate": 8816,
             "helper:migrate_document": 13376,
@@ -1366,22 +1366,22 @@
             "wrapper:_cellscript_entry": 5376
           },
           "elf_bytes": 20072,
-          "elf_sha256": "16fde3baa1da841396d25e5ed4922e29ce0c2c83a37ae6e49b86add0e2b592f4",
+          "elf_sha256": "d458a100c39bca7714e4a28765d05b1cb1639b9ab3ce37b2555578095288e8cd",
           "exit_code": 0,
           "instruction_cycles": 1736952,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 27472,
           "role": "type",
-          "scheduler_and_loading_cycles": 4950,
+          "scheduler_and_loading_cycles": 4918,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 33221,
-          "touched_guest_page_bytes": 53248,
+          "touched_guest_page_bytes": 49152,
           "vm_version": 2
         },
         {
           "artifact": "registry",
-          "cycles": 5449,
+          "cycles": 5416,
           "declared_frames": {
             "action:verify": 1312,
             "runtime:__cellscript_abort": 0,
@@ -1396,22 +1396,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1784,
-          "elf_sha256": "64e13aba02f8a1938596268dc0c2d88f77772a3942d1eb4bfb46529c382f2c1c",
+          "elf_sha256": "081f7d722d4e097acf4a39577516f325bab76f5e56019d25d166faa12011171b",
           "exit_code": 0,
           "instruction_cycles": 5051,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1376,
           "role": "type",
-          "scheduler_and_loading_cycles": 378,
+          "scheduler_and_loading_cycles": 345,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 20,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -1423,17 +1423,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -1441,14 +1441,14 @@
       "occupied_output_capacity_shannons": 1885000000000,
       "raw_witness_args_bytes": 800,
       "transaction_bytes": 23320,
-      "transaction_cycles": 1781198,
+      "transaction_cycles": 1781100,
       "transaction_sha256": "ad438f8880e7e1b0f499f5de008983528d0b047c70f951481ce53c1e57bbd0ed"
     },
     "Records-1-false-valid": {
       "groups": [
         {
           "artifact": "migration",
-          "cycles": 36517,
+          "cycles": 36484,
           "declared_frames": {
             "action:migrate": 9040,
             "helper:migrate_document": 14464,
@@ -1465,22 +1465,22 @@
             "wrapper:_cellscript_entry": 5376
           },
           "elf_bytes": 24264,
-          "elf_sha256": "3e2205ef422807233b595f5c585c812900ab50e2f8b8d94157a7b8d45999bd65",
+          "elf_sha256": "c1f94da250012e5bdd62cfe9fcc085495db0b5f4a8a1e632f4e200ba8899a101",
           "exit_code": 0,
           "instruction_cycles": 30256,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 28864,
           "role": "type",
-          "scheduler_and_loading_cycles": 5998,
+          "scheduler_and_loading_cycles": 5965,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 263,
-          "touched_guest_page_bytes": 61440,
+          "touched_guest_page_bytes": 57344,
           "vm_version": 2
         },
         {
           "artifact": "registry",
-          "cycles": 5449,
+          "cycles": 5416,
           "declared_frames": {
             "action:verify": 1312,
             "runtime:__cellscript_abort": 0,
@@ -1495,22 +1495,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1784,
-          "elf_sha256": "64e13aba02f8a1938596268dc0c2d88f77772a3942d1eb4bfb46529c382f2c1c",
+          "elf_sha256": "081f7d722d4e097acf4a39577516f325bab76f5e56019d25d166faa12011171b",
           "exit_code": 0,
           "instruction_cycles": 5051,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1376,
           "role": "type",
-          "scheduler_and_loading_cycles": 378,
+          "scheduler_and_loading_cycles": 345,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 20,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -1522,17 +1522,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -1540,14 +1540,14 @@
       "occupied_output_capacity_shannons": 27600000000,
       "raw_witness_args_bytes": 102,
       "transaction_bytes": 1008,
-      "transaction_cycles": 42592,
+      "transaction_cycles": 42493,
       "transaction_sha256": "48e2cb3e1ece21dd6f3b54818688df990137d1cb044ef4d8ca6b83e5a3bd6d63"
     },
     "Records-1-true-valid": {
       "groups": [
         {
           "artifact": "migration",
-          "cycles": 36517,
+          "cycles": 36484,
           "declared_frames": {
             "action:migrate": 9040,
             "helper:migrate_document": 14464,
@@ -1564,22 +1564,22 @@
             "wrapper:_cellscript_entry": 5376
           },
           "elf_bytes": 24264,
-          "elf_sha256": "3e2205ef422807233b595f5c585c812900ab50e2f8b8d94157a7b8d45999bd65",
+          "elf_sha256": "c1f94da250012e5bdd62cfe9fcc085495db0b5f4a8a1e632f4e200ba8899a101",
           "exit_code": 0,
           "instruction_cycles": 30256,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 28864,
           "role": "type",
-          "scheduler_and_loading_cycles": 5998,
+          "scheduler_and_loading_cycles": 5965,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 263,
-          "touched_guest_page_bytes": 61440,
+          "touched_guest_page_bytes": 57344,
           "vm_version": 2
         },
         {
           "artifact": "registry",
-          "cycles": 5449,
+          "cycles": 5416,
           "declared_frames": {
             "action:verify": 1312,
             "runtime:__cellscript_abort": 0,
@@ -1594,22 +1594,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1784,
-          "elf_sha256": "64e13aba02f8a1938596268dc0c2d88f77772a3942d1eb4bfb46529c382f2c1c",
+          "elf_sha256": "081f7d722d4e097acf4a39577516f325bab76f5e56019d25d166faa12011171b",
           "exit_code": 0,
           "instruction_cycles": 5051,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1376,
           "role": "type",
-          "scheduler_and_loading_cycles": 378,
+          "scheduler_and_loading_cycles": 345,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 20,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -1621,17 +1621,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -1639,14 +1639,14 @@
       "occupied_output_capacity_shannons": 27600000000,
       "raw_witness_args_bytes": 102,
       "transaction_bytes": 1008,
-      "transaction_cycles": 42592,
+      "transaction_cycles": 42493,
       "transaction_sha256": "57d3f07bbbc380f3bcd5e8fff8190d6e344359c5e2eca6492e531e92453967e9"
     },
     "Records-3-false-valid": {
       "groups": [
         {
           "artifact": "migration",
-          "cycles": 85431,
+          "cycles": 85398,
           "declared_frames": {
             "action:migrate": 9040,
             "helper:migrate_document": 14464,
@@ -1663,22 +1663,22 @@
             "wrapper:_cellscript_entry": 5376
           },
           "elf_bytes": 24264,
-          "elf_sha256": "3e2205ef422807233b595f5c585c812900ab50e2f8b8d94157a7b8d45999bd65",
+          "elf_sha256": "c1f94da250012e5bdd62cfe9fcc085495db0b5f4a8a1e632f4e200ba8899a101",
           "exit_code": 0,
           "instruction_cycles": 78462,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 28864,
           "role": "type",
-          "scheduler_and_loading_cycles": 5998,
+          "scheduler_and_loading_cycles": 5965,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 971,
-          "touched_guest_page_bytes": 61440,
+          "touched_guest_page_bytes": 57344,
           "vm_version": 2
         },
         {
           "artifact": "registry",
-          "cycles": 5449,
+          "cycles": 5416,
           "declared_frames": {
             "action:verify": 1312,
             "runtime:__cellscript_abort": 0,
@@ -1693,22 +1693,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1784,
-          "elf_sha256": "64e13aba02f8a1938596268dc0c2d88f77772a3942d1eb4bfb46529c382f2c1c",
+          "elf_sha256": "081f7d722d4e097acf4a39577516f325bab76f5e56019d25d166faa12011171b",
           "exit_code": 0,
           "instruction_cycles": 5051,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1376,
           "role": "type",
-          "scheduler_and_loading_cycles": 378,
+          "scheduler_and_loading_cycles": 345,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 20,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -1720,17 +1720,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -1738,14 +1738,14 @@
       "occupied_output_capacity_shannons": 76400000000,
       "raw_witness_args_bytes": 134,
       "transaction_bytes": 1768,
-      "transaction_cycles": 91506,
+      "transaction_cycles": 91407,
       "transaction_sha256": "3f779655b9bc351b93d06d07f42938ffd16e4e7fb562ebb5b0c42247599e90a2"
     },
     "Records-3-true-valid": {
       "groups": [
         {
           "artifact": "migration",
-          "cycles": 85431,
+          "cycles": 85398,
           "declared_frames": {
             "action:migrate": 9040,
             "helper:migrate_document": 14464,
@@ -1762,22 +1762,22 @@
             "wrapper:_cellscript_entry": 5376
           },
           "elf_bytes": 24264,
-          "elf_sha256": "3e2205ef422807233b595f5c585c812900ab50e2f8b8d94157a7b8d45999bd65",
+          "elf_sha256": "c1f94da250012e5bdd62cfe9fcc085495db0b5f4a8a1e632f4e200ba8899a101",
           "exit_code": 0,
           "instruction_cycles": 78462,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 28864,
           "role": "type",
-          "scheduler_and_loading_cycles": 5998,
+          "scheduler_and_loading_cycles": 5965,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 971,
-          "touched_guest_page_bytes": 61440,
+          "touched_guest_page_bytes": 57344,
           "vm_version": 2
         },
         {
           "artifact": "registry",
-          "cycles": 5449,
+          "cycles": 5416,
           "declared_frames": {
             "action:verify": 1312,
             "runtime:__cellscript_abort": 0,
@@ -1792,22 +1792,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1784,
-          "elf_sha256": "64e13aba02f8a1938596268dc0c2d88f77772a3942d1eb4bfb46529c382f2c1c",
+          "elf_sha256": "081f7d722d4e097acf4a39577516f325bab76f5e56019d25d166faa12011171b",
           "exit_code": 0,
           "instruction_cycles": 5051,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1376,
           "role": "type",
-          "scheduler_and_loading_cycles": 378,
+          "scheduler_and_loading_cycles": 345,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 20,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -1819,17 +1819,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -1837,14 +1837,14 @@
       "occupied_output_capacity_shannons": 76400000000,
       "raw_witness_args_bytes": 134,
       "transaction_bytes": 1768,
-      "transaction_cycles": 91506,
+      "transaction_cycles": 91407,
       "transaction_sha256": "0a701ea360f5b9bdd0adb1b8f0fcccddeb0d8322b8e3ed4da03b6a87d5dcebd5"
     },
     "Records-7-false-valid": {
       "groups": [
         {
           "artifact": "migration",
-          "cycles": 1574663,
+          "cycles": 1574630,
           "declared_frames": {
             "action:migrate": 9040,
             "helper:migrate_document": 14464,
@@ -1861,22 +1861,22 @@
             "wrapper:_cellscript_entry": 5376
           },
           "elf_bytes": 24264,
-          "elf_sha256": "3e2205ef422807233b595f5c585c812900ab50e2f8b8d94157a7b8d45999bd65",
+          "elf_sha256": "c1f94da250012e5bdd62cfe9fcc085495db0b5f4a8a1e632f4e200ba8899a101",
           "exit_code": 0,
           "instruction_cycles": 1537855,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 28864,
           "role": "type",
-          "scheduler_and_loading_cycles": 5998,
+          "scheduler_and_loading_cycles": 5965,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 30810,
-          "touched_guest_page_bytes": 61440,
+          "touched_guest_page_bytes": 57344,
           "vm_version": 2
         },
         {
           "artifact": "registry",
-          "cycles": 5449,
+          "cycles": 5416,
           "declared_frames": {
             "action:verify": 1312,
             "runtime:__cellscript_abort": 0,
@@ -1891,22 +1891,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1784,
-          "elf_sha256": "64e13aba02f8a1938596268dc0c2d88f77772a3942d1eb4bfb46529c382f2c1c",
+          "elf_sha256": "081f7d722d4e097acf4a39577516f325bab76f5e56019d25d166faa12011171b",
           "exit_code": 0,
           "instruction_cycles": 5051,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1376,
           "role": "type",
-          "scheduler_and_loading_cycles": 378,
+          "scheduler_and_loading_cycles": 345,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 20,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -1918,17 +1918,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -1936,14 +1936,14 @@
       "occupied_output_capacity_shannons": 1682200000000,
       "raw_witness_args_bytes": 452,
       "transaction_bytes": 18624,
-      "transaction_cycles": 1580738,
+      "transaction_cycles": 1580639,
       "transaction_sha256": "09772c0a5c3da47e5a30f0293ed6706db98f55ab8b5af70dca00861cc431561a"
     },
     "Records-7-true-valid": {
       "groups": [
         {
           "artifact": "migration",
-          "cycles": 1574663,
+          "cycles": 1574630,
           "declared_frames": {
             "action:migrate": 9040,
             "helper:migrate_document": 14464,
@@ -1960,22 +1960,22 @@
             "wrapper:_cellscript_entry": 5376
           },
           "elf_bytes": 24264,
-          "elf_sha256": "3e2205ef422807233b595f5c585c812900ab50e2f8b8d94157a7b8d45999bd65",
+          "elf_sha256": "c1f94da250012e5bdd62cfe9fcc085495db0b5f4a8a1e632f4e200ba8899a101",
           "exit_code": 0,
           "instruction_cycles": 1537855,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 28864,
           "role": "type",
-          "scheduler_and_loading_cycles": 5998,
+          "scheduler_and_loading_cycles": 5965,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 30810,
-          "touched_guest_page_bytes": 61440,
+          "touched_guest_page_bytes": 57344,
           "vm_version": 2
         },
         {
           "artifact": "registry",
-          "cycles": 5449,
+          "cycles": 5416,
           "declared_frames": {
             "action:verify": 1312,
             "runtime:__cellscript_abort": 0,
@@ -1990,22 +1990,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1784,
-          "elf_sha256": "64e13aba02f8a1938596268dc0c2d88f77772a3942d1eb4bfb46529c382f2c1c",
+          "elf_sha256": "081f7d722d4e097acf4a39577516f325bab76f5e56019d25d166faa12011171b",
           "exit_code": 0,
           "instruction_cycles": 5051,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1376,
           "role": "type",
-          "scheduler_and_loading_cycles": 378,
+          "scheduler_and_loading_cycles": 345,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 20,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -2017,17 +2017,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -2035,14 +2035,14 @@
       "occupied_output_capacity_shannons": 1682200000000,
       "raw_witness_args_bytes": 452,
       "transaction_bytes": 18624,
-      "transaction_cycles": 1580738,
+      "transaction_cycles": 1580639,
       "transaction_sha256": "9cc50ff6dde8406b546ed4c9db1ea38b6cae94e6846f901efb5453cd64e6f9e3"
     },
     "Records-8-false-late-note": {
       "groups": [
         {
           "artifact": "migration",
-          "cycles": 1702155,
+          "cycles": 1702122,
           "declared_frames": {
             "action:migrate": 9040,
             "helper:migrate_document": 14464,
@@ -2059,22 +2059,22 @@
             "wrapper:_cellscript_entry": 5376
           },
           "elf_bytes": 24264,
-          "elf_sha256": "3e2205ef422807233b595f5c585c812900ab50e2f8b8d94157a7b8d45999bd65",
+          "elf_sha256": "c1f94da250012e5bdd62cfe9fcc085495db0b5f4a8a1e632f4e200ba8899a101",
           "exit_code": 5,
           "instruction_cycles": 1662895,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 28864,
           "role": "type",
-          "scheduler_and_loading_cycles": 5998,
+          "scheduler_and_loading_cycles": 5965,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 33262,
-          "touched_guest_page_bytes": 61440,
+          "touched_guest_page_bytes": 57344,
           "vm_version": 2
         },
         {
           "artifact": "registry",
-          "cycles": 5449,
+          "cycles": 5416,
           "declared_frames": {
             "action:verify": 1312,
             "runtime:__cellscript_abort": 0,
@@ -2089,22 +2089,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1784,
-          "elf_sha256": "64e13aba02f8a1938596268dc0c2d88f77772a3942d1eb4bfb46529c382f2c1c",
+          "elf_sha256": "081f7d722d4e097acf4a39577516f325bab76f5e56019d25d166faa12011171b",
           "exit_code": 0,
           "instruction_cycles": 5051,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1376,
           "role": "type",
-          "scheduler_and_loading_cycles": 378,
+          "scheduler_and_loading_cycles": 345,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 20,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -2116,17 +2116,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -2141,7 +2141,7 @@
       "groups": [
         {
           "artifact": "migration",
-          "cycles": 1702217,
+          "cycles": 1702184,
           "declared_frames": {
             "action:migrate": 9040,
             "helper:migrate_document": 14464,
@@ -2158,22 +2158,22 @@
             "wrapper:_cellscript_entry": 5376
           },
           "elf_bytes": 24264,
-          "elf_sha256": "3e2205ef422807233b595f5c585c812900ab50e2f8b8d94157a7b8d45999bd65",
+          "elf_sha256": "c1f94da250012e5bdd62cfe9fcc085495db0b5f4a8a1e632f4e200ba8899a101",
           "exit_code": 0,
           "instruction_cycles": 1662957,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 28864,
           "role": "type",
-          "scheduler_and_loading_cycles": 5998,
+          "scheduler_and_loading_cycles": 5965,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 33262,
-          "touched_guest_page_bytes": 61440,
+          "touched_guest_page_bytes": 57344,
           "vm_version": 2
         },
         {
           "artifact": "registry",
-          "cycles": 5449,
+          "cycles": 5416,
           "declared_frames": {
             "action:verify": 1312,
             "runtime:__cellscript_abort": 0,
@@ -2188,22 +2188,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1784,
-          "elf_sha256": "64e13aba02f8a1938596268dc0c2d88f77772a3942d1eb4bfb46529c382f2c1c",
+          "elf_sha256": "081f7d722d4e097acf4a39577516f325bab76f5e56019d25d166faa12011171b",
           "exit_code": 0,
           "instruction_cycles": 5051,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1376,
           "role": "type",
-          "scheduler_and_loading_cycles": 378,
+          "scheduler_and_loading_cycles": 345,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 20,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -2215,17 +2215,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -2233,14 +2233,14 @@
       "occupied_output_capacity_shannons": 1818200000000,
       "raw_witness_args_bytes": 452,
       "transaction_bytes": 20104,
-      "transaction_cycles": 1708292,
+      "transaction_cycles": 1708193,
       "transaction_sha256": "4f0b5839454488464b044100399870187b114a46e7ffca317a842fbef90246b6"
     },
     "Records-8-true-valid": {
       "groups": [
         {
           "artifact": "migration",
-          "cycles": 1702217,
+          "cycles": 1702184,
           "declared_frames": {
             "action:migrate": 9040,
             "helper:migrate_document": 14464,
@@ -2257,22 +2257,22 @@
             "wrapper:_cellscript_entry": 5376
           },
           "elf_bytes": 24264,
-          "elf_sha256": "3e2205ef422807233b595f5c585c812900ab50e2f8b8d94157a7b8d45999bd65",
+          "elf_sha256": "c1f94da250012e5bdd62cfe9fcc085495db0b5f4a8a1e632f4e200ba8899a101",
           "exit_code": 0,
           "instruction_cycles": 1662957,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 28864,
           "role": "type",
-          "scheduler_and_loading_cycles": 5998,
+          "scheduler_and_loading_cycles": 5965,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 33262,
-          "touched_guest_page_bytes": 61440,
+          "touched_guest_page_bytes": 57344,
           "vm_version": 2
         },
         {
           "artifact": "registry",
-          "cycles": 5449,
+          "cycles": 5416,
           "declared_frames": {
             "action:verify": 1312,
             "runtime:__cellscript_abort": 0,
@@ -2287,22 +2287,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1784,
-          "elf_sha256": "64e13aba02f8a1938596268dc0c2d88f77772a3942d1eb4bfb46529c382f2c1c",
+          "elf_sha256": "081f7d722d4e097acf4a39577516f325bab76f5e56019d25d166faa12011171b",
           "exit_code": 0,
           "instruction_cycles": 5051,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1376,
           "role": "type",
-          "scheduler_and_loading_cycles": 378,
+          "scheduler_and_loading_cycles": 345,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 20,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -2314,17 +2314,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -2332,14 +2332,14 @@
       "occupied_output_capacity_shannons": 1818200000000,
       "raw_witness_args_bytes": 452,
       "transaction_bytes": 20104,
-      "transaction_cycles": 1708292,
+      "transaction_cycles": 1708193,
       "transaction_sha256": "e3cc8ce109d9ee8ca3e9c5f797a8ecdc5bcb728d57a7cac9ef40b20bd905886a"
     },
     "RecordsScan-8-input33": {
       "groups": [
         {
           "artifact": "migration",
-          "cycles": 32324,
+          "cycles": 32291,
           "declared_frames": {
             "action:migrate": 9040,
             "helper:migrate_document": 14464,
@@ -2356,22 +2356,22 @@
             "wrapper:_cellscript_entry": 5376
           },
           "elf_bytes": 24264,
-          "elf_sha256": "3e2205ef422807233b595f5c585c812900ab50e2f8b8d94157a7b8d45999bd65",
+          "elf_sha256": "c1f94da250012e5bdd62cfe9fcc085495db0b5f4a8a1e632f4e200ba8899a101",
           "exit_code": 21,
           "instruction_cycles": 26158,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 14144,
           "role": "type",
-          "scheduler_and_loading_cycles": 5998,
+          "scheduler_and_loading_cycles": 5965,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 168,
-          "touched_guest_page_bytes": 40960,
+          "touched_guest_page_bytes": 36864,
           "vm_version": 2
         },
         {
           "artifact": "registry",
-          "cycles": 5449,
+          "cycles": 5416,
           "declared_frames": {
             "action:verify": 1312,
             "runtime:__cellscript_abort": 0,
@@ -2386,22 +2386,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1784,
-          "elf_sha256": "64e13aba02f8a1938596268dc0c2d88f77772a3942d1eb4bfb46529c382f2c1c",
+          "elf_sha256": "081f7d722d4e097acf4a39577516f325bab76f5e56019d25d166faa12011171b",
           "exit_code": 0,
           "instruction_cycles": 5051,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1376,
           "role": "type",
-          "scheduler_and_loading_cycles": 378,
+          "scheduler_and_loading_cycles": 345,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 20,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -2413,17 +2413,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -2438,7 +2438,7 @@
       "groups": [
         {
           "artifact": "migration",
-          "cycles": 1773699,
+          "cycles": 1773666,
           "declared_frames": {
             "action:migrate": 9040,
             "helper:migrate_document": 14464,
@@ -2455,22 +2455,22 @@
             "wrapper:_cellscript_entry": 5376
           },
           "elf_bytes": 24264,
-          "elf_sha256": "3e2205ef422807233b595f5c585c812900ab50e2f8b8d94157a7b8d45999bd65",
+          "elf_sha256": "c1f94da250012e5bdd62cfe9fcc085495db0b5f4a8a1e632f4e200ba8899a101",
           "exit_code": 5,
           "instruction_cycles": 1733999,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 28864,
           "role": "type",
-          "scheduler_and_loading_cycles": 5998,
+          "scheduler_and_loading_cycles": 5965,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 33702,
-          "touched_guest_page_bytes": 61440,
+          "touched_guest_page_bytes": 57344,
           "vm_version": 2
         },
         {
           "artifact": "registry",
-          "cycles": 5449,
+          "cycles": 5416,
           "declared_frames": {
             "action:verify": 1312,
             "runtime:__cellscript_abort": 0,
@@ -2485,22 +2485,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1784,
-          "elf_sha256": "64e13aba02f8a1938596268dc0c2d88f77772a3942d1eb4bfb46529c382f2c1c",
+          "elf_sha256": "081f7d722d4e097acf4a39577516f325bab76f5e56019d25d166faa12011171b",
           "exit_code": 0,
           "instruction_cycles": 5051,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1376,
           "role": "type",
-          "scheduler_and_loading_cycles": 378,
+          "scheduler_and_loading_cycles": 345,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 20,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -2512,17 +2512,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -2537,7 +2537,7 @@
       "groups": [
         {
           "artifact": "migration",
-          "cycles": 50226,
+          "cycles": 50193,
           "declared_frames": {
             "action:migrate": 9040,
             "helper:migrate_document": 14464,
@@ -2554,22 +2554,22 @@
             "wrapper:_cellscript_entry": 5376
           },
           "elf_bytes": 24264,
-          "elf_sha256": "3e2205ef422807233b595f5c585c812900ab50e2f8b8d94157a7b8d45999bd65",
+          "elf_sha256": "c1f94da250012e5bdd62cfe9fcc085495db0b5f4a8a1e632f4e200ba8899a101",
           "exit_code": 21,
           "instruction_cycles": 43996,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 14144,
           "role": "type",
-          "scheduler_and_loading_cycles": 5998,
+          "scheduler_and_loading_cycles": 5965,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 232,
-          "touched_guest_page_bytes": 40960,
+          "touched_guest_page_bytes": 36864,
           "vm_version": 2
         },
         {
           "artifact": "registry",
-          "cycles": 5449,
+          "cycles": 5416,
           "declared_frames": {
             "action:verify": 1312,
             "runtime:__cellscript_abort": 0,
@@ -2584,22 +2584,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1784,
-          "elf_sha256": "64e13aba02f8a1938596268dc0c2d88f77772a3942d1eb4bfb46529c382f2c1c",
+          "elf_sha256": "081f7d722d4e097acf4a39577516f325bab76f5e56019d25d166faa12011171b",
           "exit_code": 0,
           "instruction_cycles": 5051,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1376,
           "role": "type",
-          "scheduler_and_loading_cycles": 378,
+          "scheduler_and_loading_cycles": 345,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 20,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -2611,17 +2611,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -2636,7 +2636,7 @@
       "groups": [
         {
           "artifact": "migration",
-          "cycles": 1773761,
+          "cycles": 1773728,
           "declared_frames": {
             "action:migrate": 9040,
             "helper:migrate_document": 14464,
@@ -2653,22 +2653,22 @@
             "wrapper:_cellscript_entry": 5376
           },
           "elf_bytes": 24264,
-          "elf_sha256": "3e2205ef422807233b595f5c585c812900ab50e2f8b8d94157a7b8d45999bd65",
+          "elf_sha256": "c1f94da250012e5bdd62cfe9fcc085495db0b5f4a8a1e632f4e200ba8899a101",
           "exit_code": 0,
           "instruction_cycles": 1734061,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 28864,
           "role": "type",
-          "scheduler_and_loading_cycles": 5998,
+          "scheduler_and_loading_cycles": 5965,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 33702,
-          "touched_guest_page_bytes": 61440,
+          "touched_guest_page_bytes": 57344,
           "vm_version": 2
         },
         {
           "artifact": "registry",
-          "cycles": 5449,
+          "cycles": 5416,
           "declared_frames": {
             "action:verify": 1312,
             "runtime:__cellscript_abort": 0,
@@ -2683,22 +2683,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1784,
-          "elf_sha256": "64e13aba02f8a1938596268dc0c2d88f77772a3942d1eb4bfb46529c382f2c1c",
+          "elf_sha256": "081f7d722d4e097acf4a39577516f325bab76f5e56019d25d166faa12011171b",
           "exit_code": 0,
           "instruction_cycles": 5051,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1376,
           "role": "type",
-          "scheduler_and_loading_cycles": 378,
+          "scheduler_and_loading_cycles": 345,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 20,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -2710,17 +2710,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -2728,14 +2728,14 @@
       "occupied_output_capacity_shannons": 1910600000000,
       "raw_witness_args_bytes": 804,
       "transaction_bytes": 23580,
-      "transaction_cycles": 1779836,
+      "transaction_cycles": 1779737,
       "transaction_sha256": "b2e00f8aaf42f7e6cb3906bf267a12c5257837249bc5d8512784308a5c2bfb5f"
     },
     "Settlement-1-false-valid": {
       "groups": [
         {
           "artifact": "settlement",
-          "cycles": 84438,
+          "cycles": 84406,
           "declared_frames": {
             "action:settle": 7648,
             "helper:full_fill": 1600,
@@ -2751,22 +2751,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 17696,
-          "elf_sha256": "d0bf2cba7d0379a2ed32aee70178f504d02304d8e064645a20c78beb9a6af406",
+          "elf_sha256": "9a6b838ded1500dfe74d8cf7c324b9036859adfd4c5882021bccb0cf2ad8ec46",
           "exit_code": 0,
           "instruction_cycles": 78832,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 8560,
           "role": "type",
-          "scheduler_and_loading_cycles": 4356,
+          "scheduler_and_loading_cycles": 4324,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 1250,
-          "touched_guest_page_bytes": 36864,
+          "touched_guest_page_bytes": 32768,
           "vm_version": 2
         },
         {
           "artifact": "base",
-          "cycles": 6952,
+          "cycles": 6920,
           "declared_frames": {
             "action:verify": 1504,
             "runtime:__cellscript_abort": 0,
@@ -2781,22 +2781,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1832,
-          "elf_sha256": "1371f285e6f4ffc99806559404e55663172d11ebbe1ea8ce904fcc0cb9bc35b0",
+          "elf_sha256": "239ce2f49efa24bc50c532a8830ae3e6c0ecb2a52fa44efa3aeb590aff41bc90",
           "exit_code": 0,
           "instruction_cycles": 6506,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1568,
           "role": "type",
-          "scheduler_and_loading_cycles": 390,
+          "scheduler_and_loading_cycles": 358,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 56,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "quote",
-          "cycles": 6952,
+          "cycles": 6920,
           "declared_frames": {
             "action:verify": 1504,
             "runtime:__cellscript_abort": 0,
@@ -2811,22 +2811,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1832,
-          "elf_sha256": "1371f285e6f4ffc99806559404e55663172d11ebbe1ea8ce904fcc0cb9bc35b0",
+          "elf_sha256": "239ce2f49efa24bc50c532a8830ae3e6c0ecb2a52fa44efa3aeb590aff41bc90",
           "exit_code": 0,
           "instruction_cycles": 6506,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1568,
           "role": "type",
-          "scheduler_and_loading_cycles": 390,
+          "scheduler_and_loading_cycles": 358,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 56,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -2838,17 +2838,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "504b021bcfb87f720b2061f3b476cbece565e4161b2819f039d9e06fdd990192",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -2856,14 +2856,14 @@
       "occupied_output_capacity_shannons": 75100000000,
       "raw_witness_args_bytes": 108,
       "transaction_bytes": 1923,
-      "transaction_cycles": 98968,
+      "transaction_cycles": 98839,
       "transaction_sha256": "f781a24a698e9319889e9ef9da4c698bd6d8b3cc4f34a3841cc1d422b968fb9a"
     },
     "Settlement-1-true-valid": {
       "groups": [
         {
           "artifact": "settlement",
-          "cycles": 84438,
+          "cycles": 84406,
           "declared_frames": {
             "action:settle": 7648,
             "helper:full_fill": 1600,
@@ -2879,22 +2879,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 17696,
-          "elf_sha256": "d0bf2cba7d0379a2ed32aee70178f504d02304d8e064645a20c78beb9a6af406",
+          "elf_sha256": "9a6b838ded1500dfe74d8cf7c324b9036859adfd4c5882021bccb0cf2ad8ec46",
           "exit_code": 0,
           "instruction_cycles": 78832,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 8560,
           "role": "type",
-          "scheduler_and_loading_cycles": 4356,
+          "scheduler_and_loading_cycles": 4324,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 1250,
-          "touched_guest_page_bytes": 36864,
+          "touched_guest_page_bytes": 32768,
           "vm_version": 2
         },
         {
           "artifact": "base",
-          "cycles": 6952,
+          "cycles": 6920,
           "declared_frames": {
             "action:verify": 1504,
             "runtime:__cellscript_abort": 0,
@@ -2909,22 +2909,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1832,
-          "elf_sha256": "1371f285e6f4ffc99806559404e55663172d11ebbe1ea8ce904fcc0cb9bc35b0",
+          "elf_sha256": "239ce2f49efa24bc50c532a8830ae3e6c0ecb2a52fa44efa3aeb590aff41bc90",
           "exit_code": 0,
           "instruction_cycles": 6506,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1568,
           "role": "type",
-          "scheduler_and_loading_cycles": 390,
+          "scheduler_and_loading_cycles": 358,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 56,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "quote",
-          "cycles": 6952,
+          "cycles": 6920,
           "declared_frames": {
             "action:verify": 1504,
             "runtime:__cellscript_abort": 0,
@@ -2939,22 +2939,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1832,
-          "elf_sha256": "1371f285e6f4ffc99806559404e55663172d11ebbe1ea8ce904fcc0cb9bc35b0",
+          "elf_sha256": "239ce2f49efa24bc50c532a8830ae3e6c0ecb2a52fa44efa3aeb590aff41bc90",
           "exit_code": 0,
           "instruction_cycles": 6506,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1568,
           "role": "type",
-          "scheduler_and_loading_cycles": 390,
+          "scheduler_and_loading_cycles": 358,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 56,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -2966,17 +2966,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "504b021bcfb87f720b2061f3b476cbece565e4161b2819f039d9e06fdd990192",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -2984,14 +2984,14 @@
       "occupied_output_capacity_shannons": 75100000000,
       "raw_witness_args_bytes": 108,
       "transaction_bytes": 1923,
-      "transaction_cycles": 98968,
+      "transaction_cycles": 98839,
       "transaction_sha256": "7e227ad284c5fa924b9895c2900165ebfda56a2bed653f1bc11af47221860327"
     },
     "Settlement-3-false-valid": {
       "groups": [
         {
           "artifact": "settlement",
-          "cycles": 258151,
+          "cycles": 258119,
           "declared_frames": {
             "action:settle": 7648,
             "helper:full_fill": 1600,
@@ -3007,22 +3007,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 17696,
-          "elf_sha256": "d0bf2cba7d0379a2ed32aee70178f504d02304d8e064645a20c78beb9a6af406",
+          "elf_sha256": "9a6b838ded1500dfe74d8cf7c324b9036859adfd4c5882021bccb0cf2ad8ec46",
           "exit_code": 0,
           "instruction_cycles": 249849,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 8560,
           "role": "type",
-          "scheduler_and_loading_cycles": 4356,
+          "scheduler_and_loading_cycles": 4324,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 3946,
-          "touched_guest_page_bytes": 36864,
+          "touched_guest_page_bytes": 32768,
           "vm_version": 2
         },
         {
           "artifact": "base",
-          "cycles": 16496,
+          "cycles": 16464,
           "declared_frames": {
             "action:verify": 1504,
             "runtime:__cellscript_abort": 0,
@@ -3037,22 +3037,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1832,
-          "elf_sha256": "1371f285e6f4ffc99806559404e55663172d11ebbe1ea8ce904fcc0cb9bc35b0",
+          "elf_sha256": "239ce2f49efa24bc50c532a8830ae3e6c0ecb2a52fa44efa3aeb590aff41bc90",
           "exit_code": 0,
           "instruction_cycles": 15938,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1568,
           "role": "type",
-          "scheduler_and_loading_cycles": 390,
+          "scheduler_and_loading_cycles": 358,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 168,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "quote",
-          "cycles": 16496,
+          "cycles": 16464,
           "declared_frames": {
             "action:verify": 1504,
             "runtime:__cellscript_abort": 0,
@@ -3067,22 +3067,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1832,
-          "elf_sha256": "1371f285e6f4ffc99806559404e55663172d11ebbe1ea8ce904fcc0cb9bc35b0",
+          "elf_sha256": "239ce2f49efa24bc50c532a8830ae3e6c0ecb2a52fa44efa3aeb590aff41bc90",
           "exit_code": 0,
           "instruction_cycles": 15938,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1568,
           "role": "type",
-          "scheduler_and_loading_cycles": 390,
+          "scheduler_and_loading_cycles": 358,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 168,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -3094,17 +3094,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "504b021bcfb87f720b2061f3b476cbece565e4161b2819f039d9e06fdd990192",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -3112,14 +3112,14 @@
       "occupied_output_capacity_shannons": 207300000000,
       "raw_witness_args_bytes": 268,
       "transaction_bytes": 4605,
-      "transaction_cycles": 291769,
+      "transaction_cycles": 291640,
       "transaction_sha256": "899524f1a25fd13a884453f662bb8407f3c58a51de676e02e70fc4e74473c6d3"
     },
     "Settlement-3-true-valid": {
       "groups": [
         {
           "artifact": "settlement",
-          "cycles": 258151,
+          "cycles": 258119,
           "declared_frames": {
             "action:settle": 7648,
             "helper:full_fill": 1600,
@@ -3135,22 +3135,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 17696,
-          "elf_sha256": "d0bf2cba7d0379a2ed32aee70178f504d02304d8e064645a20c78beb9a6af406",
+          "elf_sha256": "9a6b838ded1500dfe74d8cf7c324b9036859adfd4c5882021bccb0cf2ad8ec46",
           "exit_code": 0,
           "instruction_cycles": 249849,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 8560,
           "role": "type",
-          "scheduler_and_loading_cycles": 4356,
+          "scheduler_and_loading_cycles": 4324,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 3946,
-          "touched_guest_page_bytes": 36864,
+          "touched_guest_page_bytes": 32768,
           "vm_version": 2
         },
         {
           "artifact": "base",
-          "cycles": 16496,
+          "cycles": 16464,
           "declared_frames": {
             "action:verify": 1504,
             "runtime:__cellscript_abort": 0,
@@ -3165,22 +3165,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1832,
-          "elf_sha256": "1371f285e6f4ffc99806559404e55663172d11ebbe1ea8ce904fcc0cb9bc35b0",
+          "elf_sha256": "239ce2f49efa24bc50c532a8830ae3e6c0ecb2a52fa44efa3aeb590aff41bc90",
           "exit_code": 0,
           "instruction_cycles": 15938,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1568,
           "role": "type",
-          "scheduler_and_loading_cycles": 390,
+          "scheduler_and_loading_cycles": 358,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 168,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "quote",
-          "cycles": 16496,
+          "cycles": 16464,
           "declared_frames": {
             "action:verify": 1504,
             "runtime:__cellscript_abort": 0,
@@ -3195,22 +3195,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1832,
-          "elf_sha256": "1371f285e6f4ffc99806559404e55663172d11ebbe1ea8ce904fcc0cb9bc35b0",
+          "elf_sha256": "239ce2f49efa24bc50c532a8830ae3e6c0ecb2a52fa44efa3aeb590aff41bc90",
           "exit_code": 0,
           "instruction_cycles": 15938,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1568,
           "role": "type",
-          "scheduler_and_loading_cycles": 390,
+          "scheduler_and_loading_cycles": 358,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 168,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -3222,17 +3222,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "504b021bcfb87f720b2061f3b476cbece565e4161b2819f039d9e06fdd990192",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -3240,14 +3240,14 @@
       "occupied_output_capacity_shannons": 207300000000,
       "raw_witness_args_bytes": 268,
       "transaction_bytes": 4605,
-      "transaction_cycles": 291769,
+      "transaction_cycles": 291640,
       "transaction_sha256": "5e4b401f3765a1ff8b47eb8a4f94f28615170ee37016ffcd86c395df7a8332c7"
     },
     "Settlement-6-false-late-amount": {
       "groups": [
         {
           "artifact": "settlement",
-          "cycles": 605916,
+          "cycles": 605884,
           "declared_frames": {
             "action:settle": 7648,
             "helper:full_fill": 1600,
@@ -3263,22 +3263,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 17696,
-          "elf_sha256": "d0bf2cba7d0379a2ed32aee70178f504d02304d8e064645a20c78beb9a6af406",
+          "elf_sha256": "9a6b838ded1500dfe74d8cf7c324b9036859adfd4c5882021bccb0cf2ad8ec46",
           "exit_code": 5,
           "instruction_cycles": 592850,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 8560,
           "role": "type",
-          "scheduler_and_loading_cycles": 4356,
+          "scheduler_and_loading_cycles": 4324,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 8710,
-          "touched_guest_page_bytes": 36864,
+          "touched_guest_page_bytes": 32768,
           "vm_version": 2
         },
         {
           "artifact": "base",
-          "cycles": 30812,
+          "cycles": 30780,
           "declared_frames": {
             "action:verify": 1504,
             "runtime:__cellscript_abort": 0,
@@ -3293,22 +3293,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1832,
-          "elf_sha256": "1371f285e6f4ffc99806559404e55663172d11ebbe1ea8ce904fcc0cb9bc35b0",
+          "elf_sha256": "239ce2f49efa24bc50c532a8830ae3e6c0ecb2a52fa44efa3aeb590aff41bc90",
           "exit_code": 0,
           "instruction_cycles": 30086,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1568,
           "role": "type",
-          "scheduler_and_loading_cycles": 390,
+          "scheduler_and_loading_cycles": 358,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 336,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "quote",
-          "cycles": 30803,
+          "cycles": 30771,
           "declared_frames": {
             "action:verify": 1504,
             "runtime:__cellscript_abort": 0,
@@ -3323,22 +3323,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1832,
-          "elf_sha256": "1371f285e6f4ffc99806559404e55663172d11ebbe1ea8ce904fcc0cb9bc35b0",
+          "elf_sha256": "239ce2f49efa24bc50c532a8830ae3e6c0ecb2a52fa44efa3aeb590aff41bc90",
           "exit_code": 5,
           "instruction_cycles": 30077,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1568,
           "role": "type",
-          "scheduler_and_loading_cycles": 390,
+          "scheduler_and_loading_cycles": 358,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 336,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -3350,17 +3350,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "504b021bcfb87f720b2061f3b476cbece565e4161b2819f039d9e06fdd990192",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -3375,7 +3375,7 @@
       "groups": [
         {
           "artifact": "settlement",
-          "cycles": 605998,
+          "cycles": 605966,
           "declared_frames": {
             "action:settle": 7648,
             "helper:full_fill": 1600,
@@ -3391,22 +3391,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 17696,
-          "elf_sha256": "d0bf2cba7d0379a2ed32aee70178f504d02304d8e064645a20c78beb9a6af406",
+          "elf_sha256": "9a6b838ded1500dfe74d8cf7c324b9036859adfd4c5882021bccb0cf2ad8ec46",
           "exit_code": 0,
           "instruction_cycles": 592932,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 8560,
           "role": "type",
-          "scheduler_and_loading_cycles": 4356,
+          "scheduler_and_loading_cycles": 4324,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 8710,
-          "touched_guest_page_bytes": 36864,
+          "touched_guest_page_bytes": 32768,
           "vm_version": 2
         },
         {
           "artifact": "base",
-          "cycles": 30812,
+          "cycles": 30780,
           "declared_frames": {
             "action:verify": 1504,
             "runtime:__cellscript_abort": 0,
@@ -3421,22 +3421,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1832,
-          "elf_sha256": "1371f285e6f4ffc99806559404e55663172d11ebbe1ea8ce904fcc0cb9bc35b0",
+          "elf_sha256": "239ce2f49efa24bc50c532a8830ae3e6c0ecb2a52fa44efa3aeb590aff41bc90",
           "exit_code": 0,
           "instruction_cycles": 30086,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1568,
           "role": "type",
-          "scheduler_and_loading_cycles": 390,
+          "scheduler_and_loading_cycles": 358,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 336,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "quote",
-          "cycles": 30812,
+          "cycles": 30780,
           "declared_frames": {
             "action:verify": 1504,
             "runtime:__cellscript_abort": 0,
@@ -3451,22 +3451,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1832,
-          "elf_sha256": "1371f285e6f4ffc99806559404e55663172d11ebbe1ea8ce904fcc0cb9bc35b0",
+          "elf_sha256": "239ce2f49efa24bc50c532a8830ae3e6c0ecb2a52fa44efa3aeb590aff41bc90",
           "exit_code": 0,
           "instruction_cycles": 30086,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1568,
           "role": "type",
-          "scheduler_and_loading_cycles": 390,
+          "scheduler_and_loading_cycles": 358,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 336,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -3478,17 +3478,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "504b021bcfb87f720b2061f3b476cbece565e4161b2819f039d9e06fdd990192",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -3496,14 +3496,14 @@
       "occupied_output_capacity_shannons": 405600000000,
       "raw_witness_args_bytes": 508,
       "transaction_bytes": 8628,
-      "transaction_cycles": 668248,
+      "transaction_cycles": 668119,
       "transaction_sha256": "337dd21618e268cc481147aee21f7f333508509fe76a4acb0b60f6cf25fd7427"
     },
     "Settlement-6-true-valid": {
       "groups": [
         {
           "artifact": "settlement",
-          "cycles": 605998,
+          "cycles": 605966,
           "declared_frames": {
             "action:settle": 7648,
             "helper:full_fill": 1600,
@@ -3519,22 +3519,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 17696,
-          "elf_sha256": "d0bf2cba7d0379a2ed32aee70178f504d02304d8e064645a20c78beb9a6af406",
+          "elf_sha256": "9a6b838ded1500dfe74d8cf7c324b9036859adfd4c5882021bccb0cf2ad8ec46",
           "exit_code": 0,
           "instruction_cycles": 592932,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 8560,
           "role": "type",
-          "scheduler_and_loading_cycles": 4356,
+          "scheduler_and_loading_cycles": 4324,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 8710,
-          "touched_guest_page_bytes": 36864,
+          "touched_guest_page_bytes": 32768,
           "vm_version": 2
         },
         {
           "artifact": "base",
-          "cycles": 30812,
+          "cycles": 30780,
           "declared_frames": {
             "action:verify": 1504,
             "runtime:__cellscript_abort": 0,
@@ -3549,22 +3549,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1832,
-          "elf_sha256": "1371f285e6f4ffc99806559404e55663172d11ebbe1ea8ce904fcc0cb9bc35b0",
+          "elf_sha256": "239ce2f49efa24bc50c532a8830ae3e6c0ecb2a52fa44efa3aeb590aff41bc90",
           "exit_code": 0,
           "instruction_cycles": 30086,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1568,
           "role": "type",
-          "scheduler_and_loading_cycles": 390,
+          "scheduler_and_loading_cycles": 358,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 336,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "quote",
-          "cycles": 30812,
+          "cycles": 30780,
           "declared_frames": {
             "action:verify": 1504,
             "runtime:__cellscript_abort": 0,
@@ -3579,22 +3579,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1832,
-          "elf_sha256": "1371f285e6f4ffc99806559404e55663172d11ebbe1ea8ce904fcc0cb9bc35b0",
+          "elf_sha256": "239ce2f49efa24bc50c532a8830ae3e6c0ecb2a52fa44efa3aeb590aff41bc90",
           "exit_code": 0,
           "instruction_cycles": 30086,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1568,
           "role": "type",
-          "scheduler_and_loading_cycles": 390,
+          "scheduler_and_loading_cycles": 358,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 336,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -3606,17 +3606,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "504b021bcfb87f720b2061f3b476cbece565e4161b2819f039d9e06fdd990192",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -3624,14 +3624,14 @@
       "occupied_output_capacity_shannons": 405600000000,
       "raw_witness_args_bytes": 508,
       "transaction_bytes": 8628,
-      "transaction_cycles": 668248,
+      "transaction_cycles": 668119,
       "transaction_sha256": "9519e7bf17e6a59d00dabfb84326a148617e2d2c35e764c4f74741af333bd226"
     },
     "SettlementScan-6-input33": {
       "groups": [
         {
           "artifact": "settlement",
-          "cycles": 25038,
+          "cycles": 25006,
           "declared_frames": {
             "action:settle": 7648,
             "helper:full_fill": 1600,
@@ -3647,22 +3647,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 17696,
-          "elf_sha256": "d0bf2cba7d0379a2ed32aee70178f504d02304d8e064645a20c78beb9a6af406",
+          "elf_sha256": "9a6b838ded1500dfe74d8cf7c324b9036859adfd4c5882021bccb0cf2ad8ec46",
           "exit_code": 21,
           "instruction_cycles": 20590,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 6912,
           "role": "type",
-          "scheduler_and_loading_cycles": 4356,
+          "scheduler_and_loading_cycles": 4324,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 92,
-          "touched_guest_page_bytes": 32768,
+          "touched_guest_page_bytes": 28672,
           "vm_version": 2
         },
         {
           "artifact": "base",
-          "cycles": 30812,
+          "cycles": 30780,
           "declared_frames": {
             "action:verify": 1504,
             "runtime:__cellscript_abort": 0,
@@ -3677,22 +3677,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1832,
-          "elf_sha256": "1371f285e6f4ffc99806559404e55663172d11ebbe1ea8ce904fcc0cb9bc35b0",
+          "elf_sha256": "239ce2f49efa24bc50c532a8830ae3e6c0ecb2a52fa44efa3aeb590aff41bc90",
           "exit_code": 0,
           "instruction_cycles": 30086,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1568,
           "role": "type",
-          "scheduler_and_loading_cycles": 390,
+          "scheduler_and_loading_cycles": 358,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 336,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "quote",
-          "cycles": 30812,
+          "cycles": 30780,
           "declared_frames": {
             "action:verify": 1504,
             "runtime:__cellscript_abort": 0,
@@ -3707,22 +3707,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1832,
-          "elf_sha256": "1371f285e6f4ffc99806559404e55663172d11ebbe1ea8ce904fcc0cb9bc35b0",
+          "elf_sha256": "239ce2f49efa24bc50c532a8830ae3e6c0ecb2a52fa44efa3aeb590aff41bc90",
           "exit_code": 0,
           "instruction_cycles": 30086,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1568,
           "role": "type",
-          "scheduler_and_loading_cycles": 390,
+          "scheduler_and_loading_cycles": 358,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 336,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -3734,17 +3734,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "504b021bcfb87f720b2061f3b476cbece565e4161b2819f039d9e06fdd990192",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -3759,7 +3759,7 @@
       "groups": [
         {
           "artifact": "settlement",
-          "cycles": 609168,
+          "cycles": 609136,
           "declared_frames": {
             "action:settle": 7648,
             "helper:full_fill": 1600,
@@ -3775,22 +3775,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 17696,
-          "elf_sha256": "d0bf2cba7d0379a2ed32aee70178f504d02304d8e064645a20c78beb9a6af406",
+          "elf_sha256": "9a6b838ded1500dfe74d8cf7c324b9036859adfd4c5882021bccb0cf2ad8ec46",
           "exit_code": 5,
           "instruction_cycles": 596082,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 8560,
           "role": "type",
-          "scheduler_and_loading_cycles": 4356,
+          "scheduler_and_loading_cycles": 4324,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 8730,
-          "touched_guest_page_bytes": 36864,
+          "touched_guest_page_bytes": 32768,
           "vm_version": 2
         },
         {
           "artifact": "base",
-          "cycles": 30812,
+          "cycles": 30780,
           "declared_frames": {
             "action:verify": 1504,
             "runtime:__cellscript_abort": 0,
@@ -3805,22 +3805,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1832,
-          "elf_sha256": "1371f285e6f4ffc99806559404e55663172d11ebbe1ea8ce904fcc0cb9bc35b0",
+          "elf_sha256": "239ce2f49efa24bc50c532a8830ae3e6c0ecb2a52fa44efa3aeb590aff41bc90",
           "exit_code": 0,
           "instruction_cycles": 30086,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1568,
           "role": "type",
-          "scheduler_and_loading_cycles": 390,
+          "scheduler_and_loading_cycles": 358,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 336,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "quote",
-          "cycles": 30803,
+          "cycles": 30771,
           "declared_frames": {
             "action:verify": 1504,
             "runtime:__cellscript_abort": 0,
@@ -3835,22 +3835,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1832,
-          "elf_sha256": "1371f285e6f4ffc99806559404e55663172d11ebbe1ea8ce904fcc0cb9bc35b0",
+          "elf_sha256": "239ce2f49efa24bc50c532a8830ae3e6c0ecb2a52fa44efa3aeb590aff41bc90",
           "exit_code": 5,
           "instruction_cycles": 30077,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1568,
           "role": "type",
-          "scheduler_and_loading_cycles": 390,
+          "scheduler_and_loading_cycles": 358,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 336,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -3862,17 +3862,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "504b021bcfb87f720b2061f3b476cbece565e4161b2819f039d9e06fdd990192",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -3887,7 +3887,7 @@
       "groups": [
         {
           "artifact": "settlement",
-          "cycles": 42940,
+          "cycles": 42908,
           "declared_frames": {
             "action:settle": 7648,
             "helper:full_fill": 1600,
@@ -3903,22 +3903,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 17696,
-          "elf_sha256": "d0bf2cba7d0379a2ed32aee70178f504d02304d8e064645a20c78beb9a6af406",
+          "elf_sha256": "9a6b838ded1500dfe74d8cf7c324b9036859adfd4c5882021bccb0cf2ad8ec46",
           "exit_code": 21,
           "instruction_cycles": 38428,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 6912,
           "role": "type",
-          "scheduler_and_loading_cycles": 4356,
+          "scheduler_and_loading_cycles": 4324,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 156,
-          "touched_guest_page_bytes": 32768,
+          "touched_guest_page_bytes": 28672,
           "vm_version": 2
         },
         {
           "artifact": "base",
-          "cycles": 30812,
+          "cycles": 30780,
           "declared_frames": {
             "action:verify": 1504,
             "runtime:__cellscript_abort": 0,
@@ -3933,22 +3933,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1832,
-          "elf_sha256": "1371f285e6f4ffc99806559404e55663172d11ebbe1ea8ce904fcc0cb9bc35b0",
+          "elf_sha256": "239ce2f49efa24bc50c532a8830ae3e6c0ecb2a52fa44efa3aeb590aff41bc90",
           "exit_code": 0,
           "instruction_cycles": 30086,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1568,
           "role": "type",
-          "scheduler_and_loading_cycles": 390,
+          "scheduler_and_loading_cycles": 358,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 336,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "quote",
-          "cycles": 30812,
+          "cycles": 30780,
           "declared_frames": {
             "action:verify": 1504,
             "runtime:__cellscript_abort": 0,
@@ -3963,22 +3963,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1832,
-          "elf_sha256": "1371f285e6f4ffc99806559404e55663172d11ebbe1ea8ce904fcc0cb9bc35b0",
+          "elf_sha256": "239ce2f49efa24bc50c532a8830ae3e6c0ecb2a52fa44efa3aeb590aff41bc90",
           "exit_code": 0,
           "instruction_cycles": 30086,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1568,
           "role": "type",
-          "scheduler_and_loading_cycles": 390,
+          "scheduler_and_loading_cycles": 358,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 336,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -3990,17 +3990,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "504b021bcfb87f720b2061f3b476cbece565e4161b2819f039d9e06fdd990192",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -4015,7 +4015,7 @@
       "groups": [
         {
           "artifact": "settlement",
-          "cycles": 609250,
+          "cycles": 609218,
           "declared_frames": {
             "action:settle": 7648,
             "helper:full_fill": 1600,
@@ -4031,22 +4031,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 17696,
-          "elf_sha256": "d0bf2cba7d0379a2ed32aee70178f504d02304d8e064645a20c78beb9a6af406",
+          "elf_sha256": "9a6b838ded1500dfe74d8cf7c324b9036859adfd4c5882021bccb0cf2ad8ec46",
           "exit_code": 0,
           "instruction_cycles": 596164,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 8560,
           "role": "type",
-          "scheduler_and_loading_cycles": 4356,
+          "scheduler_and_loading_cycles": 4324,
           "script_hash": "36f52f325de02cf25029fb5b99ca1ebdcdedaf77adee8b81bc9e542c788a3975",
           "synchronous_syscall_cycles": 8730,
-          "touched_guest_page_bytes": 36864,
+          "touched_guest_page_bytes": 32768,
           "vm_version": 2
         },
         {
           "artifact": "base",
-          "cycles": 30812,
+          "cycles": 30780,
           "declared_frames": {
             "action:verify": 1504,
             "runtime:__cellscript_abort": 0,
@@ -4061,22 +4061,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1832,
-          "elf_sha256": "1371f285e6f4ffc99806559404e55663172d11ebbe1ea8ce904fcc0cb9bc35b0",
+          "elf_sha256": "239ce2f49efa24bc50c532a8830ae3e6c0ecb2a52fa44efa3aeb590aff41bc90",
           "exit_code": 0,
           "instruction_cycles": 30086,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1568,
           "role": "type",
-          "scheduler_and_loading_cycles": 390,
+          "scheduler_and_loading_cycles": 358,
           "script_hash": "7dae6ca410aed71ea8be25aa79807c26fefaea131184b5c03a22deb7b21119f6",
           "synchronous_syscall_cycles": 336,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "quote",
-          "cycles": 30812,
+          "cycles": 30780,
           "declared_frames": {
             "action:verify": 1504,
             "runtime:__cellscript_abort": 0,
@@ -4091,22 +4091,22 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 1832,
-          "elf_sha256": "1371f285e6f4ffc99806559404e55663172d11ebbe1ea8ce904fcc0cb9bc35b0",
+          "elf_sha256": "239ce2f49efa24bc50c532a8830ae3e6c0ecb2a52fa44efa3aeb590aff41bc90",
           "exit_code": 0,
           "instruction_cycles": 30086,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 1568,
           "role": "type",
-          "scheduler_and_loading_cycles": 390,
+          "scheduler_and_loading_cycles": 358,
           "script_hash": "930782042677a9551fcc4e594ba821289fb65202ca096ff6e663ef9e05ccf22d",
           "synchronous_syscall_cycles": 336,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         },
         {
           "artifact": "auth",
-          "cycles": 626,
+          "cycles": 593,
           "declared_frames": {
             "lock:authorize": 16,
             "runtime:__cellscript_abort": 0,
@@ -4118,17 +4118,17 @@
             "wrapper:_cellscript_entry": 0
           },
           "elf_bytes": 656,
-          "elf_sha256": "56dacfb7724d435793ff1122df48c2f0f900f10af6cb6eb320ea21888952f773",
+          "elf_sha256": "94f9e91f4b3f67d34503442d9d9cc20a07f17756b0abf55845255a3677d368d5",
           "exit_code": 0,
           "instruction_cycles": 530,
           "isa": 3,
           "observed_heap_bytes": null,
           "observed_stack_bytes": 16,
           "role": "lock",
-          "scheduler_and_loading_cycles": 96,
+          "scheduler_and_loading_cycles": 63,
           "script_hash": "504b021bcfb87f720b2061f3b476cbece565e4161b2819f039d9e06fdd990192",
           "synchronous_syscall_cycles": 0,
-          "touched_guest_page_bytes": 12288,
+          "touched_guest_page_bytes": 8192,
           "vm_version": 2
         }
       ],
@@ -4136,7 +4136,7 @@
       "occupied_output_capacity_shannons": 414600000000,
       "raw_witness_args_bytes": 524,
       "transaction_bytes": 8834,
-      "transaction_cycles": 671500,
+      "transaction_cycles": 671371,
       "transaction_sha256": "38417d9611d0e4c74346a557d93661241a6f7bb9f159253799f13bf884fbc5d6"
     }
   },

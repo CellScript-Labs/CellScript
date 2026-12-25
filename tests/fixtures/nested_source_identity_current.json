@@ -2,7 +2,7 @@
   "cases": [
     {
       "edition": "2027",
-      "elf_sha256": "85721a34539ffde03134c89f6d8603960aafe641e8f8ea2eac56266a9d07f395",
+      "elf_sha256": "e95ff863459321a2391e8e6d8dc4e88141321721873dc279184f872c95589c3d",
       "exit_code": 0,
       "interface_hash": "1d34a5c42abb719e607a25e200c875a8c3e7c1c7947710467495efc57b5982d5",
       "name": "bytes",
@@ -12,7 +12,7 @@
     },
     {
       "edition": "2027",
-      "elf_sha256": "dc76b2059952712285810437a26be9a16bf5c6587d41e0ce131238a2a1037af7",
+      "elf_sha256": "f328d1a922619587e815e275db0589605be49f9d4f2aa6076a2d0868bbc61b88",
       "exit_code": 0,
       "interface_hash": "1db939c746a7a95c5673b8390256a9f3c0cef2b81ff5fa39611d269a1ca63d56",
       "name": "records",

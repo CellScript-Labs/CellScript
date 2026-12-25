@@ -2,7 +2,7 @@
   "cases": [
     {
       "edition": "2027",
-      "elf_sha256": "214c35881d090e4404be2a5a106a2cdae2b2ac823a5af1b3c73046f344d444ca",
+      "elf_sha256": "631da4f5355ebaeb0c73fd44da9fcd2d45d24ab8d6bbbb445470051d45c39a0a",
       "interface_hash": "4c52d27bc065fe39e29453bba6b6e8a6d6a35584d71a98ebe23821e1b7906ec1",
       "name": "BOUNDED_CONSUME_RUNTIME_ENTRY",
       "source": "\nmodule bounded_consume_runtime_entry;\n\npub resource Token has store, consume {\n    amount: u64,\n}\n\npub action verify(input inputs: BoundedCellSet<Token, 2>) -> u64 {\n    \n        consume_each token in inputs {\n            require token.amount > 0;\n        }\n        return 0;\n}\n",
@@ -11,7 +11,7 @@
     },
     {
       "edition": "2027",
-      "elf_sha256": "a099bd60eb04cfa745f23c2455362ba8c2ceb3b8dd27af251f8d3a52af285cf7",
+      "elf_sha256": "a84c9b127eaee4a0023040175ed853ad45715457be4141b8426d74190ef45d2e",
       "interface_hash": "fb41c902e6ae1e73e79822a51b21a97a1c70c1f20ed7f83ee027d92276dc3f61",
       "name": "BOUNDED_CREATE_RUNTIME_ENTRY",
       "source": "\nmodule bounded_create_runtime_entry;\n\npub struct Plan {\n    owner: Address,\n    amount: u64,\n}\n\npub resource Token has store, create\nwith_capacity_floor(10000000000)\n{\n    amount: u64,\n}\n\npub action verify(witness plans: BoundedList<Plan, 2>) -> u64 {\n    \n        create_each plan in plans {\n            require plan.amount > 0;\n            create Token { amount: plan.amount, } with_lock(plan.owner)\n        }\n        return 0;\n}\n",
@@ -20,7 +20,7 @@
     },
     {
       "edition": "2027",
-      "elf_sha256": "a22b936362dff11c69f28c3e7fb8aed7f560ba5efe40130b426d80d90d2f9eb0",
+      "elf_sha256": "dbb4ef0cffc702bc4e75540887ab432b8777991630ce7cd5b0b9d2e75db54ea3",
       "interface_hash": "0263d7c5aee360974ece4117f573289b04e8bb08f1ccd8016e6a7ab13d23babd",
       "name": "BOUNDED_COLLECTION_FAIL_CLOSED_ENTRY",
       "source": "\nmodule bounded_collection_fail_closed_entry;\n\npub resource Token has store, consume {\n    amount: u64,\n    memo: String,\n}\n\npub action verify(input inputs: BoundedCellSet<Token, 2>) -> u64 {\n    \n        consume_each token in inputs {\n            require false;\n            require token.amount > 0;\n        }\n        return 0;\n}\n",
@@ -29,7 +29,7 @@
     },
     {
       "edition": "2027",
-      "elf_sha256": "a22b936362dff11c69f28c3e7fb8aed7f560ba5efe40130b426d80d90d2f9eb0",
+      "elf_sha256": "dbb4ef0cffc702bc4e75540887ab432b8777991630ce7cd5b0b9d2e75db54ea3",
       "interface_hash": "12014e116d3d6b629f11908853b947d7a103e8dfad98ebae1b1e4870789e9672",
       "name": "BOUNDED_CREATE_FAIL_CLOSED_ENTRY",
       "source": "\nmodule bounded_create_fail_closed_entry;\n\npub struct Plan {\n    amount: u64,\n}\n\npub resource Token has store, create {\n    amount: u64,\n}\n\npub action verify(witness plans: BoundedList<Plan, 2>) -> u64 {\n    \n        create_each plan in plans {\n            require false;\n            create Token { amount: plan.amount, }\n        }\n        return 0;\n}\n",

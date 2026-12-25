@@ -265,7 +265,11 @@ fn matched_cost_corpus_compiles_runs_and_stays_within_budget() {
         if expected_ok {
             eprintln!("[cost-corpus] schema-roll positive cycles: cellscript={} rust={}", cs.cycles, rust.cycles);
             assert!(cs.cycles <= rust.cycles, "schema-roll cycles exceed matched Rust: {} vs {}", cs.cycles, rust.cycles);
-            assert!(roll_bytes <= 2400 && cs.cycles <= 9000, "schema-roll absolute budget exceeded");
+            assert!(
+                roll_bytes <= 2400 && cs.cycles <= 9000,
+                "schema-roll absolute budget exceeded: {roll_bytes} bytes, {} cycles",
+                cs.cycles
+            );
             matched.push(serde_json::json!({"name": "schema-roll", "elf_bytes": roll_bytes, "positive_cycles": cs.cycles,
                 "rust_elf_bytes": roll_rust_bytes, "rust_positive_cycles": rust.cycles, "elf_budget": 2400, "cycle_budget": 9000}));
         }

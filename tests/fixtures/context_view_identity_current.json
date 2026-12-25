@@ -3,7 +3,7 @@
     {
       "case": "CELLS",
       "edition": "2027",
-      "elf_sha256": "cf98f7af317e5073f5a044bdd6c64c77ea8e647925f3ddfa6ed8087030a3ef96",
+      "elf_sha256": "84f8f6d1c2638575413a33fc4e2383e1385ff1c3fa0fffacf933bb51c6bb7468",
       "interface_hash": "d5b732ad11994c28f158e4068f4b681eed9f1e02045c30743d1f5edd77c72256",
       "source": "module context_cells;\npub resource Token has store { amount: u64, }\npub fn inspect(input: InputView<Token>, output: OutputView<Token>) -> u64 {\n    return input.data.amount + output.data.amount;\n}\npub fn shape(input: InputView<Token>, output: OutputView<Token>) -> bool {\n    return (input.capacity > 0) && (output.output_index == 0);\n}\npub action verify() -> u64 {\n    \n    let input = ckb::group_input::<Token>(0);\n    let output = ckb::group_output::<Token>(0);\n    require shape(input, output);\n    require (inspect(input, output) == 84);\n    return 0;\n}\n",
       "source_sha256": "fe8f0f62178250c6405cf46b5a1e86e0ef3630f5f7dbdf06aa836b56f38d252f",
@@ -12,7 +12,7 @@
     {
       "case": "FORWARD",
       "edition": "2027",
-      "elf_sha256": "e4c190c2f1df4035bede0c7e660e7308ace8d4074961eb7915c48f0ec39a1717",
+      "elf_sha256": "87e0c3bb5f2ff2baad1641c9e9754a9d4a044571da9e70ae6a8b448ac100a502",
       "interface_hash": "850a6b1b043927964be0a95819c03e247ec9f27ee9780d64ce4a83daa1d1fd3b",
       "source": "module context_forward;\npub resource Token has store { amount: u64, }\npub fn capacity(input: InputView<Token>) -> u64 { return ckb::cell_capacity(input); }\npub fn delegated(input: InputView<Token>) -> u64 { return capacity(input); }\npub fn select_capacity(group: bool) -> u64 {\n    if group { return delegated(ckb::group_input::<Token>(0)); }\n    return delegated(ckb::input::<Token>(0));\n}\npub action verify() -> u64 {\n    \n    require select_capacity(true) > 0;\n    require select_capacity(false) > 0;\n    return 0;\n}\n",
       "source_sha256": "822494bdbe04fd6084041d252b4285703daf3e6ed53efa52998446d3e4693c1f",
@@ -21,7 +21,7 @@
     {
       "case": "SOURCES",
       "edition": "2027",
-      "elf_sha256": "ab386bda065bf790263c29837cfce44aa539e2ed5c2b762393d7753eb91456f8",
+      "elf_sha256": "8fd9958de586919a1d9716e9f20893d0625cbf6d410a0c8bf8aaa8d7932006a3",
       "interface_hash": "d8ee09bbbc93998e38004172638b2d152e95adf414b2a1f0a8887d81a9bd5f4a",
       "source": "module context_sources;\npub fn dep_size(dep: CellDepView) -> u64 { return dep.data_size; }\npub fn witness_size(args: WitnessArgsView) -> u64 { return args.size; }\npub action verify() -> u64 {\n    \n    require dep_size(ckb::cell_dep(0)) > 0;\n    require witness_size(witness::args(0)) > 0;\n    return 0;\n}\n",
       "source_sha256": "310a457ea57726cdb3a73a47c07aa5554b0d0f58e88819261581edcbc1d9e954",
