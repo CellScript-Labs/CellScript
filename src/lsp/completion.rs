@@ -965,11 +965,11 @@ impl LspServer {
                 for (name, insert) in [
                     (
                         "require_signature",
-                        "verifier::btc::bip340::require_signature(${1:message_hash}, ${2:pubkey}, ${3:signature})",
+                        "verifier::btc::bip340::require_signature(${1:verifier_data_hash}, ${2:message_hash}, ${3:pubkey}, ${4:signature})",
                     ),
                     (
                         "require_signature_from_cell_dep",
-                        "verifier::btc::bip340::require_signature_from_cell_dep(${1:dep_index}, ${2:message_hash}, ${3:pubkey}, ${4:signature})",
+                        "verifier::btc::bip340::require_signature_from_cell_dep(${1:dep_index}, ${2:verifier_data_hash}, ${3:message_hash}, ${4:pubkey}, ${5:signature})",
                     ),
                 ] {
                     items.push(CompletionItem {

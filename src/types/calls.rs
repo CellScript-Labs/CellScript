@@ -938,26 +938,41 @@ impl TypeChecker<'_> {
                         }
                         ("verifier::btc::bip340", "require_signature" | "require_signature_from_cell_dep") => {
                             let explicit_dep = suffix == "require_signature_from_cell_dep";
-                            self.validate_builtin_arity(name, if explicit_dep { 4 } else { 3 }, arg_types, call.span)?;
-                            let value_offset = usize::from(explicit_dep);
+                            self.validate_builtin_arity(name, if explicit_dep { 5 } else { 4 }, arg_types, call.span)?;
+                            // The transaction's CellDeps are spender-controlled, so the
+                            // verifier is always named by the data hash it must match.
+                            let hash_offset = usize::from(explicit_dep);
+                            let value_offset = hash_offset + 1;
                             let pubkey_ty = Type::Array(Box::new(Type::U8), 32);
                             let signature_ty = Type::Array(Box::new(Type::U8), 64);
                             let message_type_ok = arg_types[value_offset] == Type::Hash
                                 || arg_types[value_offset] == Type::Named(CKB_SIGHASH_ALL_DIGEST_TYPE.to_string());
                             if (explicit_dep && arg_types[0] != Type::U64)
+                                || arg_types[hash_offset] != Type::Hash
                                 || !message_type_ok
                                 || arg_types[value_offset + 1] != pubkey_ty
                                 || arg_types[value_offset + 2] != signature_ty
                             {
                                 return Err(CompileError::new(
                                     if explicit_dep {
-                                        "verifier::btc::bip340::require_signature_from_cell_dep expects (dep_index: u64, message_hash: Hash, pubkey: [u8; 32], signature: [u8; 64])"
+                                        "verifier::btc::bip340::require_signature_from_cell_dep expects (dep_index: u64, verifier_data_hash: Hash, message_hash: Hash, pubkey: [u8; 32], signature: [u8; 64])"
                                     } else {
-                                        "verifier::btc::bip340::require_signature expects (message_hash: Hash, pubkey: [u8; 32], signature: [u8; 64])"
+                                        "verifier::btc::bip340::require_signature expects (verifier_data_hash: Hash, message_hash: Hash, pubkey: [u8; 32], signature: [u8; 64])"
                                     },
                                     call.span,
                                 ));
                             }
+                            // The expected hash belongs to the program, never to the
+                            // transaction: read from a witness it would accept whichever
+                            // verifier CellDep the spender adds.
+                            crate::source_bounds::compile_time_hash(
+                                &call.args[hash_offset],
+                                &format!("{name} verifier_data_hash"),
+                                self.current_module.as_deref().unwrap_or_default(),
+                                self.resolver,
+                                &self.constants,
+                                |path| env.has_callable_binding(path),
+                            )?;
                             if explicit_dep {
                                 crate::source_bounds::bip340_dep_index(
                                     call,

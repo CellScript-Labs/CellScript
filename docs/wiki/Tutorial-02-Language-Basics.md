@@ -815,11 +815,12 @@ The former truncating and zero-padding projections have been removed.
 `Script.args` bytes. That makes it a stable script-argument value, but it still
 does not verify a transaction signature. CellScript 0.22 exposes the explicit
 external-verifier boundary
-`verifier::btc::bip340::require_signature_from_cell_dep(index, message_hash,
-xonly_pubkey, signature)`. Its dependency index must be a literal in `0..=63`,
-and new packages should first bind that resolved dependency with
-`ckb::require_cell_data_hash`. The verifier checks the supplied prehash only;
-the application still owns domain separation, ScriptGroup/WitnessArgs and
+`verifier::btc::bip340::require_signature_from_cell_dep(index,
+verifier_data_hash, message_hash, xonly_pubkey, signature)`. Its dependency
+index must be a literal or a resolved `u64` module constant in `0..=63`.
+The call checks the resolved dependency against the compile-time
+`verifier_data_hash` before the spawn. The verifier checks the supplied
+prehash only. The application still owns domain separation, ScriptGroup/WitnessArgs and
 sighash construction, key binding, and replay policy. See the
 [BIP340 verifier ABI](../CELLSCRIPT_SIGNATURE_VERIFIER_ABI.md).
 
