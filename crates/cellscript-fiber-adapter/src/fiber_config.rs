@@ -82,6 +82,10 @@ impl FiberUdtArgInfo {
         if regex::escape(inner) != inner || canonical_hex(inner, None, "script.args matcher").is_err() {
             anyhow::bail!("Fiber Script args matcher must be the exact literal asset args in canonical hex");
         }
+        // The args the node will whitelist are the authority the asset answers
+        // to, in every report that reaches a configuration: nothing narrower
+        // is checked later.
+        validate_authority_args(inner)?;
         if self.cell_deps.is_empty() {
             anyhow::bail!("Fiber UDT configuration must contain at least one live-verified CellDep");
         }

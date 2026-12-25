@@ -274,13 +274,21 @@ fn verify_deployment_ref(
     }
     let code_cell_type_id = live_cell.type_script.clone().map(ScriptIdentity::canonicalized).transpose()?;
     let dependency = match dependency_mode {
-        DependencyMode::Direct => FiberUdtDep {
-            cell_dep: Some(FiberCellDep {
-                out_point: FiberOutPoint { tx_hash: out_point.tx_hash.clone(), index: format!("0x{:x}", out_point.index) },
-                dep_type: deployment.dep_type.to_ascii_lowercase(),
-            }),
-            type_id: None,
-        },
+        DependencyMode::Direct => {
+            // The verified live Cell carries the ELF. A dep group names other
+            // Cells, and nothing here has verified those.
+            let dep_type = deployment.dep_type.trim().to_ascii_lowercase();
+            if dep_type != "code" {
+                anyhow::bail!("direct dependency mode requires a code CellDep for the verified ELF Cell, not '{dep_type}'");
+            }
+            FiberUdtDep {
+                cell_dep: Some(FiberCellDep {
+                    out_point: FiberOutPoint { tx_hash: out_point.tx_hash.clone(), index: format!("0x{:x}", out_point.index) },
+                    dep_type,
+                }),
+                type_id: None,
+            }
+        }
         DependencyMode::TypeId => {
             let type_id = code_cell_type_id
                 .as_ref()
@@ -568,6 +576,35 @@ mod tests {
         assert!(evidence.live);
         assert!(evidence.dependency.cell_dep.is_some());
         assert!(evidence.dependency.type_id.is_none());
+    }
+
+    /// [MED-17] The verified Cell is the ELF. A dep group in its place names
+    /// Cells that were never verified.
+    #[test]
+    fn a_direct_dependency_cannot_name_the_verified_code_cell_as_a_dep_group() {
+        let descriptor = descriptor(b"artifact");
+        let out_point = OutPointRef { tx_hash: format!("0x{}", "11".repeat(32)), index: 0 };
+        let manifest = cellscript_ckb_adapter::DeploymentManifest {
+            schema: cellscript_ckb_adapter::DEPLOYMENT_MANIFEST_SCHEMA.to_string(),
+            version: 1,
+            deployments: vec![cellscript_ckb_adapter::DeploymentRef {
+                name: "asset-code".to_string(),
+                code_hash: descriptor.artifact_hash.clone(),
+                hash_type: "data2".to_string(),
+                args: "0x".to_string(),
+                dep_type: "dep_group".to_string(),
+                out_point: out_point.display(),
+            }],
+        };
+        let mut provider = FakeProvider::default();
+        let live = LiveCell { out_point: out_point.clone(), type_script: None, data: b"artifact".to_vec() };
+        provider.cells.insert(out_point.display(), live);
+        for dep_type in ["dep_group", "Dep_Group", " dep_group "] {
+            let mut manifest = manifest.clone();
+            manifest.deployments[0].dep_type = dep_type.to_string();
+            let error = verify_code_deployment(&provider, &manifest, &descriptor, None, DependencyMode::Direct, None).unwrap_err();
+            assert!(error.to_string().contains("requires a code CellDep for the verified ELF Cell"), "{dep_type}: {error:#}");
+        }
     }
 
     #[test]
