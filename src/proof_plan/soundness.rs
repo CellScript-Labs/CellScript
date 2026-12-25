@@ -199,10 +199,17 @@ fn check_plan_record(plan: &ProofPlanMetadata, strict: bool, issues: &mut Vec<Pr
         push_issue(issues, "error", "PP0104", &plan.origin, &plan.feature, "ProofPlan coverage gap cannot be marked on-chain checked");
     }
 
+    // Strict mode admits only obligations a checked artifact settles by
+    // itself: everything that still waits on a builder, a chain observation
+    // or a runtime helper is an open gap, whichever status it carries.
     if strict
         && (plan.status == "runtime-required"
             || plan.codegen_coverage_status == "gap:metadata-only"
-            || plan.evidence_tier == EvidenceTier::MetadataOnly)
+            || matches!(
+                plan.evidence_tier,
+                EvidenceTier::MetadataOnly | EvidenceTier::BuilderEvidenceRequired | EvidenceTier::ChainEvidenceRequired
+            )
+            || (plan.evidence_tier == EvidenceTier::RuntimeHelperRequired && plan.status != "runtime-required"))
     {
         push_issue(
             issues,
@@ -210,7 +217,7 @@ fn check_plan_record(plan: &ProofPlanMetadata, strict: bool, issues: &mut Vec<Pr
             "PP0150",
             &plan.origin,
             &plan.feature,
-            "strict v0.16 ProofPlan mode rejects metadata-only or runtime-required obligations",
+            "strict v0.16 ProofPlan mode rejects metadata-only, runtime-required, builder-evidence, chain-evidence and unresolved runtime-helper obligations",
         );
     }
 
@@ -512,4 +519,50 @@ fn push_issue(issues: &mut Vec<ProofPlanSoundnessIssue>, severity: &str, code: &
         feature: feature.to_string(),
         message: message.to_string(),
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A `require` with a declared business failure is settled by the artifact:
+    // its plan is checked at runtime, and alone it satisfies strict mode.
+    const SOURCE: &str = "module plans; error Refused { Rejected = 1, } pub action run(witness flag: bool) -> u64 { require flag else Refused::Rejected; return 0; }";
+
+    #[test]
+    fn strict_mode_rejects_every_evidence_tier_that_still_waits_on_someone_else() {
+        let metadata = crate::compile_metadata(SOURCE, crate::CURRENT_EDITION, None).unwrap();
+        let checked: Vec<ProofPlanMetadata> =
+            metadata.runtime.proof_plan.iter().filter(|plan| plan.evidence_tier.is_checked()).cloned().collect();
+        assert!(!checked.is_empty(), "the program has obligations the artifact settles itself");
+        assert_eq!(check_metadata(&metadata, false).status, "passed");
+        assert_eq!(check_metadata(&metadata, true).status, "passed", "{:?}", check_metadata(&metadata, true));
+
+        for (tier, status) in [
+            (EvidenceTier::BuilderEvidenceRequired, "builder-evidence-required"),
+            (EvidenceTier::BuilderEvidenceRequired, "checked-runtime"),
+            (EvidenceTier::ChainEvidenceRequired, "chain-evidence-required"),
+            (EvidenceTier::ChainEvidenceRequired, "checked-static"),
+            // A runtime helper that does not state what it still needs.
+            (EvidenceTier::RuntimeHelperRequired, "checked-runtime"),
+            (EvidenceTier::MetadataOnly, "runtime-required"),
+        ] {
+            let mut changed = metadata.clone();
+            changed.runtime.proof_plan = checked
+                .iter()
+                .cloned()
+                .map(|mut plan| {
+                    plan.evidence_tier = tier;
+                    plan.status = status.to_string();
+                    plan
+                })
+                .collect();
+            let strict = check_metadata(&changed, true);
+            assert!(
+                strict.issues.iter().any(|issue| issue.code == "PP0150"),
+                "{tier:?} with status {status} passed strict mode: {strict:?}"
+            );
+            assert_ne!(strict.status, "passed");
+        }
+    }
 }

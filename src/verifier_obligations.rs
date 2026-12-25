@@ -440,8 +440,8 @@ fn body_transaction_resource_obligations(
     source_dispositions: &[ir::IrSourceDisposition],
     type_layouts: &MetadataTypeLayouts,
     params: &[ir::IrParam],
-    _flow_states: &HashMap<String, Vec<String>>,
-    _flow_state_fields: &HashMap<String, String>,
+    flow_states: &HashMap<String, Vec<String>>,
+    flow_state_fields: &HashMap<String, String>,
     resource_policies: &crate::metadata_layout::ResourcePolicies,
     pure_const_returns: &HashMap<String, ir::IrConst>,
 ) -> Vec<TransactionResourceObligation> {
@@ -500,13 +500,16 @@ fn body_transaction_resource_obligations(
                         checks.push(check);
                     }
                 }
-                ir::IrInstruction::Destroy { operand, .. } => {
+                ir::IrInstruction::Destroy { operand, policy } => {
                     if let Some(check) = operation_input_data_obligation(body, "destroy", operand) {
                         checks.push(check);
                     }
                     if let Some(type_name) = operand_named_type_name(operand) {
                         let binding = operand_var_name(operand).unwrap_or(&type_name);
-                        let scan_detail = if destroy_group_output_absence_scan_is_checked(body, &type_name, binding) {
+                        // A quantity burn has no runtime: the generated code
+                        // fails closed and scans no output.
+                        let burn = matches!(policy, ir::IrDestructionPolicy::BurnAmount { .. });
+                        let scan_detail = if !burn && destroy_group_output_absence_scan_is_checked(body, &type_name, binding) {
                             "; destroy-output-absence=checked-runtime; destroy-output-scan=checked-runtime"
                         } else {
                             ""
@@ -516,8 +519,10 @@ fn body_transaction_resource_obligations(
                             feature: format!("destroy-output-scan:{}", type_name),
                             status: if scan_detail.is_empty() { "runtime-required" } else { "checked-runtime" },
                             detail: format!(
-                                "Runtime verifier must scan transaction outputs to prove the destroyed '{}' instance is not recreated by the same state transition{}",
-                                type_name, scan_detail
+                                "Runtime verifier must scan transaction outputs to prove the destroyed '{}' instance is not recreated by the same state transition{}{}",
+                                type_name,
+                                scan_detail,
+                                if burn { "; quantity-burn=fail-closed; no output-absence scan is emitted" } else { "" }
                             ),
                         });
                     }
@@ -542,8 +547,23 @@ fn body_transaction_resource_obligations(
         &availability,
         params,
         resource_policies,
+        flow_states,
+        flow_state_fields,
     ));
     checks
+}
+
+/// Whether `field` is the flow-state field `type_name` declares its state
+/// graph on. A constant there is a state assignment that the state-graph
+/// rules check, not a quantity update.
+pub(super) fn is_flow_state_field(
+    type_name: &str,
+    field: &str,
+    flow_states: &HashMap<String, Vec<String>>,
+    flow_state_fields: &HashMap<String, String>,
+) -> bool {
+    flow_states.contains_key(type_name)
+        && field == flow_state_fields.get(type_name).map_or(flow::FLOW_STATE_FIELD_NAME, String::as_str)
 }
 
 fn operation_input_data_obligation(
@@ -761,6 +781,9 @@ pub(super) struct MetadataFieldAlias {
 #[derive(Debug, Clone)]
 pub(super) enum MetadataU64Source {
     Field(MetadataFieldAlias),
+    /// A literal, or a local that holds one. It is kept as a node of the
+    /// value it feeds: an amount with a constant addend is not a merge.
+    Const(u64),
     Add(Box<MetadataU64Source>, Box<MetadataU64Source>),
     Sub(Box<MetadataU64Source>, ir::IrOperand),
 }
