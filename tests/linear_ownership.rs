@@ -168,8 +168,7 @@ fn a_record_literal_moves_each_cell_value_it_holds() {
             let amount = pair.left.amount;
         }}"
     ))
-    .err()
-    .expect("one Cell value cannot be placed twice");
+    .expect_err("one Cell value cannot be placed twice");
     assert!(error.to_string().contains("already Consumed"), "{error}");
     rejected(
         &format!(
