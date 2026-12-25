@@ -17,7 +17,7 @@ pub enum VestingState {
     FullyClaimed,
 }
 
-pub resource VestingGrant has store, create, consume {
+pub resource VestingGrant has store, create, consume, burn {
     state: VestingState,
     beneficiary: Address,
     total_amount: u64,

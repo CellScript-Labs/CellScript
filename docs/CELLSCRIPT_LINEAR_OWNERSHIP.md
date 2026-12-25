@@ -22,9 +22,29 @@ The type checker enforces:
 - references rooted in linear values cannot outlive the root value
 
 `consume binding;` is a Unit statement. The compiler records the end of
-ownership with an unspecified business disposition. A successor, pooled
-accounting or retirement relation can account for the binding and express
-its additional checks in the same operation.
+ownership with an unspecified business disposition, then accounts for it on
+every path that succeeds. Before such a path ends, the consumed type must:
+
+- continue into an output of its type: a declared output of that type, a
+  returned Cell, or a `create`, `fresh`, `pool` or `replace` the path performs;
+- be converted into an output of another type the path produces. The input
+  must declare `burn` and supply a value to an output field, directly or via
+  an immutable binding. Each consumed input needs its own connection to a
+  field. This check alone does not establish arithmetic conservation.
+- be retired by an explicit type-wide absence proof: `destroy_singleton_type`
+  or `retire`, which take the place of `consume`; a value is disposed of once,
+  so `consume` followed by such a proof is rejected as a double disposition.
+
+The absence proof states that the path has no output of the type. A path that
+declares, returns or creates an output of that type contradicts the proof and
+is rejected: the value continues into that output, so the statement is
+`consume`.
+
+An output produced on one branch does not account for a value consumed on a
+path that never produces it, and `consume` on its own is never a disposition:
+the `burn` capability authorizes the second and third outcomes without being
+one. A successor, pooled accounting or retirement relation can express its
+additional checks in the same operation.
 
 These are compile-time checks. Generated verifier code may also clear consumed
 stack slots as a runtime defense, but stack clearing is not the primary

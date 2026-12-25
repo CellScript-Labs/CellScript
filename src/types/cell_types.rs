@@ -1,5 +1,8 @@
-use super::{identity_condition, ResourcePolicy, TypeChecker, TypeEnv};
-use crate::ast::{parse_bounded_collection_type, BoundedCollectionKind, Capability, CapabilityOperation, Expr, IdentityPolicy, Type};
+use super::{identity_condition, type_repr, ResourcePolicy, TypeChecker, TypeEnv};
+use crate::ast::{
+    parse_bounded_collection_type, BoundedCollectionKind, Capability, CapabilityOperation, DestructionPolicy, Expr, IdentityPolicy,
+    Type,
+};
 use crate::error::{CompileError, Result, Span};
 use crate::resolve::TypeDef;
 use std::collections::HashSet;
@@ -68,7 +71,7 @@ impl TypeChecker<'_> {
         }
     }
 
-    fn resolve_capabilities(&self, name: &str) -> Option<HashSet<Capability>> {
+    pub(super) fn resolve_capabilities(&self, name: &str) -> Option<HashSet<Capability>> {
         if let Some(capabilities) = self.type_capabilities.get(name) {
             return Some(capabilities.clone());
         }
@@ -177,6 +180,82 @@ impl TypeChecker<'_> {
             ),
             span,
         ))
+    }
+
+    /// Bare consumption is a declared capability. Reading a Cell never needs
+    /// it, so a resource that only grants `store` cannot be retired by `consume`.
+    pub(super) fn require_consume_capability(&self, ty: &Type, operation: &str, span: Span) -> Result<()> {
+        let Some(type_name) = Self::base_type_name(ty) else { return Ok(()) };
+        let Some(capabilities) = self.resolve_capabilities(type_name) else { return Ok(()) };
+        if capabilities.contains(&Capability::Consume) {
+            return Ok(());
+        }
+        let mut provided = capabilities.iter().copied().collect::<Vec<_>>();
+        provided.sort_by_key(|capability| capability.registry_index());
+        let provided = provided.iter().map(|capability| capability.as_str().to_string()).collect::<Vec<_>>().join(", ");
+        Err(CompileError::new(
+            format!(
+                "{operation} rejected for type '{}': missing capability 'consume'; provided [{provided}]; capability-set version {}",
+                type_name,
+                Capability::REGISTRY_VERSION
+            ),
+            span,
+        ))
+    }
+
+    /// A destruction policy names the identity or quantity the runtime scan
+    /// reasons about. Both must exist on the value being retired, and a
+    /// field identity must be the one the resource declares.
+    pub(super) fn validate_destruction_policy(&self, ty: &Type, policy: &DestructionPolicy, span: Span) -> Result<()> {
+        let type_name =
+            Self::base_type_name(ty).ok_or_else(|| CompileError::new("destroy requires a named Cell-backed value", span))?;
+        let field_type = |field: &str| self.resolve_named_type_fields(type_name).and_then(|fields| fields.get(field).cloned());
+        match policy {
+            DestructionPolicy::SingletonType => Ok(()),
+            // The absence scan is keyed by CKB TYPE_ID; any other request names
+            // an identity the scan never looks at.
+            DestructionPolicy::Unique { identity } if identity != "ckb_type_id" => Err(CompileError::new(
+                format!("destroy_unique identity must be ckb_type_id for type '{type_name}', found '{identity}'"),
+                span,
+            )),
+            DestructionPolicy::Unique { .. } => Ok(()),
+            DestructionPolicy::Instance { identity_field } => {
+                let Some(field_ty) = field_type(identity_field) else {
+                    return Err(CompileError::new(
+                        format!("destroy_instance identity_field '{identity_field}' does not exist on type '{type_name}'"),
+                        span,
+                    ));
+                };
+                if !self.payload_type_runtime_width(&field_ty, &mut HashSet::new()).is_some_and(|width| width > 0) {
+                    return Err(CompileError::new(
+                        format!("destroy_instance identity_field '{type_name}.{identity_field}' has no fixed layout to compare"),
+                        span,
+                    ));
+                }
+                if let IdentityPolicy::Field(declared) = self.resolve_identity_policy(type_name).unwrap_or_default()
+                    && declared != *identity_field
+                {
+                    return Err(CompileError::new(
+                        format!("type '{type_name}' declares identity by field '{declared}'; destroy_instance must name that field"),
+                        span,
+                    ));
+                }
+                Ok(())
+            }
+            // A quantity burn is checked against the named amount at runtime.
+            DestructionPolicy::BurnAmount { field } => {
+                let Some(field_ty) = field_type(field) else {
+                    return Err(CompileError::new(format!("burn_amount field '{field}' does not exist on type '{type_name}'"), span));
+                };
+                if !self.is_numeric_type(&field_ty) {
+                    return Err(CompileError::new(
+                        format!("burn_amount field '{type_name}.{field}' must be a numeric amount, found {}", type_repr(&field_ty)),
+                        span,
+                    ));
+                }
+                Ok(())
+            }
+        }
     }
 
     pub(super) fn is_linear_type(&self, ty: &Type) -> bool {

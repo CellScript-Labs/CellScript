@@ -9,6 +9,6 @@ pub action close(input token: Token, witness retire_object: bool) {
     if retire_object {
         retire token { absence = singleton_type; }
     } else {
-        consume token;
+        destroy_singleton_type(token);
     }
 }

@@ -731,7 +731,7 @@ fn source_preflight_rejects_symlink_loops_and_linked_lockfiles() {
     assert_eq!(std::fs::read(directory.path().join("actual.lock")).unwrap(), pinned);
 }
 // Native all-member source/API/byte-origin closure, not deployment admission.
-const CODE_SOURCE: &str = "module client;\npub resource Token has store, consume { amount: u64, }\npub action burn(input token: Token, witness value: u64) {  require token.amount > 0; require value > 0; consume token; }\n";
+const CODE_SOURCE: &str = "module client;\npub resource Token has store, consume, burn { amount: u64, }\npub action burn(input token: Token, witness value: u64) {  require token.amount > 0; require value > 0; destroy_singleton_type(token); }\n";
 fn code_package(root: &Path, source: &str) {
     use cellscript::artifact::{ArtifactAction, ArtifactContext, ArtifactDeclaration, ArtifactDispatch};
     package(root, "client", source, "");
@@ -1102,7 +1102,7 @@ fn consuming_package(root: &Path, library_name: &str, library_path: &str, aliase
         .iter()
         .map(|alias| format!("{alias} = {{ package = \"{library_name}\", path = \"{library_path}\" }}\n"))
         .collect::<String>();
-    package(root,"client","module client;\nuse foreign::Token as Value;\npub action verify(input token: Value) {  require token.amount > 0; consume token; }\n",&format!("[dependencies]\n{dependencies}"));
+    package(root,"client","module client;\nuse foreign::Token as Value;\npub action verify(input token: Value) {  require token.amount > 0; destroy_singleton_type(token); }\n",&format!("[dependencies]\n{dependencies}"));
     lock(root);
 }
 fn one_code_catalog(root: &Path, opt: cellscript::CompilerDiagnostics) -> cellscript::package::frozen_interface::FrozenCodeCatalog {

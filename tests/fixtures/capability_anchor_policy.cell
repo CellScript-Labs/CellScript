@@ -1,6 +1,6 @@
 module acceptance::capability_anchor_policy;
 
-pub resource OrderState has store, consume {
+pub resource OrderState has store, consume, burn {
     remaining: u64,
 }
 
@@ -22,7 +22,7 @@ pub action settle(input before: OrderState) {
         require current.data_size == 8;
         require current.capacity > 0;
         require before.remaining > 0;
-        consume before;
+        destroy_singleton_type(before);
 }
 
 pub action cancel(input before: OrderState) {
@@ -31,5 +31,5 @@ pub action cancel(input before: OrderState) {
         require current.data_size == 8;
         require current.capacity > 0;
         require before.remaining > 0;
-        consume before;
+        destroy_singleton_type(before);
 }

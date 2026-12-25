@@ -114,7 +114,7 @@ fn tagged_range_quote_matches_fixed_single_entry_in_ckb_vm() {
         r#"
 module range_quote;
 use finance_concentrated_math::{RangeAmounts, range_amounts};
-pub resource QuoteMarker has store, consume { marker: u64, }
+pub resource QuoteMarker has store, consume, burn { marker: u64, }
 private fn verify_quote(expected: RangeAmounts, lower: u128, upper: u128, price: u128, liquidity: u128, round_up: bool) -> bool {
     return range_amounts(lower, upper, price, liquidity, round_up) == expected;
 }
@@ -122,7 +122,7 @@ pub action amounts(input marker: QuoteMarker, witness lower: u128, witness upper
 witness round_up: bool, witness expected_a: u128, witness expected_b: u128) {
     let expected = new RangeAmounts { accepted: true, a: expected_a, b: expected_b, };
     require verify_quote(expected, lower, upper, price, liquidity, round_up);
-    consume marker;
+    destroy_singleton_type(marker);
 }
 "#,
     )

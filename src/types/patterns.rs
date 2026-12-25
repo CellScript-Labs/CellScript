@@ -152,8 +152,20 @@ impl TypeChecker<'_> {
                 if path != type_name && !same_declaration {
                     return Err(CompileError::new(format!("struct pattern '{}' does not match type '{}'", path, type_name), span));
                 }
+                // Binding the plain fields of a resource would move the whole
+                // value while keeping only its non-linear parts, erasing the
+                // ownership of whatever the other fields hold.
+                if self.is_linear_type(expected) || self.resolve_resource_policy(type_name).is_some() {
+                    return Err(CompileError::new(
+                        format!(
+                            "struct pattern cannot destructure Cell-backed resource '{}'; bind the whole value and read its fields",
+                            type_name
+                        ),
+                        span,
+                    ));
+                }
                 if *rest
-                    && (self.is_linear_type(expected)
+                    && (self.type_contains_reference(expected)
                         || self.type_contains_reference(expected)
                         || self.collection_owner(expected).is_some()
                         || self.resolve_resource_policy(type_name).is_some()

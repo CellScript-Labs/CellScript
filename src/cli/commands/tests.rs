@@ -164,8 +164,8 @@ fn generated_builder_witness_requirement_matches_the_entry_payload_contract() {
     let cases = [
         ("action main() -> u64 {  return 0; }", false),
         (
-            "resource Token has consume { amount: u64 }\n\
-                 action main(input token: Token) -> u64 {  consume token; return 0; }",
+            "resource Token has consume, burn { amount: u64 }\n\
+                 action main(input token: Token) -> u64 {  destroy_singleton_type(token); return 0; }",
             false,
         ),
         (
@@ -174,8 +174,8 @@ fn generated_builder_witness_requirement_matches_the_entry_payload_contract() {
             false,
         ),
         (
-            "resource Token has consume { amount: u64 }\n\
-                 action main(input token: Token) -> u64 {  consume token; return 0; }",
+            "resource Token has consume, burn { amount: u64 }\n\
+                 action main(input token: Token) -> u64 {  destroy_singleton_type(token); return 0; }",
             false,
         ),
         (

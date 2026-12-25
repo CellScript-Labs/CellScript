@@ -136,8 +136,8 @@ pub resource Token has consume, burn {
 
 pub action choose(input left: Token, input right: Token) -> Token {
 
-        let (kept, burned) = (left, right);
-        destroy_singleton_type(burned);
+        let (kept, spent) = (left, right);
+        consume spent;
         return kept;
 }
 "#;
@@ -478,7 +478,7 @@ pub action wrapper(witness amount: u64) -> Token {
 const CONSUME_FIELD_PROGRAM: &str = r#"
 module test;
 
-pub resource Token {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
@@ -486,6 +486,7 @@ pub action inspect(input token: Token) -> u64 {
 
         let amount = token.amount;
         consume token;
+        create Token { amount: amount }
         return amount;
 }
 "#;
@@ -493,7 +494,7 @@ pub action inspect(input token: Token) -> u64 {
 const CONSUME_CREATE_CONSERVATION_PROGRAM: &str = r#"
 module test;
 
-pub resource Token {
+pub resource Token has consume {
     amount: u64,
 }
 
@@ -511,7 +512,7 @@ pub action pass(input token: Token) -> Token {
 const CONSUME_CREATE_MERGE_CONSERVATION_PROGRAM: &str = r#"
 module test;
 
-pub resource Token {
+pub resource Token has consume {
     amount: u64,
 }
 
@@ -519,6 +520,7 @@ pub action merge(input left: Token, input right: Token) -> Token {
 
         let left_amount = left.amount;
         let right_amount = right.amount;
+        require left_amount <= 18446744073709551615 - right_amount;
         let total = left_amount + right_amount;
         consume left;
         consume right;
@@ -532,13 +534,14 @@ pub action merge(input left: Token, input right: Token) -> Token {
 const CONSUME_CREATE_SPLIT_CONSERVATION_PROGRAM: &str = r#"
 module test;
 
-pub resource Token {
+pub resource Token has consume {
     amount: u64,
 }
 
 pub action split(input token: Token, witness fee: u64) -> (Token, Token) {
 
         let amount = token.amount;
+        require amount >= fee;
         let remaining = amount - fee;
         consume token;
         let change = create Token {
@@ -554,7 +557,7 @@ pub action split(input token: Token, witness fee: u64) -> (Token, Token) {
 const CONSUME_CREATE_IDENTITY_FIELD_MERGE_CONSERVATION_PROGRAM: &str = r#"
 module test;
 
-pub resource Token {
+pub resource Token has consume {
     amount: u64,
     symbol: [u8; 8],
 }
@@ -564,6 +567,7 @@ pub action merge(input left: Token, input right: Token) -> Token {
         require left.symbol == right.symbol, "symbol mismatch";
         let left_amount = left.amount;
         let right_amount = right.amount;
+        require left_amount <= 18446744073709551615 - right_amount;
         let total = left_amount + right_amount;
         let symbol = left.symbol;
         consume left;

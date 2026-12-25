@@ -421,16 +421,17 @@ fn fresh_uses_the_resolved_output_and_keeps_the_unclassified_input_disposition()
     let source = r#"// test-artifact: {"entry":"issue","layout":"Token"}
 
 module native_lifecycle::mixed;
-pub resource Fee has store, consume { amount: u64, }
+pub resource Fee has store, consume, burn { amount: u64, }
 pub resource Token has store, create { amount: u64, }
 pub action issue(input fee: Fee, witness recipient: Address, output issued: Token) {
+    let amount = fee.amount;
     if fee.amount == 1 {
         consume fee;
     } else {
         consume fee;
     }
     fresh issued {
-        data { amount = 7, };
+        data { amount = amount, };
         identity = none;
         lock = exact(recipient);
     }

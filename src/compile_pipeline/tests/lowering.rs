@@ -417,7 +417,7 @@ pub resource Config has store {
     admin: Address,
 }
 
-pub resource Token has store {
+pub resource Token has store, consume, burn {
     amount: u64,
 }
 
@@ -568,11 +568,9 @@ pub action verify_runtime_hashes(witness envelope: Envelope, witness expected: H
         let source = r#"
 module bip340_ipc_words;
 
-pub action verify(witness verifier_data_hash: Hash, witness message: Hash, witness pubkey: [u8; 32], witness signature: [u8; 64]) -> bool {
+pub action verify(witness message: Hash, witness pubkey: [u8; 32], witness signature: [u8; 64]) -> bool {
 
-    let verifier_dep = source::cell_dep(3);
-    ckb::require_cell_data_hash(verifier_dep, verifier_data_hash);
-    verifier::btc::bip340::require_signature_from_cell_dep(3, message, pubkey, signature);
+    verifier::btc::bip340::require_signature_from_cell_dep(3, Hash::zero(), message, pubkey, signature);
     true
 }
 "#;
@@ -1231,7 +1229,6 @@ pub resource Token has store {
             std::collections::BTreeSet::from([
                 cellscript_artifact_checker::effect_facts::LifecycleOperation::Create,
                 cellscript_artifact_checker::effect_facts::LifecycleOperation::Consume,
-                cellscript_artifact_checker::effect_facts::LifecycleOperation::Destroy
             ])
         );
         assert_eq!(function.effect_evidence_tier, crate::EvidenceTier::CheckedStatic);
@@ -1601,7 +1598,7 @@ pub resource Config has store {
     admin: Address,
 }
 
-pub resource Token has store {
+pub resource Token has store, consume, burn {
     amount: u64,
 }
 

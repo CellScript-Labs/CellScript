@@ -3,7 +3,7 @@
 // audit: borrow_view_type=View<Token>
 module cellscript::audit::seed_explicit_borrow;
 
-pub resource Token has consume {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
@@ -22,6 +22,6 @@ pub action inspect(input token: Token, witness expected: u64) -> u64 {
             require positive(view);
             require (view.amount > 0);
         }
-        consume token;
+        destroy_singleton_type(token);
         return expected;
 }

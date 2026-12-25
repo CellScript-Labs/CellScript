@@ -21,7 +21,7 @@ module deferred_digest;
 pub action verify(witness pubkey: [u8; 32], witness signature: [u8; 64]) -> u64 {
 
     verifier::btc::bip340::require_signature_from_cell_dep(
-        0, env::sighash_all(source::group_input(0)), pubkey, signature);
+        0, VERIFIER_IDENTITY, env::sighash_all(source::group_input(0)), pubkey, signature);
     return 0;
 }
 "#;
@@ -84,10 +84,17 @@ pub lock verify() {
 }
 "#;
 
+/// The verifier identity is fixed in the program: the data hash of the one
+/// dependency the audit fixture carries.
+fn pinned_verifier() -> String {
+    let pinned = ckb_testtool::ckb_hash::blake2b_256(ckb_testtool::builtin::ALWAYS_SUCCESS.as_ref());
+    format!("Hash::from_bytes(b\"{}\")", pinned.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>())
+}
+
 fn cases() -> Vec<String> {
     [DIRECT_VERIFIER, DISCARDED, UNUSED_BINDING, HELPER_RETURN, HELPER_DISCARDED, IGNORED_ARGUMENT, LOCK]
         .into_iter()
-        .map(str::to_string)
+        .map(|source| source.replace("VERIFIER_IDENTITY", &pinned_verifier()))
         .chain([UNUSED_BINDING.replace("let digest", "let _"), HELPER_RETURN.replace("let ignored", "let _")])
         .collect()
 }
@@ -138,10 +145,16 @@ fn audit_artifacts_terminate_before_returning_or_passing_a_digest_in_ckb_vm() {
                 compiled.validate().expect("deferred runtime artifact retains valid typed lowering evidence");
                 let mut fixture = build_simple_fixture(Bytes::new(), 1, 1);
                 fixture.current_type_script_input_indices = vec![0];
-                if source == DIRECT_VERIFIER {
+                if source.contains("bip340::require_signature_from_cell_dep") {
+                    // The verifier is bound to the hash of a dependency the transaction carries.
                     let payload = compiled.metadata.actions[0]
                         .entry_witness_args(&[EntryWitnessArg::Bytes(vec![0; 32]), EntryWitnessArg::Bytes(vec![0; 64])])
                         .unwrap();
+                    fixture.cell_deps = vec![ckb_script_runner::FixtureCell {
+                        capacity: 100_000_000,
+                        type_script: None,
+                        data: ckb_testtool::builtin::ALWAYS_SUCCESS.clone(),
+                    }];
                     fixture.witnesses =
                         vec![packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build().as_bytes()];
                 }
@@ -179,8 +192,11 @@ fn lock_cannot_convert_deferred_failure_into_boolean_success_in_ckb_vm() {
 
 #[test]
 fn deferred_classification_is_visible_without_claiming_a_digest_syscall() {
-    let compiled =
-        compile_audit(DIRECT_VERIFIER, CellScriptEdition::Edition2027, cellscript::CompilerDiagnostics::without_optimizations());
+    let compiled = compile_audit(
+        &DIRECT_VERIFIER.replace("VERIFIER_IDENTITY", &pinned_verifier()),
+        CellScriptEdition::Edition2027,
+        cellscript::CompilerDiagnostics::without_optimizations(),
+    );
     let feature = "ckb-sighash-all-deferred";
     assert!(compiled.metadata.runtime.fail_closed_runtime_features.iter().any(|item| item == feature));
     assert!(compiled.metadata.actions[0].fail_closed_runtime_features.iter().any(|item| item == feature));

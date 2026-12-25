@@ -53,7 +53,7 @@ pub action issue(witness amount: u64) -> u64 {
         let out = create Token {
             amount: amount,
         };
-        destroy_singleton_type(out);
+        consume out;
         return amount;
 
 }

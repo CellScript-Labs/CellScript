@@ -1085,15 +1085,43 @@ impl<'bounds> Monomorphizer<'bounds> {
             | Type::Address
             | Type::Hash => all_plain(),
             Type::Array(inner, _) | Type::ArrayBound(inner, _) => self.abilities_for_type(inner, visiting),
-            Type::Tuple(items) => intersect_abilities(items.iter().map(|item| self.abilities_for_type(item, visiting))),
+            Type::Tuple(items) => {
+                let item_abilities = items.iter().map(|item| self.abilities_for_type(item, visiting)).collect::<Vec<_>>();
+                let mut result = intersect_abilities(item_abilities.iter().cloned());
+                // A tuple holding a Cell-backed item is one Cell-backed value.
+                // Intersection alone would drop that and let the tuple satisfy
+                // a `non_linear` bound.
+                if item_abilities.iter().any(|item| item.contains(&ValueAbility::Cell)) {
+                    result.retain(|ability| matches!(ability, ValueAbility::Fixed | ValueAbility::Serializable));
+                    result.insert(ValueAbility::Cell);
+                }
+                result
+            }
             Type::Ref(_) | Type::MutRef(_) => [ValueAbility::Copy, ValueAbility::Drop, ValueAbility::NonLinear].into_iter().collect(),
             Type::Selection(_) => HashSet::new(),
             Type::Applied(application) => match application.constructor.as_str() {
-                "Vec" if matches!(application.arguments.as_slice(), [TypeArgument::Type(_)]) => {
-                    [ValueAbility::Copy, ValueAbility::Drop, ValueAbility::Store, ValueAbility::Serializable, ValueAbility::NonLinear]
+                "Vec" => match application.arguments.as_slice() {
+                    // A vector is as linear as its element: a Cell-backed
+                    // element keeps the Cell ability instead of being stamped
+                    // with the abilities of an ordinary value.
+                    [TypeArgument::Type(element)] => {
+                        let mut result = [
+                            ValueAbility::Copy,
+                            ValueAbility::Drop,
+                            ValueAbility::Store,
+                            ValueAbility::Serializable,
+                            ValueAbility::NonLinear,
+                        ]
                         .into_iter()
-                        .collect()
-                }
+                        .collect::<HashSet<_>>();
+                        if self.abilities_for_type(element, visiting).contains(&ValueAbility::Cell) {
+                            result.retain(|ability| *ability == ValueAbility::Serializable);
+                            result.insert(ValueAbility::Cell);
+                        }
+                        result
+                    }
+                    _ => HashSet::new(),
+                },
                 crate::script_handle_contract::OPEN_SCRIPT_HANDLE_TYPE
                 | crate::script_handle_contract::OPEN_VERIFIER_HANDLE_TYPE
                 | crate::script_handle_contract::INSTANCE_SCRIPT_HANDLE_TYPE => {

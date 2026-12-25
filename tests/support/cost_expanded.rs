@@ -61,7 +61,7 @@ impl PolicyFixture {
 
     fn source(&self) -> String {
         let mut source = format!(
-            "module expanded_cost;\npub resource Token has store, consume {{ amount: u64,\nexpected: [u8; {}] }}\n",
+            "module expanded_cost;\npub resource Token has store, consume, burn {{ amount: u64,\nexpected: [u8; {}] }}\n",
             self.width
         );
         if self.common_checks {
@@ -74,7 +74,7 @@ impl PolicyFixture {
             if mixed {
                 source.push_str("require marker == 99;\n");
             }
-            source.push_str("consume before;\n}\n");
+            source.push_str("destroy_singleton_type(before);\n}\n");
         }
         source
     }

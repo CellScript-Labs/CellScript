@@ -52,6 +52,9 @@ impl TypeChecker<'_> {
         }
 
         let element_ty = collection.element_type;
+        if kind == BoundedCollectionKind::CellSet {
+            self.require_consume_capability(&element_ty, "consume_each", call.span)?;
+        }
         let mut body_env = env.child();
         body_env.bind_new(binding.clone(), element_ty, false, false, call.span)?;
         let mut created_types = Vec::new();

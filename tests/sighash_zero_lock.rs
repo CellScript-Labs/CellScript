@@ -152,16 +152,14 @@ fn zero_lock_digest_is_accepted_directly_by_the_explicit_bip340_boundary() {
 module signing::zero_lock_bip340;
 
 pub action verify(
-    witness verifier_data_hash: Hash,
     witness xonly_pubkey: [u8; 32],
     witness signature: [u8; 64],
 ) -> u64 {
 
-        let verifier_dep = source::cell_dep(0);
-        ckb::require_cell_data_hash(verifier_dep, verifier_data_hash);
         let digest = env::sighash_all_zero_lock(4, 8, 4, 4096);
         verifier::btc::bip340::require_signature_from_cell_dep(
             0,
+            Hash::zero(),
             digest,
             xonly_pubkey,
             signature,

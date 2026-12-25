@@ -1283,7 +1283,7 @@ fn nested_policy_dispatch_executes_only_the_selected_bounded_arguments() {
     use cellscript::policy_witness::{encode_policy_witness_bundle, PolicyScriptRole, PolicyWitnessRecord};
     let source = r#"
 module nested_policy_vm;
-pub resource Token has store, consume { amount: u64, expected: Hash, }
+pub resource Token has store, consume, burn { amount: u64, expected: Hash, }
 pub action first(input token: Token, witness a: u64, witness b: u64, witness c: u64, witness d: u64, witness e: u64, witness values: NestedValues<Vec<u8>, 1, 3, 32>, witness tail: Hash) {
 
     require a == 1;
@@ -1296,7 +1296,7 @@ pub action first(input token: Token, witness a: u64, witness b: u64, witness c: 
     require value.len() == 1;
     require value[0] == 171;
     require tail == token.expected;
-    consume token;
+    destroy_singleton_type(token);
 }
 pub action second(input token: Token, witness a: u64, witness b: u64, witness c: u64, witness d: u64, witness e: u64, witness values: NestedValues<Vec<u8>, 2, 5, 64>, witness tail: Hash) {
 
@@ -1305,7 +1305,7 @@ pub action second(input token: Token, witness a: u64, witness b: u64, witness c:
     require value.len() == 1;
     require value[0] == 205;
     require tail == token.expected;
-    consume token;
+    destroy_singleton_type(token);
 }
 "#;
     let value = |byte: u8| vec![1, 0, 0, 0, byte];

@@ -6,7 +6,7 @@ pub resource Token has create, consume, burn {
     amount: u64,
 }
 
-pub action change() {  let token = create Token { amount: 1, }; destroy_singleton_type(token); }
+pub action change() {  let token = create Token { amount: 1, }; consume token; }
 
 pub fn incompatible(token: &Token) -> bool {
     change();
@@ -18,5 +18,5 @@ pub action bad(input token: Token) {
         borrow token as view {
             require incompatible(view);
         }
-        consume token;
+        destroy_singleton_type(token);
 }

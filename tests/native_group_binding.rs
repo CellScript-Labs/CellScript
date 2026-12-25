@@ -118,10 +118,10 @@ fn action_defined_coverage_preserves_absolute_bindings_with_multiple_layouts() {
 
 module absolute_payment;
 pub resource State has store, replace { amount: u64, }
-pub resource Fee has store, consume { amount: u64, }
+pub resource Fee has store, consume, burn { amount: u64, }
 pub action settle(input state: State, input fee: Fee, output next: State) {
     require fee.amount > 0;
-    consume fee;
+    destroy_singleton_type(fee);
     replace state -> next {
         data = same;
         lock = same;

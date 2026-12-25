@@ -155,7 +155,9 @@ impl TypeChecker<'_> {
                     }
                 }
                 BoundedCollectionKind::List => {
-                    if Self::base_type_name(element_ty).and_then(|element| self.resolve_resource_policy(element)).is_some() {
+                    // The whole element is decoded from witness bytes, so a
+                    // resource cannot hide inside one of its fields.
+                    if self.type_contains_cell_backed_value(element_ty) {
                         return Err(CompileError::new(
                             format!("type '{}' cannot store a cell-backed linear value; use BoundedCellSet<T, N>", name),
                             Span::default(),

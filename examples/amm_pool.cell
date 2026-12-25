@@ -6,7 +6,7 @@ pub const U64_MAX: u64 = 18446744073709551615;
 
 pub const MAX_FEE_RATE_BPS: u16 = 1000;
 
-pub resource LPReceipt has store, create, consume {
+pub resource LPReceipt has store, create, consume, burn {
     pool_id: Hash,
     lp_amount: u64,
     provider: Address,

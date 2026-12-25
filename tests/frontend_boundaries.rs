@@ -125,9 +125,9 @@ fn implicit_entry_sources_fail_after_resolving_their_actual_role() {
         ("action verify(mut value: u64) -> u64 { value = value + 1; value }", "mut witness value: u64"),
         ("action verify(value: [u8; 4]) { require value[0] == 7; }", "witness value: [u8; 4]"),
         ("action verify(value: Option<u64>) -> u64 { 0 }", "witness value: Option<u64>"),
-        ("action verify(value: Vault) { consume value; }", "input value: Vault"),
+        ("action verify(value: Vault) { destroy_singleton_type(value); }", "input value: Vault"),
     ] {
-        let source = format!("module explicit_provenance; pub resource Vault has store, consume {{ value:u64, }} {declaration}");
+        let source = format!("module explicit_provenance; pub resource Vault has store, consume, burn {{ value:u64, }} {declaration}");
         let error = cellscript::compile_metadata(&source, CellScriptEdition::Edition2027, None).unwrap_err();
         assert_eq!(error.code.as_deref(), Some(Code::RemovedAuthoringSpelling.code()), "{error}");
         assert!(error.message.contains(spelling), "{error}");
@@ -165,10 +165,10 @@ fn implicit_entry_sources_fail_after_resolving_their_actual_role() {
 #[test]
 fn entry_source_migration_uses_imported_schema_identity_and_retains_read_helpers() {
     let schema =
-        frontend::parse("module schema; pub resource Token has store, consume { value:u64, }", CellScriptEdition::Edition2027)
+        frontend::parse("module schema; pub resource Token has store, consume, burn { value:u64, }", CellScriptEdition::Edition2027)
             .unwrap();
     let module = frontend::parse(
-        "module caller; use schema::Token as Asset; pub action verify(value: Asset) { consume value; }",
+        "module caller; use schema::Token as Asset; pub action verify(value: Asset) { destroy_singleton_type(value); }",
         CellScriptEdition::Edition2027,
     )
     .unwrap();

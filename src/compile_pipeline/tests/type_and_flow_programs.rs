@@ -358,7 +358,7 @@ pub action make(witness state: u8) -> Ticket {
 const FLOW_RESET_UPDATE_PROGRAM: &str = r#"
 module test;
 
-pub resource Ticket has store {
+pub resource Ticket has store, consume {
     state: u8,
     id: u64,
 }
@@ -469,7 +469,7 @@ pub action activate(input ticket: Ticket,  output output: Ticket) {
 const FLOW_WRONG_QUALIFIED_STATE_FIELD_PROGRAM: &str = r#"
 module test;
 
-pub resource Ticket has store {
+pub resource Ticket has store, consume {
     state: u8,
     id: u64,
 }

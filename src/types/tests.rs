@@ -1105,6 +1105,7 @@ pub action inspect(
 
         verifier::btc::bip340::require_signature_from_cell_dep(
             {dep_index},
+            Hash::zero(),
             message_hash,
             xonly_pubkey,
             signature,

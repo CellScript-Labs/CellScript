@@ -93,7 +93,7 @@ pub lock owner_guard(protected token: Token, lock_args owner: Address, witness c
 
 const BOUNDED_INPUTS: &str = r#"
 module authoring_parity::bounded_inputs;
-pub resource Token has store, consume { amount: u64, }
+pub resource Token has store, consume, burn { amount: u64, }
 
 pub action verify(input inputs: BoundedCellSet<Token, 2>) -> u64 {
 

@@ -931,7 +931,7 @@ pub invariant xudt_group_mint_delta {
     assert_delta(group_outputs<Token>.amount, minted);
 }
 
-pub resource Token {
+pub resource Token has consume {
     amount: u128,
 }
 
@@ -1036,7 +1036,7 @@ pub invariant xudt_group_transfer_conservation {
     assert_sum(group_outputs<Token>.amount) == assert_sum(group_inputs<Token>.amount);
 }
 
-pub resource Token {
+pub resource Token has consume {
     amount: u128,
 }
 

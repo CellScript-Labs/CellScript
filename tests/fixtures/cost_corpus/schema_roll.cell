@@ -1,6 +1,6 @@
 module corpus::roll;
 
-pub resource Note has store, replace, relock {
+pub resource Note has store, consume, replace, relock {
     owner: Address,
     amount: u64,
 }

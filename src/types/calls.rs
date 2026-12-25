@@ -1492,6 +1492,7 @@ impl TypeChecker<'_> {
                                 call.span,
                             ));
                         }
+                        self.reject_cell_backed_vec_item("Vec.push", arg_ty, call.span)?;
                         if matches!(&receiver_ty, Type::Named(name) if name == "Vec") {
                             if let Expr::Identifier(receiver_name) = field.expr.as_ref() {
                                 env.update_type(receiver_name, Type::vector(arg_ty.clone()));
@@ -1499,6 +1500,7 @@ impl TypeChecker<'_> {
                             return Ok(Type::Unit);
                         }
                         if let Some(item_ty) = receiver_ty.vector_element() {
+                            self.reject_cell_backed_vec_item("Vec.push", item_ty, call.span)?;
                             if !self.expr_type_compatible_with_expected(&call.args[0], arg_ty, item_ty, call.span)? {
                                 return Err(CompileError::new(
                                     format!("Vec.push type mismatch: expected {:?}, found {:?}", item_ty, arg_ty),
@@ -1616,6 +1618,7 @@ impl TypeChecker<'_> {
                                 call.span,
                             ));
                         }
+                        self.reject_cell_backed_vec_item("Vec.insert", arg_ty, call.span)?;
                         match &receiver_ty {
                             Type::Named(name) if name == "Vec" => {
                                 if let Expr::Identifier(receiver_name) = field.expr.as_ref() {
@@ -1627,6 +1630,7 @@ impl TypeChecker<'_> {
                                 let Some(item_ty) = ty.vector_element().cloned() else {
                                     return Err(CompileError::new("insert is only supported on Vec values", call.span));
                                 };
+                                self.reject_cell_backed_vec_item("Vec.insert", &item_ty, call.span)?;
                                 if !self.expr_type_compatible_with_expected(&call.args[1], arg_ty, &item_ty, call.span)? {
                                     return Err(CompileError::new(
                                         format!("Vec.insert type mismatch: expected {:?}, found {:?}", item_ty, arg_ty),
@@ -1653,6 +1657,7 @@ impl TypeChecker<'_> {
                                 call.span,
                             ));
                         }
+                        self.reject_cell_backed_vec_item("Vec.set", arg_ty, call.span)?;
                         match &receiver_ty {
                             Type::Named(name) if name == "Vec" => {
                                 if let Expr::Identifier(receiver_name) = field.expr.as_ref() {
@@ -1664,6 +1669,7 @@ impl TypeChecker<'_> {
                                 let Some(item_ty) = ty.vector_element().cloned() else {
                                     return Err(CompileError::new("set is only supported on Vec values", call.span));
                                 };
+                                self.reject_cell_backed_vec_item("Vec.set", &item_ty, call.span)?;
                                 if !self.expr_type_compatible_with_expected(&call.args[1], arg_ty, &item_ty, call.span)? {
                                     return Err(CompileError::new(
                                         format!("Vec.set type mismatch: expected {:?}, found {:?}", item_ty, arg_ty),
@@ -1689,6 +1695,7 @@ impl TypeChecker<'_> {
                                 call.span,
                             ));
                         }
+                        self.reject_cell_backed_vec_item("Vec.extend_from_slice", &slice_item_ty, call.span)?;
                         match &receiver_ty {
                             Type::Named(name) if name == "Vec" => {
                                 if let Expr::Identifier(receiver_name) = field.expr.as_ref() {
@@ -1714,6 +1721,7 @@ impl TypeChecker<'_> {
                                 } else {
                                     slice_item_ty.clone()
                                 };
+                                self.reject_cell_backed_vec_item("Vec.extend_from_slice", &source_item_ty, call.span)?;
                                 if !self.types_equal(&item_ty, &source_item_ty) {
                                     return Err(CompileError::new(
                                         format!(

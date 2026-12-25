@@ -47,7 +47,7 @@ use cryptographic_resource_budgets::{assert_metrics, ResourceMetrics};
 
 const SOURCE: &str = r#"
 module issuer_authorized_token;
-pub resource Token has store, consume { amount: u64, }
+pub resource Token has store, consume, burn { amount: u64, }
 pub action mint(witness issuer_input: u64, witness amount: u64, witness recipient: Address) {
 
     require amount > 0;
@@ -75,7 +75,7 @@ pub action merge(input left: Token, input right: Token, witness recipient: Addre
 pub action burn(input before: Token) {
 
     require before.amount > 0;
-    consume before;
+    destroy_singleton_type(before);
 }
 "#;
 

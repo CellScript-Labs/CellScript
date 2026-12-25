@@ -343,9 +343,10 @@ pub(super) fn module_validity_path_coverage(ir: &ir::IrModule) -> ValidityPathCo
 pub(super) fn ir_operand_contains_cell_backed_value(
     operand: &ir::IrOperand,
     resource_policies: &crate::metadata_layout::ResourcePolicies,
+    type_layouts: &MetadataTypeLayouts,
 ) -> bool {
     match operand {
-        ir::IrOperand::Var(var) => ir_type_contains_cell_backed_value(&var.ty, resource_policies),
+        ir::IrOperand::Var(var) => ir_type_contains_cell_backed_value(&var.ty, resource_policies, type_layouts, &mut Vec::new()),
         ir::IrOperand::Const(_) => false,
     }
 }
@@ -353,9 +354,10 @@ pub(super) fn ir_operand_contains_cell_backed_value(
 pub(super) fn ir_operand_is_cell_backed_collection(
     operand: &ir::IrOperand,
     resource_policies: &crate::metadata_layout::ResourcePolicies,
+    type_layouts: &MetadataTypeLayouts,
 ) -> bool {
     match operand {
-        ir::IrOperand::Var(var) => ir_type_is_cell_backed_collection(&var.ty, resource_policies),
+        ir::IrOperand::Var(var) => ir_type_is_cell_backed_collection(&var.ty, resource_policies, type_layouts),
         ir::IrOperand::Const(_) => false,
     }
 }
@@ -380,13 +382,34 @@ pub(super) fn ir_operand_cell_backed_collection_type_names(
     }
 }
 
-fn ir_type_contains_cell_backed_value(ty: &ir::IrType, resource_policies: &crate::metadata_layout::ResourcePolicies) -> bool {
+/// Whether a value of this type holds a Cell-backed resource anywhere
+/// inside it, including the fields of a struct and the payloads of an enum.
+fn ir_type_contains_cell_backed_value(
+    ty: &ir::IrType,
+    resource_policies: &crate::metadata_layout::ResourcePolicies,
+    type_layouts: &MetadataTypeLayouts,
+    visiting: &mut Vec<String>,
+) -> bool {
+    let contains = |inner: &ir::IrType, visiting: &mut Vec<String>| {
+        ir_type_contains_cell_backed_value(inner, resource_policies, type_layouts, visiting)
+    };
     match ty {
-        ir::IrType::Bounded(collection) => ir_type_contains_cell_backed_value(&collection.element_type, resource_policies),
-        ir::IrType::Vector(Some(element)) => ir_type_contains_cell_backed_value(element, resource_policies),
-        ir::IrType::Array(inner, _) => ir_type_contains_cell_backed_value(inner, resource_policies),
-        ir::IrType::Tuple(items) => items.iter().any(|item| ir_type_contains_cell_backed_value(item, resource_policies)),
-        ir::IrType::Named(name) => resource_policies.contains_key(name),
+        ir::IrType::Bounded(collection) => contains(&collection.element_type, visiting),
+        ir::IrType::Vector(Some(element)) => contains(element, visiting),
+        ir::IrType::Array(inner, _) => contains(inner, visiting),
+        ir::IrType::Tuple(items) => items.iter().any(|item| contains(item, visiting)),
+        ir::IrType::Named(name) => {
+            if resource_policies.contains_key(name) {
+                return true;
+            }
+            if visiting.iter().any(|seen| seen == name) {
+                return false;
+            }
+            visiting.push(name.clone());
+            let held = type_layouts.fields.get(name).is_some_and(|fields| fields.values().any(|field| contains(&field.ty, visiting)));
+            visiting.pop();
+            held
+        }
         ir::IrType::Ref(_) | ir::IrType::MutRef(_) => false,
         _ => false,
     }
@@ -427,10 +450,15 @@ fn collect_ir_type_cell_backed_value_type_names(
 pub(super) fn ir_type_is_cell_backed_collection(
     ty: &ir::IrType,
     resource_policies: &crate::metadata_layout::ResourcePolicies,
+    type_layouts: &MetadataTypeLayouts,
 ) -> bool {
     match ty {
-        ir::IrType::Vector(Some(element)) => ir_type_contains_cell_backed_value(element, resource_policies),
-        ir::IrType::Ref(inner) | ir::IrType::MutRef(inner) => ir_type_is_cell_backed_collection(inner, resource_policies),
+        ir::IrType::Vector(Some(element)) => {
+            ir_type_contains_cell_backed_value(element, resource_policies, type_layouts, &mut Vec::new())
+        }
+        ir::IrType::Ref(inner) | ir::IrType::MutRef(inner) => {
+            ir_type_is_cell_backed_collection(inner, resource_policies, type_layouts)
+        }
         _ => false,
     }
 }

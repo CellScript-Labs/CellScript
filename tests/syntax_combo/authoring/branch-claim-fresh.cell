@@ -6,9 +6,10 @@ pub action redeem(input voucher: Voucher, witness recipient: Address, witness cl
     if claimed {
         std::receipt::claim(voucher, token, recipient) { amount, }
     } else {
+        let issued = voucher.amount + 2;
         consume voucher;
         fresh token {
-            data { amount = 9, };
+            data { amount = issued, };
             identity = none;
             lock = exact(recipient);
         }

@@ -2249,7 +2249,7 @@ pub resource Token has store {
     owner: Address,
 }
 
-pub resource VestingGrant has store {
+pub resource VestingGrant has store, consume {
     state: u8,
     beneficiary: Address,
     total_amount: u64,
@@ -2423,7 +2423,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-pub resource Token has store {
+pub resource Token has store, consume {
     amount: u64,
 }
 
@@ -2650,16 +2650,22 @@ pub action batch_mint(witness owner: Address) -> Vec<NFT> {
     assert!(!json_output.status.success(), "unexpected success: {}", String::from_utf8_lossy(&json_output.stdout));
     let stdout: serde_json::Value = serde_json::from_slice(&json_output.stdout).unwrap();
     assert_eq!(stdout["status"], "failed");
-    assert_eq!(stdout["diagnostic_count"], 1);
+    // The return type, the `push` of the Cell-backed value, and the `return`
+    // of the unusable `Vec` each report.
+    assert_eq!(stdout["diagnostic_count"], 3);
     let diagnostics = stdout["diagnostics"].as_array().expect("diagnostics array");
+    let message = |diagnostic: &serde_json::Value| diagnostic["message"].as_str().unwrap_or_default().to_string();
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic["message"].as_str().is_some_and(|message| {
-                message.contains("type 'Vec<NFT>' cannot store a cell-backed resource")
-                    && message.contains("use a source-aware BoundedCellSet<T, N> with explicit ownership")
-            })
+            message(diagnostic).contains("type 'Vec<NFT>' cannot store a cell-backed resource")
+                && message(diagnostic).contains("use a source-aware BoundedCellSet<T, N> with explicit ownership")
         }),
         "unexpected diagnostics: {}",
+        stdout
+    );
+    assert!(
+        diagnostics.iter().any(|diagnostic| message(diagnostic).contains("Vec.push cannot store a Cell-backed value of type NFT")),
+        "the push must be rejected as well: {}",
         stdout
     );
 }
@@ -3195,7 +3201,7 @@ pub resource Token has store {
     amount: u64,
 }
 
-pub resource VestingReceipt has store {
+pub resource VestingReceipt has store, consume, burn {
     amount: u64,
     beneficiary: Address,
     cliff_timepoint: u64,
@@ -3272,7 +3278,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-pub resource Token has store {
+pub resource Token has store, consume, burn {
     symbol: [u8; 8],
     amount: u64,
 }
@@ -3350,7 +3356,13 @@ fn cellc_check_reports_amm_pool_without_runtime_blockers() {
     let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let amm_source = std::fs::read_to_string(manifest_dir.join("examples").join("amm_pool.cell"))
         .unwrap()
-        .replace("use cellscript::fungible_token::Token;", "resource Token has store {\n    symbol: [u8; 8],\n    amount: u64,\n}");
+        .replace(
+            "use cellscript::fungible_token::Token;",
+            // The pool consumes the tokens it pools and seeds its reserves
+            // without a Token successor, so the local stand-in for the library
+            // resource carries the capabilities those actions need.
+            "resource Token has store, consume, burn {\n    symbol: [u8; 8],\n    amount: u64,\n}",
+        );
 
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(
@@ -4511,13 +4523,13 @@ fn cellc_scheduler_plan_checks_resolved_transaction_instances() {
         &file,
         r#"
 module schedule;
-pub resource Pool has store, read_ref, consume, create { amount: u64, }
-pub resource Token has store, consume { amount: u64, }
-pub action spend(input pool: Pool) { consume pool; }
+pub resource Pool has create, store, read_ref, consume, burn { amount: u64, }
+pub resource Token has store, consume, burn { amount: u64, }
+pub action spend(input pool: Pool) { destroy_singleton_type(pool); }
 pub action read_pool(read pool: Pool) { require pool.amount > 0; }
-pub action pay(input token: Token) { consume token; }
+pub action pay(input token: Token) { destroy_singleton_type(token); }
 #[scheduler_hint(parallel)]
-pub action hinted(input pool: Pool) { consume pool; }
+pub action hinted(input pool: Pool) { destroy_singleton_type(pool); }
 #[scheduler_hint(sequential)]
 pub action barrier() { require true; }
 "#,

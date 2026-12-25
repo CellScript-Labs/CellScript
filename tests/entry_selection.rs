@@ -95,27 +95,44 @@ fn assert_default_selection(source: &str, kind: &str, name: &str, expected: Opti
 }
 
 #[test]
-fn an_entry_called_as_an_ordinary_action_uses_the_ordinary_wide_parameter_path() {
+fn an_action_called_as_an_ordinary_action_uses_the_ordinary_wide_parameter_path() {
+    // An action cannot call itself: direct recursion has no static depth
+    // bound, and the checker refuses it. Another action reaches the same
+    // body through the ordinary call path.
     let source = r#"
 module called_wide_entry;
-pub action main(witness left: u128, witness right: u128, witness expected: u128, witness direct: bool) -> u64 {
-    if !direct { return main(left, right, expected, true); }
+pub action callee(witness left: u128, witness right: u128, witness expected: u128, witness direct: bool) -> u64 {
     require left + right == expected;
     return 0;
+}
+pub action main(witness left: u128, witness right: u128, witness expected: u128, witness direct: bool) -> u64 {
+    return callee(left, right, expected, direct);
 }
 "#;
     let asm = compile(source, options("riscv64-asm")).unwrap();
     let body = std::str::from_utf8(&asm.artifact_bytes).unwrap().split_once("\nmain:\n").unwrap().1;
-    assert!(body.contains("call main\n"));
-    assert!(body.contains("ld t2, 0(t5)") && body.contains("ld t3, 8(t5)"), "ordinary callers provide exactly 16 bytes");
-    assert!(!body.contains("ld t6, 16(t5)"), "ordinary calls cannot use the wrapper's following word");
+    assert!(body.contains("call callee\n"));
+    // Each parameter is read from a slot of main's own frame and passed in
+    // registers. Nothing is read through the entry wrapper's parameter
+    // pointer, so no following word can be mistaken for a parameter.
+    for parameter in
+        ["left pointer=a0 length=a1", "right pointer=a2 length=a3", "expected pointer=a4 length=a5", "scalar direct -> a6"]
+    {
+        assert!(
+            body.contains(&format!("# cellscript abi: call callee fixed-byte param {parameter}"))
+                || body.contains(&format!("# cellscript abi: call callee {parameter}")),
+            "{parameter}"
+        );
+    }
+    assert!(!body.contains("(t5)"), "an ordinary call does not read through the entry wrapper's parameter pointer: {body}");
     let elf = compile(source, options("riscv64-elf")).unwrap();
     assert_contract(&elf, "action", "main");
     let left = (1 << 90) + 3;
     for (direct, expected, exit_code) in [(true, left + 2, 0), (false, left + 2, 0), (false, left + 3, 5)] {
         let arguments =
             [EntryWitnessArg::U128(left), EntryWitnessArg::U128(2), EntryWitnessArg::U128(expected), EntryWitnessArg::Bool(direct)];
-        let payload = elf.metadata.actions[0].entry_witness_args(&arguments).unwrap();
+        let entry = elf.metadata.actions.iter().find(|action| action.name == "main").unwrap();
+        let payload = entry.entry_witness_args(&arguments).unwrap();
         let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
         fixture.witnesses = vec![packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build().as_bytes()];
         let executed = ckb_script_runner::execute_cellscript_script(&elf.artifact_bytes, &fixture);

@@ -3,18 +3,38 @@ use cellscript::schema_acknowledgement::{
 };
 use cellscript::{compile_with_executable_surface_policy, CellScriptEdition, CompileOptions, CompileResult, ExecutableSurfacePolicy};
 
+fn options() -> CompileOptions {
+    CompileOptions {
+        edition: CellScriptEdition::Edition2027,
+        target: Some("riscv64-elf".to_string()),
+        target_profile: Some("ckb".to_string()),
+        ..CompileOptions::default()
+    }
+}
+
 fn compile(source: &str) -> CompileResult {
-    compile_with_executable_surface_policy(
-        source,
-        CompileOptions {
-            edition: CellScriptEdition::Edition2027,
-            target: Some("riscv64-elf".to_string()),
-            target_profile: Some("ckb".to_string()),
-            ..CompileOptions::default()
-        },
-        ExecutableSurfacePolicy::DenyFailClosed,
-    )
-    .unwrap_or_else(|error| panic!("schema fixture must compile: {error}\n{source}"))
+    compile_with_executable_surface_policy(source, options(), ExecutableSurfacePolicy::DenyFailClosed)
+        .unwrap_or_else(|error| panic!("schema fixture must compile: {error}\n{source}"))
+}
+
+/// A reviewed reset assigns a literal. A literal names no value of the
+/// consumed Input, so it is never certified as checked conservation and a
+/// fail-closed production build stops before codegen; the artifact itself
+/// still compiles, with that one claim left `runtime-required`.
+fn compile_reset(source: &str) -> CompileResult {
+    compile_with_executable_surface_policy(source, options(), ExecutableSurfacePolicy::AllowFailClosed)
+        .unwrap_or_else(|error| panic!("reset fixture must compile: {error}\n{source}"))
+}
+
+/// Status of the `feature` claim of the one action of `compiled`.
+fn claim_status(compiled: &CompileResult, feature: &str) -> String {
+    compiled.metadata.actions[0]
+        .verifier_obligations
+        .iter()
+        .find(|obligation| obligation.feature == feature)
+        .unwrap_or_else(|| panic!("the action must carry {feature}"))
+        .status
+        .clone()
 }
 
 fn selector() -> SchemaRelationSelector {
@@ -79,7 +99,11 @@ fn added_field_must_be_explicit_before_acknowledgement() {
 #[test]
 fn explicit_reset_produces_a_bound_receipt_and_stale_changes_reject() {
     let old = compile(OLD);
-    let candidate = compile(ADDED_RESET);
+    let candidate = compile_reset(ADDED_RESET);
+    // The preserved relation is certified; the literal reset of the added
+    // field is a reviewed assignment, not a conservation proof.
+    assert_eq!(claim_status(&old, "resource-conservation:Token"), "checked-runtime");
+    assert_eq!(claim_status(&candidate, "resource-conservation:Token"), "runtime-required");
     let plan = build_schema_change_plan(&old, &candidate, selector()).unwrap();
     assert!(plan.blockers.is_empty());
     let added = plan.field_changes.iter().find(|change| change.field == "approval_nonce").unwrap();
@@ -99,7 +123,10 @@ fn explicit_reset_produces_a_bound_receipt_and_stale_changes_reject() {
     receipt_json["unbound_extension"] = serde_json::json!(true);
     assert!(serde_json::from_value::<cellscript::schema_acknowledgement::SchemaAcknowledgementReceipt>(receipt_json).is_err());
 
-    let changed = compile(&ADDED_RESET.replace("approval_nonce = 0", "approval_nonce = token.approval_nonce + 1"));
+    // An increment of the consumed Input's field is a checked update.
+    let incremented = ADDED_RESET.replace("approval_nonce = 0", "approval_nonce = token.approval_nonce + 1");
+    assert_eq!(claim_status(&compile(&incremented), "resource-conservation:Token"), "checked-runtime");
+    let changed = compile(&incremented);
     let changed_plan = build_schema_change_plan(&old, &changed, selector()).unwrap();
     let error = verify_schema_acknowledgement(&changed_plan, &receipt).unwrap_err().to_string();
     assert!(error.contains("stale"), "{error}");
@@ -108,8 +135,8 @@ fn explicit_reset_produces_a_bound_receipt_and_stale_changes_reject() {
 #[test]
 fn formatting_changes_do_not_change_the_plan_identity() {
     let old = compile(OLD);
-    let candidate = compile(ADDED_RESET);
-    let reformatted = compile(&cellscript::fmt::format_default(&candidate.ast).unwrap());
+    let candidate = compile_reset(ADDED_RESET);
+    let reformatted = compile_reset(&cellscript::fmt::format_default(&candidate.ast).unwrap());
     let first = build_schema_change_plan(&old, &candidate, selector()).unwrap();
     let second = build_schema_change_plan(&old, &reformatted, selector()).unwrap();
     assert_eq!(first.plan_hash, second.plan_hash);
