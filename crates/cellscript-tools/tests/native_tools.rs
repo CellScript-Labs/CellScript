@@ -1,16 +1,11 @@
+use ring::signature::{Ed25519KeyPair, KeyPair};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const RECEIPT_SCHEMA: &str = "cellscript-fiber-execution-receipt-v1";
-const RECEIPT_TRUST_ROOT: [u8; 32] = [
-    0xe0, 0x18, 0xa9, 0x8f, 0x10, 0x94, 0xa7, 0x6e, 0xb8, 0xe1, 0x12, 0x9a, 0x0f, 0x96, 0x1a, 0xcb, 0xb7, 0x9e, 0x77, 0x2e, 0x88,
-    0x8b, 0x6f, 0x71, 0xa6, 0x53, 0xdf, 0x50, 0x7b, 0xb9, 0x7f, 0x99,
-];
-const FIXTURE_OPERATOR_PKCS8: &[u8] = &[
-    0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20, 0x23, 0x6d, 0xd9, 0x95, 0xea,
-    0x62, 0xdc, 0xc8, 0x76, 0x0c, 0x3b, 0x0f, 0x02, 0xb5, 0x07, 0x62, 0x34, 0xf1, 0xe0, 0x78, 0x56, 0x27, 0x74, 0x43, 0x0d, 0x8c,
-    0xce, 0x76, 0x98, 0x68, 0x49, 0x48,
-];
+const TRUST_ROOT_ENV: &str = "CELLSCRIPT_FIBER_RECEIPT_TRUST_ROOT";
 const FIBER_SUITES: &[&str] = &[
     "open-use-close-a-channel",
     "3-nodes-transfer",
@@ -29,20 +24,19 @@ const FIBER_SUITES: &[&str] = &[
     "cross-chain-hub",
     "cross-chain-hub-separate",
 ];
-use std::process::{Command, Output};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().expect("CellScript repository root must exist")
 }
 
+fn command(root: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cellscript-tools"));
+    command.arg("--root").arg(root).args(args).current_dir(root).env_remove(TRUST_ROOT_ENV);
+    command
+}
+
 fn run(root: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_cellscript-tools"))
-        .args(["--root", root.to_str().expect("UTF-8 repository path")])
-        .args(args)
-        .current_dir(root)
-        .output()
-        .expect("cellscript-tools must run")
+    command(root, args).output().expect("cellscript-tools must run")
 }
 
 struct TestDir(PathBuf);
@@ -76,7 +70,7 @@ fn hex32(byte: u8) -> String {
     format!("0x{}", format!("{byte:02x}").repeat(32))
 }
 
-fn write_operator_evidence(root: &Path) {
+fn write_operator_evidence(root: &Path) -> String {
     let tx_hash = hex32(0x11);
     write_json(
         root,
@@ -153,14 +147,15 @@ fn write_operator_evidence(root: &Path) {
             "settle_fiber_candidate": {"commit": {"tx_hash": tx_hash}},
         }),
     );
-    // Sign genuine fixture receipts with the checked-in test-chain operator
-    // key; the profile's verification root rejects aggregate pass claims
-    // without them.
-    let pair = ring::signature::Ed25519KeyPair::from_pkcs8_maybe_unchecked(FIXTURE_OPERATOR_PKCS8).expect("fixture key");
-    let trust_root: [u8; 32] = RECEIPT_TRUST_ROOT;
+    // The CLI rejects the public unit-test key. Only the verifier subprocess
+    // receives this run's public key. The private key stays in memory here.
+    let key = Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new()).expect("temporary operator key");
+    let pair = Ed25519KeyPair::from_pkcs8(key.as_ref()).expect("operator key pair");
+    let trust_root = pair.public_key().as_ref();
     let sign = |suite: &str, execution: &mut serde_json::Value| {
         let mut unsigned = execution.clone();
         unsigned.as_object_mut().unwrap().remove("receipt");
+        unsigned.sort_all_objects();
         let message = format!("{RECEIPT_SCHEMA}:{suite}:{}", serde_json::to_string(&unsigned).expect("stable execution JSON"));
         let signature = pair.sign(message.as_bytes());
         execution["receipt"] = serde_json::json!({
@@ -190,6 +185,7 @@ fn write_operator_evidence(root: &Path) {
             let suite = row["suite"].as_str().unwrap();
             let mut unsigned = row["execution"].clone();
             unsigned.as_object_mut().unwrap().remove("receipt");
+            unsigned.sort_all_objects();
             let message = format!("{RECEIPT_SCHEMA}:{suite}:{}", serde_json::to_string(&unsigned).expect("stable execution JSON"));
             let signature = hex::decode(row["execution"]["receipt"]["signature"].as_str().unwrap()).unwrap();
             verifier.verify(message.as_bytes(), &signature).expect("fixture receipt verifies");
@@ -209,6 +205,7 @@ fn write_operator_evidence(root: &Path) {
             },
         }),
     );
+    hex::encode(trust_root)
 }
 
 #[test]
@@ -232,11 +229,12 @@ fn fixture_generators_emit_complete_rust_reports() {
     let evidence = temp.0.join("evidence");
     let operator = temp.0.join("operator.json");
     let service = temp.0.join("service.json");
-    write_operator_evidence(&evidence);
-    let operator_output = run(
-        &root,
-        &["profile-operator-fixtures", "--evidence-root", evidence.to_str().unwrap(), "--output", operator.to_str().unwrap()],
-    );
+    let public_key = write_operator_evidence(&evidence);
+    let args = ["profile-operator-fixtures", "--evidence-root", evidence.to_str().unwrap(), "--output", operator.to_str().unwrap()];
+    let untrusted = run(&root, &args);
+    assert_eq!(untrusted.status.code(), Some(1), "an unconfigured operator must fail verification");
+    let generate = || command(&root, &args).env(TRUST_ROOT_ENV, &public_key).output().expect("operator generator must run");
+    let operator_output = generate();
     assert!(
         operator_output.status.success(),
         "operator generator failed: stdout={} stderr={}",
@@ -269,13 +267,15 @@ fn fixture_generators_emit_complete_rust_reports() {
             report["workflows"][1] = report["workflows"][0].clone();
             report
         },
+        {
+            let mut report = valid.clone();
+            report["workflows"][0]["execution"]["duration_seconds"] = serde_json::json!(3.0);
+            report
+        },
     ] {
         fs::write(&fiber_path, serde_json::to_vec(&malformed).unwrap()).unwrap();
-        let rejected = run(
-            &root,
-            &["profile-operator-fixtures", "--evidence-root", evidence.to_str().unwrap(), "--output", operator.to_str().unwrap()],
-        );
-        assert!(!rejected.status.success(), "incomplete Fiber evidence reached aggregate success: {malformed}");
+        let rejected = generate();
+        assert_eq!(rejected.status.code(), Some(1), "invalid Fiber evidence reached aggregate success: {malformed}");
     }
 }
 
