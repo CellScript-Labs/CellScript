@@ -565,8 +565,27 @@ alias-to-node edges, feature/test modes, and named CKB environments. Local
 projects should commit it to version control: the lockfile is reviewed build
 input, not a local cache, and normal build/check/test commands do not silently
 repin it. Locks from versions 1 through 4 require an explicit `cellc lock`, or
-an upgrade plan followed by explicit apply. Dependency aliases can differ from
-declared package names:
+an upgrade plan followed by explicit apply.
+
+A package source hash frames every file path and content with its length under
+the domain tag `cellscript-package-source-hash-v2`, so one file's content can
+never be read as another file's entry. Older versions of `Cell.lock` use an
+unframed digest. A matching legacy digest cannot establish which files were
+originally pinned. Locked and frozen commands reject it and leave the lock
+untouched. Verify the sources against a trusted copy before migrating.
+
+```bash
+cellc lock .
+cellc check --locked --offline
+```
+
+Review the new `Cell.lock` before committing it with the sources. Check the
+dependency selections, compiler release and source digests. Node identities
+exclude the source hash, so a digest change alone leaves them intact. For
+intentional dependency updates, review `cellc update-plan` before running
+`cellc update --apply-plan`.
+
+Dependency aliases can differ from declared package names:
 
 ```toml
 [dependencies.math]

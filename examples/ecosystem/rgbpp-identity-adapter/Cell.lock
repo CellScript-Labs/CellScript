@@ -6,7 +6,7 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "rgbpp-identity-adapter"
 version = "0.1.0"
-source_hash = "053ed991d1e9cabf599466bf10629b69ea948f97691c90b915451c88d2e52b63"
+source_hash = "cff82a431f6d72a439b611c3f91cf8aa22b2a9f463dcf9fa6f9831af4b31d10e"
 compiler_requirement = ">=0.40.0-alpha.1"
 resolver_compiler_version = "0.40.0-alpha.1"
 

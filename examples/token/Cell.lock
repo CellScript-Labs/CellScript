@@ -6,7 +6,7 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "token"
 version = "0.1.0"
-source_hash = "1220060c4262826c50e2eb4a9d99850cde62adcfb8b9113af1ef55315b4288c2"
+source_hash = "30fec4274f5e281b94810c11221ec9c66ec8116faae1ab5a1efef83c04022388"
 compiler_requirement = ">=0.40.0-alpha.1"
 resolver_compiler_version = "0.40.0-alpha.1"
 

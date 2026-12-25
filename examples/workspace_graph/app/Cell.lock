@@ -6,7 +6,7 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "app"
 version = "1.0.0"
-source_hash = "82cbc3fb2e9aaa7c5d46a84bc6274f05181570341963d21a95d2e359cd20193a"
+source_hash = "e2496dc63ba93d58597a75f38e64a7abfdd7b57bf4f2fc194934b4b0cb8aa7d1"
 compiler_requirement = ">=0.40.0-alpha.1"
 resolver_compiler_version = "0.40.0-alpha.1"
 
@@ -20,7 +20,7 @@ right = "right@1.0.0|path:../right|compiler=3e3d302e34302e302d616c7068612e31|env
 [dependencies."left@1.0.0|path:../left|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default"]
 name = "left"
 version = "1.0.0"
-source_hash = "04ea00fb2f369ffa774a0dd57e354cd88be093da09938bea088b54d709f94da7"
+source_hash = "c9d50afe6edbff0f976551e7a85acf8a743ae77f49b347c17caa34aa3cfd2bcc"
 manifest_digest = "sha256:4df6419d696481b107d5e36e7f2d8efa02aea504e9a087084ffba0bd74a6ffc1"
 compiler_requirement = ">=0.40.0-alpha.1"
 resolver_compiler_version = "0.40.0-alpha.1"
@@ -34,7 +34,7 @@ shared = "shared@1.0.0|path:../shared|compiler=3e3d302e34302e302d616c7068612e31|
 [dependencies."right@1.0.0|path:../right|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default"]
 name = "right"
 version = "1.0.0"
-source_hash = "6402ed1e610b4c4bcd168adbe88ea8a18f7a7fd7482f4293f36d396dc328b9ec"
+source_hash = "1a7f6d01e29400d46ac2bab77a7d8badfc1943942ed1891d09f9b34d7cda162e"
 manifest_digest = "sha256:bd5c3e6cd459675b6fcfac5032271555eff9a8db18435db5764bca20b70a0f88"
 compiler_requirement = ">=0.40.0-alpha.1"
 resolver_compiler_version = "0.40.0-alpha.1"
@@ -48,7 +48,7 @@ shared = "shared@1.0.0|path:../shared|compiler=3e3d302e34302e302d616c7068612e31|
 [dependencies."shared@1.0.0|path:../shared|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default"]
 name = "shared"
 version = "1.0.0"
-source_hash = "bdfccabe7e133119cf66f658e81b0f5769d9a045df46cf87e270551d5abf9cc1"
+source_hash = "fabce4987294876cd5185acb9061018b720b92562a2240458877b18976c04504"
 manifest_digest = "sha256:7dedc63096e4e6a740e0ad9dc1884dbd10ae632f402d3316b278acbde5642beb"
 compiler_requirement = ">=0.40.0-alpha.1"
 resolver_compiler_version = "0.40.0-alpha.1"

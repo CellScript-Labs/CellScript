@@ -6,7 +6,7 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "agoraseal-vote"
 version = "0.1.0"
-source_hash = "d281a4656d056c40855db9447457ac6c6d2ee445ad448167f923331ffc07041b"
+source_hash = "56cd711b62d80891d4646dd2c9dbabff5576810bf8d73e510e6ad6ab5316a16a"
 compiler_requirement = ">=0.40.0-alpha.1"
 resolver_compiler_version = "0.40.0-alpha.1"
 

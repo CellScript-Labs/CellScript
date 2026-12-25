@@ -1,6 +1,7 @@
 use crate::artifact::{validate_declarations, ArtifactDeclaration};
 use crate::edition::{CellScriptEdition, CURRENT_EDITION};
 use crate::error::{CompileError, Result};
+use camino::{Utf8Path, Utf8PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
@@ -66,6 +67,7 @@ fn write_state_through_temporary(path: &Path, temporary: &Path, mut file: std::f
 /// Replaces `path` with `content` as one step through the named `temporary`.
 /// The temporary must be free: a file that already holds its name is never
 /// written through or removed, and the call fails.
+#[cfg(feature = "cli")]
 pub(crate) fn replace_file_through_temporary(path: &Path, temporary: &Path, content: &[u8]) -> Result<()> {
     let Some(file) = create_exclusive_temporary(temporary)? else {
         return Err(CompileError::without_span(format!(
@@ -983,6 +985,72 @@ pub fn validate_package_path_selection(manifest: &PackageManifest) -> Result<()>
     Ok(())
 }
 
+/// Prepares the directory an output file is written into.
+///
+/// A directory that resolves elsewhere than its path states is reached
+/// through a symbolic link. In a package the user did not write, `build` or
+/// `docs` linking out of it would direct the write outside it.
+pub(crate) fn prepare_output_directory(parent: &Utf8Path, output: &Utf8Path) -> Result<()> {
+    // A bare output name has its directory in the working directory.
+    let parent: &Utf8Path = if parent.as_str().is_empty() { Utf8Path::new(".") } else { parent };
+    let io_error = |what: String, error: std::io::Error| {
+        CompileError::new(format!("{what}: {error}"), crate::error::Span::default())
+            .with_category(crate::error::CompileErrorCategory::Io)
+            .with_file(output.to_owned())
+            .with_source(error)
+    };
+    // Check each existing component before creating anything. Canonicalizing
+    // after create_dir_all would already have created directories through a link.
+    let mut prefix = Utf8PathBuf::new();
+    for component in parent.components() {
+        prefix.push(component.as_str());
+        match std::fs::symlink_metadata(&prefix) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(CompileError::new(
+                    format!("output directory '{parent}' is reached through a symbolic link at '{prefix}'"),
+                    crate::error::Span::default(),
+                )
+                .with_code(crate::error::DiagnosticCode::E2604)
+                .with_file(output.to_owned()));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(io_error(format!("failed to inspect output directory '{prefix}'"), error)),
+        }
+    }
+    std::fs::create_dir_all(parent).map_err(|error| io_error(format!("failed to create output directory '{parent}'"), error))?;
+    Ok(())
+}
+
+/// Refuses an output whose name a symbolic link already holds: writing
+/// through it would overwrite the link's target.
+pub(crate) fn refuse_symlinked_output(output: &Utf8Path) -> Result<()> {
+    let refusal = || {
+        CompileError::new(
+            format!("output '{output}' is a symbolic link: writing through it would overwrite its target"),
+            crate::error::Span::default(),
+        )
+        .with_code(crate::error::DiagnosticCode::E2604)
+        .with_file(output.to_owned())
+    };
+    match std::fs::symlink_metadata(output) {
+        Ok(metadata) if metadata.file_type().is_symlink() => Err(refusal()),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(CompileError::new(format!("failed to inspect output '{output}': {error}"), crate::error::Span::default())
+            .with_category(crate::error::CompileErrorCategory::Io)
+            .with_file(output.to_owned())
+            .with_source(error)),
+    }
+}
+
+/// Replace the leaf atomically so a hard link cannot redirect a write to an
+/// existing file's contents. Use the same exclusive temporary as package state.
+pub(crate) fn write_output(path: &Utf8Path, bytes: &[u8]) -> Result<()> {
+    replace_package_state(path.as_std_path(), bytes)
+        .map_err(|error| error.with_category(crate::error::CompileErrorCategory::Io).with_file(path.to_owned()))
+}
+
 pub(crate) fn validate_package_relative_path(value: &str, label: &str) -> Result<()> {
     let path = Path::new(value);
     if value.is_empty()
@@ -996,6 +1064,75 @@ pub(crate) fn validate_package_relative_path(value: &str, label: &str) -> Result
         .with_code(crate::error::DiagnosticCode::E2604));
     }
     Ok(())
+}
+
+/// A host that runs the compiler on sources it did not write (the MCP
+/// server under `CELLSCRIPT_MCP_ROOT`) names the directory this run reads
+/// packages from.
+pub const SOURCE_ROOT_VARIABLE: &str = "CELLSCRIPT_SOURCE_ROOT";
+
+/// The directory this run reads packages from, once symlinks are followed;
+/// `None` when no host confined it.
+#[cfg(not(feature = "wasm"))]
+pub(crate) fn source_root() -> Option<Result<PathBuf>> {
+    let stated = PathBuf::from(std::env::var_os(SOURCE_ROOT_VARIABLE)?);
+    Some(canonical_path(&stated).map_err(|error| {
+        CompileError::without_span(format!("{} '{}' is not a directory: {error}", SOURCE_ROOT_VARIABLE, stated.display()))
+    }))
+}
+
+#[cfg(feature = "wasm")]
+pub(crate) fn source_root() -> Option<Result<PathBuf>> {
+    None
+}
+
+/// `candidate` lies inside the source root, when a host confined this run
+/// to one; unconfined, nothing is asked of it. It is compared as it
+/// resolves: a `.` or a relative name is where it lands, once symlinks are
+/// followed. A path that does not exist is left to whoever reads it.
+pub(crate) fn confine_to_source_root(candidate: &Path, what: &str) -> Result<()> {
+    let Some(root) = source_root() else {
+        return Ok(());
+    };
+    let root = root?;
+    match std::fs::canonicalize(candidate) {
+        Ok(resolved) => confine_within(&root, &resolved, what),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(CompileError::without_span(format!("failed to resolve {what} '{}': {error}", candidate.display()))),
+    }
+}
+
+fn confine_within(root: &Path, candidate: &Path, what: &str) -> Result<()> {
+    if candidate.starts_with(root) {
+        return Ok(());
+    }
+    Err(CompileError::without_span(format!(
+        "{what} '{}' is outside the source root '{}': this compiler run reads no package outside that directory",
+        candidate.display(),
+        root.display()
+    ))
+    .with_code(crate::error::DiagnosticCode::E2604))
+}
+
+/// A confined run takes no dependency from a repository on this machine: a
+/// bare path or a `file://` URL names a directory, this root's equal or
+/// another. Only the remote transports are admitted.
+pub(crate) fn refuse_local_git_source(url: &str) -> Result<()> {
+    let Some(root) = source_root() else {
+        return Ok(());
+    };
+    root?;
+    if names_remote_repository(url) {
+        return Ok(());
+    }
+    Err(CompileError::without_span(format!(
+        "git dependency '{url}' names a repository on this machine: a compiler run confined to a source root takes git dependencies from 'https://' or 'ssh://' only"
+    ))
+    .with_code(crate::error::DiagnosticCode::E2604))
+}
+
+fn names_remote_repository(url: &str) -> bool {
+    ["https://", "ssh://"].iter().any(|scheme| url.starts_with(scheme))
 }
 
 pub fn validate_package_compiler_requirement(package: &PackageInfo) -> Result<()> {

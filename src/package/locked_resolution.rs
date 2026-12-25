@@ -219,6 +219,9 @@ impl PackageManager {
         }
         let source_hash = registry::compute_source_hash(&package_path)?;
         if locked.source_hash.as_deref() != Some(source_hash.as_str()) {
+            if registry::lock_records_unframed_source_hash(locked.source_hash.as_deref(), &package_path) {
+                return Err(registry::unframed_lock_refusal(&format!("dependency '{node_id}'")));
+            }
             return Err(CompileError::without_span(format!(
                 "locked dependency '{}' source hash mismatch: expected '{}', got '{}'",
                 node_id,

@@ -837,6 +837,38 @@ version = "0.1.0"
     assert_eq!(manager.get_source_paths(), vec![root.join("deps/math/src").canonicalize().unwrap()]);
 }
 
+/// [MED-22] A run confined to a source root reads no package outside it:
+/// a path dependency, a package root, a workspace root, or a repository on
+/// this machine.
+#[test]
+fn a_source_root_confines_what_a_run_reads() {
+    let temp = tempdir().unwrap();
+    let root = temp.path().join("root");
+    std::fs::create_dir_all(root.join("lib")).unwrap();
+    std::fs::create_dir_all(temp.path().join("root-sibling")).unwrap();
+    let canonical = |path: &Path| std::fs::canonicalize(path).unwrap();
+    let root = canonical(&root);
+
+    assert!(confine_within(&root, &canonical(&root.join("lib")), "path dependency").is_ok());
+    let sibling = canonical(&temp.path().join("root-sibling"));
+    let error = confine_within(&root, &sibling, "path dependency 'x' at '../root-sibling'").unwrap_err().to_string();
+    assert!(error.contains("path dependency 'x' at '../root-sibling' '/") && error.contains("is outside the source root"), "{error}");
+
+    // A name that merely shares the root's prefix is another directory.
+    assert!(confine_within(&root, &root.with_file_name("root-sibling"), "workspace root").is_err());
+
+    for remote in ["https://example.com/demo.git", "ssh://git@example.com/demo.git"] {
+        assert!(names_remote_repository(remote), "{remote}");
+    }
+    for local in ["/srv/repos/demo", "../demo", "file:///srv/repos/demo", "git@example.com:demo.git"] {
+        assert!(!names_remote_repository(local), "{local}");
+    }
+
+    // Unconfined, nothing is asked of a local repository or a package root.
+    assert!(refuse_local_git_source("/srv/repos/demo").is_ok());
+    assert!(confine_to_source_root(&sibling, "package root").is_ok());
+}
+
 #[test]
 fn package_manager_allows_path_dependency_without_version() {
     let temp = tempdir().unwrap();
@@ -1050,6 +1082,51 @@ version = "^1.2.0"
     let mut manager = PackageManager::new(root);
     manager.resolve_locked_dependencies(&ResolutionOptions::default()).unwrap();
     std::fs::write(root.join("deps/math/src/lib.cell"), "module math;\n// changed\n").unwrap();
+    let mut manager = PackageManager::new(root);
+    let drift = manager.resolve_locked_dependencies(&ResolutionOptions::default()).unwrap_err();
+    assert!(drift.message.contains("source hash mismatch"), "{}", drift.message);
+}
+
+/// A lock written before source hashes were framed records the unframed
+/// digest of unchanged sources. It is refused with its migration, not as drift.
+#[test]
+fn a_lock_from_before_hash_framing_names_its_migration() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    write_path_package(root, "deps/math", "math", "1.2.3");
+    std::fs::write(
+        root.join("Cell.toml"),
+        r#"
+[package]
+cellscript_version = ">=0.40.0-alpha.1"
+edition = "2027"
+name = "app"
+version = "0.1.0"
+
+[dependencies.math]
+path = "deps/math"
+version = "^1.2.0"
+"#,
+    )
+    .unwrap();
+    write_test_lock(root, &ResolutionOptions::default());
+
+    let dependency = root.join("deps/math");
+    let unframed = registry::unframed_source_hash(&dependency).unwrap();
+    let framed = registry::compute_source_hash(&dependency).unwrap();
+    assert_ne!(unframed, framed, "framing changed the digest of unchanged sources");
+    let lock_path = root.join("Cell.lock");
+    let lock = std::fs::read_to_string(&lock_path).unwrap();
+    assert!(lock.contains(&framed), "a fresh lock pins the framed digest");
+    std::fs::write(&lock_path, lock.replace(&framed, &unframed)).unwrap();
+
+    let mut manager = PackageManager::new(root);
+    let refusal = manager.resolve_locked_dependencies(&ResolutionOptions::default()).unwrap_err();
+    assert!(refusal.message.contains("boundary-framed") && refusal.message.contains("cellc lock"), "{refusal}");
+    assert_eq!(refusal.code, Some(crate::error::DiagnosticCode::E2600));
+
+    // Sources that really changed are drift, whatever digest the lock records.
+    std::fs::write(dependency.join("src/lib.cell"), "module math;\n// changed\n").unwrap();
     let mut manager = PackageManager::new(root);
     let drift = manager.resolve_locked_dependencies(&ResolutionOptions::default()).unwrap_err();
     assert!(drift.message.contains("source hash mismatch"), "{}", drift.message);

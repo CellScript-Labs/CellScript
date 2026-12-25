@@ -6,7 +6,7 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "multisig"
 version = "0.1.0"
-source_hash = "2d55cb082b727a2daf1a468b6de2a31ee56792c8d6aacc866d94d1ea01cf262f"
+source_hash = "dd3b62d85dd31ca4442eb4f9c79a2cd41f1099cb6b9db52735acdba70c4c581b"
 compiler_requirement = ">=0.40.0-alpha.1"
 resolver_compiler_version = "0.40.0-alpha.1"
 

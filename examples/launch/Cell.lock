@@ -6,7 +6,7 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "launch"
 version = "0.1.0"
-source_hash = "1cbced2868838cf7e54c1e75a3f3dcb17a9bb3f8413fa0a6f19f31f6e74b1b6c"
+source_hash = "d4e479fb4dcefb5ae49e2e7716e3e41331d387e750d8d37d27f4d38d8bfa502f"
 compiler_requirement = ">=0.40.0-alpha.1"
 resolver_compiler_version = "0.40.0-alpha.1"
 
@@ -20,7 +20,7 @@ token = "token@0.1.0|path:../token|compiler=3e3d302e34302e302d616c7068612e31|env
 [dependencies."amm_pool@0.1.0|path:../amm_pool|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default"]
 name = "amm_pool"
 version = "0.1.0"
-source_hash = "d38e91bf7ae25919a9624c256fdac2bddf1eaca8231e1bcc436e1d2ad27344ff"
+source_hash = "c382b779eddedc646863f63f213199161f017c21f125a93306c1ce45e4d34e01"
 manifest_digest = "sha256:9d6bfe235b678c96b47769ae85b4037a62077fb0fa9b2e9b2f2982603ae6afc4"
 compiler_requirement = ">=0.40.0-alpha.1"
 resolver_compiler_version = "0.40.0-alpha.1"
@@ -34,7 +34,7 @@ token = "token@0.1.0|path:../token|compiler=3e3d302e34302e302d616c7068612e31|env
 [dependencies."token@0.1.0|path:../token|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default"]
 name = "token"
 version = "0.1.0"
-source_hash = "1220060c4262826c50e2eb4a9d99850cde62adcfb8b9113af1ef55315b4288c2"
+source_hash = "30fec4274f5e281b94810c11221ec9c66ec8116faae1ab5a1efef83c04022388"
 manifest_digest = "sha256:c54be0977fb582d6218757db967c6fadfe4c71e8d3d1c8c8672ac6cc680660a9"
 compiler_requirement = ">=0.40.0-alpha.1"
 resolver_compiler_version = "0.40.0-alpha.1"

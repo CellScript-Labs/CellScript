@@ -6,7 +6,7 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "spore-identity-adapter"
 version = "0.1.0"
-source_hash = "51e0ae4177f5418a0022d8e5347f4cb4d60270da80875d5fd034098887ebf9d1"
+source_hash = "070f1733e478d2423ed7c026bce6ecf4c86f2f8bbb61123eea5653ae709b1aac"
 compiler_requirement = ">=0.40.0-alpha.1"
 resolver_compiler_version = "0.40.0-alpha.1"
 

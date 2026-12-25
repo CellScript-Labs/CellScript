@@ -6,7 +6,7 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "language"
 version = "0.1.0"
-source_hash = "68faa951b955e1c7b395ad5aaff168271a5302369bcd4146663cbedfee182e8c"
+source_hash = "35f4dcef48008f66ed92a28c893448125e8a576b3d94dd1b1075fbc420de04d3"
 compiler_requirement = ">=0.40.0-alpha.1"
 resolver_compiler_version = "0.40.0-alpha.1"
 

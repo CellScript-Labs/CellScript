@@ -13,6 +13,9 @@ impl PackageManager {
         let package_path = canonical_path(&requested_path).map_err(|_| {
             CompileError::without_span(format!("Dependency '{}' not found at path '{}'", name, requested_path.display()))
         })?;
+        // A run confined to a source root reads no dependency outside it.
+        super::confine_to_source_root(&package_path, &format!("path dependency '{name}' at '{path}'"))?;
+
         let manifest_path = package_path.join("Cell.toml");
 
         if !manifest_path.exists() {
@@ -55,6 +58,7 @@ impl PackageManager {
         url: &str,
         detailed: &DetailedDependency,
     ) -> Result<(ResolvedPackage, PackageManifest)> {
+        super::refuse_local_git_source(url)?;
         registry::validate_cache_path_component(name, "git dependency name")?;
         let cache_dir = self.git_cache_dir()?;
         std::fs::create_dir_all(&cache_dir).map_err(|e| {

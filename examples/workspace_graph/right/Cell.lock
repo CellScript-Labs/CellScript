@@ -6,7 +6,7 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "right"
 version = "1.0.0"
-source_hash = "6402ed1e610b4c4bcd168adbe88ea8a18f7a7fd7482f4293f36d396dc328b9ec"
+source_hash = "1a7f6d01e29400d46ac2bab77a7d8badfc1943942ed1891d09f9b34d7cda162e"
 compiler_requirement = ">=0.40.0-alpha.1"
 resolver_compiler_version = "0.40.0-alpha.1"
 
@@ -19,7 +19,7 @@ shared = "shared@1.0.0|path:../shared|compiler=3e3d302e34302e302d616c7068612e31|
 [dependencies."shared@1.0.0|path:../shared|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default"]
 name = "shared"
 version = "1.0.0"
-source_hash = "bdfccabe7e133119cf66f658e81b0f5769d9a045df46cf87e270551d5abf9cc1"
+source_hash = "fabce4987294876cd5185acb9061018b720b92562a2240458877b18976c04504"
 manifest_digest = "sha256:7dedc63096e4e6a740e0ad9dc1884dbd10ae632f402d3316b278acbde5642beb"
 compiler_requirement = ">=0.40.0-alpha.1"
 resolver_compiler_version = "0.40.0-alpha.1"

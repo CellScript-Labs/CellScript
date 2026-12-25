@@ -6,7 +6,7 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "semantic-foundation-2027"
 version = "0.1.0"
-source_hash = "02c3161b7d8f8d0596e11e6410b76f57697d73563d655a8e9bc14e58821f20af"
+source_hash = "d40b4c8e4459a1e39e2bcb5b284b18b40c1bc60f90c35d06abdbe37814950225"
 compiler_requirement = ">=0.40.0-alpha.1"
 resolver_compiler_version = "0.40.0-alpha.1"
 
