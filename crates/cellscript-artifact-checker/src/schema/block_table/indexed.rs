@@ -72,6 +72,9 @@ impl Serialize for Rows<'_> {
             if let Some(layout) = self.layout {
                 layout.pack(&mut fields, block);
             }
+            // Keys in sorted order whatever order the enabled serde_json
+            // features give a map: the record's bytes do not depend on the build.
+            let fields = crate::checker::canonical_json_value(&Value::Object(fields));
             sequence.serialize_element(&fields)?;
         }
         sequence.end()

@@ -222,10 +222,10 @@ fn common_policy_calls_keep_a_bounded_retained_body_contract_after_rebinding() {
     use cellscript::artifact::{compile_artifact, ArtifactAction, ArtifactContext, ArtifactDeclaration, ArtifactDispatch};
     let source = r#"
 module common_calls;
-pub resource Token has consume { amount: u64, }
+pub resource Token has consume, burn { amount: u64, }
 pub fn checked(value: u64) -> u64 { return 7 / value; }
 pub action common() {  require checked(7) == 1; }
-pub action burn(input token: Token) {  consume token; }
+pub action burn(input token: Token) {  destroy_singleton_type(token); }
 "#;
     {
         let edition = cellscript::CURRENT_EDITION;

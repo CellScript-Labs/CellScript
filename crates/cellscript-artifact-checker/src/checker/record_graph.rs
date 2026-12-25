@@ -529,9 +529,16 @@ pub(super) fn validate_call_graph(
     for edge in record.edges.iter().filter(|edge| edge.kind == EdgeKind::Call) {
         let from = blocks[edge.from.as_str()].owner_entry.as_str();
         let to = blocks[edge.to.as_str()].owner_entry.as_str();
-        if from != to {
-            graph.entry(from).or_default().insert(to);
+        // A function that calls itself directly recurses: no static stack
+        // depth bounds it, so it is rejected instead of being left out of the
+        // call graph.
+        if from == to {
+            return Err(CheckerError::new(
+                CheckerRejectionCode::V2418RecursionPolicyInvalid,
+                format!("entry '{from}' calls itself directly"),
+            ));
         }
+        graph.entry(from).or_default().insert(to);
     }
     let mut depth_memo = BTreeMap::new();
     for root in entries.keys() {

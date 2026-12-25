@@ -6,6 +6,8 @@ const ELF64_SECTION_HEADER_SIZE: usize = 64;
 const EM_RISCV: u16 = 243;
 const ET_EXEC: u16 = 2;
 const PT_LOAD: u32 = 1;
+/// The page every PT_LOAD image is mapped in whole.
+const PAGE_SIZE: u64 = 4096;
 const PF_X: u32 = 1;
 const PF_R: u32 = 4;
 const SHF_ALLOC: u64 = 0x2;
@@ -253,20 +255,24 @@ pub fn parse_elf(bytes: &[u8], max_instructions: u64) -> Result<ParsedElf, ElfPa
         if segment.virtual_address.checked_add(segment.memory_size).is_none() {
             return Err(ElfParseError::new(ElfErrorKind::InvalidTable, "PT_LOAD virtual range overflows"));
         }
-        if segment.flags != PF_R | PF_X {
+        if segment.flags != PF_R | PF_X && segment.flags != PF_R {
             return Err(ElfParseError::new(
                 ElfErrorKind::ProhibitedLinkState,
-                "CellScript ELF PT_LOAD segments must be read/execute and never writable",
+                "CellScript ELF PT_LOAD segments must be read/execute or read-only, and never writable",
             ));
         }
         segments.push(segment);
     }
-    // The emitted profile has one immutable image. Multiple segments could
-    // overwrite the bytes selected below (including through page rounding).
-    if segments.len() != 1 {
-        return Err(ElfParseError::new(ElfErrorKind::InvalidTable, "checker requires one PT_LOAD image"));
+    // The emitted profile has at most two immutable images: the executable
+    // text and the read-only data. Another could overwrite the bytes selected
+    // below, including through page rounding.
+    if segments.len() > 2 || segments.iter().filter(|segment| segment.flags & PF_X != 0).count() != 1 {
+        return Err(ElfParseError::new(
+            ElfErrorKind::InvalidTable,
+            "checker requires one executable PT_LOAD image and at most one read-only data image",
+        ));
     }
-    if segments.is_empty() || !segments.iter().any(|segment| segment.flags & PF_X != 0 && segment_contains(segment, entry)) {
+    if !segments.iter().any(|segment| segment.flags & PF_X != 0 && segment_contains(segment, entry)) {
         return Err(ElfParseError::new(ElfErrorKind::InvalidTable, "ELF entry is not contained in an executable PT_LOAD segment"));
     }
 
@@ -365,12 +371,28 @@ pub fn parse_elf(bytes: &[u8], max_instructions: u64) -> Result<ParsedElf, ElfPa
     if !text.range().contains(entry) {
         return Err(ElfParseError::new(ElfErrorKind::InvalidSection, "ELF entry is outside .text"));
     }
-    for section in [&text, &rodata] {
-        let segment = &segments[0];
-        let relative = section.address.checked_sub(segment.virtual_address);
-        if !segment_contains_range(segment, section.address, section.size)
-            || relative.and_then(|value| value.checked_add(section.size)).is_none_or(|end| end > segment.file_size)
-            || relative.and_then(|value| segment.offset.checked_add(value)) != Some(section.offset)
+    // Each image is exactly one allocated section. The VM maps whole pages
+    // with a segment's permissions and runs every byte a segment maps, so a
+    // byte mapped beside `.text` would execute without ever being decoded,
+    // and a `.rodata` byte mapped executable could be entered by a jump.
+    let text_image = segments.iter().find(|segment| segment.flags & PF_X != 0).ok_or_else(|| {
+        ElfParseError::new(ElfErrorKind::InvalidTable, "ELF entry is not contained in an executable PT_LOAD segment")
+    })?;
+    let data_image = segments.iter().find(|segment| segment.flags & PF_X == 0);
+    for (section, image) in [(&text, Some(text_image)), (&rodata, data_image)] {
+        if section.size == 0 {
+            continue;
+        }
+        let Some(segment) = image else {
+            return Err(ElfParseError::new(
+                ElfErrorKind::ProhibitedLinkState,
+                "checker requires a separate read-only PT_LOAD image for .rodata: it must never be mapped executable",
+            ));
+        };
+        if segment.offset != section.offset
+            || segment.virtual_address != section.address
+            || segment.file_size != section.size
+            || segment.memory_size != section.size
         {
             return Err(ElfParseError::new(
                 ElfErrorKind::InvalidSection,
@@ -380,6 +402,16 @@ pub fn parse_elf(bytes: &[u8], max_instructions: u64) -> Result<ParsedElf, ElfPa
     }
     if rodata.size != 0 && text.range().start < rodata.range().end && rodata.range().start < text.range().end {
         return Err(ElfParseError::new(ElfErrorKind::InvalidSection, "allocated sections overlap"));
+    }
+    if let Some(data) = data_image {
+        let text_pages_end =
+            text_image.virtual_address.checked_add(text_image.memory_size).map(|end| end.div_ceil(PAGE_SIZE) * PAGE_SIZE);
+        if data.virtual_address < text_image.virtual_address || text_pages_end.is_none_or(|end| end > data.virtual_address) {
+            return Err(ElfParseError::new(
+                ElfErrorKind::ProhibitedLinkState,
+                ".rodata must begin on a page of its own after the executable PT_LOAD segment",
+            ));
+        }
     }
 
     let instruction_count = text.size / 4;
@@ -420,16 +452,11 @@ fn validate_instructions(bytes: &[u8], base: u64, text_range: MachineRange) -> R
     let mut stack_adjustments = Vec::new();
     let mut syscalls = Vec::new();
     let mut control_flow = Vec::new();
-    // Track `auipc ra` producers that no canonical jalr call has consumed:
-    // `ret` must never return to a PC-relative attacker-chosen address.
-    // `decode_call_target` already pins every non-ret jalr to an immediately
-    // preceding auipc-ra pair, and jal/jalr rd=1 only ever load ra with a
-    // pc+4 text address, so they clear the marker.
-    let mut unconsumed_auipc_ra = false;
-    // Frame-slot pairing for `ra` restores (`ld ra, off(sp)` needs a same-
-    // frame, same-offset `sd ra` that is the slot's last writer) is validated
-    // per function in `validate_ra_frame_slots`, where lowering blocks bind
-    // instructions to the entry that owns them.
+    // `ra` is written only by the two call forms, which store the address of
+    // the instruction after the call, and by `ld ra`, which the lowering
+    // record analysis (`checker::frame_flow`) pairs with a slot the function
+    // saved on every path. Arithmetic or a narrow load into `ra` could aim a
+    // later `ret` at any byte the checker never decoded as an instruction.
     for (index, chunk) in bytes.chunks_exact(4).enumerate() {
         let word = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
         let address = base + (index as u64) * 4;
@@ -442,17 +469,31 @@ fn validate_instructions(bytes: &[u8], base: u64, text_range: MachineRange) -> R
         };
         validate_stack_pointer_write(bytes, index, word, address, &mut stack_adjustments)?;
         let rd = (word >> 7) & 0x1f;
-        let rs1 = (word >> 15) & 0x1f;
-        if word == 0x0000_8067 && unconsumed_auipc_ra {
+        if decoded.effects().writes_register(1)
+            && !matches!(
+                decoded.operation(),
+                crate::machine::Operation::Jal { rd: 1, .. }
+                    | crate::machine::Operation::Jalr { rd: 1, .. }
+                    | crate::machine::Operation::Auipc { rd: 1, .. }
+                    | crate::machine::Operation::Load { rd: 1, bytes: 8, .. }
+            )
+        {
             return Err(ElfParseError::new(
                 ElfErrorKind::InvalidInstruction,
-                format!("ret at {address:#x} returns to an unpaired auipc-defined ra"),
+                format!("instruction {word:#010x} at {address:#x} writes the return address outside the call and restore forms"),
             ));
         }
+        // `auipc ra` is the address half of a call and of nothing else:
+        // immediately followed by its `jalr ra`, it can only reach the call
+        // target `decode_call_target` resolves and bounds.
         if opcode == 0x17 && rd == 1 {
-            unconsumed_auipc_ra = true;
-        } else if (opcode == 0x67 && rs1 == 1) || decoded.effects().writes_register(1) {
-            unconsumed_auipc_ra = false;
+            let next = instruction_word(bytes, index + 1)?;
+            if next & 0x7f != 0x67 || (next >> 7) & 0x1f != 1 || (next >> 12) & 0x7 != 0 || (next >> 15) & 0x1f != 1 {
+                return Err(ElfParseError::new(
+                    ElfErrorKind::InvalidInstruction,
+                    format!("auipc ra at {address:#x} is not immediately followed by the jalr call it addresses"),
+                ));
+            }
         }
         instructions.push(DecodedInstruction { address, word });
         if word == 0x0000_0073 {
@@ -590,10 +631,6 @@ fn segment_contains(segment: &ElfSegment, address: u64) -> bool {
     segment.virtual_address <= address && address < segment.virtual_address.saturating_add(segment.memory_size)
 }
 
-fn segment_contains_range(segment: &ElfSegment, address: u64, size: u64) -> bool {
-    segment.virtual_address <= address && address.saturating_add(size) <= segment.virtual_address.saturating_add(segment.memory_size)
-}
-
 fn checked_table<'a>(bytes: &'a [u8], offset: u64, entry_size: usize, count: usize, label: &str) -> Result<&'a [u8], ElfParseError> {
     let size = entry_size
         .checked_mul(count)
@@ -659,15 +696,18 @@ mod tests {
     }
 
     #[test]
-    fn stores_do_not_clear_unpaired_pc_relative_return_addresses() {
+    fn an_auipc_into_ra_is_admitted_only_as_the_first_half_of_a_call() {
+        // `auipc ra` then a store that no longer reads as a call.
         for function in 0..=3 {
             let words = [0x00000097, (2 << 15) | (function << 12) | (1 << 7) | 0x23, 0x00008067];
             let bytes = words.into_iter().flat_map(u32::to_le_bytes).collect::<Vec<_>>();
             let error = super::validate_instructions(&bytes, 0x10000, super::MachineRange { start: 0x10000, end: 0x1000c })
                 .err()
-                .expect("unpaired return must reject");
-            assert!(error.message.contains("unpaired auipc"), "{error}");
+                .expect("an unpaired auipc must reject");
+            assert!(error.message.contains("not immediately followed by the jalr call"), "{error}");
         }
+        // A branch whose immediate bits look like a `jalr ra` in its low twelve
+        // bits is still not the call.
         let mut words = vec![0x00000013u32; 515];
         words[0] = 0x00000097;
         words[1] = 0x000010e3; // bne x0, x0, 2048: immediate bits 11:7 are 1.
@@ -675,8 +715,45 @@ mod tests {
         let bytes = words.into_iter().flat_map(u32::to_le_bytes).collect::<Vec<_>>();
         let error = super::validate_instructions(&bytes, 0x10000, super::MachineRange { start: 0x10000, end: 0x1080c })
             .err()
-            .expect("unpaired return must reject");
-        assert!(error.message.contains("unpaired auipc"));
+            .expect("an unpaired auipc must reject");
+        assert!(error.message.contains("not immediately followed by the jalr call"), "{error}");
+        // The complete pair is a call, wherever its target lies.
+        let words = [0x00000097, 0x008080e7 /* jalr ra, 8(ra) */, 0x00008067];
+        let bytes = words.into_iter().flat_map(u32::to_le_bytes).collect::<Vec<_>>();
+        let decoded = super::validate_instructions(&bytes, 0x10000, super::MachineRange { start: 0x10000, end: 0x1000c }).unwrap();
+        // The auipc at 0x10000 makes ra 0x10000; the jalr adds 8.
+        assert_eq!(decoded.control_flow[0].target, 0x10008);
+    }
+
+    #[test]
+    fn arithmetic_and_narrow_loads_cannot_write_the_return_address() {
+        // addi ra, sp, 8: a frame address aimed at a `ret`.
+        for word in [
+            (2 << 15) | (1 << 7) | 0x13,
+            (1 << 12) | (1 << 7) | 0x37,              /* lui ra, 1 */
+            (31 << 20) | (5 << 15) | (1 << 7) | 0x33, /* add ra, t0, t6 */
+            (2 << 15) | (4 << 12) | (1 << 7) | 0x03,  /* lbu ra, 0(sp) */
+        ] {
+            let bytes = [word, 0x00000013, 0x00008067].into_iter().flat_map(u32::to_le_bytes).collect::<Vec<_>>();
+            let error = super::validate_instructions(&bytes, 0x10000, super::MachineRange { start: 0x10000, end: 0x1000c })
+                .err()
+                .unwrap_or_else(|| panic!("{word:#010x} writes ra outside the call forms"));
+            assert!(error.message.contains("writes the return address outside the call and restore forms"), "{error}");
+        }
+        // No other load width is even decodable.
+        for width in [0, 1, 2, 5, 6] {
+            let words = [(width << 12) | (2 << 15) | (1 << 7) | 0x03, 0x00000013, 0x00008067];
+            let bytes = words.into_iter().flat_map(u32::to_le_bytes).collect::<Vec<_>>();
+            let error = super::validate_instructions(&bytes, 0x10000, super::MachineRange { start: 0x10000, end: 0x1000c })
+                .err()
+                .unwrap_or_else(|| panic!("load width {width} is outside the allowlist"));
+            assert!(error.message.contains("outside the CellScript RV64 allowlist"), "{error}");
+        }
+        // `ld ra, 0(sp)` is the restore form; whether the slot holds a saved
+        // return address is the lowering record analysis's question.
+        let words = [(2 << 15) | (3 << 12) | (1 << 7) | 0x03, 0x00000013, 0x00008067];
+        let bytes = words.into_iter().flat_map(u32::to_le_bytes).collect::<Vec<_>>();
+        assert!(super::validate_instructions(&bytes, 0x10000, super::MachineRange { start: 0x10000, end: 0x1000c }).is_ok());
     }
 
     #[test]

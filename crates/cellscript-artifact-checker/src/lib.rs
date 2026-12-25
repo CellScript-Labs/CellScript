@@ -43,8 +43,9 @@ pub mod zk_profile;
 mod zk_tests;
 
 pub use checker::{
-    canonical_bytes, canonical_hash, check_bundle, check_bundle_values, domain_hash_bytes, parse_lowering_record, parse_source_map,
-    CheckerError, CheckerRejectionCode, CheckerReport, EvidenceState,
+    canonical_bytes, canonical_hash, check_bundle, check_bundle_values, domain_hash_bytes, parse_compile_metadata,
+    parse_lowering_record, parse_source_map, CheckerError, CheckerRejectionCode, CheckerReport, EvidenceState,
+    CHECKED_METADATA_DOMAIN,
 };
 pub use elf::{parse_elf, ElfSummary, ParsedElf};
 pub use policy::{

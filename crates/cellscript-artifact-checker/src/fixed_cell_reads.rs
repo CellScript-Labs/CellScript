@@ -161,6 +161,7 @@ fn word(elf: &ParsedElf, address: u64) -> Result<u32, CheckerError> {
         .map_err(|_| invalid("missing read instruction"))
 }
 fn verify(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Result<Vec<Read>, CheckerError> {
+    let flow = crate::checker::FrameFlow::analyze(record, elf);
     let mut reads = Vec::new();
     for &address in &elf.syscall_addresses {
         if !record.text_range.contains(address) {
@@ -171,7 +172,7 @@ fn verify(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Result<Vec<Read>,
         if block.range.end - block.range.start > 4096 * 4 {
             return Err(invalid("read classification block exceeds 4096 instructions"));
         }
-        let syscall = register_constant_before(elf, block, address, 17).ok_or_else(|| invalid("opaque syscall in typed body"))?;
+        let syscall = register_constant_before(&flow, block, address, 17).ok_or_else(|| invalid("opaque syscall in typed body"))?;
         // This initial profile permits only the identity/field observations
         // accompanying fixed reads; they do not acquire codec evidence here.
         if syscall != 2092 {
@@ -183,8 +184,8 @@ fn verify(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Result<Vec<Read>,
         if reads.len() == 64 {
             return Err(invalid("more than 64 fixed read sites"));
         }
-        let source = register_constant_before(elf, block, address, 14).ok_or_else(|| invalid("opaque Cell source"))?;
-        let ordinal = register_constant_before(elf, block, address, 13)
+        let source = register_constant_before(&flow, block, address, 14).ok_or_else(|| invalid("opaque Cell source"))?;
+        let ordinal = register_constant_before(&flow, block, address, 13)
             .and_then(|value| u32::try_from(value).ok())
             .ok_or_else(|| invalid("dynamic Cell index lacks this profile"))?;
         let mut bindings =
@@ -203,7 +204,7 @@ fn verify(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Result<Vec<Read>,
             record.entries.iter().find(|owner| owner.id == entry.id).ok_or_else(|| invalid("missing read frame"))?.frame_size_bytes;
         let start =
             a0_address.checked_sub(8).filter(|start| *start >= block.range.start).ok_or_else(|| invalid("incomplete setup"))?;
-        let capacity = register_constant_before(elf, block, a0_address - 4, 5)
+        let capacity = register_constant_before(&flow, block, a0_address - 4, 5)
             .and_then(|value| u32::try_from(value).ok())
             .ok_or_else(|| invalid("unknown capacity"))?;
         if size < 0

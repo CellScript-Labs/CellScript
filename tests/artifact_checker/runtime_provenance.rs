@@ -892,8 +892,8 @@ pub action inspect(witness index: u64) -> u64 {
 fn checked_record_kinds_survive_sidecar_rebinding() {
     let valid = Fixture::from_source(
         "module records;
-         pub resource Pool has store, consume { value: u64, }
-         pub action spend(input pool: Pool) { consume pool; }",
+         pub resource Pool has store, consume, burn { value: u64, }
+         pub action spend(input pool: Pool) { destroy_singleton_type(pool); }",
     );
     let definition = "/types/0";
     let manifest = "/molecule_schema_manifest/entries/0";
@@ -924,8 +924,8 @@ fn checked_record_kinds_survive_sidecar_rebinding() {
 fn checker_binds_scheduler_template_after_sidecar_rebinding() {
     let source = r#"
 module schedule;
-pub resource Pool has store, consume { value: u64, }
-pub action spend(input pool: Pool) { consume pool; }
+pub resource Pool has store, consume, burn { value: u64, }
+pub action spend(input pool: Pool) { destroy_singleton_type(pool); }
 "#;
     let valid = Fixture::from_result(compile(source, CompileOptions {target: Some("riscv64-elf".into()),target_profile:Some("ckb".into()),..Default::default()}).unwrap());
     assert_eq!(valid.metadata["actions"][0]["serial_required"],false);

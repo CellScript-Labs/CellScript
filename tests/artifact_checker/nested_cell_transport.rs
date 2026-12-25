@@ -212,7 +212,7 @@ fn nested_cell_borrow_rejects_another_valid_cell_with_the_same_layout() {
         NESTED_CELL_CODEC_SOURCE
             .replace("input before: Document", "input before: Document, input peer: Document")
             .replace("require values.len() == 1;", "require count(&before) == 1;")
-            .replace("consume before", "consume peer;\nconsume before")
+            .replace("destroy_singleton_type(before)", "destroy_singleton_type(peer);\ndestroy_singleton_type(before)")
     );
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         let valid = Fixture::from_result(

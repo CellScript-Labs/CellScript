@@ -184,7 +184,7 @@ fn fixed_cell_fields_decode_direct_unsigned_layouts_and_reject_rebound_bytes() {
         // The unselected mint is removed because its resource initializer belongs
         // to the original amount layout, independent of field checker profiles.
         let source = source.split("action mint(").next().unwrap().to_owned()
-            + &format!("action burn(input token: Token) {{  {predicate} consume token; }}\n");
+            + &format!("action burn(input token: Token) {{  {predicate} destroy_singleton_type(token); }}\n");
         let mut selected = declaration();
         selected.actions.retain(|action| action.action == "burn");
         selected.common_checks.clear();
@@ -236,7 +236,7 @@ fn fixed_cell_fields_decode_direct_unsigned_layouts_and_reject_rebound_bytes() {
 
 #[test]
 fn fixed_cell_fields_reject_membership_helper_memory_and_register_substitutions() {
-    let source = SOURCE.replace("consume token;", "require token.amount > 0; consume token;");
+    let source = SOURCE.replace("destroy_singleton_type(token);", "require token.amount > 0; destroy_singleton_type(token);");
     let mut selected = declaration();
     selected.actions.retain(|action| action.action == "burn");
     selected.common_checks.clear();
@@ -297,7 +297,7 @@ fn fixed_cell_fields_accept_rebound_native_u64_and_reject_unknown_field_profiles
     let mut selected = declaration();
     selected.actions.retain(|action| action.action == "burn");
     selected.common_checks.clear();
-    let source = SOURCE.replace("consume token;", "require token.amount == 7; consume token;");
+    let source = SOURCE.replace("destroy_singleton_type(token);", "require token.amount == 7; destroy_singleton_type(token);");
     for opt in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         let mut fixture = Fixture::new_source_with(&source, CellScriptEdition::Edition2027, opt, selected.clone());
         let bytes = fixed_cell_fields(&fixture).unwrap().canonical_bytes().unwrap();
@@ -327,13 +327,13 @@ fn fixed_cell_fields_accept_rebound_native_u64_and_reject_unknown_field_profiles
             fixed_cell_storage(&changed).unwrap();
             assert_eq!(fixed_cell_fields(&changed).unwrap_err().code, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
         }
-        let signed = "module signed_cell_fields;\npub resource Token has store, consume { signed: i32, }\npub action burn(input token: Token, witness zero: i32) {  require token.signed < zero; consume token; }";
+        let signed = "module signed_cell_fields;\npub resource Token has store, consume, burn { signed: i32, }\npub action burn(input token: Token, witness zero: i32) {  require token.signed < zero; destroy_singleton_type(token); }";
         let fixture = Fixture::new_source_with(signed, CellScriptEdition::Edition2027, opt, selected.clone());
         fixed_cell_storage(&fixture).unwrap();
         assert_eq!(fixed_cell_fields(&fixture).unwrap_err().code, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
         // Fixed nested projections are executable, but the optional direct
         // unsigned-scalar field profile must still reject aggregate fields.
-        let nested = "module nested_cell_fields;\npub struct Inner has copy, drop, store, fixed, serializable, non_linear { x: u64, }\npub resource Token has store, consume { inner: Inner, }\npub action burn(input token: Token) {  require token.inner.x > 0; consume token; }";
+        let nested = "module nested_cell_fields;\npub struct Inner has copy, drop, store, fixed, serializable, non_linear { x: u64, }\npub resource Token has store, consume, burn { inner: Inner, }\npub action burn(input token: Token) {  require token.inner.x > 0; destroy_singleton_type(token); }";
         let fixture = Fixture::new_source_with(nested, CellScriptEdition::Edition2027, opt, selected.clone());
         fixed_cell_storage(&fixture).unwrap();
         assert_eq!(fixed_cell_fields(&fixture).unwrap_err().code, CheckerRejectionCode::V2420TypedMachineBindingInvalid);

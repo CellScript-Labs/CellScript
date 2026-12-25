@@ -1,6 +1,6 @@
 #[test]
 fn fixed_cell_fields_check_inline_capacity_and_hash_observation_memory() {
-    let source = SOURCE.replace("consume token;", "require token.amount == 7; consume token;");
+    let source = SOURCE.replace("destroy_singleton_type(token);", "require token.amount == 7; destroy_singleton_type(token);");
     let mut selected = declaration();
     selected.actions.retain(|action| action.action == "burn");
     selected.common_checks.clear();
@@ -101,8 +101,32 @@ fn fixed_cell_fields_check_inline_capacity_and_hash_observation_memory() {
 }
 
 #[test]
+fn fixed_cell_fields_require_the_read_only_comparison_body_on_retirement() {
+    let source = SOURCE.replace("destroy_singleton_type(token);", "require token.amount == 7; destroy_singleton_type(token);");
+    let mut selected = declaration();
+    selected.actions.retain(|action| action.action == "burn");
+    selected.common_checks.clear();
+    let mut fixture = Fixture::new_source_with(&source, CellScriptEdition::Edition2027, Default::default(), selected);
+    fixed_cell_fields(&fixture).unwrap();
+    let start = fixture
+        .record
+        .blocks
+        .iter()
+        .filter(|block| block.owner_entry == "runtime:__cellscript_memcmp_fixed")
+        .map(|block| block.range.start)
+        .min()
+        .unwrap();
+    // Remove the first byte load without changing any control-flow edges.
+    fixture.replace_machine_word(start + 4, 0x00000013);
+    fixture.check().unwrap();
+    let error = fixed_cell_fields(&fixture).unwrap_err();
+    assert_eq!(error.code, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
+    assert!(error.message.contains("__cellscript_memcmp_fixed"), "{error}");
+}
+
+#[test]
 fn fixed_cell_fields_reject_unproved_owner_syscalls_after_native_materialization() {
-    let source = SOURCE.replace("consume token;", "require token.amount == 7; consume token;");
+    let source = SOURCE.replace("destroy_singleton_type(token);", "require token.amount == 7; destroy_singleton_type(token);");
     let mut selected = declaration();
     selected.actions.retain(|action| action.action == "burn");
     selected.common_checks.clear();
@@ -157,7 +181,8 @@ fn fixed_cell_fields_reject_unproved_owner_syscalls_after_native_materialization
 fn fixed_cell_fields_enforce_256_sites_without_raising_variant_or_read_limits() {
     for extra in [false, true] {
         let mut source =
-            "module field_site_bounds;\npub resource Token has store, consume { a: u8, b: u16, c: u32, d: u64, e: u8, }\n".to_owned();
+            "module field_site_bounds;\npub resource Token has store, consume, burn { a: u8, b: u16, c: u32, d: u64, e: u8, }\n"
+                .to_owned();
         let mut selected = declaration();
         selected.actions.clear();
         selected.common_checks.clear();
@@ -165,7 +190,7 @@ fn fixed_cell_fields_enforce_256_sites_without_raising_variant_or_read_limits() 
             let name = format!("burn{index}");
             selected.actions.push(ArtifactAction { tag: index, action: name.clone() });
             let tail = if extra && index == 0 { "require token.e == 17;" } else { "" };
-            source.push_str(&format!("action {name}(input token: Token) {{  require token.a == 42; require token.b == 513; require token.c == 67305985; require token.d == 123456789012345; {tail} consume token; }}\n"));
+            source.push_str(&format!("action {name}(input token: Token) {{  require token.a == 42; require token.b == 513; require token.c == 67305985; require token.d == 123456789012345; {tail} destroy_singleton_type(token); }}\n"));
         }
         let fixture = Fixture::new_source_with(
             &source,
@@ -226,8 +251,8 @@ fn fixed_cell_parameter_storage_binds_source_ids_and_actual_pointer_reception() 
 #[test]
 fn fixed_cell_parameter_storage_rejects_overlapping_argument_spills_and_output_only() {
     let source = SOURCE.replace(
-        "action burn(input token: Token) {  consume token; }",
-        "action burn(input token: Token, witness n: u64) {  require n > 0; consume token; }",
+        "action burn(input token: Token) {  destroy_singleton_type(token); }",
+        "action burn(input token: Token, witness n: u64) {  require n > 0; destroy_singleton_type(token); }",
     );
     for opt in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         let fixture = Fixture::new_source_with(&source, CellScriptEdition::Edition2027, opt, declaration());
@@ -326,11 +351,13 @@ fn fixed_cell_reads_reject_missing_source_contracts_and_noncanonical_boolean_lay
 #[test]
 fn fixed_cell_reads_have_real_read_count_and_instruction_budget_limits() {
     for count in [64, 65] {
-        let mut source = "module read_count;\npub resource Token has store, consume { amount: u64, }\n".to_string();
+        let mut source = "module read_count;\npub resource Token has store, consume, burn { amount: u64, }\n".to_string();
         for index in 0..64 {
             let input = if count == 65 && index == 0 { "input before: Token, " } else { "" };
-            let consume = if input.is_empty() { "" } else { "require before.amount == 7;\nconsume before;\n" };
-            source.push_str(&format!("action read_{index}({input}witness recipient: Address) {{ \n{consume}create Token {{ amount: 7 }} with_lock(recipient) }}\n"));
+            // The consuming action continues the consumed amount; the others mint a literal.
+            let (consume, amount) =
+                if input.is_empty() { ("", "7") } else { ("require before.amount == 7;\nconsume before;\n", "before.amount") };
+            source.push_str(&format!("action read_{index}({input}witness recipient: Address) {{ \n{consume}create Token {{ amount: {amount} }} with_lock(recipient) }}\n"));
         }
         let selected = ArtifactDeclaration {
             name: "ReadCount".into(),

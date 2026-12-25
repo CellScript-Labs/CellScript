@@ -223,6 +223,7 @@ pub(super) fn validate_typed_semantics(
         .collect::<BTreeSet<_>>();
     let proof_ids = record.proof_records.iter().map(|proof| proof.id.as_str()).collect::<BTreeSet<_>>();
     validate_trusted_external_verifiers(typed, record)?;
+    validate_bip340_verifier_bindings(typed)?;
     for ty in &typed.types {
         validate_typed_type(ty)?;
         if let Some(result) = &ty.claim_output
@@ -681,6 +682,74 @@ pub(super) fn validate_trusted_external_verifiers(
     let trusted_proof_count = lowering.proof_records.iter().filter(|proof| proof.evidence_tier == "trusted-external").count();
     if typed.trusted_external_verifiers.is_empty() != (trusted_proof_count == 0) {
         return typed_error("trusted-external ProofPlan evidence and typed verifier records do not agree");
+    }
+    Ok(())
+}
+
+/// The BIP340 verifier runs as a spawned child, so the spender chooses its
+/// code through the transaction's CellDeps. Each verifier call must sit
+/// directly behind the source and data-hash requirement of the dependency it
+/// spawns, and the compared hash must be a literal: a hash read back from the
+/// transaction would let the spender name what is checked.
+pub(super) fn validate_bip340_verifier_bindings(typed: &TypedSemanticRecord) -> Result<(), CheckerError> {
+    for entry in &typed.entries {
+        for block in &entry.blocks {
+            for (index, verifier) in block.operations.iter().enumerate() {
+                let Some(call) = verifier.call.as_ref() else { continue };
+                if call.contract != "versioned-runtime-helper" {
+                    continue;
+                }
+                let (explicit, hash_position) = match call.target.as_str() {
+                    "__novaseal_bip340_require_signature" => (false, 0),
+                    "__novaseal_bip340_require_signature_from_cell_dep" => (true, 1),
+                    _ => continue,
+                };
+                let runtime = |operation: &TypedSemanticOperation, target: &str, destinations: usize| {
+                    operation.call.as_ref().is_some_and(|call| call.contract == "versioned-runtime-helper" && call.target == target)
+                        && operation.destinations.len() == destinations
+                };
+                let literal = |operand: &TypedSemanticOperand, ty: &str| operand.local.is_none() && operand.ty == ty;
+                let literal_index = |operand: &TypedSemanticOperand| {
+                    matches!(operand.constant.as_ref(), Some(TypedSemanticConstant::U64(value)) if value.parse::<u64>().is_ok())
+                        && literal(operand, "u64")
+                };
+                let literal_hash = |operand: &TypedSemanticOperand| {
+                    matches!(operand.constant.as_ref(), Some(TypedSemanticConstant::Hash(hash)) if hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
+                        && literal(operand, "hash")
+                };
+                let Some([source, requirement]) = index.checked_sub(2).and_then(|start| block.operations.get(start..index)) else {
+                    return typed_error(format!(
+                        "BIP340 verifier call in '{}' has no CellDep source and data-hash requirement ahead of it",
+                        entry.id
+                    ));
+                };
+                // The explicit form names its dependency; the implicit one
+                // always spawns CellDep 0.
+                let sourced = |operand: &TypedSemanticOperand| literal_index(operand) && source.operands.first() == Some(operand);
+                let spawned = if explicit {
+                    verifier.operands.first().is_some_and(sourced)
+                } else {
+                    source
+                        .operands
+                        .first()
+                        .is_some_and(|operand| sourced(operand) && operand.constant == Some(TypedSemanticConstant::U64("0".into())))
+                };
+                let bound = verifier.operands.len() == 4 + usize::from(explicit)
+                    && verifier.destinations.is_empty()
+                    && runtime(source, "__ckb_source_cell_dep", 1)
+                    && spawned
+                    && runtime(requirement, "__ckb_require_cell_data_hash", 0)
+                    && matches!(requirement.operands.as_slice(), [view, digest] if view.local == source.destinations.first().copied() && literal_hash(digest))
+                    && literal_hash(&verifier.operands[hash_position])
+                    && verifier.operands[hash_position].constant == requirement.operands[1].constant;
+                if !bound {
+                    return typed_error(format!(
+                        "BIP340 verifier call in '{}' is not bound to a literal data-hash requirement on the spawned CellDep",
+                        entry.id
+                    ));
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -1465,7 +1534,21 @@ pub(super) fn lowering_entry_kind(kind: EntryKind) -> &'static str {
     }
 }
 
+/// Nesting a constant may reach, and nodes one type query may visit. Typing
+/// is linear in the record; a hostile one cannot buy unbounded recursion.
+pub(super) const MAX_CONSTANT_DEPTH: usize = 32;
+pub(super) const MAX_CONSTANT_VISITS: usize = 4096;
+
 pub(super) fn constant_type(constant: &TypedSemanticConstant) -> Option<String> {
+    let mut visits = 0usize;
+    constant_type_within(constant, 0, &mut visits)
+}
+
+fn constant_type_within(constant: &TypedSemanticConstant, depth: usize, visits: &mut usize) -> Option<String> {
+    *visits += 1;
+    if depth > MAX_CONSTANT_DEPTH || *visits > MAX_CONSTANT_VISITS {
+        return None;
+    }
     let scalar = |value: &String, max: u128, ty: &str| {
         value.parse::<u128>().ok().filter(|parsed| *parsed <= max && parsed.to_string() == *value).map(|_| ty.to_string())
     };
@@ -1485,14 +1568,17 @@ pub(super) fn constant_type(constant: &TypedSemanticConstant) -> Option<String> 
         TypedSemanticConstant::Address(_) | TypedSemanticConstant::Hash(_) => None,
         TypedSemanticConstant::Array(values) => {
             let first = match values.first() {
-                Some(value) => constant_type(value)?,
+                Some(value) => constant_type_within(value, depth + 1, visits)?,
                 None => "unit".to_string(),
             };
-            if values.iter().all(|value| constant_type(value).as_deref() == Some(first.as_str())) {
-                Some(format!("[{first}; {}]", values.len()))
-            } else {
-                None
-            }
+            // The first element set the type; each remaining one only has to
+            // agree with it. Typing the first element again at every level
+            // doubled the work per nesting level.
+            values
+                .iter()
+                .skip(1)
+                .all(|value| constant_type_within(value, depth + 1, visits).is_some_and(|ty| ty == first))
+                .then(|| format!("[{first}; {}]", values.len()))
         }
     }
 }
@@ -2450,7 +2536,8 @@ pub(super) fn arithmetic_result_type(left: &str, right: &str) -> Option<String> 
 pub(super) fn validate_unary_types(operator: &str, operand: Option<&str>, destination: Option<&str>) -> bool {
     let (Some(operand), Some(destination)) = (operand, destination) else { return false };
     match operator {
-        "neg" => operand == destination && is_integer_type(operand),
+        // `usize` is negated like the unsigned integers it has the width of.
+        "neg" => operand == destination && (is_integer_type(operand) || operand == "usize"),
         "not" => operand == "bool" && destination == "bool",
         // A representation-preserving conversion still changes its semantic
         // type by exactly one layer. Do not accept an unchanged or unrelated
@@ -3277,5 +3364,48 @@ mod unit_abi_tests {
         for other in ["(u8,u64,unit)", "(u64,unit)", "(unit,u64)", "u64"] {
             assert_ne!(canonical_abi_type("((),u64,())"), canonical_abi_type(other));
         }
+    }
+}
+
+#[cfg(test)]
+mod constant_type_tests {
+    use super::{constant_type, TypedSemanticConstant, MAX_CONSTANT_DEPTH, MAX_CONSTANT_VISITS};
+    use std::time::{Duration, Instant};
+
+    fn nested(depth: usize) -> TypedSemanticConstant {
+        let mut value = TypedSemanticConstant::U8("7".to_string());
+        for _ in 0..depth {
+            value = TypedSemanticConstant::Array(vec![value]);
+        }
+        value
+    }
+
+    #[test]
+    fn typing_a_nested_constant_costs_its_size_not_two_to_its_depth() {
+        // Each level used to type its first element again: 2^64 calls here.
+        let started = Instant::now();
+        let deep = nested(64);
+        assert!(constant_type(&deep).is_none());
+        assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+
+        let widest = TypedSemanticConstant::Array(vec![TypedSemanticConstant::U8("1".to_string()); MAX_CONSTANT_VISITS]);
+        assert!(constant_type(&widest).is_none(), "a record past the visit budget has no admitted type");
+        let admitted = TypedSemanticConstant::Array(vec![TypedSemanticConstant::U8("1".to_string()); MAX_CONSTANT_VISITS - 1]);
+        assert_eq!(constant_type(&admitted).as_deref(), Some("[u8; 4095]"));
+
+        // The innermost scalar sits one level under every wrapping array.
+        let levels = MAX_CONSTANT_DEPTH;
+        let expected = format!("{}u8{}", "[".repeat(levels), "; 1]".repeat(levels));
+        assert_eq!(constant_type(&nested(levels)).as_deref(), Some(expected.as_str()));
+        assert!(constant_type(&nested(levels + 1)).is_none(), "nesting past the depth budget has no admitted type");
+    }
+
+    #[test]
+    fn array_elements_must_agree_and_the_first_element_sets_the_type() {
+        let array = |values: Vec<TypedSemanticConstant>| TypedSemanticConstant::Array(values);
+        let mixed = array(vec![TypedSemanticConstant::U8("1".to_string()), TypedSemanticConstant::U64("1".to_string())]);
+        assert!(constant_type(&mixed).is_none());
+        assert_eq!(constant_type(&array(vec![])).as_deref(), Some("[unit; 0]"));
+        assert_eq!(constant_type(&array(vec![TypedSemanticConstant::Bool(true); 2])).as_deref(), Some("[bool; 2]"));
     }
 }

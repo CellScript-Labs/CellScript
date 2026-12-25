@@ -16,9 +16,11 @@ fn checked(record: &VerifiedLoweringRecord, elf: &ParsedElf, address: u64, code:
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn exact_length(
     record: &VerifiedLoweringRecord,
     elf: &ParsedElf,
+    flow: &FrameFlow<'_>,
     start: u64,
     address: u64,
     size: i64,
@@ -47,7 +49,7 @@ fn exact_length(
     }
     let store = last.ok_or_else(|| error("missing bounded length initialization"))?;
     let block = block_for_address(record, store).ok_or_else(|| error("length store outside block"))?;
-    if register_constant_before(elf, block, store, 5) != Some(width) {
+    if register_constant_before(flow, block, store, 5) != Some(width) {
         return Err(error("wrong bounded length initialization"));
     }
     Ok(())
@@ -84,7 +86,7 @@ fn validate_owner_calls(typed: &TypedSemanticRecord) -> Result<(), CheckerError>
     Ok(())
 }
 
-pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Result<(), CheckerError> {
+pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf, flow: &FrameFlow<'_>) -> Result<(), CheckerError> {
     validate_owner_calls(&record.typed_semantics)?;
     for entry in &record.typed_semantics.entries {
         let calls: Vec<_> = entry
@@ -184,7 +186,7 @@ pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Resu
             request_stores.insert(store);
             let mut range = (*begin).clone();
             range.range.end = initialized.range.start;
-            if register_constant_before(elf, &range, store, 5) != Some(u64::from_le_bytes(word)) {
+            if register_constant_before(flow, &range, store, 5) != Some(u64::from_le_bytes(word)) {
                 return Err(error("profile, VK, domain, action or request bytes differ from typed semantics"));
             }
         }
@@ -226,7 +228,7 @@ pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Resu
         }
         let syscall_sites: Vec<_> = record.syscall_sites.iter().filter(|site| start <= site.address && site.address < end).collect();
         let constant = |site: &SyscallSite, register| {
-            block_for_address(record, site.address).and_then(|block| register_constant_before(elf, block, site.address, register))
+            block_for_address(record, site.address).and_then(|block| register_constant_before(flow, block, site.address, register))
         };
         let copies = exact_runtime_calls(record, elf, "__cellscript_memcpy_fixed", start, end)?;
         let [copy] = copies.as_slice() else {
@@ -255,7 +257,7 @@ pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Resu
             || !is_bgeu(bounded_word(elf, end - 8)?, 6, 5)
             || !flow_targets(elf, end - 8, end)
             || !jump_targets_runtime_error(record, elf, end - 4, 84)
-            || block_for_address(record, end - 8).and_then(|block| register_constant_before(elf, block, end - 8, 6))
+            || block_for_address(record, end - 8).and_then(|block| register_constant_before(flow, block, end - 8, 6))
                 != Some(250_000_000)
         {
             return Err(error("cycle accounting or budget rejection changed"));
@@ -276,7 +278,7 @@ pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Resu
                 return Err(error("request write points at wrong bytes"));
             }
             checked(record, elf, site.address, 77)?;
-            exact_length(record, elf, start, site.address, scratch - 112, 8, 77)?;
+            exact_length(record, elf, flow, start, site.address, scratch - 112, 8, 77)?;
         }
         let mut transport = Vec::new();
         for (helper, code) in [("__ckb_pipe", 75), ("__ckb_spawn_with_fd1", 76), ("__ckb_close", 78), ("__ckb_wait", 79)] {
@@ -373,7 +375,7 @@ pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Resu
                 let store = has_stack_store(elf, site.address.saturating_sub(80), site.address, 5, (scratch - 112) as i32)
                     .ok_or_else(|| error("missing group probe bound"))?;
                 let owner = block_for_address(record, store).ok_or_else(|| error("group probe store outside block"))?;
-                if register_constant_before(elf, owner, store, 5) != Some(32) {
+                if register_constant_before(flow, owner, store, 5) != Some(32) {
                     return Err(error("group probe bound changed"));
                 }
                 if !is_addi(bounded_word(elf, site.address + 4)?, 10, 10, -1) {
@@ -382,7 +384,7 @@ pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Resu
                 checked(record, elf, site.address + 4, 74)?;
             } else {
                 checked(record, elf, site.address, 74)?;
-                exact_length(record, elf, start, site.address, scratch - 112, width, 74)?;
+                exact_length(record, elf, flow, start, site.address, scratch - 112, width, 74)?;
             }
         }
         // Every conditional edge is one of the mandatory checks above. Each

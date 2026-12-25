@@ -206,9 +206,27 @@ fn definition(
             c.immediate(0x13, 4, 5, 5, 1)?;
         }
         ("unary", TypedSemanticOperationDetail::UnaryOperator { operator }, [value]) if operator == "neg" => {
-            c.constant(5, 0)?;
-            operand(c, value, locals, frame, 6)?;
-            arithmetic(c, machine, "sub", &dest.ty, false)?;
+            // An unsigned value has no negative. Zero is the one operand with
+            // a result; any other must terminate the process with the exact
+            // numeric error, where a plain subtraction would wrap in silence.
+            // `usize` is negated like the unsigned integers of its width.
+            if matches!(dest.ty.as_str(), "u8" | "u16" | "u32" | "u64" | "usize") {
+                operand(c, value, locals, frame, 5)?;
+                let ok = c.label();
+                c.branch(0, 5, 0, ok)?;
+                let failure = c.jump_target()?;
+                let mut exit = Cursor::new(failure, failure + 8, machine.words, machine.targets);
+                exit.constant(10, 49)?;
+                if exit.jump_target()? != machine.abort {
+                    return Err(invalid("unsigned negation guard does not terminate the process"));
+                }
+                exit.finish()?;
+                c.bind(ok)?;
+            } else {
+                c.constant(5, 0)?;
+                operand(c, value, locals, frame, 6)?;
+                arithmetic(c, machine, "sub", &dest.ty, false)?;
+            }
         }
         ("binary", TypedSemanticOperationDetail::BinaryOperator { operator }, [left, right]) => {
             operand(c, left, locals, frame, 5)?;

@@ -8,8 +8,12 @@ use crate::{ckb_blake2b256, hex_encode, CheckerError, CheckerRejectionCode, Entr
 use std::collections::BTreeMap;
 
 const MAIN: &str = "__ckb_require_instance_script_participant_from_args";
+// The compression body's sixteenth work register is `tp`: `ra` is reserved
+// for the return address, which no admitted instruction computes.
 const BLAKE2B_COMPRESSION: (&str, &str) =
-    ("__cellscript_blake2b_compress", "7eb8c0955f6a5fda2496a11ae01faec53911becdb5a66d01c7f885a31f18205a");
+    ("__cellscript_blake2b_compress", "027ad31b77bf55b44f42f6c22e28f7e0342e47e90ac71733e9daf1204eebe432");
+const FIXED_COMPARISON: (&str, &str) =
+    ("__cellscript_memcmp_fixed", "b4dac7528698a2d45e2ad153d0900fb8afc3edabd71e0e8cf3dd29c568a62705");
 // v126 frame compaction changes only each body's paired SP immediates:
 // instance 1808 -> 1792, open handle 992 -> 976. The compiler's machine-delta
 // regression reconstructs the previous complete-body identities by reverting
@@ -20,7 +24,7 @@ const PROFILE: [(&str, &str); 6] = [
     ("__ckb_hash_blake2b_var", "d150e62cd6bd057dbf699f9c4a60b3e7b54cccb4bdfb77b2709a81fcf0dc7319"),
     BLAKE2B_COMPRESSION,
     ("__cellscript_memcpy_fixed", "79baa2495af6eeab947d46da99db1996d7c6e9419e9b95a1ece63cbe97c92713"),
-    ("__cellscript_memcmp_fixed", "b4dac7528698a2d45e2ad153d0900fb8afc3edabd71e0e8cf3dd29c568a62705"),
+    FIXED_COMPARISON,
 ];
 
 fn invalid(message: impl Into<String>) -> CheckerError {
@@ -46,6 +50,12 @@ pub(crate) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Resu
 
 pub(crate) fn validate_compression(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Result<(), CheckerError> {
     validate_profile(record, elf, &PROFILE[3..4])
+}
+
+/// This leaf reads its operands and returns without writing memory or
+/// modifying the caller's stack. The caller owns argument selection.
+pub(crate) fn validate_fixed_comparison(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Result<(), CheckerError> {
+    validate_profile(record, elf, &[FIXED_COMPARISON])
 }
 
 /// The memory hash has the same frozen body and compression dependency as the

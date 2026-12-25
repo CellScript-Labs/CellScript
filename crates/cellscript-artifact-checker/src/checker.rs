@@ -31,6 +31,8 @@ use script_hash_machine::*;
 mod commitment_machine;
 pub(crate) use commitment_machine::committed_state_type_width;
 use commitment_machine::*;
+mod frame_flow;
+pub(crate) use frame_flow::FrameFlow;
 mod policy_dispatch;
 use policy_dispatch::*;
 pub(crate) use policy_dispatch::{
@@ -158,6 +160,12 @@ pub struct CheckerReport {
     pub artifact_hash: String,
     pub lowering_record_hash: String,
     pub source_map_hash: String,
+    /// The compile metadata this report is about: `canonical_hash` of its
+    /// parsed content under `CHECKED_METADATA_DOMAIN`, keys sorted. A reader
+    /// binds the metadata it holds to the metadata that was checked by
+    /// computing the same digest and comparing.
+    #[serde(default)]
+    pub metadata_hash: String,
     pub binding_verification: EvidenceState,
     pub structural_verification: EvidenceState,
     pub lowering_record_verification: EvidenceState,
@@ -169,6 +177,9 @@ pub struct CheckerReport {
 }
 
 const CKB_RUNTIME_ACCESS_PROVENANCE_CONTRACT: &str = "cellscript-ckb-runtime-access-provenance-v2";
+
+/// The hash domain of the compile metadata a checker report is bound to.
+pub const CHECKED_METADATA_DOMAIN: &str = "cellscript-checked-compile-metadata-v1";
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -231,10 +242,610 @@ struct RuntimeTransactionViewHandle {
     read_evidence_tier: String,
 }
 
+/// The canonical JSON of `value`: the bytes `serde_json` writes, except that
+/// every object a map serializes has its keys in sorted order. A struct keeps
+/// its field order. The bytes therefore do not depend on the order the enabled
+/// `serde_json` features give a map: two builds of the same value hash alike.
 pub fn canonical_bytes<T: Serialize>(value: &T) -> Result<Vec<u8>, CheckerError> {
-    serde_json::to_vec(value).map_err(|error| {
+    let mut output = CanonicalJson(Vec::new());
+    value.serialize(&mut output).map_err(|error| {
         CheckerError::new(CheckerRejectionCode::V2401MalformedJson, format!("failed to serialize canonical checker value: {error}"))
-    })
+    })?;
+    Ok(output.0)
+}
+
+/// Parses the compile metadata as this crate reads it. An object that names a
+/// key twice carries two values for it, and readers differ on which one they
+/// use. Such metadata is refused here, not checked for one reading while
+/// another program consumes the other.
+pub fn parse_compile_metadata(bytes: &[u8]) -> Result<Value, CheckerError> {
+    let metadata = serde_json::from_slice(bytes).map_err(|error| {
+        CheckerError::new(CheckerRejectionCode::V2401MalformedJson, format!("failed to parse compile metadata: {error}"))
+    })?;
+    serde_json::from_slice::<UniqueKeys>(bytes).map_err(|error| {
+        CheckerError::new(CheckerRejectionCode::V2402NonCanonicalJson, format!("compile metadata is not canonical JSON: {error}"))
+    })?;
+    Ok(metadata)
+}
+
+/// Walks JSON and fails on an object that repeats a key. Keys compare after
+/// escapes are decoded, as every reader sees them.
+struct UniqueKeys;
+
+impl<'de> Deserialize<'de> for UniqueKeys {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(UniqueKeysVisitor)
+    }
+}
+
+struct UniqueKeysVisitor;
+
+impl<'de> serde::de::Visitor<'de> for UniqueKeysVisitor {
+    type Value = UniqueKeys;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("JSON in which no object repeats a key")
+    }
+
+    fn visit_unit<E>(self) -> Result<UniqueKeys, E> {
+        Ok(UniqueKeys)
+    }
+
+    fn visit_bool<E>(self, _value: bool) -> Result<UniqueKeys, E> {
+        Ok(UniqueKeys)
+    }
+
+    fn visit_i64<E>(self, _value: i64) -> Result<UniqueKeys, E> {
+        Ok(UniqueKeys)
+    }
+
+    fn visit_u64<E>(self, _value: u64) -> Result<UniqueKeys, E> {
+        Ok(UniqueKeys)
+    }
+
+    fn visit_f64<E>(self, _value: f64) -> Result<UniqueKeys, E> {
+        Ok(UniqueKeys)
+    }
+
+    fn visit_str<E>(self, _value: &str) -> Result<UniqueKeys, E> {
+        Ok(UniqueKeys)
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut sequence: A) -> Result<UniqueKeys, A::Error> {
+        while sequence.next_element::<UniqueKeys>()?.is_some() {}
+        Ok(UniqueKeys)
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<UniqueKeys, A::Error> {
+        let mut keys = BTreeSet::new();
+        while let Some(key) = map.next_key::<String>()? {
+            if !keys.insert(key.clone()) {
+                return Err(serde::de::Error::custom(format!("object repeats the key '{key}'")));
+            }
+            map.next_value::<UniqueKeys>()?;
+        }
+        Ok(UniqueKeys)
+    }
+}
+
+/// Writes the JSON `serde_json` writes for the same value, with one difference
+/// made explicit: an object that a map serializes has its keys in sorted
+/// order. A struct keeps its field order, so the output equals
+/// `serde_json::to_vec` for every value whose maps already iterate in sorted
+/// order.
+struct CanonicalJson(Vec<u8>);
+
+type JsonError = serde_json::Error;
+
+impl CanonicalJson {
+    fn comma(&mut self, first: &mut bool) {
+        if *first {
+            *first = false;
+        } else {
+            self.0.push(b',');
+        }
+    }
+
+    fn key(&mut self, key: &str) -> Result<(), JsonError> {
+        serde_json::to_writer(&mut self.0, key)?;
+        self.0.push(b':');
+        Ok(())
+    }
+}
+
+/// Scalars keep serde_json's exact spelling and escaping.
+macro_rules! scalar {
+    ($method:ident, $ty:ty) => {
+        fn $method(self, value: $ty) -> Result<(), JsonError> {
+            serde_json::to_writer(&mut self.0, &value)
+        }
+    };
+}
+
+impl<'a> serde::Serializer for &'a mut CanonicalJson {
+    type Ok = ();
+    type Error = JsonError;
+    type SerializeSeq = JsonSequence<'a>;
+    type SerializeTuple = JsonSequence<'a>;
+    type SerializeTupleStruct = JsonSequence<'a>;
+    type SerializeTupleVariant = JsonTupleVariant<'a>;
+    type SerializeMap = JsonObject<'a>;
+    type SerializeStruct = JsonStruct<'a>;
+    type SerializeStructVariant = JsonStructVariant<'a>;
+
+    scalar!(serialize_bool, bool);
+    scalar!(serialize_i8, i8);
+    scalar!(serialize_i16, i16);
+    scalar!(serialize_i32, i32);
+    scalar!(serialize_i64, i64);
+    scalar!(serialize_i128, i128);
+    scalar!(serialize_u8, u8);
+    scalar!(serialize_u16, u16);
+    scalar!(serialize_u32, u32);
+    scalar!(serialize_u64, u64);
+    scalar!(serialize_u128, u128);
+    scalar!(serialize_f32, f32);
+    scalar!(serialize_f64, f64);
+
+    fn serialize_char(self, value: char) -> Result<(), JsonError> {
+        let mut buffer = [0u8; 4];
+        serde_json::to_writer(&mut self.0, char::encode_utf8(value, &mut buffer))
+    }
+
+    fn serialize_str(self, value: &str) -> Result<(), JsonError> {
+        serde_json::to_writer(&mut self.0, value)
+    }
+
+    fn serialize_bytes(self, value: &[u8]) -> Result<(), JsonError> {
+        value.serialize(self)
+    }
+
+    fn serialize_none(self) -> Result<(), JsonError> {
+        self.0.extend_from_slice(b"null");
+        Ok(())
+    }
+
+    fn serialize_some<T: Serialize + ?Sized>(self, value: &T) -> Result<(), JsonError> {
+        value.serialize(self)
+    }
+
+    fn serialize_unit(self) -> Result<(), JsonError> {
+        self.0.extend_from_slice(b"null");
+        Ok(())
+    }
+
+    fn serialize_unit_struct(self, _name: &'static str) -> Result<(), JsonError> {
+        self.0.extend_from_slice(b"null");
+        Ok(())
+    }
+
+    fn serialize_unit_variant(self, _name: &'static str, _index: u32, variant: &'static str) -> Result<(), JsonError> {
+        serde_json::to_writer(&mut self.0, variant)
+    }
+
+    fn serialize_newtype_struct<T: Serialize + ?Sized>(self, _name: &'static str, value: &T) -> Result<(), JsonError> {
+        value.serialize(self)
+    }
+
+    fn serialize_newtype_variant<T: Serialize + ?Sized>(
+        self,
+        _name: &'static str,
+        _index: u32,
+        variant: &'static str,
+        value: &T,
+    ) -> Result<(), JsonError> {
+        self.0.push(b'{');
+        self.key(variant)?;
+        value.serialize(&mut *self)?;
+        self.0.push(b'}');
+        Ok(())
+    }
+
+    fn serialize_seq(self, _len: Option<usize>) -> Result<JsonSequence<'a>, JsonError> {
+        self.0.push(b'[');
+        Ok(JsonSequence { parent: self, first: true })
+    }
+
+    fn serialize_tuple(self, len: usize) -> Result<JsonSequence<'a>, JsonError> {
+        self.serialize_seq(Some(len))
+    }
+
+    fn serialize_tuple_struct(self, _name: &'static str, len: usize) -> Result<JsonSequence<'a>, JsonError> {
+        self.serialize_seq(Some(len))
+    }
+
+    fn serialize_tuple_variant(
+        self,
+        _name: &'static str,
+        _index: u32,
+        variant: &'static str,
+        _len: usize,
+    ) -> Result<JsonTupleVariant<'a>, JsonError> {
+        self.0.push(b'{');
+        self.key(variant)?;
+        self.0.push(b'[');
+        Ok(JsonTupleVariant { parent: self, first: true })
+    }
+
+    fn serialize_map(self, _len: Option<usize>) -> Result<JsonObject<'a>, JsonError> {
+        Ok(JsonObject { parent: self, entries: Vec::new(), key: None })
+    }
+
+    fn serialize_struct(self, _name: &'static str, _len: usize) -> Result<JsonStruct<'a>, JsonError> {
+        self.0.push(b'{');
+        Ok(JsonStruct { parent: self, first: true })
+    }
+
+    fn serialize_struct_variant(
+        self,
+        _name: &'static str,
+        _index: u32,
+        variant: &'static str,
+        _len: usize,
+    ) -> Result<JsonStructVariant<'a>, JsonError> {
+        self.0.push(b'{');
+        self.key(variant)?;
+        self.0.push(b'{');
+        Ok(JsonStructVariant { parent: self, first: true })
+    }
+
+    fn is_human_readable(&self) -> bool {
+        true
+    }
+}
+
+struct JsonSequence<'a> {
+    parent: &'a mut CanonicalJson,
+    first: bool,
+}
+
+impl serde::ser::SerializeSeq for JsonSequence<'_> {
+    type Ok = ();
+    type Error = JsonError;
+
+    fn serialize_element<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), JsonError> {
+        self.parent.comma(&mut self.first);
+        value.serialize(&mut *self.parent)
+    }
+
+    fn end(self) -> Result<(), JsonError> {
+        self.parent.0.push(b']');
+        Ok(())
+    }
+}
+
+impl serde::ser::SerializeTuple for JsonSequence<'_> {
+    type Ok = ();
+    type Error = JsonError;
+
+    fn serialize_element<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), JsonError> {
+        serde::ser::SerializeSeq::serialize_element(self, value)
+    }
+
+    fn end(self) -> Result<(), JsonError> {
+        serde::ser::SerializeSeq::end(self)
+    }
+}
+
+impl serde::ser::SerializeTupleStruct for JsonSequence<'_> {
+    type Ok = ();
+    type Error = JsonError;
+
+    fn serialize_field<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), JsonError> {
+        serde::ser::SerializeSeq::serialize_element(self, value)
+    }
+
+    fn end(self) -> Result<(), JsonError> {
+        serde::ser::SerializeSeq::end(self)
+    }
+}
+
+struct JsonTupleVariant<'a> {
+    parent: &'a mut CanonicalJson,
+    first: bool,
+}
+
+impl serde::ser::SerializeTupleVariant for JsonTupleVariant<'_> {
+    type Ok = ();
+    type Error = JsonError;
+
+    fn serialize_field<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), JsonError> {
+        self.parent.comma(&mut self.first);
+        value.serialize(&mut *self.parent)
+    }
+
+    fn end(self) -> Result<(), JsonError> {
+        self.parent.0.extend_from_slice(b"]}");
+        Ok(())
+    }
+}
+
+/// A map is buffered and written with its keys in sorted order. Each value is
+/// written through the same serializer, so a nested map is sorted as well.
+struct JsonObject<'a> {
+    parent: &'a mut CanonicalJson,
+    entries: Vec<JsonEntry>,
+    key: Option<JsonEntry>,
+}
+
+struct JsonEntry {
+    /// The key as a reader sees it, when the key is a string.
+    name: Option<String>,
+    text: Vec<u8>,
+    value: Vec<u8>,
+}
+
+impl serde::ser::SerializeMap for JsonObject<'_> {
+    type Ok = ();
+    type Error = JsonError;
+
+    fn serialize_key<T: Serialize + ?Sized>(&mut self, key: &T) -> Result<(), JsonError> {
+        let (name, text) = key.serialize(JsonKey)?;
+        self.key = Some(JsonEntry { name, text, value: Vec::new() });
+        Ok(())
+    }
+
+    fn serialize_value<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), JsonError> {
+        let mut entry = self.key.take().ok_or_else(|| serde::ser::Error::custom("serialize_value called before serialize_key"))?;
+        let written = std::mem::take(&mut self.parent.0);
+        value.serialize(&mut *self.parent)?;
+        entry.value = std::mem::replace(&mut self.parent.0, written);
+        self.entries.push(entry);
+        Ok(())
+    }
+
+    fn end(self) -> Result<(), JsonError> {
+        let mut entries = self.entries;
+        // Keys compare as every reader sees them, after escapes are decoded.
+        // A map keyed another way has no reading to sort by: it keeps the
+        // order its container gives, which is the order serde_json writes.
+        if entries.iter().all(|entry| entry.name.is_some()) {
+            entries.sort_unstable_by(|left, right| left.name.cmp(&right.name));
+        }
+        let output = &mut self.parent.0;
+        output.push(b'{');
+        for (index, entry) in entries.iter().enumerate() {
+            if index > 0 {
+                output.push(b',');
+            }
+            output.extend_from_slice(&entry.text);
+            output.push(b':');
+            output.extend_from_slice(&entry.value);
+        }
+        output.push(b'}');
+        Ok(())
+    }
+}
+
+/// The text serde_json gives a map key, with the key itself when it is a
+/// string. A bool or a finite number is spelled inside quotes, as there; any
+/// other key is refused, as there.
+struct JsonKey;
+
+type JsonKeyText = (Option<String>, Vec<u8>);
+
+fn not_a_key() -> Result<JsonKeyText, JsonError> {
+    Err(serde::ser::Error::custom("key must be a string"))
+}
+
+fn quoted_key<T: Serialize>(value: &T) -> Result<JsonKeyText, JsonError> {
+    let mut text = serde_json::to_vec(value)?;
+    let mut quoted = Vec::with_capacity(text.len() + 2);
+    quoted.push(b'"');
+    quoted.append(&mut text);
+    quoted.push(b'"');
+    Ok((None, quoted))
+}
+
+fn string_key(value: &str) -> Result<JsonKeyText, JsonError> {
+    let text = serde_json::to_vec(value)?;
+    Ok((Some(value.to_string()), text))
+}
+
+impl serde::Serializer for JsonKey {
+    type Ok = JsonKeyText;
+    type Error = JsonError;
+    type SerializeSeq = serde::ser::Impossible<JsonKeyText, JsonError>;
+    type SerializeTuple = serde::ser::Impossible<JsonKeyText, JsonError>;
+    type SerializeTupleStruct = serde::ser::Impossible<JsonKeyText, JsonError>;
+    type SerializeTupleVariant = serde::ser::Impossible<JsonKeyText, JsonError>;
+    type SerializeMap = serde::ser::Impossible<JsonKeyText, JsonError>;
+    type SerializeStruct = serde::ser::Impossible<JsonKeyText, JsonError>;
+    type SerializeStructVariant = serde::ser::Impossible<JsonKeyText, JsonError>;
+
+    fn serialize_bool(self, value: bool) -> Result<JsonKeyText, JsonError> {
+        quoted_key(&value)
+    }
+
+    fn serialize_i8(self, value: i8) -> Result<JsonKeyText, JsonError> {
+        quoted_key(&value)
+    }
+
+    fn serialize_i16(self, value: i16) -> Result<JsonKeyText, JsonError> {
+        quoted_key(&value)
+    }
+
+    fn serialize_i32(self, value: i32) -> Result<JsonKeyText, JsonError> {
+        quoted_key(&value)
+    }
+
+    fn serialize_i64(self, value: i64) -> Result<JsonKeyText, JsonError> {
+        quoted_key(&value)
+    }
+
+    fn serialize_i128(self, value: i128) -> Result<JsonKeyText, JsonError> {
+        quoted_key(&value)
+    }
+
+    fn serialize_u8(self, value: u8) -> Result<JsonKeyText, JsonError> {
+        quoted_key(&value)
+    }
+
+    fn serialize_u16(self, value: u16) -> Result<JsonKeyText, JsonError> {
+        quoted_key(&value)
+    }
+
+    fn serialize_u32(self, value: u32) -> Result<JsonKeyText, JsonError> {
+        quoted_key(&value)
+    }
+
+    fn serialize_u64(self, value: u64) -> Result<JsonKeyText, JsonError> {
+        quoted_key(&value)
+    }
+
+    fn serialize_u128(self, value: u128) -> Result<JsonKeyText, JsonError> {
+        quoted_key(&value)
+    }
+
+    fn serialize_f32(self, value: f32) -> Result<JsonKeyText, JsonError> {
+        if !value.is_finite() {
+            return Err(serde::ser::Error::custom("float key must be finite (got NaN or +/-inf)"));
+        }
+        quoted_key(&value)
+    }
+
+    fn serialize_f64(self, value: f64) -> Result<JsonKeyText, JsonError> {
+        if !value.is_finite() {
+            return Err(serde::ser::Error::custom("float key must be finite (got NaN or +/-inf)"));
+        }
+        quoted_key(&value)
+    }
+
+    fn serialize_char(self, value: char) -> Result<JsonKeyText, JsonError> {
+        string_key(value.encode_utf8(&mut [0u8; 4]))
+    }
+
+    fn serialize_str(self, value: &str) -> Result<JsonKeyText, JsonError> {
+        string_key(value)
+    }
+
+    fn serialize_bytes(self, _value: &[u8]) -> Result<JsonKeyText, JsonError> {
+        not_a_key()
+    }
+
+    fn serialize_unit(self) -> Result<JsonKeyText, JsonError> {
+        not_a_key()
+    }
+
+    fn serialize_unit_struct(self, _name: &'static str) -> Result<JsonKeyText, JsonError> {
+        not_a_key()
+    }
+
+    fn serialize_none(self) -> Result<JsonKeyText, JsonError> {
+        not_a_key()
+    }
+
+    fn serialize_seq(self, _len: Option<usize>) -> Result<serde::ser::Impossible<JsonKeyText, JsonError>, JsonError> {
+        Err(serde::ser::Error::custom("key must be a string"))
+    }
+
+    fn serialize_tuple(self, _len: usize) -> Result<serde::ser::Impossible<JsonKeyText, JsonError>, JsonError> {
+        Err(serde::ser::Error::custom("key must be a string"))
+    }
+
+    fn serialize_tuple_struct(
+        self,
+        _name: &'static str,
+        _len: usize,
+    ) -> Result<serde::ser::Impossible<JsonKeyText, JsonError>, JsonError> {
+        Err(serde::ser::Error::custom("key must be a string"))
+    }
+
+    fn serialize_tuple_variant(
+        self,
+        _name: &'static str,
+        _index: u32,
+        _variant: &'static str,
+        _len: usize,
+    ) -> Result<serde::ser::Impossible<JsonKeyText, JsonError>, JsonError> {
+        Err(serde::ser::Error::custom("key must be a string"))
+    }
+
+    fn serialize_newtype_variant<T: Serialize + ?Sized>(
+        self,
+        _name: &'static str,
+        _index: u32,
+        _variant: &'static str,
+        _value: &T,
+    ) -> Result<JsonKeyText, JsonError> {
+        not_a_key()
+    }
+
+    fn serialize_map(self, _len: Option<usize>) -> Result<serde::ser::Impossible<JsonKeyText, JsonError>, JsonError> {
+        Err(serde::ser::Error::custom("key must be a string"))
+    }
+
+    fn serialize_struct(self, _name: &'static str, _len: usize) -> Result<serde::ser::Impossible<JsonKeyText, JsonError>, JsonError> {
+        Err(serde::ser::Error::custom("key must be a string"))
+    }
+
+    fn serialize_struct_variant(
+        self,
+        _name: &'static str,
+        _index: u32,
+        _variant: &'static str,
+        _len: usize,
+    ) -> Result<serde::ser::Impossible<JsonKeyText, JsonError>, JsonError> {
+        Err(serde::ser::Error::custom("key must be a string"))
+    }
+
+    fn serialize_unit_variant(self, _name: &'static str, _index: u32, variant: &'static str) -> Result<JsonKeyText, JsonError> {
+        string_key(variant)
+    }
+
+    fn serialize_newtype_struct<T: Serialize + ?Sized>(self, _name: &'static str, value: &T) -> Result<JsonKeyText, JsonError> {
+        value.serialize(self)
+    }
+
+    fn serialize_some<T: Serialize + ?Sized>(self, value: &T) -> Result<JsonKeyText, JsonError> {
+        value.serialize(self)
+    }
+
+    fn is_human_readable(&self) -> bool {
+        true
+    }
+}
+
+struct JsonStruct<'a> {
+    parent: &'a mut CanonicalJson,
+    first: bool,
+}
+
+impl serde::ser::SerializeStruct for JsonStruct<'_> {
+    type Ok = ();
+    type Error = JsonError;
+
+    fn serialize_field<T: Serialize + ?Sized>(&mut self, key: &'static str, value: &T) -> Result<(), JsonError> {
+        self.parent.comma(&mut self.first);
+        self.parent.key(key)?;
+        value.serialize(&mut *self.parent)
+    }
+
+    fn end(self) -> Result<(), JsonError> {
+        self.parent.0.push(b'}');
+        Ok(())
+    }
+}
+
+struct JsonStructVariant<'a> {
+    parent: &'a mut CanonicalJson,
+    first: bool,
+}
+
+impl serde::ser::SerializeStructVariant for JsonStructVariant<'_> {
+    type Ok = ();
+    type Error = JsonError;
+
+    fn serialize_field<T: Serialize + ?Sized>(&mut self, key: &'static str, value: &T) -> Result<(), JsonError> {
+        self.parent.comma(&mut self.first);
+        self.parent.key(key)?;
+        value.serialize(&mut *self.parent)
+    }
+
+    fn end(self) -> Result<(), JsonError> {
+        self.parent.0.extend_from_slice(b"}}");
+        Ok(())
+    }
 }
 
 pub fn canonical_hash<T: Serialize>(domain: &str, value: &T) -> Result<String, CheckerError> {
@@ -292,9 +903,7 @@ pub(crate) fn check_signing_bundle(
         ensure_byte_budget("metadata", metadata_bytes.len(), budgets.record_bytes)?;
         ensure_byte_budget("lowering record", lowering_record_bytes.len(), budgets.record_bytes)?;
         ensure_byte_budget("source map", source_map_bytes.len(), budgets.source_map_bytes)?;
-        let metadata: Value = serde_json::from_slice(metadata_bytes).map_err(|error| {
-            CheckerError::new(CheckerRejectionCode::V2401MalformedJson, format!("failed to parse compile metadata: {error}"))
-        })?;
+        let metadata = parse_compile_metadata(metadata_bytes)?;
         let record = parse_lowering_record(lowering_record_bytes, budgets)?;
         let source_map = parse_source_map(source_map_bytes, budgets)?;
         check_signing_bundle_values(artifact, &metadata, &record, &source_map, budgets)
@@ -335,6 +944,9 @@ fn check_signing_bundle_values(
     wide_arithmetic::validate_shared_divider(record, &elf, artifact)?;
     let terminal_sink = crate::failure::validate_verifier_failures(record, &elf)?;
     validate_stack_discipline(record, &elf, terminal_sink)?;
+    // What every path establishes about the stack pointer, register
+    // constants and saved return addresses, for the machine validators.
+    let flow = FrameFlow::analyze(record, &elf);
     crate::array_index_machine::validate(record, &elf)?;
     crate::fixed_results::validate(record, &elf)?;
     validate_syscalls(record, &elf)?;
@@ -345,7 +957,7 @@ fn check_signing_bundle_values(
     crate::pipe_machine::validate(record, &elf, terminal_sink)?;
     let child_byte_calls = crate::child_result_machine::validate(record, &elf, artifact, terminal_sink)?;
     crate::spawn_machine::validate(record, &elf, terminal_sink)?;
-    zk::validate(record, &elf)?;
+    zk::validate(record, &elf, &flow)?;
     let zk_contracts = crate::zk_profile::contracts(&record.typed_semantics)
         .map_err(|message| CheckerError::new(CheckerRejectionCode::V2419TypedSemanticsInvalid, message))?;
     if !zk_contracts.is_empty() || metadata.pointer("/runtime/zk_verifiers").is_some() {
@@ -359,20 +971,20 @@ fn check_signing_bundle_values(
         }
     }
     validate_committed_state_machine_contract(record, &elf)?;
-    validate_bounded_group_input_machine_contract(record, &elf)?;
-    validate_bounded_output_plan_machine_contract(metadata, record, &elf)?;
-    validate_fixed_group_coverage(record, &elf)?;
-    validate_policy_dispatch_machine_contract(record, &elf)?;
+    validate_bounded_group_input_machine_contract(record, &elf, &flow)?;
+    validate_bounded_output_plan_machine_contract(metadata, record, &elf, &flow)?;
+    validate_fixed_group_coverage(record, &elf, &flow)?;
+    validate_policy_dispatch_machine_contract(record, &elf, &flow)?;
     let selections = crate::cell_selection::machine::validate(record, &elf, terminal_sink)?;
     let allocated = crate::allocated_values::machine::validate(record, &elf, terminal_sink)?;
     let program = crate::transcript::execution::Program::bind(record, &elf, sites)?;
     let bodies = crate::nested_machine::validate(record, &elf, terminal_sink, &selections, &allocated, &child_byte_calls)?;
     crate::scalar_machine::validate(record, &elf, terminal_sink, &selections, &bodies, &allocated)?;
     crate::code_origin::validate_open_verifier_claims(record, &elf)?;
-    // Slot pairing runs after the typed machine-binding layers: tampering
-    // with a save's base register is their provenance contract, and this
-    // check is the cross-machine backstop for everything else.
-    validate_ra_frame_slots(record, &elf)?;
+    // Return-address restores run after the typed machine-binding layers:
+    // tampering with a save's base register is their provenance contract, and
+    // this check is the cross-machine backstop for everything else.
+    flow.validate_return_addresses()?;
     validate_source_map(source_map, record, artifact, &elf)?;
     validate_record_kinds(metadata, &record.typed_semantics)?;
     scheduler::validate(metadata)?;
@@ -385,6 +997,7 @@ fn check_signing_bundle_values(
         artifact_hash: record.artifact_hash.clone(),
         lowering_record_hash: canonical_hash(LOWERING_RECORD_SCHEMA, record)?,
         source_map_hash: canonical_hash(SOURCE_MAP_SCHEMA, source_map)?,
+        metadata_hash: canonical_hash(CHECKED_METADATA_DOMAIN, &canonical_json_value(metadata))?,
         binding_verification: EvidenceState::Verified,
         structural_verification: EvidenceState::Verified,
         lowering_record_verification: EvidenceState::Verified,
@@ -2041,6 +2654,121 @@ fn map_elf_error(error: ElfParseError) -> CheckerError {
 
 #[cfg(test)]
 mod tests {
+    /// [MED-13] Canonical bytes are serde_json's for a value whose maps iterate
+    /// in sorted order, and sort the keys of a map that is offered in another
+    /// order: no enabled serde_json feature can change them.
+    #[test]
+    fn canonical_bytes_sort_the_keys_of_every_map() {
+        use super::*;
+        use serde::ser::SerializeMap;
+
+        #[derive(PartialEq, Debug, Serialize)]
+        enum Choice {
+            Unit,
+            Newtype(u64),
+            Tuple(u64, bool),
+            Struct { z: u64, a: Option<u64> },
+        }
+        #[derive(Serialize)]
+        struct Record {
+            first: Choice,
+            second: Vec<Choice>,
+            third: BTreeMap<String, u64>,
+            fourth: Value,
+        }
+        let value = Record {
+            first: Choice::Struct { z: 1, a: None },
+            second: vec![Choice::Unit, Choice::Newtype(7), Choice::Tuple(1, true), Choice::Struct { z: 2, a: Some(3) }],
+            third: BTreeMap::from([("b".to_string(), 2), ("a".to_string(), 1)]),
+            fourth: serde_json::json!({ "z": [1, {"y": null, "x": "q\""}], "a": 1.5, "n": -9223372036854775808i64 }),
+        };
+        assert_eq!(canonical_bytes(&value).unwrap(), serde_json::to_vec(&value).unwrap());
+        assert_eq!(canonical_bytes(&()).unwrap(), b"null");
+        assert_eq!(canonical_bytes(&Vec::<u8>::new()).unwrap(), b"[]");
+        assert_eq!(canonical_bytes(&vec![1u8, 2, 3]).unwrap(), b"[1,2,3]");
+        assert_eq!(canonical_bytes(&"\"\\\n").unwrap(), serde_json::to_vec("\"\\\n").unwrap());
+
+        // A map whose serializer offers its keys in another order, at the top
+        // and nested in a struct, sorted by the key as a reader sees it.
+        struct Reversed;
+        impl Serialize for Reversed {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                let mut map = serializer.serialize_map(Some(4))?;
+                for (key, value) in [("b", 2u64), ("\"c\"", 3u64), ("a[", 4u64), ("a", 1u64)] {
+                    map.serialize_entry(key, &value)?;
+                }
+                map.end()
+            }
+        }
+        #[derive(Serialize)]
+        struct Outer {
+            inner: Reversed,
+            tail: u64,
+        }
+        let expected = br#"{"inner":{"\"c\"":3,"a":1,"a[":4,"b":2},"tail":9}"#;
+        assert_eq!(canonical_bytes(&Outer { inner: Reversed, tail: 9 }).unwrap(), expected);
+        let sorted = serde_json::json!({ "inner": { "\"c\"": 3, "a": 1, "a[": 4, "b": 2 }, "tail": 9 });
+        assert_eq!(serde_json::to_vec(&sorted).unwrap(), expected);
+
+        // Keys that are not strings are spelled as serde_json spells them and
+        // keep the order of their container; a key that is no scalar is
+        // refused, as it is there.
+        let numbers = BTreeMap::from([(10u64, 1u64), (2u64, 2u64)]);
+        assert_eq!(canonical_bytes(&numbers).unwrap(), br#"{"2":2,"10":1}"#);
+        assert_eq!(canonical_bytes(&numbers).unwrap(), serde_json::to_vec(&numbers).unwrap());
+        let spelled = BTreeMap::from([(true, 1u64)]);
+        assert_eq!(canonical_bytes(&spelled).unwrap(), serde_json::to_vec(&spelled).unwrap());
+        let unspeakable = BTreeMap::from([(vec![1u8], 2u64)]);
+        assert!(canonical_bytes(&unspeakable).is_err());
+        assert!(serde_json::to_vec(&unspeakable).is_err());
+
+        // The canonical form the vectors name is the form hashed here.
+        let vectors: Value = serde_json::from_str(crate::CANONICAL_JSON_CONFORMANCE_VECTORS).unwrap();
+        for vector in vectors["valid"].as_array().unwrap() {
+            let value: Value = serde_json::from_str(vector["input"].as_str().unwrap()).unwrap();
+            assert_eq!(String::from_utf8(canonical_bytes(&value).unwrap()).unwrap(), vector["canonical"].as_str().unwrap());
+        }
+    }
+
+    /// [MED-12] Metadata that names an object key twice carries two values for
+    /// it: it is refused, not checked for one reading of it.
+    #[test]
+    fn compile_metadata_refuses_an_object_that_repeats_a_key() {
+        use super::*;
+        for (metadata, key) in [
+            (r#"{"schema":"a","schema":"b"}"#, "schema"),
+            (r#"{"a":{"x":1,"x":2}}"#, "x"),
+            (r#"{"a":[{"x":1},{"y":2,"y":3}]}"#, "y"),
+            (r#"{"a":{"x":1,"x":2},"b":{}}"#, "x"),
+            ("{\"\\u0061\":1,\"a\":2}", "a"),
+            ("{\"a\":1,\"\\u0061\":2}", "a"),
+            ("{\"\\u0061b\":1,\"a\\u0062\":2}", "ab"),
+        ] {
+            let error = parse_compile_metadata(metadata.as_bytes()).err().unwrap_or_else(|| panic!("accepted {metadata}"));
+            assert_eq!(error.code, CheckerRejectionCode::V2402NonCanonicalJson);
+            assert!(error.message.contains(&format!("repeats the key '{key}'")), "{error:?}");
+        }
+        for metadata in [
+            r#"{"a":1,"b":{"a":2}}"#,
+            r#"{"a":[{"x":1,"y":2},{"x":3,"y":4}]}"#,
+            r#"{"":1,"a":2}"#,
+            "{\"a\":1,\"a\\u0062\":2}",
+            "{\"\\u0061b\":1,\"a\\u0063\":2}",
+        ] {
+            parse_compile_metadata(metadata.as_bytes()).unwrap_or_else(|error| panic!("refused {metadata}: {error:?}"));
+        }
+
+        // A bundle whose metadata repeats a key is refused before any of it is
+        // checked, whatever value the repeated key carries.
+        for metadata in
+            ["{\"artifact_hash\":\"0x1\",\"artifact_hash\":\"0x2\"}", "{\"artifact_hash\":\"0x2\",\"artifact_hash\":\"0x1\"}"]
+        {
+            let error = check_bundle(b"", metadata.as_bytes(), b"", b"", &CheckerBudgets::default()).unwrap_err();
+            assert_eq!(error.code, CheckerRejectionCode::V2402NonCanonicalJson, "{error:?}");
+            assert!(error.message.contains("repeats the key 'artifact_hash'"), "{error:?}");
+        }
+    }
+
     #[test]
     fn metadata_byte_budget_precedes_json_parsing() {
         use super::*;
@@ -2142,33 +2870,6 @@ mod tests {
     }
 
     use super::*;
-
-    #[test]
-    fn frame_store_overlap_covers_every_width_and_preserves_adjacent_slots() {
-        for saved in [-2048, -8, 0, 8, 2047] {
-            for width in [1, 2, 4, 8] {
-                for delta in -8..=8 {
-                    for stores_ra in [false, true] {
-                        let mut slots = BTreeMap::from([(saved, true)]);
-                        record_ra_frame_store(&mut slots, saved + delta, width, stores_ra);
-                        let overlaps = delta < 8 && delta + width > 0;
-                        let full_resave = delta == 0 && width == 8 && stores_ra;
-                        assert_eq!(slots[&saved], !overlaps || full_resave, "{saved}/{width}/{delta}/{stores_ra}");
-                    }
-                }
-            }
-            let mut slots = BTreeMap::new();
-            for width in [1, 2, 4] {
-                record_ra_frame_store(&mut slots, saved, width, true);
-                assert!(!slots.contains_key(&saved), "partial stores cannot establish a save");
-            }
-            record_ra_frame_store(&mut slots, saved, 8, true);
-            record_ra_frame_store(&mut slots, saved + 7, 1, false);
-            assert!(!slots[&saved]);
-            record_ra_frame_store(&mut slots, saved, 8, true);
-            assert!(slots[&saved]);
-        }
-    }
 
     #[test]
     fn empty_field_canonicalization_preserves_overlap_rejection_and_nonfixed_order() {

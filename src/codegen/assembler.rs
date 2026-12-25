@@ -14,6 +14,8 @@ const ELF_SECTION_HEADER_SIZE: usize = 64;
 /// headers end at byte 120 and the payload begins at 128. The previous 4 KiB
 /// alignment inserted 3,976 zero bytes into every deployed artifact.
 const ELF_SEGMENT_ALIGN: usize = 0x80;
+/// The VM maps a whole page with one segment's permissions.
+const ELF_PAGE_SIZE: usize = 0x1000;
 const ELF_PF_X: u32 = 1;
 #[cfg(test)]
 const ELF_PF_W: u32 = 2;
@@ -96,22 +98,36 @@ struct SymbolDef {
 struct SectionLayout {
     text_base: u64,
     text_user_base: u64,
+    /// `.rodata` starts on the first page after the text. The VM maps whole
+    /// pages with one segment's permissions, so the read-only data image
+    /// never shares a page with the executable one.
     rodata_base: u64,
+    /// Where `.rodata` sits in the file: right after the text, aligned to
+    /// the segment alignment so `p_vaddr - p_offset` stays a multiple of it.
+    rodata_offset: usize,
 }
 
 impl SectionLayout {
     fn for_text_user_size(text_user_size: usize, rodata_alignment: usize) -> Result<Self> {
-        let rodata_offset = checked_align_up(checked_layout_add(START_TRAMPOLINE_SIZE, text_user_size)?, rodata_alignment)?;
-        Ok(Self {
-            text_base: ELF_BASE_ADDR,
-            text_user_base: ELF_BASE_ADDR + START_TRAMPOLINE_SIZE as u64,
-            rodata_base: ELF_BASE_ADDR.checked_add(rodata_offset as u64).ok_or_else(layout_overflow)?,
-        })
+        let text_size = checked_layout_add(START_TRAMPOLINE_SIZE, text_user_size)?;
+        let text_end = ELF_BASE_ADDR.checked_add(text_size as u64).ok_or_else(layout_overflow)?;
+        // Data keeps the alignment its own directives ask for.
+        let page = ELF_PAGE_SIZE.max(rodata_alignment);
+        let rodata_base = text_end.checked_add(page as u64 - 1).map(|end| end & !(page as u64 - 1)).ok_or_else(layout_overflow)?;
+        let rodata_offset = checked_align_up(text_size, rodata_alignment.max(ELF_SEGMENT_ALIGN))?;
+        Ok(Self { text_base: ELF_BASE_ADDR, text_user_base: ELF_BASE_ADDR + START_TRAMPOLINE_SIZE as u64, rodata_base, rodata_offset })
     }
 
     fn rodata_offset(&self) -> Result<usize> {
-        let offset = self.rodata_base.checked_sub(self.text_base).ok_or_else(layout_overflow)?;
-        usize::try_from(offset).map_err(|_| CompileError::new("ELF rodata offset does not fit usize", crate::error::Span::default()))
+        Ok(self.rodata_offset)
+    }
+
+    /// An artifact with no read-only data has nothing to separate from the
+    /// text, so it keeps neither the alignment padding that precedes the
+    /// data image nor room for a second segment header.
+    fn without_rodata(mut self, text_user_size: usize) -> Result<Self> {
+        self.rodata_offset = checked_layout_add(START_TRAMPOLINE_SIZE, text_user_size)?;
+        Ok(self)
     }
 }
 
@@ -322,7 +338,7 @@ pub(super) fn assemble_generated_elf(lines: &[String]) -> Result<Vec<u8>> {
 }
 
 #[cfg(test)]
-fn assemble_elf_internal(lines: &[String]) -> Result<Vec<u8>> {
+pub(super) fn assemble_elf_internal(lines: &[String]) -> Result<Vec<u8>> {
     let plan = MachineLayoutPlan::build(lines).map_err(|error| with_codegen_code(error, crate::error::DiagnosticCode::E2201))?;
     encode_elf(&plan)
 }
@@ -385,33 +401,39 @@ fn encode_elf(plan: &MachineLayoutPlan) -> Result<Vec<u8>> {
     if text_bytes.len() > rodata_offset {
         return Err(CompileError::without_span("executable text overlaps the planned read-only data section"));
     }
-    let segment_file_payload_size = checked_layout_add(rodata_offset, rodata_bytes.len())?;
-    let segment_file_offset = checked_align_up(checked_layout_add(ELF_HEADER_SIZE, ELF_PROGRAM_HEADER_SIZE)?, ELF_SEGMENT_ALIGN)?;
-    let load_segment_offset = 0u64;
-    let load_segment_vaddr = layout.text_base.checked_sub(segment_file_offset as u64).ok_or_else(|| {
-        CompileError::new("ELF text base is smaller than the load segment file offset", crate::error::Span::default())
-    })?;
-    let load_segment_file_size = checked_layout_add(segment_file_offset, segment_file_payload_size)?;
-    let section_names_offset = checked_align_up(load_segment_file_size, 8)?;
+    let has_rodata = !rodata_bytes.is_empty();
+    let header_count = if has_rodata { 2u16 } else { 1 };
+    let text_file_offset = checked_align_up(
+        checked_layout_add(ELF_HEADER_SIZE, usize::from(header_count) * ELF_PROGRAM_HEADER_SIZE)?,
+        ELF_SEGMENT_ALIGN,
+    )?;
+    // The text image maps exactly the text. The headers before it and the
+    // padding around it are never executable.
+    let rodata_file_offset = checked_layout_add(text_file_offset, rodata_offset)?;
+    let file_end = checked_layout_add(rodata_file_offset, rodata_bytes.len())?;
+    let section_names_offset = checked_align_up(file_end, 8)?;
     let section_header_offset = checked_align_up(checked_layout_add(section_names_offset, ELF_SECTION_NAMES.len())?, 8)?;
     let section_count = 4usize;
     let elf_size = checked_layout_add(section_header_offset, section_count * ELF_SECTION_HEADER_SIZE)?;
     let mut elf = Vec::new();
     elf.try_reserve_exact(elf_size).map_err(|_| layout_overflow())?;
     elf.resize(elf_size, 0);
-    write_elf_header(&mut elf[..ELF_HEADER_SIZE], layout.text_base, 1, section_header_offset as u64, section_count as u16, 3)?;
-    write_program_header(
-        &mut elf[ELF_HEADER_SIZE..ELF_HEADER_SIZE + ELF_PROGRAM_HEADER_SIZE],
-        ELF_PF_R | ELF_PF_X,
-        load_segment_offset,
-        load_segment_vaddr,
-        load_segment_file_size as u64,
-        load_segment_file_size as u64,
+    write_elf_header(
+        &mut elf[..ELF_HEADER_SIZE],
+        layout.text_base,
+        header_count,
+        section_header_offset as u64,
+        section_count as u16,
+        3,
     )?;
+    write_segment_header(&mut elf, 0, ELF_PF_R | ELF_PF_X, text_file_offset, layout.text_base, text_bytes.len())?;
+    if has_rodata {
+        // Read-only data on its own pages: no byte of it is ever executable.
+        write_segment_header(&mut elf, 1, ELF_PF_R, rodata_file_offset, layout.rodata_base, rodata_bytes.len())?;
+    }
 
-    let segment = &mut elf[segment_file_offset..segment_file_offset + segment_file_payload_size];
-    segment[..text_bytes.len()].copy_from_slice(&text_bytes);
-    segment[rodata_offset..rodata_offset + rodata_bytes.len()].copy_from_slice(&rodata_bytes);
+    elf[text_file_offset..text_file_offset + text_bytes.len()].copy_from_slice(&text_bytes);
+    elf[rodata_file_offset..rodata_file_offset + rodata_bytes.len()].copy_from_slice(&rodata_bytes);
     elf[section_names_offset..section_names_offset + ELF_SECTION_NAMES.len()].copy_from_slice(ELF_SECTION_NAMES);
     let section_headers = &mut elf[section_header_offset..section_header_offset + section_count * ELF_SECTION_HEADER_SIZE];
     write_section_header(
@@ -420,7 +442,7 @@ fn encode_elf(plan: &MachineLayoutPlan) -> Result<Vec<u8>> {
         1,
         0x2 | 0x4,
         layout.text_base,
-        segment_file_offset as u64,
+        text_file_offset as u64,
         text_bytes.len() as u64,
         4,
     )?;
@@ -430,7 +452,7 @@ fn encode_elf(plan: &MachineLayoutPlan) -> Result<Vec<u8>> {
         1,
         0x2,
         layout.rodata_base,
-        (segment_file_offset + rodata_offset) as u64,
+        rodata_file_offset as u64,
         rodata_bytes.len() as u64,
         8,
     )?;
@@ -1664,6 +1686,12 @@ fn write_section_header(
     Ok(())
 }
 
+fn write_segment_header(elf: &mut [u8], index: usize, flags: u32, offset: usize, vaddr: u64, size: usize) -> Result<()> {
+    let start = checked_layout_add(ELF_HEADER_SIZE, index * ELF_PROGRAM_HEADER_SIZE)?;
+    let end = checked_layout_add(start, ELF_PROGRAM_HEADER_SIZE)?;
+    write_program_header(&mut elf[start..end], flags, offset as u64, vaddr, size as u64, size as u64)
+}
+
 fn write_program_header(out: &mut [u8], flags: u32, offset: u64, vaddr: u64, file_size: u64, memory_size: u64) -> Result<()> {
     if out.len() != ELF_PROGRAM_HEADER_SIZE {
         return Err(CompileError::new("invalid ELF program header buffer size", crate::error::Span::default()));
@@ -2302,6 +2330,56 @@ mod tests {
 
         let entry_instruction = read_u32_le(&elf, text_offset + START_TRAMPOLINE_SIZE);
         assert_eq!(entry_instruction, 0x0000_8067, "entry body should start after the 20-byte trampoline");
+    }
+
+    #[test]
+    fn read_only_data_is_its_own_non_executable_image() {
+        let lines = |source: &str| source.lines().map(str::to_owned).collect::<Vec<_>>();
+        let elf = assemble_elf_internal(&lines(".section .text\n.global entry\nentry:\nli a0, 7\nret\n.section .rodata\n.word 42"))
+            .expect("internal assembler should emit a CKB-loadable ELF");
+        let headers = elf_program_headers(&elf);
+        assert_eq!(headers.len(), 2, "text and read-only data are two load segments");
+        assert_eq!(headers[0].flags, ELF_PF_R | ELF_PF_X);
+        assert_eq!(headers[1].flags, ELF_PF_R, "read-only data is never executable");
+        assert!(headers[0].flags & ELF_PF_W == 0 && headers[1].flags & ELF_PF_W == 0, "no segment is writable");
+        let page = ELF_PAGE_SIZE as u64;
+        let text_page_end = (headers[0].vaddr + headers[0].file_size).div_ceil(page) * page;
+        assert_eq!(headers[1].vaddr % page, 0, "data begins on a page boundary");
+        assert!(text_page_end <= headers[1].vaddr, "no page is both executable and data");
+        for header in &headers {
+            assert_eq!(header.file_size, header.memory_size, "a load segment carries no hidden memory");
+            assert_eq!(
+                header.offset % ELF_SEGMENT_ALIGN as u64,
+                header.vaddr % ELF_SEGMENT_ALIGN as u64,
+                "p_offset and p_vaddr agree modulo p_align"
+            );
+        }
+        // The executable image maps the text and nothing else: neither the
+        // ELF and program headers nor the padding before the text.
+        assert!(headers[0].offset >= (ELF_HEADER_SIZE + 2 * ELF_PROGRAM_HEADER_SIZE) as u64);
+        assert!(headers[0].offset + headers[0].file_size <= headers[1].offset, "the images share no file byte");
+        assert_eq!(elf_text_file_offset(&elf) as u64, headers[0].offset);
+        assert_eq!(headers[0].vaddr, ELF_BASE_ADDR);
+    }
+
+    #[test]
+    fn text_only_images_keep_the_single_segment_file_layout() {
+        let lines = |source: &str| source.lines().map(str::to_owned).collect::<Vec<_>>();
+        let elf = assemble_elf_internal(&lines(".section .text\n.global entry\nentry:\nli a0, 7\nret"))
+            .expect("internal assembler should emit a CKB-loadable ELF");
+        let headers = elf_program_headers(&elf);
+        assert_eq!(headers.len(), 1, "no data image means no data segment");
+        // Only its own program header precedes the text: an artifact without
+        // read-only data pays neither the room nor the alignment padding that
+        // the executable/data split reserves for a data image.
+        assert_eq!(
+            elf_text_file_offset(&elf),
+            checked_align_up(ELF_HEADER_SIZE + ELF_PROGRAM_HEADER_SIZE, ELF_SEGMENT_ALIGN).unwrap()
+        );
+        let with_data =
+            assemble_elf_internal(&lines(".section .text\n.global entry\nentry:\nli a0, 7\nret\n.section .rodata\n.word 42"))
+                .expect("internal assembler should emit a CKB-loadable ELF");
+        assert!(elf.len() < with_data.len(), "an empty data image must not be padded like a real one");
     }
 
     #[test]

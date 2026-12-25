@@ -23,7 +23,11 @@ pub(super) const CKB_GROUP_OUTPUT: u64 = CKB_GROUP_FLAG | 2;
 
 /// Bind the two exact-cardinality probes to the selected entry's machine
 /// prelude. The ordinals come from the typed role table, not assembly labels.
-pub(super) fn validate_fixed_group_coverage(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Result<(), CheckerError> {
+pub(super) fn validate_fixed_group_coverage(
+    record: &VerifiedLoweringRecord,
+    elf: &ParsedElf,
+    flow: &FrameFlow<'_>,
+) -> Result<(), CheckerError> {
     let typed = &record.typed_semantics;
     let contract = &typed.foundation.entry_contract;
     if !contract.cells.as_ref().is_some_and(|cells| cells.coverage == EntryCoverage::FixedGroup) {
@@ -45,7 +49,7 @@ pub(super) fn validate_fixed_group_coverage(record: &VerifiedLoweringRecord, elf
                     return None;
                 }
                 let block = block_for_address(record, site.address)?;
-                let reg = |register| register_constant_before(elf, block, site.address, register);
+                let reg = |register| register_constant_before(flow, block, site.address, register);
                 let address = site.address;
                 (block.owner_entry == owner
                     && bounded_word(elf, address).is_ok_and(|word| word == 0x0000_0073)
@@ -67,7 +71,7 @@ pub(super) fn validate_fixed_group_coverage(record: &VerifiedLoweringRecord, elf
             for edge in elf.control_flow.iter().filter(|edge| {
                 start <= edge.address
                     && edge.address < probe
-                    && edge.target > probe
+                    && edge.target >= probe
                     && block_for_address(record, edge.address).is_some_and(|block| block.owner_entry == owner)
                     && block_for_address(record, edge.target).is_some_and(|block| block.owner_entry == owner)
             }) {
@@ -86,7 +90,7 @@ pub(super) fn validate_fixed_group_coverage(record: &VerifiedLoweringRecord, elf
             || record.syscall_sites.iter().any(|site| {
                 (start..last_end).contains(&site.address)
                     && block_for_address(record, site.address)
-                        .is_some_and(|block| register_constant_before(elf, block, site.address, 17) == Some(93))
+                        .is_some_and(|block| register_constant_before(flow, block, site.address, 17) == Some(93))
             })
         {
             return Err(fixed_coverage_error(format!("entry '{owner}' may finish inside its group prelude")));
@@ -124,6 +128,7 @@ pub(super) fn validate_bounded_output_plan_machine_contract(
     metadata: &Value,
     record: &VerifiedLoweringRecord,
     elf: &ParsedElf,
+    flow: &FrameFlow<'_>,
 ) -> Result<(), CheckerError> {
     let typed_load_count = record
         .typed_semantics
@@ -206,6 +211,7 @@ pub(super) fn validate_bounded_output_plan_machine_contract(
             validate_one_bounded_output_machine_contract(
                 record,
                 elf,
+                flow,
                 contract,
                 headers[index],
                 &magic[index * 8..index * 8 + 8],
@@ -386,6 +392,7 @@ pub(super) fn bounded_output_contracts_from_metadata(
 pub(super) fn validate_one_bounded_output_machine_contract(
     record: &VerifiedLoweringRecord,
     elf: &ParsedElf,
+    flow: &FrameFlow<'_>,
     contract: &BoundedOutputMachineContract,
     header: &LoweringBlock,
     magic: &[&LoweringBlock],
@@ -494,6 +501,7 @@ pub(super) fn validate_one_bounded_output_machine_contract(
     let end_abi = validate_bounded_group_input_syscall(
         record,
         elf,
+        flow,
         end_site.address,
         CKB_LOAD_CELL_BY_FIELD,
         Some(CKB_GROUP_OUTPUT),
@@ -524,6 +532,7 @@ pub(super) fn validate_one_bounded_output_machine_contract(
     let data_abi = validate_bounded_group_input_syscall(
         record,
         elf,
+        flow,
         verify_sites[0].address,
         CKB_LOAD_CELL_DATA,
         Some(CKB_GROUP_OUTPUT),
@@ -532,11 +541,12 @@ pub(super) fn validate_one_bounded_output_machine_contract(
     )?;
     validate_bounded_output_syscall_result(record, elf, verify_sites[0].address, data_abi.size_offset, contract.output_width, 21)?;
     let current_abi =
-        validate_bounded_group_input_syscall(record, elf, verify_sites[1].address, CKB_LOAD_SCRIPT_HASH, None, None, Some(32))?;
+        validate_bounded_group_input_syscall(record, elf, flow, verify_sites[1].address, CKB_LOAD_SCRIPT_HASH, None, None, Some(32))?;
     validate_bounded_output_syscall_result(record, elf, verify_sites[1].address, current_abi.size_offset, 32, 1)?;
     let lock_abi = validate_bounded_group_input_syscall(
         record,
         elf,
+        flow,
         verify_sites[2].address,
         CKB_LOAD_CELL_BY_FIELD,
         Some(CKB_GROUP_OUTPUT),
@@ -547,6 +557,7 @@ pub(super) fn validate_one_bounded_output_machine_contract(
     let capacity_abi = validate_bounded_group_input_syscall(
         record,
         elf,
+        flow,
         verify_sites[3].address,
         CKB_LOAD_CELL_BY_FIELD,
         Some(CKB_GROUP_OUTPUT),
@@ -647,7 +658,7 @@ pub(super) fn validate_one_bounded_output_machine_contract(
                     return false;
                 }
                 let scratch = (word >> 20) & 0x1f;
-                register_constant_before(elf, block, instruction.address, scratch as usize) == Some(contract.lock_plan_offset)
+                register_constant_before(flow, block, instruction.address, scratch as usize) == Some(contract.lock_plan_offset)
             })
             .map(|instruction| instruction.address)
             .ok_or_else(|| bounded_output_machine_error("bounded output Lock comparison uses the wrong large Plan field offset"))?
@@ -673,7 +684,7 @@ pub(super) fn validate_one_bounded_output_machine_contract(
         .ok_or_else(|| bounded_output_machine_error("bounded output capacity comparison is outside machine coverage"))?;
     if !is_bgeu(bounded_word(elf, capacity_branch)?, 5, 6)
         || !flow_targets(elf, capacity_branch, capacity_ok.range.start)
-        || register_constant_before(elf, branch_block, capacity_branch, 6) != Some(contract.capacity_floor)
+        || register_constant_before(flow, branch_block, capacity_branch, 6) != Some(contract.capacity_floor)
         || !jump_targets_runtime_error(record, elf, capacity_ok.range.start - 4, 26)
     {
         return Err(bounded_output_machine_error(
@@ -731,6 +742,7 @@ pub(super) fn bounded_output_machine_error(message: impl Into<String>) -> Checke
 pub(super) fn validate_bounded_group_input_machine_contract(
     record: &VerifiedLoweringRecord,
     elf: &ParsedElf,
+    flow: &FrameFlow<'_>,
 ) -> Result<(), CheckerError> {
     let mut contracts = Vec::new();
     for entry in &record.typed_semantics.entries {
@@ -780,6 +792,7 @@ pub(super) fn validate_bounded_group_input_machine_contract(
             validate_one_bounded_group_input_machine_contract(
                 record,
                 elf,
+                flow,
                 contract,
                 loaded[index],
                 count_ok[index],
@@ -812,6 +825,7 @@ pub(super) fn generated_blocks<'a>(record: &'a VerifiedLoweringRecord, owner: &s
 pub(super) fn validate_one_bounded_group_input_machine_contract(
     record: &VerifiedLoweringRecord,
     elf: &ParsedElf,
+    flow: &FrameFlow<'_>,
     contract: &BoundedGroupInputMachineContract<'_>,
     loaded: &LoweringBlock,
     count_ok: &LoweringBlock,
@@ -844,17 +858,27 @@ pub(super) fn validate_one_bounded_group_input_machine_contract(
     let data_abi = validate_bounded_group_input_syscall(
         record,
         elf,
+        flow,
         data_site.address,
         CKB_LOAD_CELL_DATA,
         Some(CKB_GROUP_INPUT),
         None,
         Some(512),
     )?;
-    let current_hash_abi =
-        validate_bounded_group_input_syscall(record, elf, identity_sites[0].address, CKB_LOAD_SCRIPT_HASH, None, None, Some(32))?;
+    let current_hash_abi = validate_bounded_group_input_syscall(
+        record,
+        elf,
+        flow,
+        identity_sites[0].address,
+        CKB_LOAD_SCRIPT_HASH,
+        None,
+        None,
+        Some(32),
+    )?;
     let type_hash_abi = validate_bounded_group_input_syscall(
         record,
         elf,
+        flow,
         identity_sites[1].address,
         CKB_LOAD_CELL_BY_FIELD,
         Some(CKB_GROUP_INPUT),
@@ -864,6 +888,7 @@ pub(super) fn validate_one_bounded_group_input_machine_contract(
     let lock_hash_abi = validate_bounded_group_input_syscall(
         record,
         elf,
+        flow,
         identity_sites[2].address,
         CKB_LOAD_CELL_BY_FIELD,
         Some(CKB_GROUP_INPUT),
@@ -1023,9 +1048,11 @@ pub(super) struct BoundedGroupInputSyscallAbi {
     pub(super) index_offset: Option<i32>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn validate_bounded_group_input_syscall(
     record: &VerifiedLoweringRecord,
     elf: &ParsedElf,
+    flow: &FrameFlow<'_>,
     address: u64,
     syscall: u64,
     source: Option<u64>,
@@ -1034,10 +1061,10 @@ pub(super) fn validate_bounded_group_input_syscall(
 ) -> Result<BoundedGroupInputSyscallAbi, CheckerError> {
     let block = block_for_address(record, address)
         .ok_or_else(|| bounded_group_input_machine_error("bounded Cell syscall is outside machine coverage"))?;
-    if register_constant_before(elf, block, address, 17) != Some(syscall)
-        || register_constant_before(elf, block, address, 12) != Some(0)
-        || source.is_some_and(|source| register_constant_before(elf, block, address, 14) != Some(source))
-        || field.is_some_and(|field| register_constant_before(elf, block, address, 15) != Some(field))
+    if register_constant_before(flow, block, address, 17) != Some(syscall)
+        || register_constant_before(flow, block, address, 12) != Some(0)
+        || source.is_some_and(|source| register_constant_before(flow, block, address, 14) != Some(source))
+        || field.is_some_and(|field| register_constant_before(flow, block, address, 15) != Some(field))
     {
         return Err(bounded_group_input_machine_error(format!("bounded Cell syscall ABI changed at {address:#x}")));
     }
@@ -1184,22 +1211,30 @@ pub(super) fn bounded_group_input_machine_error(message: impl Into<String>) -> C
     )
 }
 
-pub(super) fn validate_policy_dispatch_machine_contract(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Result<(), CheckerError> {
+pub(super) fn validate_policy_dispatch_machine_contract(
+    record: &VerifiedLoweringRecord,
+    elf: &ParsedElf,
+    flow: &FrameFlow<'_>,
+) -> Result<(), CheckerError> {
     if !matches!(record.typed_semantics.foundation.entry_contract.dispatch, EntryDispatchContract::PolicyWitnessV1(_)) {
         return Ok(());
     }
     if let Some((logical_record, logical_elf)) =
         crate::policy_machine::normalize_relaxed_branches(record, elf).map_err(policy_machine_error)?
     {
-        validate_policy_dispatch_logical_machine_contract(&logical_record, &logical_elf)
+        // The logical code is the same machine code with its long branches
+        // rewritten, so its frame facts are read from that rewriting.
+        let logical_flow = FrameFlow::analyze(&logical_record, &logical_elf);
+        validate_policy_dispatch_logical_machine_contract(&logical_record, &logical_elf, &logical_flow)
     } else {
-        validate_policy_dispatch_logical_machine_contract(record, elf)
+        validate_policy_dispatch_logical_machine_contract(record, elf, flow)
     }
 }
 
 pub(super) fn validate_policy_dispatch_logical_machine_contract(
     record: &VerifiedLoweringRecord,
     elf: &ParsedElf,
+    flow: &FrameFlow<'_>,
 ) -> Result<(), CheckerError> {
     let EntryDispatchContract::PolicyWitnessV1(contract) = &record.typed_semantics.foundation.entry_contract.dispatch else {
         return Ok(());
@@ -1226,10 +1261,10 @@ pub(super) fn validate_policy_dispatch_logical_machine_contract(
     let done = unique_policy_block(record, POLICY_WRAPPER_ENTRY_ID, ".Lpolicy_entry_done_")?;
     let next_record = unique_policy_block(record, POLICY_WRAPPER_ENTRY_ID, ".Lpolicy_next_record_")?;
 
-    validate_policy_entry_syscalls(record, elf, fail)?;
-    validate_policy_envelope_machine_contract(record, elf, fail)?;
+    validate_policy_entry_syscalls(record, elf, flow, fail)?;
+    validate_policy_envelope_machine_contract(record, elf, flow, fail)?;
     validate_policy_scanner(record, elf, POLICY_WRAPPER_ENTRY_ID, fail)?;
-    validate_policy_tag_dispatch_machine_contract(record, elf, contract, next_record, fail, done)?;
+    validate_policy_tag_dispatch_machine_contract(record, elf, flow, contract, next_record, fail, done)?;
     validate_policy_action_adapters(record, elf, contract)?;
 
     if !machine_error_jumps_to_abort(record, elf, fail.range.start, 25) {
@@ -1367,6 +1402,7 @@ pub(crate) fn block_for_address(record: &VerifiedLoweringRecord, address: u64) -
 pub(super) fn validate_policy_entry_syscalls(
     record: &VerifiedLoweringRecord,
     elf: &ParsedElf,
+    flow: &FrameFlow<'_>,
     fail: &LoweringBlock,
 ) -> Result<(), CheckerError> {
     let wrapper_blocks = record.blocks.iter().filter(|block| block.owner_entry == POLICY_WRAPPER_ENTRY_ID).collect::<Vec<_>>();
@@ -1391,12 +1427,12 @@ pub(super) fn validate_policy_entry_syscalls(
     for (address, (syscall, source, field)) in sites.iter().copied().zip(expected) {
         let block =
             block_for_address(record, address).ok_or_else(|| policy_machine_error("policy syscall is outside machine coverage"))?;
-        if register_constant_before(elf, block, address, 17) != Some(syscall)
-            || register_constant_before(elf, block, address, 12) != Some(0)
+        if register_constant_before(flow, block, address, 17) != Some(syscall)
+            || register_constant_before(flow, block, address, 12) != Some(0)
             || (syscall != CKB_LOAD_SCRIPT_HASH
-                && (register_constant_before(elf, block, address, 13) != Some(0)
-                    || register_constant_before(elf, block, address, 14) != Some(source)))
-            || field.is_some_and(|field| register_constant_before(elf, block, address, 15) != Some(field))
+                && (register_constant_before(flow, block, address, 13) != Some(0)
+                    || register_constant_before(flow, block, address, 14) != Some(source)))
+            || field.is_some_and(|field| register_constant_before(flow, block, address, 15) != Some(field))
         {
             return Err(policy_machine_error("policy witness/current-Script selector syscall ABI changed"));
         }
@@ -1424,6 +1460,7 @@ pub(super) fn validate_policy_entry_syscalls(
 pub(super) fn validate_policy_envelope_machine_contract(
     record: &VerifiedLoweringRecord,
     elf: &ParsedElf,
+    flow: &FrameFlow<'_>,
     fail: &LoweringBlock,
 ) -> Result<(), CheckerError> {
     let copied = unique_policy_block(record, POLICY_WRAPPER_ENTRY_ID, ".Lentry_witness_v2_copy_done_")?;
@@ -1433,7 +1470,7 @@ pub(super) fn validate_policy_envelope_machine_contract(
         .copied()
         .find(|address| {
             block_for_address(record, *address).is_some_and(|block| block.owner_entry == POLICY_WRAPPER_ENTRY_ID)
-                && block_for_address(record, *address).and_then(|block| register_constant_before(elf, block, *address, 17))
+                && block_for_address(record, *address).and_then(|block| register_constant_before(flow, block, *address, 17))
                     == Some(CKB_LOAD_SCRIPT_HASH)
         })
         .ok_or_else(|| policy_machine_error("missing current Script hash syscall"))?;
@@ -1446,13 +1483,13 @@ pub(super) fn validate_policy_envelope_machine_contract(
     {
         let Some(block) = block_for_address(record, instruction.address) else { continue };
         if is_bltu(instruction.word, 5, 6)
-            && register_constant_before(elf, block, instruction.address, 6) == Some(77)
+            && register_constant_before(flow, block, instruction.address, 6) == Some(77)
             && flow_targets(elf, instruction.address, fail.range.start)
         {
             has_minimum = true;
         }
         if is_bltu(instruction.word, 6, 5)
-            && register_constant_before(elf, block, instruction.address, 6) == Some(4_076)
+            && register_constant_before(flow, block, instruction.address, 6) == Some(4_076)
             && flow_targets(elf, instruction.address, fail.range.start)
         {
             has_maximum = true;
@@ -1692,6 +1729,7 @@ pub(super) fn validate_policy_selector_machine_contract(
 pub(super) fn validate_policy_tag_dispatch_machine_contract(
     record: &VerifiedLoweringRecord,
     elf: &ParsedElf,
+    flow: &FrameFlow<'_>,
     contract: &crate::PolicyWitnessContract,
     next_record: &LoweringBlock,
     fail: &LoweringBlock,
@@ -1719,7 +1757,7 @@ pub(super) fn validate_policy_tag_dispatch_machine_contract(
         next_record.range.start <= instruction.address && instruction.address < fail.range.start && is_beq(instruction.word, 5, 6)
     }) {
         let Some(block) = block_for_address(record, instruction.address) else { continue };
-        let Some(tag) = register_constant_before(elf, block, instruction.address, 6) else { continue };
+        let Some(tag) = register_constant_before(flow, block, instruction.address, 6) else { continue };
         let Some(flow) = elf.control_flow.iter().find(|flow| flow.address == instruction.address) else { continue };
         if tag_set.contains(&tag) {
             branches.push((instruction.address, tag, flow.target));
@@ -2249,43 +2287,9 @@ pub(super) fn split_large_immediate(value: i32) -> Option<(u32, i32)> {
     Some((upper as u32 & 0xffff_f000, lower))
 }
 
-pub(crate) fn register_constant_before(elf: &ParsedElf, block: &LoweringBlock, address: u64, register: usize) -> Option<u64> {
-    let mut values = [None; 32];
-    values[0] = Some(0);
-    for instruction in
-        elf.instructions.iter().filter(|instruction| block.range.start <= instruction.address && instruction.address < address)
-    {
-        update_constant_registers(&mut values, instruction.word);
-    }
-    values.get(register).copied().flatten()
-}
-
-pub(super) fn update_constant_registers(values: &mut [Option<u64>; 32], word: u32) {
-    let Some(instruction) = crate::machine::decode(word) else {
-        values.fill(None);
-        values[0] = Some(0);
-        return;
-    };
-    if instruction.is_call() {
-        for (register, value) in values.iter_mut().enumerate() {
-            if crate::machine::caller_saved(register as u32) {
-                *value = None;
-            }
-        }
-    }
-    let Some(destination) = instruction.destination().filter(|register| *register != 0) else { return };
-    // This context retains its existing finite arithmetic policy. Other allowed
-    // instructions still invalidate their actual destination.
-    use crate::machine::{Alu, Operand, Operation, Width};
-    let interpreted = matches!(instruction.operation(), Operation::Lui { .. })
-        || matches!(
-            instruction.operation(),
-            Operation::Alu { op: Alu::Add, .. }
-                | Operation::Alu { op: Alu::Sub, right: Operand::Register(_), .. }
-                | Operation::Alu { op: Alu::ShiftLeft | Alu::ShiftRight, width: Width::Xlen, right: Operand::Immediate(_), .. }
-                | Operation::Alu { op: Alu::Or | Alu::And, width: Width::Xlen, right: Operand::Register(_), .. }
-        );
-    let value = interpreted.then(|| instruction.constant_result(0, |register| values[usize::from(register)])).flatten();
-    values[usize::from(destination)] = value;
-    values[0] = Some(0);
+/// The constant `register` holds just before `address` in `block`. It must
+/// hold on every path there: `flow` carries what each way into the block
+/// established, and only a definition inside the block can add to that.
+pub(crate) fn register_constant_before(flow: &FrameFlow, block: &LoweringBlock, address: u64, register: usize) -> Option<u64> {
+    u8::try_from(register).ok().and_then(|register| flow.constant_before(block, address, register))
 }

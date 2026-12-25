@@ -472,7 +472,13 @@ pub(super) fn project(inspection: &InterfaceInspection) -> Result<CheckedModuleP
         schema: SCHEMA,
         module: inspection.declared.module.clone(),
         runtime: inspection.declared.runtime_contract.clone(),
-        contracts: projector.contracts,
+        // Keys in sorted order whatever order the enabled serde_json features
+        // give a map: the identity does not depend on the build.
+        contracts: projector
+            .contracts
+            .into_iter()
+            .map(|(name, contract)| (name, crate::checker::canonical_json_value(&contract)))
+            .collect(),
     };
     let identity = crate::canonical_hash("cellscript-checked-module-projection-id-v1", &record)?;
     Ok(CheckedModuleProjection { record, identity, report: inspection.report.clone() })

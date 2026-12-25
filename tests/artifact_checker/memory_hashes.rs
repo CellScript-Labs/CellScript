@@ -287,7 +287,9 @@ fn memory_hash_complete_dependency_bodies_reject_rebound_writes_and_call_targets
         (pc - 4, ((upper as u32) << 12) | (1 << 7) | 0x17),
         (pc, ((lower as u32 & 4095) << 20) | (1 << 15) | (1 << 7) | 0x67),
     ]);
-    assert_code(&changed, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
+    // The call now returns into its own entry: direct recursion, which no
+    // static depth bounds.
+    assert_code(&changed, CheckerRejectionCode::V2418RecursionPolicyInvalid);
 }
 
 #[test]

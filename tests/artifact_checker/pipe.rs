@@ -142,11 +142,12 @@ fn pipe_tuple_buffer_cannot_alias_an_earlier_live_wide_value() {
 
 #[test]
 fn bip340_internal_pipe_call_keeps_its_raw_status_and_endpoint_abi() {
+    let hash = verifier_hash();
     for invocation in [
-        "verifier::btc::bip340::require_signature(message, pubkey, signature)",
-        "verifier::btc::bip340::require_signature_from_cell_dep(3, message, pubkey, signature)",
+        format!("verifier::btc::bip340::require_signature({hash}, message, pubkey, signature)"),
+        format!("verifier::btc::bip340::require_signature_from_cell_dep(3, {hash}, message, pubkey, signature)"),
     ] {
-        let source = format!("module bip340_pipe_abi;\npub action verify(witness verifier_data_hash: Hash, witness message: Hash, witness pubkey: [u8; 32], witness signature: [u8; 64]) -> bool {{  let verifier_dep = source::cell_dep(3); ckb::require_cell_data_hash(verifier_dep, verifier_data_hash); {invocation}; true }}");
+        let source = format!("module bip340_pipe_abi;\npub action verify(witness message: Hash, witness pubkey: [u8; 32], witness signature: [u8; 64]) -> bool {{  {invocation}; true }}");
         for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
             fixture(&source, diagnostics);
         }
@@ -158,11 +159,12 @@ fn internal_pipe_success_rejects_foreign_status_guard_branches() {
     {
         let edition = cellscript::CellScriptEdition::Edition2027;
         for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+            let hash = verifier_hash();
             for invocation in [
-                "verifier::btc::bip340::require_signature(message, pubkey, signature)",
-                "verifier::btc::bip340::require_signature_from_cell_dep(3, message, pubkey, signature)",
+                format!("verifier::btc::bip340::require_signature({hash}, message, pubkey, signature)"),
+                format!("verifier::btc::bip340::require_signature_from_cell_dep(3, {hash}, message, pubkey, signature)"),
             ] {
-                let source = format!("module internal_pipe_guard;\npub action verify(witness verifier_data_hash: Hash, witness message: Hash, witness pubkey: [u8; 32], witness signature: [u8; 64]) -> bool {{  let verifier_dep = source::cell_dep(3); ckb::require_cell_data_hash(verifier_dep, verifier_data_hash); {invocation}; true }}");
+                let source = format!("module internal_pipe_guard;\npub action verify(witness message: Hash, witness pubkey: [u8; 32], witness signature: [u8; 64]) -> bool {{  {invocation}; true }}");
                 let valid = Fixture::from_result(
                     compile(
                         &source,

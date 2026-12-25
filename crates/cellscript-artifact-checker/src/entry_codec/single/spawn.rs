@@ -58,6 +58,7 @@ fn check(record: &VerifiedLoweringRecord, elf: &ParsedElf, selected: Option<(&st
     verify_logical(record, elf, selected)
 }
 fn verify_logical(record: &VerifiedLoweringRecord, elf: &ParsedElf, selected: Option<(&str, u64)>) -> Result<(), CheckerError> {
+    let flow = crate::checker::FrameFlow::analyze(record, elf);
     let mut seen = std::collections::BTreeSet::new();
     for helper in &record.entries {
         let Some(adapter @ (ProcessAdapter::SpawnHex | ProcessAdapter::SpawnNoArgs)) = ProcessAdapter::for_entry(helper) else {
@@ -76,7 +77,7 @@ fn verify_logical(record: &VerifiedLoweringRecord, elf: &ParsedElf, selected: Op
                 if block.owner_entry != owner {
                     continue;
                 }
-                if crate::checker::register_constant_before(elf, block, call.address, 10) != Some(index) {
+                if crate::checker::register_constant_before(&flow, block, call.address, 10) != Some(index) {
                     return Err(invalid("actual spawn dependency differs from the selected direct index"));
                 }
             }

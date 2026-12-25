@@ -463,13 +463,13 @@ module nominal_calls;
 use left::Value as First;
 use left::Value as Alias;
 use right::Value as Other;
-pub resource Token has store, consume { amount: u64, }
+pub resource Token has store, consume, burn { amount: u64, }
 pub fn relay(value: Alias) -> First { let retained = value; return retained; }
 pub action burn(input token: Token, witness value: First) {
 
     let copied: Alias = relay(value);
     require copied.amount > 0;
-    consume token;
+    destroy_singleton_type(token);
 }
 "#
             .into(),

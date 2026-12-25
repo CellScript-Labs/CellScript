@@ -358,9 +358,9 @@ fn exact_role_scratch_preserves_nested_views_and_rejects_rebound_aliases() {
         );
     let cell_source = source
         .replace("witness items: NestedValues<Vec<u8>, 2, 8, 32>", "input document: Document")
-        .replace("action verify(", "resource Document has store, consume { entries: NestedValues<Vec<u8>, 2, 8, 32> }\naction verify(")
+        .replace("action verify(", "resource Document has store, consume, burn { entries: NestedValues<Vec<u8>, 2, 8, 32> }\naction verify(")
         .replace("let first = items[0];", "let items = document.entries;\n    let first = items[0];")
-        .replace("return 0;", "consume document;\n    return 0;");
+        .replace("return 0;", "destroy_singleton_type(document);\n    return 0;");
     for (source, cell) in [(&source, false), (&cell_source, true)] {
         for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
             let valid = Fixture::from_result(
