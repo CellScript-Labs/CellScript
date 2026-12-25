@@ -1227,7 +1227,10 @@ impl CodeGenerator {
         const V_BASE: usize = 64;
         const M_BASE: usize = 192;
         const V_REGISTERS: [&str; 16] =
-            ["a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "t0", "t1", "t2", "t3", "t4", "t5", "t6", "ra"];
+            // `tp` is the sixteenth work register: `ra` is reserved for the
+            // return address, which the independent checker admits no
+            // arithmetic on.
+            ["a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "t0", "t1", "t2", "t3", "t4", "t5", "t6", "tp"];
         self.emit_global("__cellscript_blake2b_compress");
         self.emit_label("__cellscript_blake2b_compress");
         self.emit(

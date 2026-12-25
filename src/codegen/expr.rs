@@ -258,15 +258,19 @@ impl CodeGenerator {
         self.emit(format!("bltu t3, t2, {}", greater));
 
         self.emit(format!("li t6, {}", CKB_EPOCH_FRACTION_MASK));
-        self.emit("srli t2, t0, 24");
-        self.emit("and t2, t2, t6");
+        // RFC0017 normalizes a zero length to one: `e/0` starts the epoch and
+        // is strictly earlier than any later fraction of it.
+        self.emit("srli t4, t0, 40");
+        self.emit("and t4, t4, t6");
+        self.emit_normalize_since_length("t4", "t5");
         self.emit("srli t3, t1, 40");
         self.emit("and t3, t3, t6");
+        self.emit_normalize_since_length("t3", "t5");
+        self.emit("srli t2, t0, 24");
+        self.emit("and t2, t2, t6");
         self.emit("mul t2, t2, t3");
         self.emit("srli t3, t1, 24");
         self.emit("and t3, t3, t6");
-        self.emit("srli t4, t0, 40");
-        self.emit("and t4, t4, t6");
         self.emit("mul t3, t3, t4");
         self.emit(format!("bltu t2, t3, {}", less));
         self.emit(format!("bltu t3, t2, {}", greater));
@@ -282,6 +286,14 @@ impl CodeGenerator {
         self.emit(format!("li t0, {}", u8::from(equal_result)));
         self.emit_label(&done);
         self.emit_stack_store("t0", self.scalar_slot_offset(dest.id));
+    }
+
+    /// RFC0017 reads a zero epoch-fraction length as one, so `e/0` is the first
+    /// fraction of the epoch; every other length is kept. Clobbers `scratch`.
+    pub(super) fn emit_normalize_since_length(&mut self, length: &str, scratch: &str) {
+        self.emit(format!("sltu {scratch}, zero, {length}"));
+        self.emit(format!("xori {scratch}, {scratch}, 1"));
+        self.emit(format!("or {length}, {length}, {scratch}"));
     }
 
     pub(super) fn operand_is_u128(&self, operand: &IrOperand) -> bool {
@@ -866,6 +878,19 @@ impl CodeGenerator {
             // Negation retains the operand width, including both u128 limbs
             // and signed i32 normalization. Reuse the checked arithmetic path
             // instead of negating a pointer or an unnormalized narrow scalar.
+            // An unsigned value of 64 bits or fewer has no negative either.
+            // As on the checked u128 path, zero negates to zero and anything
+            // else fails, where a plain subtraction would wrap in silence.
+            if crate::ir::unsigned_ir_bits(&dest.ty).is_some_and(|bits| bits <= 64) {
+                self.emit("# cellscript abi: unsigned negation is checked; only zero has a result");
+                self.emit_operand_to_register("t0", operand);
+                let zero = self.fresh_label("unsigned_negation_zero");
+                self.emit(format!("beqz t0, {zero}"));
+                self.emit_fail(CellScriptRuntimeError::AggregateAmountMismatch);
+                self.emit_label(&zero);
+                self.emit_stack_store("t0", self.scalar_slot_offset(dest.id));
+                return Ok(());
+            }
             let zero = if dest.ty == IrType::U128 { IrConst::U128(0) } else { IrConst::U64(0) };
             return self.emit_binary(dest, BinaryOp::Sub, &IrOperand::Const(zero), operand);
         }
@@ -1046,7 +1071,7 @@ impl CodeGenerator {
                 self.emit_loaded_schema_exact_size_check(size_offset, expected_size, type_name);
                 self.emit_loaded_schema_bounds_check(size_offset, layout.offset + width, &format!("{}.{}", type_name, field));
                 if layout_fixed_scalar_width(&layout).is_some() {
-                    self.emit_schema_scalar_load(var.id, "t4", "t0", "t2", layout.offset, width);
+                    self.emit_typed_schema_scalar_load(var.id, "t4", "t0", "t2", layout.offset, width, &layout.ty);
                 } else {
                     self.emit_add_immediate("t0", "t4", layout.offset);
                 }
@@ -1062,7 +1087,7 @@ impl CodeGenerator {
                 );
                 self.emit("add t4, t4, t5");
                 if layout_fixed_scalar_width(&layout).is_some() {
-                    self.emit_unaligned_scalar_load("t4", "t0", "t2", 0, width);
+                    self.emit_typed_scalar_load("t4", "t0", "t2", 0, width, &layout.ty);
                 } else {
                     self.emit_add_immediate("t0", "t4", 0);
                 }
@@ -1072,7 +1097,7 @@ impl CodeGenerator {
                 return false;
             }
             if layout_fixed_scalar_width(&layout).is_some() {
-                self.emit_schema_scalar_load(var.id, "t4", "t0", "t2", layout.offset, width);
+                self.emit_typed_schema_scalar_load(var.id, "t4", "t0", "t2", layout.offset, width, &layout.ty);
             } else {
                 self.emit_add_immediate("t0", "t4", layout.offset);
             }
@@ -1209,7 +1234,7 @@ impl CodeGenerator {
         // Load the object pointer from the stack slot
         self.emit_stack_load("t4", self.scalar_slot_offset(var.id));
         if layout_fixed_scalar_width(&layout).is_some() {
-            self.emit_unaligned_scalar_load("t4", "t0", "t2", layout.offset, width);
+            self.emit_typed_scalar_load("t4", "t0", "t2", layout.offset, width, &layout.ty);
         } else {
             self.emit_add_immediate("t0", "t4", layout.offset);
         }

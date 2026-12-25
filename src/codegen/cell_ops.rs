@@ -789,14 +789,14 @@ impl CodeGenerator {
         self.emit_label(&type_hash_label);
         self.emit_loaded_schema_exact_size_check(output_size_offset, 32, "destroy output type hash");
         self.emit(format!("# cellscript abi: compare destroy successor when Output#t6 TypeHash matches consumed {}", var.name));
-        self.emit_sp_addi("t4", output_buffer_offset);
-        self.emit_sp_addi("t5", input_buffer_offset);
-        for byte_index in 0..32 {
-            self.emit_load(LoadOp::ByteUnsigned, "t0", "t4", byte_index);
-            self.emit_load(LoadOp::ByteUnsigned, "t1", "t5", byte_index);
-            self.emit("sub t2, t0, t1");
-            self.emit(format!("bnez t2, {}", next_label));
-        }
+        // The shared fixed-byte helper compares the 32 type-hash bytes, as it
+        // compares the identity field below: one call per site instead of an
+        // unrolled byte loop in every action that retires a value.
+        self.emit_sp_addi("a0", output_buffer_offset);
+        self.emit_sp_addi("a1", input_buffer_offset);
+        self.emit("li a2, 32");
+        self.emit("call __cellscript_memcmp_fixed");
+        self.emit(format!("bnez a0, {}", next_label));
         if let Some((layout, width, fixed_size, field_count)) = identity_field {
             self.emit_stack_load("t6", scan_index);
             self.emit_load_cell_data_syscall_to_offsets_dynamic_index(
@@ -1669,16 +1669,8 @@ impl CodeGenerator {
             self.emit_stack_store("t0", input_value_offset);
             self.emit_prelude_u64_operand_source_to_t1(&delta);
             self.emit_stack_load("t0", input_value_offset);
-            match transition.op {
-                MutateTransitionOp::Add => self.emit("add t1, t0, t1"),
-                MutateTransitionOp::Sub => self.emit("sub t1, t0, t1"),
-                MutateTransitionOp::Set => {
-                    unreachable!("set transitions are verified by emit_mutate_replacement_set_transition_checks")
-                }
-                MutateTransitionOp::Append => {
-                    unreachable!("append transitions are verified by emit_mutate_replacement_dynamic_table_append_checks")
-                }
-            }
+            // A delta past the field's range wraps in RV64; reject it here.
+            self.emit_checked_mutate_transition_arithmetic(transition.op, width);
             let expected_value_offset = self.runtime_expr_temp_offset(RUNTIME_EXPR_TEMP_SLOTS - 1);
             self.emit("# cellscript abi: preserve mutate expected scalar across output field load");
             self.emit_stack_store("t1", expected_value_offset);
@@ -1761,11 +1753,9 @@ impl CodeGenerator {
             self.emit_stack_store("t0", input_value_offset);
             self.emit_prelude_u64_operand_source_to_t1(&delta);
             self.emit_stack_load("t0", input_value_offset);
-            match transition.op {
-                MutateTransitionOp::Add => self.emit("add t1, t0, t1"),
-                MutateTransitionOp::Sub => self.emit("sub t1, t0, t1"),
-                MutateTransitionOp::Set => {}
-                MutateTransitionOp::Append => {}
+            // A delta past the field's range wraps in RV64; reject it here.
+            if matches!(transition.op, MutateTransitionOp::Add | MutateTransitionOp::Sub) {
+                self.emit_checked_mutate_transition_arithmetic(transition.op, width);
             }
             let expected_value_offset = self.runtime_expr_temp_offset(RUNTIME_EXPR_TEMP_SLOTS - 1);
             self.emit("# cellscript abi: preserve mutate table expected scalar across output field load");
@@ -1905,49 +1895,105 @@ impl CodeGenerator {
             self.emit_unaligned_scalar_load("t4", "t0", "t2", layout.offset, 8);
             self.emit_unaligned_scalar_load("t4", "t3", "t2", layout.offset + 8, 8);
 
+            // The delta may be read from a field or computed, which replaces
+            // the scratch registers: keep the input limbs in the frame.
+            let input_low_offset = self.runtime_expr_temp_offset(RUNTIME_EXPR_TEMP_SLOTS - 2);
+            let input_high_offset = self.runtime_expr_temp_offset(RUNTIME_EXPR_TEMP_SLOTS - 3);
+            self.emit_stack_store("t0", input_low_offset);
+            self.emit_stack_store("t3", input_high_offset);
+
             // Load delta into t1
             self.emit_prelude_u64_operand_source_to_t1(&delta);
+            self.emit_stack_load("t0", input_low_offset);
+            self.emit_stack_load("t3", input_high_offset);
 
-            // Compute expected output = input +/- delta with carry
-            match transition.op {
-                MutateTransitionOp::Add => {
-                    // expected_lo = input_lo + delta
-                    // expected_hi = input_hi + carry
-                    // where carry = (input_lo + delta < input_lo) ? 1 : 0
-                    self.emit("add t5, t0, t1"); // expected_lo = input_lo + delta
-                    self.emit("sltu t2, t5, t0"); // carry = 1 if addition overflowed
-                    self.emit("add t6, t3, t2"); // expected_hi = input_hi + carry
-                }
-                MutateTransitionOp::Sub => {
-                    // expected_lo = input_lo - delta
-                    // expected_hi = input_hi - borrow
-                    // where borrow = (input_lo < delta) ? 1 : 0
-                    self.emit("sub t5, t0, t1"); // expected_lo = input_lo - delta
-                    self.emit("sltu t2, t0, t1"); // borrow = 1 if subtraction underflowed
-                    self.emit("sub t6, t3, t2"); // expected_hi = input_hi - borrow
-                }
-                MutateTransitionOp::Set => {
-                    unreachable!("set transitions are verified by emit_mutate_replacement_set_transition_checks")
-                }
-                MutateTransitionOp::Append => {
-                    unreachable!("append transitions are verified by emit_mutate_replacement_dynamic_table_append_checks")
-                }
-            }
-
-            // Load actual output low 64 bits into t0, high 64 bits into t3
-            self.emit_sp_addi("t4", output_buffer_offset);
-            self.emit_unaligned_scalar_load("t4", "t0", "t2", layout.offset, 8);
-            self.emit_unaligned_scalar_load("t4", "t3", "t2", layout.offset + 8, 8);
-
-            // Compare: expected (t5, t6) == actual (t0, t3)
-            let ok_label = self.fresh_label("mutate_u128_transition_ok");
-            self.emit("sub t2, t0, t5"); // diff_lo = actual_lo - expected_lo
-            self.emit("sub t1, t3, t6"); // diff_hi = actual_hi - expected_hi
-            self.emit("or t2, t2, t1"); // combined diff = diff_lo | diff_hi
-            self.emit(format!("beqz t2, {}", ok_label));
-            self.emit_fail(CellScriptRuntimeError::MutateTransitionMismatch);
-            self.emit_label(&ok_label);
+            self.emit_checked_u128_transition(transition.op, output_buffer_offset + layout.offset);
         }
+    }
+
+    /// Compare the input (t3:t0) plus or minus the u64 delta (t1) with the
+    /// output bytes. The expected limbs in t6:t5 stay live across both loads.
+    pub(super) fn emit_checked_u128_transition(&mut self, op: MutateTransitionOp, output_field_offset: usize) {
+        // Compute expected output = input +/- delta with carry. A carry or
+        // borrow out of the high word leaves the u128 range and is rejected.
+        let overflow_label = self.fresh_label("mutate_u128_transition_overflow");
+        match op {
+            MutateTransitionOp::Add => {
+                // expected_lo = input_lo + delta
+                // expected_hi = input_hi + carry
+                // where carry = (input_lo + delta < input_lo) ? 1 : 0
+                self.emit("add t5, t0, t1"); // expected_lo = input_lo + delta
+                self.emit("sltu t2, t5, t0"); // carry = 1 if addition overflowed
+                self.emit("add t6, t3, t2"); // expected_hi = input_hi + carry
+                self.emit(format!("bltu t6, t3, {overflow_label}")); // the sum wrapped past 2^128
+            }
+            MutateTransitionOp::Sub => {
+                // expected_lo = input_lo - delta
+                // expected_hi = input_hi - borrow
+                // where borrow = (input_lo < delta) ? 1 : 0
+                self.emit("sub t5, t0, t1"); // expected_lo = input_lo - delta
+                self.emit("sltu t2, t0, t1"); // borrow = 1 if subtraction underflowed
+                self.emit("sub t6, t3, t2"); // expected_hi = input_hi - borrow
+                self.emit(format!("bltu t3, t6, {overflow_label}")); // the difference dropped below zero
+            }
+            MutateTransitionOp::Set => {
+                unreachable!("set transitions are verified by emit_mutate_replacement_set_transition_checks")
+            }
+            MutateTransitionOp::Append => {
+                unreachable!("append transitions are verified by emit_mutate_replacement_dynamic_table_append_checks")
+            }
+        }
+
+        // Load actual output low 64 bits into t0, high 64 bits into t3
+        self.emit_sp_addi("t4", output_field_offset);
+        self.emit_unaligned_scalar_load("t4", "t0", "t2", 0, 8);
+        self.emit_unaligned_scalar_load("t4", "t3", "t2", 8, 8);
+
+        // Compare: expected (t5, t6) == actual (t0, t3)
+        let ok_label = self.fresh_label("mutate_u128_transition_ok");
+        self.emit("sub t2, t0, t5"); // diff_lo = actual_lo - expected_lo
+        self.emit("sub t1, t3, t6"); // diff_hi = actual_hi - expected_hi
+        self.emit("or t2, t2, t1"); // combined diff = diff_lo | diff_hi
+        self.emit(format!("beqz t2, {}", ok_label));
+        self.emit_fail(CellScriptRuntimeError::MutateTransitionMismatch);
+        self.emit_label(&overflow_label);
+        self.emit_fail(CellScriptRuntimeError::NumericOrDiscriminantInvalid);
+        self.emit_label(&ok_label);
+    }
+
+    /// Apply an additive `u64` transition in `t1 = t0 ± t1` and reject a result
+    /// outside the `width`-byte field: a sum that wraps or exceeds the field,
+    /// or a delta larger than the input.
+    pub(super) fn emit_checked_mutate_transition_arithmetic(&mut self, op: MutateTransitionOp, width: usize) {
+        let overflow = self.fresh_label("mutate_transition_overflow");
+        let checked = self.fresh_label("mutate_transition_checked");
+        self.emit("# cellscript abi: reject a transition that leaves the field's numeric range");
+        match op {
+            MutateTransitionOp::Add => {
+                self.emit("add t1, t0, t1");
+                if width == 8 {
+                    self.emit("sltu t3, t1, t0");
+                } else {
+                    // A full-width delta can wrap back below the narrower field limit.
+                    self.emit(format!("bltu t1, t0, {overflow}"));
+                    self.emit(format!("li t3, {}", u64::MAX >> (64 - 8 * width)));
+                    self.emit("sltu t3, t3, t1");
+                }
+                self.emit(format!("bnez t3, {overflow}"));
+            }
+            MutateTransitionOp::Sub => {
+                self.emit("sltu t3, t0, t1");
+                self.emit(format!("bnez t3, {overflow}"));
+                self.emit("sub t1, t0, t1");
+            }
+            MutateTransitionOp::Set | MutateTransitionOp::Append => {
+                unreachable!("only additive transitions change a numeric field in place")
+            }
+        }
+        self.emit(format!("j {checked}"));
+        self.emit_label(&overflow);
+        self.emit_fail(CellScriptRuntimeError::NumericOrDiscriminantInvalid);
+        self.emit_label(&checked);
     }
 
     pub(super) fn can_verify_create_output_fields(&self, pattern: &CreatePattern) -> bool {
@@ -2103,7 +2149,7 @@ impl CodeGenerator {
                 type_name, field, layout.index, width
             ));
             self.emit_stack_load("t4", output_start_offset);
-            self.emit_unaligned_scalar_load("t4", "t0", "t2", 0, width);
+            self.emit_typed_scalar_load("t4", "t0", "t2", 0, width, &layout.ty);
             let actual_value_offset = self.runtime_expr_temp_offset(RUNTIME_EXPR_TEMP_SLOTS - 1);
             self.emit("# cellscript abi: preserve output table scalar before expected expression");
             self.emit_stack_store("t0", actual_value_offset);
@@ -2596,6 +2642,42 @@ impl CodeGenerator {
             return;
         }
         self.emit_unaligned_scalar_load(base_reg, dest_reg, scratch_reg, offset, width);
+    }
+
+    /// Load a typed scalar from schema or element bytes. Bytewise assembly is
+    /// zero-extended, so an `IrType::I32` field must be sign-extended back into
+    /// the register domain that signed compares, division, 64-bit equality and
+    /// checked `i32 -> unsigned` casts rely on.
+    pub(super) fn emit_typed_scalar_load(
+        &mut self,
+        base_reg: &str,
+        dest_reg: &str,
+        scratch_reg: &str,
+        offset: usize,
+        width: usize,
+        ty: &IrType,
+    ) {
+        self.emit_unaligned_scalar_load(base_reg, dest_reg, scratch_reg, offset, width);
+        if ty == &IrType::I32 {
+            self.emit_sign_extend_i32(dest_reg);
+        }
+    }
+
+    /// `emit_schema_scalar_load` with the `i32` register domain restored.
+    pub(super) fn emit_typed_schema_scalar_load(
+        &mut self,
+        schema_var_id: usize,
+        base_reg: &str,
+        dest_reg: &str,
+        scratch_reg: &str,
+        offset: usize,
+        width: usize,
+        ty: &IrType,
+    ) {
+        self.emit_schema_scalar_load(schema_var_id, base_reg, dest_reg, scratch_reg, offset, width);
+        if ty == &IrType::I32 {
+            self.emit_sign_extend_i32(dest_reg);
+        }
     }
 
     pub(super) fn emit_sign_extend_i32(&mut self, register: &str) {

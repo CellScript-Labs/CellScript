@@ -73,6 +73,9 @@ impl CodeGenerator {
         self.emit_runtime_memzero_fixed();
         self.emit_runtime_memcpy_fixed();
         self.emit_runtime_size_guards();
+        if self.table_layout_guard_used {
+            self.emit_runtime_table_layout_guard();
+        }
         if ir.items.iter().any(|item| {
             let body = match item {
                 IrItem::Action(entry) => &entry.body,

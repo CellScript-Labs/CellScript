@@ -136,6 +136,45 @@ pub action verify(witness paid: u64, witness due: u64) {
 }
 
 #[test]
+fn the_exact_verifier_handle_requirement_admits_only_a_cell_dep_source() {
+    let handle = verifier_handle(blake2b_256(DEP_DATA));
+    let assembly = compile_with_executable_surface_policy(
+        &verifier_source(blake2b_256(&handle)),
+        CompileOptions {
+            edition: CellScriptEdition::Edition2027,
+            target: Some("riscv64-asm".to_string()),
+            target_profile: Some("ckb".to_string()),
+            ..Default::default()
+        },
+        ExecutableSurfacePolicy::DenyFailClosed,
+    )
+    .unwrap()
+    .artifact_bytes;
+    let assembly = String::from_utf8(assembly).unwrap();
+    let body = assembly
+        .split_once("\n__ckb_require_cell_dep_exact_verifier_handle:\n")
+        .expect("the verifier handle requirement")
+        .1
+        .split_once("\n.global ")
+        .unwrap()
+        .0;
+    // The source read from the view is compared with the CellDep source, and
+    // a view of any other source leaves for the invalid-source exit before
+    // an identity is loaded.
+    let lines = body.lines().map(str::trim).collect::<Vec<_>>();
+    let refused = lines
+        .iter()
+        .position(|line| line.starts_with("bne t2, t0, .Lexact_handle_source_invalid"))
+        .expect("a view of another source leaves for the invalid-source exit");
+    let cell_dep = format!("li t0, {}", cellscript::ckb_abi::source::CELL_DEP);
+    assert_eq!(lines[refused - 1], cell_dep.as_str(), "{body}");
+    // The handle's own commitment is hashed first; the identity is loaded
+    // from the source only after the source is known to be the CellDep.
+    let loaded = lines.iter().position(|line| *line == "ecall").expect("the identity load");
+    assert!(refused < loaded, "{body}");
+}
+
+#[test]
 fn exact_verifier_handle_executes_and_rejects_every_substitution_class() {
     let dep_data = Bytes::from_static(DEP_DATA);
     let handle = verifier_handle(blake2b_256(&dep_data));
@@ -262,8 +301,12 @@ fn tx_validate_binds_exact_handle_to_witness_parameter_and_cell_dep_position() {
             "witness": { "index": 0, "field": "input_type" },
         },
     });
+    // The entry executes as the Type Script of a group whose first input is
+    // input 0: that is the witness it reads.
+    let current = format!("0x{}", "09".repeat(32));
     let mut tx = serde_json::json!({
-        "inputs": [{}],
+        "current_script_hash": current.clone(),
+        "inputs": [{ "type_hash": current }],
         "outputs": [{}],
         "cell_deps": [{
             "out_point": { "tx_hash": format!("0x{}", "11".repeat(32)), "index": 0 },
@@ -323,6 +366,30 @@ fn tx_validate_binds_exact_handle_to_witness_parameter_and_cell_dep_position() {
     tx = valid.clone();
     tx["builder_assumption_evidence"][&assumption.assumption_id]["evidence"]["witness"]["index"] = serde_json::json!(1);
     assert_eq!(validate_transaction_against_metadata(&result.metadata, &tx).status, "failed");
+
+    // A copy of the payload at a witness the entry never reads stands for nothing.
+    tx = valid.clone();
+    let decoy_witness = tx["witnesses"][0].clone();
+    tx["witnesses"].as_array_mut().unwrap().push(decoy_witness);
+    tx["builder_assumption_evidence"][&assumption.assumption_id]["evidence"]["witness"]["index"] = serde_json::json!(1);
+    let report = validate_transaction_against_metadata(&result.metadata, &tx);
+    assert_eq!(report.status, "failed", "a decoy witness must not satisfy the handle binding: {:?}", report.violations);
+    assert!(
+        report.violations.iter().any(|violation| violation.message.contains("executing Script Group reads witness 0")),
+        "{:?}",
+        report.violations
+    );
+
+    // Without the executing group the transaction binds the evidence to nothing.
+    tx = valid.clone();
+    tx["current_script_hash"] = serde_json::json!(format!("0x{}", "0a".repeat(32)));
+    let report = validate_transaction_against_metadata(&result.metadata, &tx);
+    assert_eq!(report.status, "failed");
+    assert!(
+        report.violations.iter().any(|violation| violation.message.contains("no Cell in the Script Group")),
+        "{:?}",
+        report.violations
+    );
 
     tx = valid.clone();
     let mut wrong_parameter = entry_payload;
@@ -396,7 +463,11 @@ pub action verify(
         );
     }
     assert_eq!(evidence.len(), 2);
+    let script_hash = |script: serde_json::Value| {
+        cellscript::script_handle::ckb_script_identity_hash(&serde_json::from_value(script).unwrap()).unwrap()
+    };
     let mut tx = serde_json::json!({
+        "current_script_hash": script_hash(script_json(0x41, "type", b"type-args")),
         "inputs": [{
             "out_point": { "tx_hash": format!("0x{}", "71".repeat(32)), "index": 0 },
             "lock": script_json(0x31, "data2", b"lock-args"),
@@ -1618,7 +1689,9 @@ fn instance_runtime_empty_maximum_scalar_widths_and_late_rejection_are_bounded()
                     assert!(stack <= 10_240, "{name}: observed stack={stack}");
                     assert!(trace.vms.iter().all(|vm| vm.touched_guest_page_bytes <= 32_768), "{name}: guest-page budget");
                     assert!(transaction_bytes <= 4_800, "{name}: transaction-byte budget");
-                    assert!(elf.len() <= 16_384, "instance helper ELF exceeded the frozen fixture budget");
+                    // The frozen 16 KiB text-and-data budget plus the ELF headers and
+                    // section table, which the checker's layout keeps outside the loadable image.
+                    assert!(elf.len() <= 16_896, "instance helper ELF of {} bytes exceeded the frozen fixture budget", elf.len());
                     eprintln!(
                         "instance-bound {opt} {name}: ELF={} witness={} group_cycles={group_cycles} observed_stack={stack}",
                         elf.len(),

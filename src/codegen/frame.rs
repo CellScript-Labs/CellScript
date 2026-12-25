@@ -319,6 +319,7 @@ impl CodeGenerator {
         self.storage.named_var_offsets.clear();
         self.cell_buffer_offsets.clear();
         self.cell_buffer_size_offsets.clear();
+        self.cell_load_capacities.clear();
         self.storage.exact_read_cache_offset = None;
         self.dynamic_value_size_offsets.clear();
         self.cell_data_view_buffers.clear();
@@ -341,6 +342,8 @@ impl CodeGenerator {
         self.dominant_schema_exact_sizes.clear();
         self.block_schema_exact_sizes.clear();
         self.block_schema_min_sizes.clear();
+        self.block_schema_max_sizes.clear();
+        self.block_schema_offset_layouts.clear();
         self.local_schema_value_widths.clear();
         self.stack_vector_argument_buffers.clear();
         self.branch_only_vars = body
@@ -1138,6 +1141,7 @@ impl CodeGenerator {
 
     pub(super) fn emit_schema_size_store(&mut self, src: &str, size_offset: usize) {
         self.invalidate_schema_size_facts(size_offset);
+        self.cell_load_capacities.remove(&size_offset);
         self.emit_stack_store(src, size_offset);
     }
 
@@ -1173,6 +1177,8 @@ impl CodeGenerator {
                 &layout,
                 marker.as_deref().expect("typed load marker"),
             );
+        } else {
+            self.cell_load_capacities.insert(size_offset, max_bytes);
         }
     }
 
@@ -1209,6 +1215,8 @@ impl CodeGenerator {
                 &layout,
                 marker.as_deref().expect("typed load marker"),
             );
+        } else {
+            self.cell_load_capacities.insert(size_offset, max_bytes);
         }
     }
 

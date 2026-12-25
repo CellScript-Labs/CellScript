@@ -6,6 +6,10 @@ use super::super::{
     CKB_SOURCE_VIEW_OUTPUT, CKB_SOURCE_VIEW_SHIFT,
 };
 
+/// Frame bytes that record which related cells are already paired. Each bit is
+/// one cell index, so a scan may pair at most `PAIR_BITMAP_BYTES * 8` cells.
+pub(super) const PAIR_BITMAP_BYTES: usize = 128;
+
 impl CodeGenerator {
     pub(super) fn emit_runtime_metapoint_relative_requirement_helper(&mut self, enabled: bool) {
         const STACK_FRAME_BYTES: i64 = align_frame(160) as i64;
@@ -335,7 +339,8 @@ impl CodeGenerator {
         const SCRIPT_HASH_OFFSET: usize = 96;
         const TYPE_HASH_BUFFER_OFFSET: usize = 128;
         const DATA_BUFFER_OFFSET: usize = 160;
-        const RA_OFFSET: usize = 168;
+        const PAIRED_OFFSET: usize = 168;
+        const RA_OFFSET: usize = PAIRED_OFFSET + PAIR_BITMAP_BYTES;
         const STACK_SIZE: usize = align_frame(RA_OFFSET + 8);
 
         let invalid = self.fresh_label("metapoint_pair_source_invalid");
@@ -374,6 +379,7 @@ impl CodeGenerator {
 
         self.emit_stack_adjustment(-(STACK_SIZE as i64));
         self.emit_stack_store("ra", RA_OFFSET);
+        self.emit_zero_pair_bitmap(PAIRED_OFFSET);
         if distance_from_base_data {
             self.emit_stack_store("a1", DATA_OFFSET_OFFSET);
             self.emit_stack_store("zero", DISTANCE_OFFSET);
@@ -555,6 +561,7 @@ impl CodeGenerator {
         self.emit(format!("j {}", inner_loop));
 
         self.emit_label(&relation_matched);
+        self.emit_require_unpaired_target(RELATED_INDEX_OFFSET, PAIRED_OFFSET, &cardinality);
         self.emit_stack_load("t0", MATCH_COUNT_OFFSET);
         self.emit_add_immediate("t0", "t0", 1);
         self.emit_stack_store("t0", MATCH_COUNT_OFFSET);
@@ -740,5 +747,35 @@ impl CodeGenerator {
         }
 
         self.emit_label(&data_rule_done);
+    }
+    /// Clear the frame bytes that record which related cells are already paired.
+    pub(super) fn emit_zero_pair_bitmap(&mut self, bitmap_offset: usize) {
+        self.emit("# cellscript abi: no related cell is paired yet");
+        for word in 0..PAIR_BITMAP_BYTES / 8 {
+            self.emit_stack_store("zero", bitmap_offset + 8 * word);
+        }
+    }
+
+    /// Record that the cell whose index sits in frame slot `index_offset` has
+    /// been paired, and jump to `paired_again` when another base already
+    /// claimed it. Equal base and related counts with one match per base then
+    /// make the pairing one-to-one; an index beyond the bitmap fails closed.
+    pub(super) fn emit_require_unpaired_target(&mut self, index_offset: usize, bitmap_offset: usize, paired_again: &str) {
+        self.emit_stack_load("t0", index_offset);
+        self.emit(format!("li t1, {}", PAIR_BITMAP_BYTES * 8));
+        self.emit(format!("bgeu t0, t1, {paired_again}"));
+        self.emit("srli t1, t0, 3");
+        self.emit_add_immediate("t2", "sp", 0);
+        self.emit("add t1, t2, t1");
+        self.emit_add_immediate("t1", "t1", bitmap_offset as i64);
+        self.emit("li t2, 7");
+        self.emit("and t3, t0, t2");
+        self.emit("li t4, 1");
+        self.emit("sll t4, t4, t3");
+        self.emit_load(LoadOp::ByteUnsigned, "t5", "t1", 0);
+        self.emit("and t6, t5, t4");
+        self.emit(format!("bnez t6, {paired_again}"));
+        self.emit("or t5, t5, t4");
+        self.emit_store(StoreOp::Byte, "t5", "t1", 0);
     }
 }

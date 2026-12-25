@@ -28,6 +28,8 @@ mod nested;
 #[cfg(test)]
 mod pointer_alias_tests;
 mod policy;
+#[cfg(test)]
+mod prelude_transition_tests;
 mod runtime;
 mod runtime_contract;
 mod runtime_gather;
@@ -772,6 +774,16 @@ pub struct CodeGenerator {
     /// Minimum schema sizes established within the block currently being
     /// emitted. They are cleared at every block boundary.
     block_schema_min_sizes: HashMap<usize, usize>,
+    /// Upper bounds on loaded Cell data lengths established within the block
+    /// currently being emitted. They are cleared at every block boundary.
+    block_schema_max_sizes: HashMap<usize, usize>,
+    /// Complete offset layouts of Molecule tables checked within the block
+    /// currently being emitted, by size slot and field count. They are
+    /// cleared at every block boundary.
+    block_schema_offset_layouts: HashMap<usize, usize>,
+    /// Set once a table layout proof calls the shared guard, so the runtime
+    /// support pass emits that guard for this artifact only.
+    table_layout_guard_used: bool,
     /// Exact widths of locally constructed fixed schema values and their
     /// aliases. External Cells and unknown returned pointers never enter this map.
     local_schema_value_widths: HashMap<usize, usize>,
@@ -823,6 +835,10 @@ pub struct CodeGenerator {
     nested_cell_buffers: HashMap<usize, nested::NestedCellLayout>,
     /// Per-CKB-runtime cell size words keyed by IR variable id.
     cell_buffer_size_offsets: HashMap<usize, usize>,
+    /// Capacity offered to the most recent plain `SYS_LOAD_CELL_DATA` for each
+    /// size word. The syscall reports the complete Cell length but copies at
+    /// most this many bytes; nested buffers validate their own length.
+    cell_load_capacities: HashMap<usize, usize>,
     /// Authoritative Cell locations resolved before backend storage layout.
     cell_bindings: Vec<IrCellBinding>,
     cell_locations_by_local: HashMap<usize, (u64, usize)>,
@@ -1024,6 +1040,9 @@ impl CodeGenerator {
             dominant_schema_exact_sizes: HashMap::new(),
             block_schema_exact_sizes: HashMap::new(),
             block_schema_min_sizes: HashMap::new(),
+            block_schema_max_sizes: HashMap::new(),
+            block_schema_offset_layouts: HashMap::new(),
+            table_layout_guard_used: false,
             local_schema_value_widths: HashMap::new(),
             stack_vector_argument_buffers: BTreeMap::new(),
             branch_only_vars: BTreeSet::new(),
@@ -1052,6 +1071,7 @@ impl CodeGenerator {
             exact_selection_schema_hashes: HashMap::new(),
             nested_cell_buffers: HashMap::new(),
             cell_buffer_size_offsets: HashMap::new(),
+            cell_load_capacities: HashMap::new(),
             cell_bindings: Vec::new(),
             cell_locations_by_local: HashMap::new(),
             dynamic_value_size_offsets: HashMap::new(),
@@ -1356,6 +1376,8 @@ impl CodeGenerator {
         self.dominant_schema_exact_sizes.clear();
         self.block_schema_exact_sizes.clear();
         self.block_schema_min_sizes.clear();
+        self.block_schema_max_sizes.clear();
+        self.block_schema_offset_layouts.clear();
         self.assembly.push(format!(".global {}", name));
         self.assembly.push(format!(".type {}, @function", name));
     }
@@ -2886,6 +2908,8 @@ impl CodeGenerator {
     ) -> Result<()> {
         self.block_schema_exact_sizes.clear();
         self.block_schema_min_sizes.clear();
+        self.block_schema_max_sizes.clear();
+        self.block_schema_offset_layouts.clear();
         self.emit_label(&self.block_label(block.id));
 
         let fused = block.instructions.last().is_some_and(|instruction| self.can_fuse_branch(instruction, &block.terminator));

@@ -105,6 +105,9 @@ impl CodeGenerator {
                 }
                 self.emit("or t0, t0, t1");
             }
+            if **value_type == IrType::I32 {
+                self.emit_sign_extend_i32("t0");
+            }
             self.emit_stack_store("t0", self.scalar_slot_offset(dest.id));
         }
         Ok(())
@@ -682,6 +685,7 @@ impl CodeGenerator {
             | RuntimeHelper::CellscriptRequireCellMembership
             | RuntimeHelper::CellscriptRequireExactSize
             | RuntimeHelper::CellscriptRequireMinSize
+            | RuntimeHelper::CellscriptRequireTableLayout
             | RuntimeHelper::CellscriptMemcpyFixed
             | RuntimeHelper::CellscriptU128DivRem
             | RuntimeHelper::CellscriptSha256Compress
@@ -735,12 +739,23 @@ impl CodeGenerator {
         let func = helper.symbol();
         self.emit(format!("# call {} args={}", func, args.len()));
         let explicit_dep = helper == RuntimeHelper::Bip340RequireSignatureFromCellDep;
-        let value_offset = usize::from(explicit_dep);
-        if args.len() != 3 + value_offset {
-            self.emit("# cellscript abi: fail closed because BIP340 verifier requires message, pubkey, signature");
+        let hash_offset = usize::from(explicit_dep);
+        let value_offset = hash_offset + 1;
+        if args.len() != 4 + hash_offset {
+            self.emit("# cellscript abi: fail closed because BIP340 verifier requires verifier data hash, message, pubkey, signature");
             self.emit_fail(CellScriptRuntimeError::Bip340MessageMaterializationUnresolved);
             return Ok(());
         }
+        // The IR binds the spawned CellDep by data hash through the ordinary
+        // `__ckb_source_cell_dep` / `__ckb_require_cell_data_hash` pair ahead
+        // of this call, so the trusted identity must be a compile-time
+        // constant. A hash that the transaction supplies would let the spender
+        // name what is checked.
+        let Some(ExpectedFixedByteSource::Const(_)) = self.expected_fixed_byte_source(&args[hash_offset], 32) else {
+            self.emit("# cellscript abi: fail closed because BIP340 verifier data hash is not a compile-time constant");
+            self.emit_fail(CellScriptRuntimeError::Bip340MessageMaterializationUnresolved);
+            return Ok(());
+        };
         let Some(message) = self.expected_fixed_byte_source(&args[value_offset], 32) else {
             self.emit("# cellscript abi: fail closed because BIP340 message is not a 32-byte value");
             self.emit_fail(CellScriptRuntimeError::Bip340MessageMaterializationUnresolved);

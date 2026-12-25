@@ -113,6 +113,9 @@ impl CodeGenerator {
                 }
                 self.emit("or t0, t0, t1");
             }
+            if layout.ty == IrType::I32 {
+                self.emit_sign_extend_i32("t0");
+            }
         }
         self.emit_stack_store("t0", self.scalar_slot_offset(dest.id));
         self.emit(format!("j {done}"));
@@ -202,6 +205,9 @@ impl CodeGenerator {
                         self.emit(format!("slli t1, t1, {}", byte * 8));
                     }
                     self.emit("or t0, t0, t1");
+                }
+                if field.ty == IrType::I32 {
+                    self.emit_sign_extend_i32("t0");
                 }
             }
         }

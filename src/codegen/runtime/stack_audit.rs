@@ -30,6 +30,7 @@ fn runtime_inventory(diagnostics: crate::CompilerDiagnostics) -> (Vec<String>, M
     generator.emit_label("stack_inventory");
     generator.emit("ret");
     generator.generate_runtime_support(&ir);
+    generator.emit_runtime_table_layout_guard();
     generator.emit_runtime_cell_membership();
     generator.emit_runtime_u128_div_rem();
     generator.emit_runtime_helpers(&names);

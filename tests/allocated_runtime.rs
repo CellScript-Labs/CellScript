@@ -185,6 +185,9 @@ fn checked_u128_negation_preserves_literal_and_variable_failures() {
             "let _: u128 = -(1 as u128) + 0;",
             "let _: bool = -(1 as u128) < (0 as u128);",
             "let _: u64 = ignore(-(1 as u128));",
+            // An untyped `-1` negates a `u64` literal, which has no negative
+            // at any unsigned width: it is no longer the wrapped maximum.
+            "require -1 == 18446744073709551615;",
         ] {
             let source = format!(
                 "module checked_negation;\npub fn ignore(value: u128) -> u64 {{ return 0; }}\npub action inspect() -> u64 {{\n{body}\nreturn 0;\n}}"
@@ -192,7 +195,7 @@ fn checked_u128_negation_preserves_literal_and_variable_failures() {
             let outcome = execute(&source, diagnostics);
             assert_eq!(outcome.exit_code, 49, "{diagnostics}: {body}: {outcome:?}");
         }
-        let source = "module successful_negation;\npub action inspect() -> u64 {\nlet mut zero: u128 = 0;\nlet _: u128 = -zero;\nlet _: u128 = -(0 as u128);\nlet _: u64 = -0;\nrequire -1 == 18446744073709551615;\nreturn 0;\n}";
+        let source = "module successful_negation;\npub action inspect() -> u64 {\nlet mut zero: u128 = 0;\nlet _: u128 = -zero;\nlet _: u128 = -(0 as u128);\nlet _: u64 = -0;\nreturn 0;\n}";
         let outcome = execute(source, diagnostics);
         assert_eq!(outcome.exit_code, 0, "{diagnostics}: {outcome:?}");
     }
@@ -1327,8 +1330,8 @@ bytes: OrderedMap<[u8; 3], [u8; 9]> { items: 4 }
 }
 pub action inspect() -> u64 {
     let mut work = Work::new();
-    let small_one: u8 = 1;
-    work.small.push(-small_one);
+    let small_max: u8 = 255;
+    work.small.push(small_max);
     work.wide.push(340282366920938463463374607431768211455);
     let wide_zero: u128 = 0;
     work.wide.push(-wide_zero);

@@ -29,10 +29,19 @@ fn allocated_scalar_definitions_execute_against_integer_models_and_guards() {
     for (ty, bits) in [("u8", 8), ("u16", 16), ("u32", 32), ("i32", 32), ("u64", 64)] {
         let source = allocated_scalar_definitions::source(ty);
         let mask = u64::MAX >> (64 - bits);
+        let signed = ty == "i32";
+        // Negation of an unsigned value is checked at every width: only zero
+        // has a result, so any other input exits at `-a`, before the expected
+        // values are compared.
+        let inputs: Vec<(u64, u32)> = if signed {
+            vec![(17, 0), (mask, bits - 1), (1 << (bits - 1), 1)]
+        } else {
+            vec![(0, 0), (17, 0), (mask, bits - 1), (1 << (bits - 1), 1)]
+        };
         for opt in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
             let compiled = compile_checked(&source, opt);
-            for (raw, shift) in [(17u64, 0), (mask, bits - 1), (1u64 << (bits - 1), 1)] {
-                let a = if ty == "i32" { raw as i32 as i64 as u64 } else { raw };
+            for (raw, shift) in inputs.iter().copied() {
+                let a = if signed { raw as i32 as i64 as u64 } else { raw };
                 let b = 3;
                 let quotient = if ty == "i32" { (a as i64 / b as i64) as u64 } else { a / b };
                 let remainder = if ty == "i32" { (a as i64 % b as i64) as u64 } else { a % b };
@@ -62,7 +71,8 @@ fn allocated_scalar_definitions_execute_against_integer_models_and_guards() {
                     cellscript::EntryWitnessArg::Bytes(bytes),
                 ];
                 let result = execute_compiled(&compiled, &args);
-                assert_eq!(result.exit_code, 0, "{ty}/O{opt}/a={a}/shift={shift}: {result:?}");
+                let exit = if signed || a == 0 { 0 } else { 49 };
+                assert_eq!(result.exit_code, exit, "{ty}/O{opt}/a={a}/shift={shift}: {result:?}");
                 for (divisor, shift, code) in [(0, 0, 20), (b, bits, 65), (b, u32::MAX, 65)] {
                     let mut invalid = args.clone();
                     invalid[1] = input(ty, divisor);

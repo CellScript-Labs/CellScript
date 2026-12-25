@@ -84,6 +84,13 @@ impl CodeGenerator {
 
         self.emit_load(LoadOp::Double, "a0", "sp", VIEW);
         self.emit_decode_source_view_to_t1_t2(&invalid_source);
+        // A verifier is a code CellDep and nothing else. A handle bound to
+        // a Cell of another source would be checked against that Cell, while
+        // the spawn below always loads the CellDep of the same index.
+        if expected_class == crate::script_handle_contract::EXACT_SCRIPT_HANDLE_CLASS_VERIFIER {
+            self.emit(format!("li t0, {}", crate::ckb_abi::source::CELL_DEP));
+            self.emit(format!("bne t2, t0, {invalid_source}"));
+        }
         self.emit_store(StoreOp::Double, "t1", "sp", INDEX);
         self.emit_store(StoreOp::Double, "t2", "sp", SOURCE);
         self.emit(format!("li t0, {EXACT_SCRIPT_HANDLE_HASH_BYTES}"));

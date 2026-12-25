@@ -62,8 +62,17 @@ impl CodeGenerator {
                     self.emit_sp_addi("a2", 16);
                     self.emit(format!("li a7, {}", syscall));
                     self.emit("ecall");
+                    // WRITE reports the delivered byte count back through the
+                    // length slot. A short write leaves the reader waiting for
+                    // the rest of the word, so it is a failure too.
+                    let failed = self.fresh_label("ckb_pipe_write_failed");
                     let done = self.fresh_label("ckb_pipe_write_done");
-                    self.emit(format!("beqz a0, {}", done));
+                    self.emit(format!("bnez a0, {}", failed));
+                    self.emit_stack_load("t0", 16);
+                    self.emit("li t1, 8");
+                    self.emit(format!("bne t0, t1, {}", failed));
+                    self.emit(format!("j {}", done));
+                    self.emit_label(&failed);
                     self.emit(format!("li a0, {}", CellScriptRuntimeError::SyscallFailed.code()));
                     self.emit_label(&done);
                     self.emit_stack_load("ra", 24);

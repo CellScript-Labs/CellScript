@@ -3,6 +3,7 @@ use super::super::{
     CellScriptRuntimeError, CodeGenerator, LoadOp, StoreOp, CKB_INDEX_OUT_OF_BOUND, CKB_INPUT_FIELD_OUT_POINT, CKB_LENGTH_NOT_ENOUGH,
     CKB_SOURCE_GROUP_FLAG, CKB_SOURCE_INPUT, CKB_SOURCE_OUTPUT,
 };
+use super::metapoints::PAIR_BITMAP_BYTES;
 use super::{OrderMasterDataOffsets, OrderMasterFailureLabels};
 
 impl CodeGenerator {
@@ -40,8 +41,9 @@ impl CodeGenerator {
         const INPUT_MASTER_INDEX_OFFSET: usize = 216;
         const OUTPUT_MASTER_INDEX_OFFSET: usize = 224;
         const DATA_BUFFER_OFFSET: usize = 232;
+        const PAIRED_OFFSET: usize = 248;
         const FRAME_SIZE: usize = align_frame(RA_OFFSET + 8);
-        const RA_OFFSET: usize = 248;
+        const RA_OFFSET: usize = PAIRED_OFFSET + PAIR_BITMAP_BYTES;
 
         let invalid = self.fresh_label("match_master_source_invalid");
         let input_source_ok = self.fresh_label("match_master_input_source_ok");
@@ -71,6 +73,7 @@ impl CodeGenerator {
 
         self.emit_stack_adjustment(-(FRAME_SIZE as i64));
         self.emit_stack_store("ra", RA_OFFSET);
+        self.emit_zero_pair_bitmap(PAIRED_OFFSET);
         self.emit_stack_store("a0", INPUT_VIEW_OFFSET);
         self.emit_stack_store("a1", OUTPUT_VIEW_OFFSET);
         self.emit_stack_store("a2", ACTION_OFFSET_OFFSET);
@@ -249,6 +252,7 @@ impl CodeGenerator {
         self.emit(format!("beqz t2, {}", output_match_equal));
         self.emit(format!("j {}", output_match_advance));
         self.emit_label(&output_match_equal);
+        self.emit_require_unpaired_target(OUTPUT_INDEX_OFFSET, PAIRED_OFFSET, &cardinality);
         self.emit_stack_load("t0", MATCH_COUNT_OFFSET);
         self.emit_add_immediate("t0", "t0", 1);
         self.emit_stack_store("t0", MATCH_COUNT_OFFSET);

@@ -3,8 +3,8 @@ use super::super::{
     CellScriptRuntimeError, CodeGenerator, LoadOp, StoreOp, CKB_CELL_FIELD_TYPE_HASH, CKB_DAO_HEADER_ACCUMULATED_RATE_ABSOLUTE_OFFSET,
     CKB_DAO_HEADER_FIELD_ABSOLUTE_OFFSET, CKB_DAO_TYPE_HASH_WORDS_LE, CKB_EPOCH_FRACTION_BOUND, CKB_EPOCH_FRACTION_MASK,
     CKB_EPOCH_NUMBER_BOUND, CKB_EPOCH_NUMBER_MASK, CKB_INPUT_FIELD_SINCE, CKB_LENGTH_NOT_ENOUGH,
-    CKB_SINCE_EPOCH_NUMBER_WITH_FRACTION_FLAG, CKB_SINCE_METRIC_TYPE_FLAG_MASK, CKB_SINCE_REMAIN_FLAGS_BITS, CKB_SINCE_VALUE_MASK,
-    CKB_SOURCE_HEADER_DEP, CKB_SOURCE_VIEW_HEADER_DEP, CKB_SOURCE_VIEW_SHIFT,
+    CKB_SINCE_EPOCH_NUMBER_WITH_FRACTION_FLAG, CKB_SINCE_METRIC_TYPE_FLAG_MASK, CKB_SINCE_RELATIVE_FLAG, CKB_SINCE_REMAIN_FLAGS_BITS,
+    CKB_SINCE_VALUE_MASK, CKB_SOURCE_HEADER_DEP, CKB_SOURCE_VIEW_HEADER_DEP, CKB_SOURCE_VIEW_SHIFT,
 };
 
 impl CodeGenerator {
@@ -139,6 +139,8 @@ impl CodeGenerator {
 
         let invalid = self.fresh_label("dao_type_source_invalid");
         let false_label = self.fresh_label("dao_type_false");
+        let loaded = self.fresh_label("dao_type_loaded");
+        let failed = self.fresh_label("dao_type_load_failed");
         let done = self.fresh_label("dao_type_done");
         let abi = self.runtime_abi();
 
@@ -155,7 +157,14 @@ impl CodeGenerator {
         self.emit(format!("li a5, {}", CKB_CELL_FIELD_TYPE_HASH));
         self.emit(format!("li a7, {}", abi.load_cell_by_field));
         self.emit("ecall");
-        self.emit(format!("bnez a0, {}", false_label));
+        // A Cell without a Type Script answers ITEM_MISSING: the one status
+        // that means `false`. A Cell that is not there, or any other failed
+        // load, is an error and not a Cell that merely lacks the DAO type.
+        self.emit(format!("beqz a0, {}", loaded));
+        self.emit(format!("li t1, {}", crate::ckb_abi::syscall_error::ITEM_MISSING));
+        self.emit(format!("beq a0, t1, {}", false_label));
+        self.emit(format!("j {}", failed));
+        self.emit_label(&loaded);
         self.emit_load(LoadOp::Double, "t0", "sp", 8);
         self.emit("li t1, 32");
         self.emit("sub t2, t0, t1");
@@ -176,6 +185,10 @@ impl CodeGenerator {
         self.emit_label(&invalid);
         self.emit("li a0, 0");
         self.emit(format!("li a1, {}", CellScriptRuntimeError::CkbSourceViewInvalid.code()));
+        self.emit(format!("j {}", done));
+        self.emit_label(&failed);
+        self.emit("li a0, 0");
+        self.emit(format!("li a1, {}", CellScriptRuntimeError::SyscallFailed.code()));
         self.emit_label(&done);
         self.emit_load(LoadOp::Double, "ra", "sp", 56);
         self.emit_stack_adjustment(STACK_FRAME_BYTES);
@@ -198,6 +211,7 @@ impl CodeGenerator {
         let invalid = self.fresh_label("dao_data_source_invalid");
         let false_label = self.fresh_label("dao_data_false");
         let true_label = self.fresh_label("dao_data_true");
+        let failed = self.fresh_label("dao_data_load_failed");
         let done = self.fresh_label("dao_data_done");
         let abi = self.runtime_abi();
 
@@ -213,7 +227,9 @@ impl CodeGenerator {
         self.emit_add_immediate("a4", "t2", 0);
         self.emit(format!("li a7, {}", abi.load_cell_data));
         self.emit("ecall");
-        self.emit(format!("bnez a0, {}", false_label));
+        // A Cell that is not there is an error, not a Cell whose data merely
+        // is not a DAO deposit or withdrawal request.
+        self.emit(format!("bnez a0, {}", failed));
         self.emit_stack_load("t0", 8);
         self.emit("li t1, 8");
         self.emit("sub t2, t0, t1");
@@ -238,6 +254,10 @@ impl CodeGenerator {
         self.emit_label(&invalid);
         self.emit("li a0, 0");
         self.emit(format!("li a1, {}", CellScriptRuntimeError::CkbSourceViewInvalid.code()));
+        self.emit(format!("j {}", done));
+        self.emit_label(&failed);
+        self.emit("li a0, 0");
+        self.emit(format!("li a1, {}", CellScriptRuntimeError::SyscallFailed.code()));
         self.emit_label(&done);
         self.emit_stack_load("ra", 24);
         self.emit_stack_adjustment(STACK_FRAME_BYTES);
@@ -371,6 +391,8 @@ impl CodeGenerator {
         let failed = self.fresh_label("dao_since_load_failed");
         let malformed = self.fresh_label("dao_since_field_malformed");
         let immature = self.fresh_label("dao_since_immature");
+        let numeric = self.fresh_label("dao_since_numeric_compare");
+        let mature = self.fresh_label("dao_since_mature");
         let done = self.fresh_label("dao_since_done");
         let abi = self.runtime_abi();
 
@@ -397,8 +419,66 @@ impl CodeGenerator {
 
         self.emit_stack_load("t0", SINCE_OFFSET);
         self.emit_stack_load("t1", REQUIRED_SINCE_OFFSET);
+        // RFC0017: bit 63 is the relative flag, bits 61..62 select the metric,
+        // bits 56..60 are reserved, and bits 0..55 carry the value. The wire
+        // word is not a time order, so a relative, timestamp or late-fraction
+        // input since must never outrank a requirement from another clock.
+        self.emit(format!("li t6, {}", CKB_SINCE_REMAIN_FLAGS_BITS));
+        self.emit("and t2, t0, t6");
+        self.emit(format!("bnez t2, {}", malformed));
+        self.emit("and t2, t1, t6");
+        self.emit(format!("bnez t2, {}", malformed));
+        // RFC0017: the metric `11` is invalid. It names no clock, so it is
+        // malformed in the input and in the requirement alike.
+        self.emit(format!("li t6, {}", CKB_SINCE_METRIC_TYPE_FLAG_MASK));
+        self.emit("and t2, t0, t6");
+        self.emit(format!("beq t2, t6, {}", malformed));
+        self.emit("and t2, t1, t6");
+        self.emit(format!("beq t2, t6, {}", malformed));
+        self.emit(format!("li t6, {}", CKB_SINCE_RELATIVE_FLAG | CKB_SINCE_METRIC_TYPE_FLAG_MASK));
+        self.emit("xor t2, t0, t1");
+        self.emit("and t2, t2, t6");
+        self.emit(format!("bnez t2, {}", immature));
+        self.emit(format!("li t6, {}", CKB_SINCE_METRIC_TYPE_FLAG_MASK));
+        self.emit("and t2, t0, t6");
+        self.emit(format!("li t5, {}", CKB_SINCE_EPOCH_NUMBER_WITH_FRACTION_FLAG));
+        self.emit(format!("bne t2, t5, {}", numeric));
+
+        // Epoch metric. A zero length is the epoch start and may only pair
+        // with a zero index; otherwise the index stays below the length.
+        self.emit(format!("li t6, {}", CKB_SINCE_VALUE_MASK));
+        self.emit("and t0, t0, t6");
+        self.emit("and t1, t1, t6");
+        self.emit(format!("li t6, {}", CKB_EPOCH_FRACTION_MASK));
+        self.emit("srli t4, t0, 40");
+        self.emit("and t4, t4, t6");
+        self.emit("srli t5, t1, 40");
+        self.emit("and t5, t5, t6");
+        self.emit_normalize_since_length("t4", "a0");
+        self.emit_normalize_since_length("t5", "a0");
+        self.emit("srli t2, t0, 24");
+        self.emit("and t2, t2, t6");
+        self.emit("srli t3, t1, 24");
+        self.emit("and t3, t3, t6");
+        self.emit("sltu a0, t2, t4");
+        self.emit(format!("beqz a0, {}", malformed));
+        self.emit("sltu a0, t3, t5");
+        self.emit(format!("beqz a0, {}", malformed));
+        // Cross-multiplied fractions; each product stays below 2^32.
+        self.emit("mul t2, t2, t5");
+        self.emit("mul t3, t3, t4");
+        self.emit(format!("li t6, {}", CKB_EPOCH_NUMBER_MASK));
+        self.emit("and t4, t0, t6");
+        self.emit("and t5, t1, t6");
+        self.emit(format!("bltu t4, t5, {}", immature));
+        self.emit(format!("bltu t5, t4, {}", mature));
+        self.emit(format!("bltu t2, t3, {}", immature));
+        self.emit(format!("j {}", mature));
+
+        self.emit_label(&numeric);
         self.emit("sltu t2, t0, t1");
         self.emit(format!("bnez t2, {}", immature));
+        self.emit_label(&mature);
         self.emit("li a0, 0");
         self.emit(format!("j {}", done));
 
@@ -453,7 +533,6 @@ impl CodeGenerator {
         self.emit_store(StoreOp::Double, "ra", "sp", 72);
         self.emit_store(StoreOp::Double, "a1", "sp", REQUIRED_NUMBER_OFFSET);
         self.emit_store(StoreOp::Double, "a2", "sp", REQUIRED_INDEX_OFFSET);
-        self.emit_store(StoreOp::Double, "a3", "sp", REQUIRED_LENGTH_OFFSET);
 
         self.emit(format!("li t0, {}", CKB_EPOCH_NUMBER_BOUND));
         self.emit("sltu t1, a1, t0");
@@ -463,7 +542,10 @@ impl CodeGenerator {
         self.emit(format!("beqz t1, {}", malformed));
         self.emit("sltu t1, a3, t0");
         self.emit(format!("beqz t1, {}", malformed));
-        self.emit(format!("beqz a3, {}", malformed));
+        // RFC0017 permits (index, length) = (0, 0) for the start of an
+        // epoch. Normalizing before the index check still rejects (i>0, 0).
+        self.emit_normalize_since_length("a3", "t1");
+        self.emit_stack_store("a3", REQUIRED_LENGTH_OFFSET);
         self.emit("sltu t1, a2, a3");
         self.emit(format!("beqz t1, {}", malformed));
 
@@ -507,7 +589,7 @@ impl CodeGenerator {
         self.emit("and t3, t3, t1");
         self.emit("srai t4, t0, 40");
         self.emit("and t4, t4, t1");
-        self.emit(format!("beqz t4, {}", malformed));
+        self.emit_normalize_since_length("t4", "t5");
         self.emit("sltu t5, t3, t4");
         self.emit(format!("beqz t5, {}", malformed));
         self.emit_store(StoreOp::Double, "t2", "sp", LOADED_NUMBER_OFFSET);
