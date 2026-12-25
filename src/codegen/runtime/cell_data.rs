@@ -484,7 +484,8 @@ impl CodeGenerator {
         const LEFT_BUFFER: usize = 120;
         const RIGHT_BUFFER: usize = 376;
         const RA: usize = 632;
-        const FRAME: i64 = 640;
+        const REQUESTED: usize = 640;
+        const FRAME: i64 = 656;
         const CAPACITY: u64 = 256;
 
         self.emit_global("__ckb_source_bytes_equal");
@@ -521,6 +522,11 @@ impl CodeGenerator {
             self.emit_stack_store(register, offset);
         }
 
+        // The loop this replaces reads nothing for a zero length: it neither
+        // decodes the view nor touches a source.
+        self.emit_stack_load("t0", LENGTH);
+        self.emit(format!("beqz t0, {success}"));
+
         self.emit_stack_load("a0", LEFT_VIEW);
         self.emit_decode_source_view_to_t1_t2(&invalid);
         self.emit_stack_store("t1", LEFT_INDEX);
@@ -541,6 +547,7 @@ impl CodeGenerator {
         self.emit("mv t1, t2");
         self.emit_label(&chunk_ready);
         self.emit_stack_store("t1", CHUNK);
+        self.emit_stack_store("t1", REQUESTED);
 
         self.emit_runtime_source_range_load(
             LEFT_KIND,
@@ -567,14 +574,35 @@ impl CodeGenerator {
             &failed,
         );
 
+        // That loop reads one byte of each side at each index: it answers
+        // `false` at the first mismatch and fails only once it reaches an
+        // index a side does not have. So compare what both sides delivered
+        // of this chunk, and fail past it only when no mismatch came first.
+        self.emit_stack_load("t0", LEFT_LOAD_LENGTH);
+        self.emit_stack_load("t1", RIGHT_LOAD_LENGTH);
+        let have_left = self.fresh_label("source_bytes_equal_have_left");
+        let have_both = self.fresh_label("source_bytes_equal_have_both");
+        self.emit(format!("bltu t1, t0, {have_left}"));
+        self.emit_stack_store("t0", CHUNK);
+        self.emit(format!("j {have_both}"));
+        self.emit_label(&have_left);
+        self.emit_stack_store("t1", CHUNK);
+        self.emit_label(&have_both);
+
         self.emit_sp_addi("a0", LEFT_BUFFER);
         self.emit_sp_addi("a1", RIGHT_BUFFER);
         self.emit_stack_load("a2", CHUNK);
         self.emit("call __cellscript_memcmp_fixed");
         self.emit(format!("bnez a0, {mismatch}"));
+        // Equal as far as the shorter side reaches: its next index reads
+        // past its end, exactly where the loop would fail.
+        self.emit_stack_load("t2", REQUESTED);
+        self.emit_stack_load("t0", LEFT_LOAD_LENGTH);
+        self.emit(format!("bne t0, t2, {failed}"));
+        self.emit_stack_load("t0", RIGHT_LOAD_LENGTH);
+        self.emit(format!("bne t0, t2, {failed}"));
         self.emit_stack_load("t0", CURSOR);
-        self.emit_stack_load("t1", CHUNK);
-        self.emit("add t0, t0, t1");
+        self.emit("add t0, t0, t2");
         self.emit_stack_store("t0", CURSOR);
         self.emit(format!("j {loop_label}"));
 
@@ -612,6 +640,7 @@ impl CodeGenerator {
         const LOAD_LENGTH: usize = 72;
         const BUFFER: usize = 80;
         const RA: usize = 336;
+        const REQUESTED: usize = 344;
         const FRAME: i64 = 352;
         const CAPACITY: u64 = 256;
 
@@ -637,6 +666,11 @@ impl CodeGenerator {
         for (register, offset) in [("a0", VIEW), ("a1", BASE), ("a2", MEMORY), ("a3", LENGTH), ("a4", KIND), ("ra", RA)] {
             self.emit_stack_store(register, offset);
         }
+        // The loop this replaces reads nothing for a zero length: it neither
+        // decodes the view nor touches a source.
+        self.emit_stack_load("t0", LENGTH);
+        self.emit(format!("beqz t0, {success}"));
+
         self.emit_stack_load("a0", VIEW);
         self.emit_decode_source_view_to_t1_t2(&invalid);
         self.emit_stack_store("t1", INDEX);
@@ -653,7 +687,13 @@ impl CodeGenerator {
         self.emit("mv t1, t2");
         self.emit_label(&chunk_ready);
         self.emit_stack_store("t1", CHUNK);
+        self.emit_stack_store("t1", REQUESTED);
         self.emit_runtime_source_range_load(KIND, INDEX, SOURCE, BASE, CURSOR, CHUNK, LOAD_LENGTH, BUFFER, &invalid, &failed);
+        // Only what the source delivered of this chunk is inspected: `false`
+        // at the first byte that differs, and a failure only once the loop
+        // would read past the source.
+        self.emit_stack_load("t0", LOAD_LENGTH);
+        self.emit_stack_store("t0", CHUNK);
         self.emit_sp_addi("a0", BUFFER);
         self.emit_stack_load("a1", MEMORY);
         self.emit_stack_load("t0", CURSOR);
@@ -661,9 +701,13 @@ impl CodeGenerator {
         self.emit_stack_load("a2", CHUNK);
         self.emit("call __cellscript_memcmp_fixed");
         self.emit(format!("bnez a0, {mismatch}"));
+        // Nothing differed as far as the source reaches: its next index
+        // reads past its end, exactly where the loop would fail.
+        self.emit_stack_load("t2", REQUESTED);
+        self.emit_stack_load("t0", LOAD_LENGTH);
+        self.emit(format!("bne t0, t2, {failed}"));
         self.emit_stack_load("t0", CURSOR);
-        self.emit_stack_load("t1", CHUNK);
-        self.emit("add t0, t0, t1");
+        self.emit("add t0, t0, t2");
         self.emit_stack_store("t0", CURSOR);
         self.emit(format!("j {loop_label}"));
 
@@ -700,7 +744,8 @@ impl CodeGenerator {
         const LOAD_LENGTH: usize = 64;
         const BUFFER: usize = 72;
         const RA: usize = 328;
-        const FRAME: i64 = 336;
+        const REQUESTED: usize = 336;
+        const FRAME: i64 = 352;
         const CAPACITY: u64 = 256;
 
         self.emit_global("__ckb_source_bytes_zero");
@@ -725,6 +770,11 @@ impl CodeGenerator {
         for (register, offset) in [("a0", VIEW), ("a1", BASE), ("a2", LENGTH), ("a3", KIND), ("ra", RA)] {
             self.emit_stack_store(register, offset);
         }
+        // The loop this replaces reads nothing for a zero length: it neither
+        // decodes the view nor touches a source.
+        self.emit_stack_load("t0", LENGTH);
+        self.emit(format!("beqz t0, {success}"));
+
         self.emit_stack_load("a0", VIEW);
         self.emit_decode_source_view_to_t1_t2(&invalid);
         self.emit_stack_store("t1", INDEX);
@@ -741,14 +791,24 @@ impl CodeGenerator {
         self.emit("mv t1, t2");
         self.emit_label(&chunk_ready);
         self.emit_stack_store("t1", CHUNK);
+        self.emit_stack_store("t1", REQUESTED);
         self.emit_runtime_source_range_load(KIND, INDEX, SOURCE, BASE, CURSOR, CHUNK, LOAD_LENGTH, BUFFER, &invalid, &failed);
+        // Only what the source delivered of this chunk is inspected: `false`
+        // at the first byte that differs, and a failure only once the loop
+        // would read past the source.
+        self.emit_stack_load("t0", LOAD_LENGTH);
+        self.emit_stack_store("t0", CHUNK);
         self.emit_sp_addi("a0", BUFFER);
         self.emit_stack_load("a1", CHUNK);
         self.emit("call __cellscript_memzero_fixed");
         self.emit(format!("bnez a0, {mismatch}"));
+        // Nothing differed as far as the source reaches: its next index
+        // reads past its end, exactly where the loop would fail.
+        self.emit_stack_load("t2", REQUESTED);
+        self.emit_stack_load("t0", LOAD_LENGTH);
+        self.emit(format!("bne t0, t2, {failed}"));
         self.emit_stack_load("t0", CURSOR);
-        self.emit_stack_load("t1", CHUNK);
-        self.emit("add t0, t0, t1");
+        self.emit("add t0, t0, t2");
         self.emit_stack_store("t0", CURSOR);
         self.emit(format!("j {loop_label}"));
 
@@ -832,9 +892,14 @@ impl CodeGenerator {
         self.emit(format!("li t0, {CKB_LENGTH_NOT_ENOUGH}"));
         self.emit(format!("bne a0, t0, {failed}"));
         self.emit_label(&status_ok);
+        // CKB reports the full remaining length even when only the requested
+        // prefix was copied. Keep the actual byte count for the comparison.
+        let copied = self.fresh_label("source_range_copied");
         self.emit_stack_load("t0", load_length_offset);
         self.emit_stack_load("t1", chunk_offset);
-        self.emit(format!("bltu t0, t1, {failed}"));
+        self.emit(format!("bltu t0, t1, {copied}"));
+        self.emit_stack_store("t1", load_length_offset);
+        self.emit_label(&copied);
     }
 
     pub(super) fn emit_runtime_bounded_cell_dep_data_hash_requirement_helper(&mut self, enabled: bool) {

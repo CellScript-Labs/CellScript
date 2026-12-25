@@ -177,3 +177,68 @@ pub action inspect() -> u64 {
         }
     }
 }
+
+/// The fused comparison must answer exactly as the loop it replaces: nothing
+/// is read for a zero length, a mismatch is `false` before a short side would
+/// be read past its end, and a short side fails only once the loop reaches it.
+#[test]
+fn a_fused_byte_comparison_answers_like_the_loop_it_replaces() {
+    use cellscript::runtime_errors::CellScriptRuntimeError;
+    let source = r#"module byte_loop_sides;
+pub resource ByteData has store { value: u8, }
+pub fn same(a: InputView<ByteData>, b: InputView<ByteData>, length: u64) -> bool {
+    let mut index: u64 = 0;
+    while index < length {
+        if ckb::cell_data_u8(a, index) != ckb::cell_data_u8(b, index) { return false; }
+        index += 1;
+    }
+    return true;
+}
+pub action inspect(witness length: u64, witness second: u64) -> u64 {
+    require same(ckb::input::<ByteData>(0), ckb::input::<ByteData>(second), length);
+    return 0;
+}
+"#;
+    let assertion = CellScriptRuntimeError::AssertionFailed.code() as i64;
+    let compile = |diagnostics| {
+        cellscript::compile(source, CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() }).unwrap()
+    };
+    let fused = compile(CompilerDiagnostics::default());
+    let looped = compile(CompilerDiagnostics::default().without(OptimizationPass::SourceByteEquality));
+    let long = [7u8; 513];
+    let mut different_tail = long;
+    different_tail[257] = 8;
+    type Case<'a> = (&'a str, &'a [u8], &'a [u8], u64, u64, Option<i64>);
+    let cases: [Case<'_>; 9] = [
+        ("equal bytes", &[1, 2, 3], &[1, 2, 3], 1, 3, Some(0)),
+        ("equal prefix", &[1, 2, 3], &[1, 2, 4], 1, 2, Some(0)),
+        ("equal across three chunks", &long, &long, 1, 513, Some(0)),
+        ("mismatch after the requested range", &long, &different_tail, 1, 257, Some(0)),
+        ("mismatch in the second chunk", &long, &different_tail, 1, 258, Some(assertion)),
+        // Input 7 does not exist: a zero length reads neither side.
+        ("a zero length", &[1], &[1], 7, 0, Some(0)),
+        ("a mismatch before the shorter side ends", &[9, 2, 3], &[1, 2, 3, 4], 1, 4, Some(assertion)),
+        ("equal up to the end of the left side", &[1, 2, 3], &[1, 2, 3, 4], 1, 4, None),
+        ("equal up to the end of the right side", &[1, 2, 3, 4], &[1, 2], 1, 4, None),
+    ];
+    let run = |compiled: &cellscript::CompileResult, left: &[u8], right: &[u8], second: u64, length: u64| {
+        let payload =
+            compiled.metadata.actions[0].entry_witness_args(&[EntryWitnessArg::U64(length), EntryWitnessArg::U64(second)]).unwrap();
+        let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 2, 1);
+        fixture.inputs[0].data = Bytes::from(left.to_vec());
+        fixture.inputs[1].data = Bytes::from(right.to_vec());
+        fixture.current_type_script_input_indices = vec![0];
+        fixture.witnesses = vec![packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build().as_bytes()];
+        ckb_script_runner::execute_cellscript_script(&compiled.artifact_bytes, &fixture).exit_code
+    };
+    for (name, left, right, second, length, expected) in cases {
+        let looped_exit = run(&looped, left, right, second, length);
+        let fused_exit = run(&fused, left, right, second, length);
+        assert_eq!(fused_exit, looped_exit, "{name}: the fused comparison left a different exit than the loop");
+        if let Some(expected) = expected {
+            assert_eq!(fused_exit, expected, "{name}");
+        } else {
+            assert_ne!(fused_exit, 0, "{name}: a side was read past its end");
+        }
+    }
+}

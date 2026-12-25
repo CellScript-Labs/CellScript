@@ -128,13 +128,51 @@ fn equality_loop_at<'a>(function: &'a super::IrFunction, condition: &'a IrBlock)
     {
         return None;
     }
-    let initialized_from_zero =
-        function.body.blocks.iter().any(|candidate| {
-            candidate.instructions.iter().any(
-                |instruction| matches!(instruction, IrInstruction::LoadConst { dest, value: IrConst::U64(0) } if dest.id == index.id),
-            ) && empty_jump_target(&candidate.terminator) == Some(condition.id)
+    index_enters_loop_from_zero(function, condition, increment_id, index).then_some(EqualityLoop {
+        condition,
+        result,
+        index,
+        length,
+        prefix,
+        left,
+        right,
+    })
+}
+
+fn terminator_targets(terminator: &IrTerminator) -> [Option<BlockId>; 2] {
+    match terminator {
+        IrTerminator::Return(_) => [None, None],
+        IrTerminator::Jump(target) => [Some(*target), None],
+        IrTerminator::Branch { then_block, else_block, .. } => [Some(*then_block), Some(*else_block)],
+    }
+}
+
+/// The index must be zero on every first arrival at the loop condition. Other
+/// than the back edge, the condition has exactly one predecessor, and the last
+/// thing that block writes to the index is the constant zero. A later
+/// assignment such as `index = start` must keep the loop as written, or the
+/// rewrite would examine bytes from zero instead of from `start`.
+fn index_enters_loop_from_zero(function: &super::IrFunction, condition: &IrBlock, increment_id: BlockId, index: &IrVar) -> bool {
+    let mut entries =
+        function.body.blocks.iter().filter(|candidate| {
+            candidate.id != increment_id && terminator_targets(&candidate.terminator).contains(&Some(condition.id))
         });
-    initialized_from_zero.then_some(EqualityLoop { condition, result, index, length, prefix, left, right })
+    let Some(entry) = entries.next() else { return false };
+    if entries.next().is_some() {
+        return false;
+    }
+    // Named stores and loads reach variables without an id in this IR.
+    if entry
+        .instructions
+        .iter()
+        .any(|instruction| matches!(instruction, IrInstruction::StoreVar { .. } | IrInstruction::LoadVar { .. }))
+    {
+        return false;
+    }
+    matches!(
+        definition_for(index.id, &entry.instructions),
+        Some(IrInstruction::LoadConst { dest, value: IrConst::U64(0) }) if dest.id == index.id
+    )
 }
 
 struct SourceByte<'a> {
@@ -199,9 +237,13 @@ fn definition_for(var_id: usize, instructions: &[IrInstruction]) -> Option<&IrIn
     instructions.iter().rev().find(|instruction| defines_local(instruction, var_id))
 }
 
-pub(crate) fn defines_local(instruction: &IrInstruction, var_id: usize) -> bool {
+/// The locals an instruction overwrites, at most two. `defines_local` reads
+/// this same list, so a destination cannot be tracked by one and missed by
+/// the other.
+pub(crate) fn defined_locals(instruction: &IrInstruction) -> [Option<&IrVar>; 2] {
     match instruction {
-        IrInstruction::AllocatedValue(op) => op.dest.as_ref().is_some_and(|dest| dest.id == var_id),
+        IrInstruction::AllocatedValue(op) => [op.dest.as_ref(), None],
+        IrInstruction::VerifyExactCellRoles { dest, .. } | IrInstruction::Call { dest, .. } => [dest.as_ref(), None],
         IrInstruction::LoadConst { dest, .. }
         | IrInstruction::LoadVar { dest, .. }
         | IrInstruction::Binary { dest, .. }
@@ -218,8 +260,6 @@ pub(crate) fn defines_local(instruction: &IrInstruction, var_id: usize) -> bool 
         | IrInstruction::BoundedCellLoad { dest, .. }
         | IrInstruction::BoundedPlanLoad { dest, .. }
         | IrInstruction::ReadExactCellRole { dest, .. }
-        | IrInstruction::VerifyExactCellRoles { dest: Some(dest), .. }
-        | IrInstruction::Call { dest: Some(dest), .. }
         | IrInstruction::ReadRef { dest, .. }
         | IrInstruction::Move { dest, .. }
         | IrInstruction::Tuple { dest, .. }
@@ -231,7 +271,7 @@ pub(crate) fn defines_local(instruction: &IrInstruction, var_id: usize) -> bool 
         | IrInstruction::Transfer { dest, .. }
         | IrInstruction::ReplaceUnique { dest, .. }
         | IrInstruction::Claim { dest, .. }
-        | IrInstruction::Settle { dest, .. } => dest.id == var_id,
+        | IrInstruction::Settle { dest, .. } => [Some(dest), None],
         IrInstruction::StoreVar { .. }
         | IrInstruction::CollectionPush { .. }
         | IrInstruction::CollectionExtend { .. }
@@ -243,12 +283,14 @@ pub(crate) fn defines_local(instruction: &IrInstruction, var_id: usize) -> bool 
         | IrInstruction::CollectionSet { .. }
         | IrInstruction::BoundedOutputVerify { .. }
         | IrInstruction::BoundedOutputEnd { .. }
-        | IrInstruction::VerifyExactCellRoles { dest: None, .. }
         | IrInstruction::CellMetadataEquality { .. }
         | IrInstruction::Consume { .. }
-        | IrInstruction::Destroy { .. }
-        | IrInstruction::Call { dest: None, .. } => false,
+        | IrInstruction::Destroy { .. } => [None, None],
     }
+}
+
+pub(crate) fn defines_local(instruction: &IrInstruction, var_id: usize) -> bool {
+    defined_locals(instruction).iter().flatten().any(|dest| dest.id == var_id)
 }
 
 fn match_source_memory_equality_loop(function: &super::IrFunction) -> Option<(BlockId, IrBlock)> {
@@ -892,6 +934,60 @@ mod tests {
         assert!(function.body.blocks.iter().any(|block| {
             matches!(block.instructions.last(), Some(IrInstruction::Call { func, .. }) if *func == IrCallTarget::runtime_symbol(SOURCE_BYTES_EQUAL_HELPER))
         }));
+    }
+
+    #[test]
+    fn keeps_a_loop_whose_index_is_reassigned_before_it_starts() {
+        // The loop examines bytes from `start`, not from zero: every way into
+        // the condition other than the back edge must write the constant zero.
+        let rewritten = |module: &IrModule, helper: &str| {
+            module.items.iter().any(|item| match item {
+                IrItem::Function(function) => function.body.blocks.iter().flat_map(|block| &block.instructions).any(
+                    |instruction| matches!(instruction, IrInstruction::Call { func, .. } if *func == IrCallTarget::runtime_symbol(helper)),
+                ),
+                _ => false,
+            })
+        };
+        for (name, body, helper) in [
+            (
+                "same",
+                "pub fn same(a: InputView<Bytes>, start: u64, value: Hash) -> bool {
+                    let bytes = value.0;
+                    {index}
+                    while index < 20 {
+                        if witness::byte(a, start + index) != bytes[index] as u64 { return false; }
+                        index += 1;
+                    }
+                    return true;
+                }",
+                SOURCE_BYTES_EQUAL_MEMORY_HELPER,
+            ),
+            (
+                "zero",
+                "pub fn zero(a: InputView<Bytes>, start: u64) -> bool {
+                    {index}
+                    while index < 36 {
+                        if witness::byte(a, start + index) != 0 { return false; }
+                        index += 1;
+                    }
+                    return true;
+                }",
+                SOURCE_BYTES_ZERO_HELPER,
+            ),
+        ] {
+            let source =
+                |prefix: &str| format!("module test;\n{body}").replace("{index}", &format!("let mut index: u64 = 0;\n{prefix}"));
+            let mut canonical = lower(&source(""));
+            optimize_source_byte_equality(&mut canonical);
+            assert!(rewritten(&canonical, helper), "{name}: the loop without a reassignment is the shape this pass rewrites");
+
+            for prefix in ["index = start;", "if start > 0 { index = start; }"] {
+                let mut module = lower(&source(prefix));
+                let before = format!("{module:?}");
+                optimize_source_byte_equality(&mut module);
+                assert_eq!(format!("{module:?}"), before, "{name}: {prefix} must retain its index write");
+            }
+        }
     }
 
     #[test]

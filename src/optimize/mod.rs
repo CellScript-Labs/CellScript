@@ -764,10 +764,16 @@ impl Optimizer {
             }
             return Ok(fold_byte_reduction(&function.body, &function.params[0], bytes).map(|n| Expr::Integer(n.into())));
         }
-        if function.mode == InlineMode::ConstantU64
-            && args.iter().any(|arg| !matches!(self.try_eval_const(arg), Some(ConstValue::U64(_))))
-        {
-            return Ok(None);
+        if function.mode == InlineMode::ConstantU64 {
+            if args.iter().any(|arg| !matches!(self.try_eval_const(arg), Some(ConstValue::U64(_)))) {
+                return Ok(None);
+            }
+            // Its parameters and result are declared `u64`, so no narrower or
+            // signed context can wrap or trap: evaluate it in that width.
+            // The generic fold below leaves such sums to typed lowering.
+            if let Some(ConstValue::U64(value)) = self.fold_u64_body(&function, args) {
+                return Ok(Some(Expr::Integer(u128::from(value))));
+            }
         }
         let substitutions = function.params.into_iter().zip(args.iter().cloned()).collect::<HashMap<_, _>>();
         let substituted = substitute_expr(&function.body, &substitutions);
@@ -776,6 +782,63 @@ impl Optimizer {
             return Ok(None);
         }
         Ok(Some(optimized))
+    }
+
+    /// A `u64` helper called with `u64` literals, evaluated as one `u64`
+    /// expression. Closed bodies only name their parameters, literals, other
+    /// such helpers and `if` on a literal condition; anything else is left to
+    /// the caller's generic path. Each node costs a step like a visited one.
+    fn fold_u64_body(&mut self, function: &InlineFunction, args: &[Expr]) -> Option<ConstValue> {
+        let values = function
+            .params
+            .iter()
+            .zip(args)
+            .map(|(param, arg)| Some((param.clone(), self.try_eval_const(arg)?)))
+            .collect::<Option<HashMap<_, _>>>()?;
+        if values.values().any(|value| !matches!(value, ConstValue::U64(_))) {
+            return None;
+        }
+        self.fold_u64_expression(&function.body, &values)
+    }
+
+    fn fold_u64_expression(&mut self, expr: &Expr, values: &HashMap<String, ConstValue>) -> Option<ConstValue> {
+        self.steps += 1;
+        if self.steps >= MAX_OPTIMIZER_STEPS {
+            return None;
+        }
+        match expr {
+            Expr::Integer(value) => u64::try_from(*value).ok().map(ConstValue::U64),
+            Expr::Bool(value) => Some(ConstValue::Bool(*value)),
+            Expr::Identifier(name) => values.get(name).cloned(),
+            Expr::Unary(unary) if unary.op == UnaryOp::Not => match self.fold_u64_expression(&unary.expr, values)? {
+                ConstValue::Bool(value) => Some(ConstValue::Bool(!value)),
+                _ => None,
+            },
+            Expr::Binary(binary) => {
+                let left = self.fold_u64_expression(&binary.left, values)?;
+                let right = self.fold_u64_expression(&binary.right, values)?;
+                fold_declared_u64(binary.op, &left, &right)
+            }
+            Expr::If(branch) => {
+                let condition = self.fold_u64_expression(&branch.condition, values)?;
+                match condition {
+                    ConstValue::Bool(true) => self.fold_u64_expression(&branch.then_branch, values),
+                    ConstValue::Bool(false) => self.fold_u64_expression(&branch.else_branch, values),
+                    _ => None,
+                }
+            }
+            Expr::Call(call) if call.type_args.is_empty() => {
+                let Expr::Identifier(name) = call.func.as_ref() else { return None };
+                let args = call
+                    .args
+                    .iter()
+                    .map(|arg| self.fold_u64_expression(arg, values).map(const_to_expr))
+                    .collect::<Option<Vec<_>>>()?;
+                let inlined = self.inline_call(name, &args).ok()??;
+                self.try_eval_const(&inlined)
+            }
+            _ => None,
+        }
     }
 
     fn seed_pure_functions(&mut self, module: &Module) {
@@ -916,11 +979,102 @@ fn fold_byte_reduction(expr: &Expr, param: &str, bytes: &[u8]) -> Option<u64> {
             bytes.get(usize::try_from(*index).ok()?).copied().map(u64::from)
         }
         Expr::Binary(binary) => {
-            let left = ConstValue::U64(fold_byte_reduction(&binary.left, param, bytes)?);
-            let right = ConstValue::U64(fold_byte_reduction(&binary.right, param, bytes)?);
-            let ConstValue::U64(value) = fold_binary(binary.op, &left, &right)? else { return None };
-            Some(value)
+            let left = fold_byte_reduction(&binary.left, param, bytes)?;
+            let right = fold_byte_reduction(&binary.right, param, bytes)?;
+            Some(fold_u64_width(binary.op, left, right)?)
         }
+        _ => None,
+    }
+}
+
+/// Integer widths an untyped literal may take, with the signed one marked.
+/// Every narrower or signed context can wrap or trap where u64 does not.
+const LITERAL_CONTEXTS: [(u32, bool); 6] = [(8, false), (16, false), (32, false), (32, true), (64, false), (128, false)];
+
+fn literal_fits(value: u128, width: u32, signed: bool) -> bool {
+    if width == 128 {
+        return !signed;
+    }
+    let limit = 1u128 << (if signed { width - 1 } else { width });
+    value < limit
+}
+
+/// Arithmetic on two untyped literals in their exact u64 width. Used only
+/// where the width is already known, such as a helper reduced in its declared
+/// u64 type.
+fn fold_u64_width(op: BinaryOp, left: u64, right: u64) -> Option<u64> {
+    match op {
+        BinaryOp::Add => left.checked_add(right),
+        BinaryOp::Sub => left.checked_sub(right),
+        BinaryOp::Mul => left.checked_mul(right),
+        BinaryOp::Div => (right != 0).then(|| left / right),
+        BinaryOp::Mod => (right != 0).then(|| left % right),
+        BinaryOp::BitAnd => Some(left & right),
+        BinaryOp::BitOr => Some(left | right),
+        BinaryOp::BitXor => Some(left ^ right),
+        BinaryOp::Shl if right < 64 && left <= (u64::MAX >> right) => Some(left << right),
+        BinaryOp::Shr if right < 64 => Some(left >> right),
+        _ => None,
+    }
+}
+
+/// Arithmetic on two untyped integer literals, which runs before contextual
+/// type inference. Fold only when every integer type the literals could take
+/// evaluates to the same value without wrapping or trapping: a narrower or
+/// signed context wraps, and a shift may exceed that width. Otherwise the
+/// original expression stays for typed lowering, which keeps the trap or the
+/// wrapped value. A result above u64 is likewise left to typed lowering,
+/// where the same literals may be a checked u128 expression.
+fn fold_untyped_literals(op: BinaryOp, left: u64, right: u64) -> Option<u64> {
+    // The exact result; arithmetic that cannot be represented exactly is
+    // left to typed lowering.
+    let exact: u128 = match op {
+        BinaryOp::Add => (left as u128).checked_add(right as u128)?,
+        BinaryOp::Sub => (left as u128).checked_sub(right as u128)?,
+        BinaryOp::Mul => (left as u128).checked_mul(right as u128)?,
+        BinaryOp::Div if right != 0 => (left as u128) / (right as u128),
+        BinaryOp::Mod if right != 0 => (left as u128) % (right as u128),
+        BinaryOp::BitAnd => u128::from(left & right),
+        BinaryOp::BitOr => u128::from(left | right),
+        BinaryOp::BitXor => u128::from(left ^ right),
+        BinaryOp::Shl if right < 128 => (left as u128).checked_shl(u32::try_from(right).ok()?)?,
+        BinaryOp::Shr if right < 128 => (left as u128) >> right,
+        _ => return None,
+    };
+    for (width, signed) in LITERAL_CONTEXTS {
+        if literal_fits(u128::from(left), width, signed) && literal_fits(u128::from(right), width, signed) {
+            // A type the surrounding expression may give these literals: a
+            // shift traps at its width, and anything else wraps or overflows.
+            let traps = matches!(op, BinaryOp::Shl | BinaryOp::Shr) && right >= u64::from(width);
+            if traps || !literal_fits(exact, width, signed) {
+                return None;
+            }
+        }
+    }
+    u64::try_from(exact).ok()
+}
+
+/// One operator of a closed expression whose integer operands are declared
+/// `u64`. Checked arithmetic stays unfolded where it would wrap or trap.
+fn fold_declared_u64(op: BinaryOp, left: &ConstValue, right: &ConstValue) -> Option<ConstValue> {
+    use ConstValue::*;
+    match (left, right) {
+        (U64(left), U64(right)) => match op {
+            BinaryOp::Eq => Some(Bool(left == right)),
+            BinaryOp::Ne => Some(Bool(left != right)),
+            BinaryOp::Lt => Some(Bool(left < right)),
+            BinaryOp::Le => Some(Bool(left <= right)),
+            BinaryOp::Gt => Some(Bool(left > right)),
+            BinaryOp::Ge => Some(Bool(left >= right)),
+            _ => fold_u64_width(op, *left, *right).map(U64),
+        },
+        (Bool(left), Bool(right)) => match op {
+            BinaryOp::And => Some(Bool(*left && *right)),
+            BinaryOp::Or => Some(Bool(*left || *right)),
+            BinaryOp::Eq => Some(Bool(left == right)),
+            BinaryOp::Ne => Some(Bool(left != right)),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -929,29 +1083,28 @@ fn fold_binary(op: BinaryOp, left: &ConstValue, right: &ConstValue) -> Option<Co
     use ConstValue::*;
 
     match (op, left, right) {
-        // Integer literals are optimized before contextual type inference.  If
-        // syntax-local arithmetic exceeds u64, leave it for typed lowering:
-        // the same literals may be a checked u128 expression rather than a
-        // wrapping u64 expression.
-        (BinaryOp::Add, U64(left), U64(right)) => left.checked_add(*right).map(U64),
-        (BinaryOp::Sub, U64(left), U64(right)) => left.checked_sub(*right).map(U64),
-        (BinaryOp::Mul, U64(left), U64(right)) => left.checked_mul(*right).map(U64),
-        (BinaryOp::Div, U64(_), U64(0)) | (BinaryOp::Mod, U64(_), U64(0)) => None,
-        (BinaryOp::Div, U64(left), U64(right)) => Some(U64(left / right)),
-        (BinaryOp::Mod, U64(left), U64(right)) => Some(U64(left % right)),
+        (
+            BinaryOp::Add
+            | BinaryOp::Sub
+            | BinaryOp::Mul
+            | BinaryOp::Div
+            | BinaryOp::Mod
+            | BinaryOp::Shl
+            | BinaryOp::Shr
+            | BinaryOp::BitAnd
+            | BinaryOp::BitOr
+            | BinaryOp::BitXor,
+            U64(left),
+            U64(right),
+        ) => fold_untyped_literals(op, *left, *right).map(U64),
+        // Both operands are non-negative in every type that can hold them, so
+        // a comparison does not depend on the width or signedness.
         (BinaryOp::Eq, U64(left), U64(right)) => Some(Bool(left == right)),
         (BinaryOp::Ne, U64(left), U64(right)) => Some(Bool(left != right)),
         (BinaryOp::Lt, U64(left), U64(right)) => Some(Bool(left < right)),
         (BinaryOp::Le, U64(left), U64(right)) => Some(Bool(left <= right)),
         (BinaryOp::Gt, U64(left), U64(right)) => Some(Bool(left > right)),
         (BinaryOp::Ge, U64(left), U64(right)) => Some(Bool(left >= right)),
-        (BinaryOp::BitAnd, U64(left), U64(right)) => Some(U64(left & right)),
-        (BinaryOp::BitOr, U64(left), U64(right)) => Some(U64(left | right)),
-        (BinaryOp::BitXor, U64(left), U64(right)) => Some(U64(left ^ right)),
-        // A u64-sized literal may acquire a u128 context later. Truncating it
-        // here can turn a subsequent checked u128 overflow into success.
-        (BinaryOp::Shl, U64(left), U64(right)) if *right < 64 && *left <= (u64::MAX >> right) => Some(U64(left << right)),
-        (BinaryOp::Shr, U64(left), U64(right)) if *right < 64 => Some(U64(left >> right)),
         // Runtime u128 arithmetic traps on overflow.  Folding must preserve
         // that behavior instead of replacing the expression with a wrapped
         // constant that can pass production code generation.
@@ -987,9 +1140,10 @@ fn fold_binary(op: BinaryOp, left: &ConstValue, right: &ConstValue) -> Option<Co
 fn fold_unary(op: UnaryOp, value: &ConstValue) -> Option<ConstValue> {
     match (op, value) {
         (UnaryOp::Not, ConstValue::Bool(value)) => Some(ConstValue::Bool(!value)),
-        (UnaryOp::Neg, ConstValue::U64(value)) => Some(ConstValue::U64(value.wrapping_neg())),
-        // Wide negation uses checked 0 - value in the backend. Only zero has
-        // a successful result; every nonzero value must retain its failure.
+        // Unsigned negation is checked 0 - value in the backend on every
+        // width. Only zero has a successful result; every nonzero value must
+        // retain its failure instead of folding to its two's complement.
+        (UnaryOp::Neg, ConstValue::U64(value)) => (*value == 0).then_some(ConstValue::U64(0)),
         (UnaryOp::Neg, ConstValue::U128(value)) => value.checked_neg().map(ConstValue::U128),
         _ => None,
     }
