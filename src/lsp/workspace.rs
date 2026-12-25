@@ -387,7 +387,10 @@ impl<'a> WorkspaceReadBatch<'a> {
         {
             self.manifest_reads += 1;
         }
-        let bytes = std::fs::read(path);
+        // A manifest is package input read again on every edit: it is read
+        // under a cap, never buffered without bound.
+        let bytes = crate::read_capped(path, crate::package::registry::MAX_MANIFEST_INPUT_BYTES, "manifest")
+            .map_err(|error| std::io::Error::other(error.to_string()));
         let digest = match &bytes {
             Ok(bytes) => crate::ckb_blake2b256(bytes),
             Err(error) => crate::ckb_blake2b256(error.to_string().as_bytes()),

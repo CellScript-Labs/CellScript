@@ -1,7 +1,26 @@
 //! Persistent compile results, source-set identity, suppression and safe eviction.
 use super::*;
 
-const ARTIFACT_CACHE_VERSION: &str = "project-source-set-v399-named-type-admission";
+/// The security soundness fixes change type checking, the IR optimizer, the
+/// emitted machine code and the ELF layout. A result cached by an earlier
+/// compiler would hand back an artifact that predates them, so the generation
+/// moves with it.
+const ARTIFACT_CACHE_VERSION: &str = "project-source-set-v401-request-binding";
+
+// Cache files are optional. Larger results can still be compiled directly.
+const CACHE_ARTIFACT_BYTES: usize = 64 * 1024 * 1024;
+const CACHE_METADATA_BYTES: usize = 16 * 1024 * 1024;
+
+/// Include the options that aren't uniquely recoverable from a finished
+/// artifact, such as pass isolation and optional source catalogs. This detects
+/// misplaced entries. A cache writer can recompute it, so the compiler must
+/// independently compare the current sources and the metadata below.
+fn cache_request_binding(key: &str, metadata: &[u8]) -> [u8; 32] {
+    let mut binding = b"cellscript-cache-request-v1\0".to_vec();
+    binding.extend_from_slice(key.as_bytes());
+    binding.extend_from_slice(&ckb_blake2b256(metadata));
+    ckb_blake2b256(&binding)
+}
 
 thread_local! {
     static INCREMENTAL_CACHE_SUPPRESSION_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
@@ -50,14 +69,16 @@ pub(super) fn incremental_cache_hit(
     path: &Utf8Path,
     cache_units: &[SourceUnitMetadata],
     options: &CompileOptions,
+    build: Option<&BuildConfig>,
 ) -> Option<CompileResult> {
-    incremental_cache_result(path, cache_units, options, true)
+    incremental_cache_result(path, cache_units, options, build, true)
 }
 
 pub(super) fn incremental_cache_result(
     path: &Utf8Path,
     cache_units: &[SourceUnitMetadata],
     options: &CompileOptions,
+    build: Option<&BuildConfig>,
     refresh_recency: bool,
 ) -> Option<CompileResult> {
     let max_entries = incremental_cache_max_entries();
@@ -79,21 +100,31 @@ pub(super) fn incremental_cache_result(
     let source_map_path = entry_dir.join("sourcemap.json");
     let source_hash_file = entry_dir.join("source_hash");
 
-    if ![&artifact_path, &metadata_path, &source_hash_file].into_iter().all(|path| incremental_cache_file_is_regular(path)) {
+    let binding_file = entry_dir.join("request");
+    if ![&artifact_path, &metadata_path, &source_hash_file, &binding_file]
+        .into_iter()
+        .all(|path| incremental_cache_file_is_regular(path))
+    {
         return None;
     }
 
     // Verify the source content hash still matches.
-    let cached_source_hash = std::fs::read_to_string(&source_hash_file).ok()?;
+    let cached_source_hash = read_capped(&source_hash_file, 64, "cache source digest").ok()?;
     let current_source_hash = source_set_hash(cache_units);
-    if cached_source_hash != current_source_hash {
+    if cached_source_hash != current_source_hash.as_bytes() {
         return None;
     }
 
     // Load cached artifact and metadata.
-    let artifact_bytes = std::fs::read(&artifact_path).ok()?;
-    let metadata_json = std::fs::read_to_string(&metadata_path).ok()?;
-    let metadata: CompileMetadata = serde_json::from_str(&metadata_json).ok()?;
+    let metadata_json = read_capped(&metadata_path, CACHE_METADATA_BYTES, "cache metadata").ok()?;
+    let binding = read_capped(&binding_file, 32, "cache request").ok()?;
+    if binding != cache_request_binding(&cache_key, &metadata_json) {
+        return None;
+    }
+    let metadata: CompileMetadata = serde_json::from_slice(&metadata_json).ok()?;
+    if !cached_result_matches_request(&metadata, cache_units, options, build) {
+        return None;
+    }
     if metadata.artifact_format == "RISC-V ELF" {
         let expected = match options.artifact_assurance {
             ArtifactAssurance::Compiled => crate::VerifiedArtifactState::NotRequested,
@@ -103,16 +134,18 @@ pub(super) fn incremental_cache_result(
             return None;
         }
     }
+    let artifact_bytes = read_capped(&artifact_path, CACHE_ARTIFACT_BYTES, "cache artifact").ok()?;
     let (verified_lowering_record, source_artifact_map) =
         if metadata.artifact_format == "RISC-V ELF" && options.artifact_assurance == ArtifactAssurance::Independent {
             if !incremental_cache_file_is_regular(&lowering_record_path) || !incremental_cache_file_is_regular(&source_map_path) {
                 return None;
             }
-            let lowering_bytes = std::fs::read(&lowering_record_path).ok()?;
-            let source_map_bytes = std::fs::read(&source_map_path).ok()?;
+            let budgets = CheckerBudgets::default();
+            let lowering_bytes = read_capped(&lowering_record_path, budgets.record_bytes as usize, "cache lowering record").ok()?;
+            let source_map_bytes = read_capped(&source_map_path, budgets.source_map_bytes as usize, "cache source map").ok()?;
             (
-                Some(cellscript_artifact_checker::parse_lowering_record(&lowering_bytes, &CheckerBudgets::default()).ok()?),
-                Some(cellscript_artifact_checker::parse_source_map(&source_map_bytes, &CheckerBudgets::default()).ok()?),
+                Some(cellscript_artifact_checker::parse_lowering_record(&lowering_bytes, &budgets).ok()?),
+                Some(cellscript_artifact_checker::parse_source_map(&source_map_bytes, &budgets).ok()?),
             )
         } else {
             (None, None)
@@ -171,7 +204,8 @@ pub(crate) fn inspect_incremental_cache<P: AsRef<Utf8Path>>(input: P, options: &
     let source_set_hash = source_set_hash(&cache_units);
     let cache_entry_exists =
         incremental_cache_dir(&resolved).map(|directory| directory.join(&cache_key)).is_some_and(|entry| entry.exists());
-    let up_to_date = incremental_cache_result(&resolved, &cache_units, options, false).is_some();
+    let build = find_package_root(&resolved)?.map(|root| load_manifest(&root)).transpose()?.map(|manifest| manifest.build);
+    let up_to_date = incremental_cache_result(&resolved, &cache_units, options, build.as_ref(), false).is_some();
     let (status, rebuild_reason) = if up_to_date {
         ("up-to-date", "cache-entry-valid")
     } else if cache_entry_exists {
@@ -202,15 +236,14 @@ pub(super) fn incremental_cache_store(
     let cache_key = incremental_cache_key(cache_units, options);
     let entry_dir = cache_dir.join(&cache_key);
 
+    let Ok(metadata) = serde_json::to_vec_pretty(&result.metadata) else { return };
+    if metadata.len() > CACHE_METADATA_BYTES || result.artifact_bytes.len() > CACHE_ARTIFACT_BYTES {
+        return;
+    }
     let mut files = vec![
         ("artifact", result.artifact_bytes.clone()),
-        (
-            "metadata.json",
-            match serde_json::to_vec_pretty(&result.metadata) {
-                Ok(bytes) => bytes,
-                Err(_) => return,
-            },
-        ),
+        ("request", cache_request_binding(&cache_key, &metadata).to_vec()),
+        ("metadata.json", metadata),
         ("source_hash", source_set_hash(cache_units).into_bytes()),
         (".last_used", Vec::new()),
     ];
@@ -367,6 +400,44 @@ pub(super) fn incremental_cache_key(cache_units: &[SourceUnitMetadata], options:
     cache_key_for_generation(cache_units, options, ARTIFACT_CACHE_VERSION)
 }
 
+/// Whether a cached result describes exactly the sources and the compile
+/// options of the request that found it. A cache entry is unauthenticated
+/// state that anyone who can write to the build directory can plant: a
+/// validly compiled substitute for other sources or other options must not
+/// be returned as this request's artifact, under independent assurance too.
+fn cached_result_matches_request(
+    metadata: &CompileMetadata,
+    cache_units: &[SourceUnitMetadata],
+    options: &CompileOptions,
+    build: Option<&BuildConfig>,
+) -> bool {
+    if super::source_provenance::validate_source_metadata(metadata).is_err() {
+        return false;
+    }
+    // The manifest and the lockfile only select the compilation. Every other
+    // unit is a source the artifact was compiled from: the metadata must
+    // list exactly those, each with its current content.
+    // Both producers sort by path, then role. Reordering the metadata changes
+    // its source hash even when the set of file names remains the same.
+    let sources = cache_units.iter().filter(|unit| !matches!(unit.role.as_str(), "manifest" | "lockfile"));
+    let same_sources = metadata.source_units.iter().eq(sources);
+    let (Ok(format), Ok(profile)) =
+        (ArtifactFormat::from_target(resolve_target(options, build)), TargetProfile::from_options(options, build))
+    else {
+        return false;
+    };
+    let compatibility = resolve_compatibility_profile(options.edition, profile.name(), options.primitive_assurance.as_deref());
+    same_sources
+        && format.display_name() == metadata.artifact_format
+        && metadata.edition == options.edition
+        && metadata.target_profile.name == profile.name()
+        && metadata.compatibility_profile == compatibility
+        && (!options.source_contracts || metadata.typed_semantics.nominal_declarations.is_some())
+        && (options.source_contracts || metadata.typed_semantics.constant_values.is_none())
+        // Debug sections are embedded exactly when they were requested in an ELF.
+        && (options.debug && format == ArtifactFormat::RiscvElf) == !metadata.debug_info_sections.is_empty()
+}
+
 fn cache_key_for_generation(cache_units: &[SourceUnitMetadata], options: &CompileOptions, generation: &str) -> String {
     let mut key_input = String::new();
     key_input.push_str("cellscript-incremental-cache-v2");
@@ -405,6 +476,80 @@ fn cache_key_for_generation(cache_units: &[SourceUnitMetadata], options: &Compil
 }
 
 #[test]
+fn incremental_cache_hit_is_bound_to_the_current_sources_and_the_requested_options() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = Utf8Path::from_path(temp.path()).unwrap();
+    let source = root.join("entry.cell");
+    std::fs::write(&source, "module sample; pub action main() { require true; }").unwrap();
+    let units =
+        |path: &Utf8Path| collect_cache_units_for_compile_file(path, &collect_source_units_for_compile_file(path).unwrap()).unwrap();
+    let elf = CompileOptions { target: Some("riscv64-elf".into()), ..CompileOptions::default() };
+    let entry = |path: &Utf8Path, options: &CompileOptions| -> Utf8PathBuf {
+        incremental_cache_dir(path).unwrap().join(cache_key_for_generation(&units(path), options, ARTIFACT_CACHE_VERSION))
+    };
+    // A result for other sources, planted with the hash of these.
+    let first = compile_file(&source, elf.clone()).unwrap();
+    let planted = entry(&source, &elf);
+    std::fs::write(&source, "module sample; pub action main() { require false; }").unwrap();
+    let current = entry(&source, &elf);
+    std::fs::rename(&planted, &current).unwrap();
+    std::fs::write(current.join("source_hash"), source_set_hash(&units(&source))).unwrap();
+    let rebind = |path: &Utf8Path| {
+        let metadata = std::fs::read(path.join("metadata.json")).unwrap();
+        std::fs::write(path.join("request"), cache_request_binding(path.file_name().unwrap(), &metadata)).unwrap();
+    };
+    rebind(&current);
+    let rebuilt = compile_file(&source, elf.clone()).unwrap();
+    assert!(!rebuilt.cache_hit);
+    assert_ne!(rebuilt.artifact_hash, first.artifact_hash, "the artifact is compiled from the current source");
+    std::fs::remove_dir_all(entry(&source, &elf)).unwrap();
+    assert!(!compile_file(&source, elf.clone()).unwrap().cache_hit);
+    assert!(compile_file(&source, elf.clone()).unwrap().cache_hit, "a matching entry is still a hit");
+
+    // A result for other options, planted under this request's key. Every
+    // case compiles a file of its own, so no earlier case leaves a real entry.
+    for (index, (planted, requested, what)) in [
+        (CompileOptions::default(), elf.clone(), "the target"),
+        (CompileOptions { debug: true, ..elf.clone() }, elf.clone(), "debug sections"),
+        (elf.clone(), CompileOptions { debug: true, ..elf.clone() }, "missing debug sections"),
+        (CompileOptions { primitive_assurance: Some("0.16".into()), ..elf.clone() }, elf.clone(), "the primitive assurance profile"),
+        (CompileOptions { target_profile: Some("ckb-type-hash".into()), ..elf.clone() }, elf.clone(), "the target profile"),
+        (elf.clone(), CompileOptions { source_contracts: true, ..elf.clone() }, "the source declarations"),
+        (CompileOptions { artifact_assurance: ArtifactAssurance::Compiled, ..elf.clone() }, elf.clone(), "artifact assurance"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let source = root.join(format!("entry{index}.cell"));
+        std::fs::write(&source, format!("module sample{index}; pub action main() {{ require true; }}")).unwrap();
+        assert!(!compile_file(&source, planted.clone()).unwrap().cache_hit, "{what}: the planted entry");
+        let from = entry(&source, &planted);
+        let to = entry(&source, &requested);
+        assert_ne!(from, to, "{what}: the options select different keys");
+        let _ = std::fs::remove_dir_all(&to);
+        std::fs::rename(&from, &to).unwrap();
+        rebind(&to);
+        let result = compile_file(&source, requested).unwrap();
+        assert!(!result.cache_hit, "{what}: a result for other options was returned");
+        assert_eq!(result.artifact_format, ArtifactFormat::RiscvElf, "{what}: the request's own target");
+    }
+    // The inspection reports the same verdict. The last case is the one whose
+    // entry was keyed with every file of this directory present.
+    let last = root.join("entry6.cell");
+    std::fs::remove_dir_all(entry(&last, &elf)).unwrap();
+    compile_file(&last, elf.clone()).unwrap();
+    let inspection = inspect_incremental_cache(&last, &elf).unwrap();
+    assert_eq!((inspection.status.as_str(), inspection.rebuild_reason.as_str()), ("up-to-date", "cache-entry-valid"));
+    compile_file(&last, CompileOptions::default()).unwrap();
+    // The refused entry still holds its key's directory: a result that was not
+    // used is not overwritten either.
+    let _ = std::fs::remove_dir_all(entry(&last, &elf));
+    std::fs::rename(entry(&last, &CompileOptions::default()), entry(&last, &elf)).unwrap();
+    let inspection = inspect_incremental_cache(&last, &elf).unwrap();
+    assert_eq!((inspection.status.as_str(), inspection.rebuild_reason.as_str()), ("stale", "cache-entry-invalid"));
+}
+
+#[test]
 fn incremental_cache_ignores_results_from_before_named_type_admission() {
     let temp = tempfile::tempdir().unwrap();
     let root = Utf8Path::from_path(temp.path()).unwrap();
@@ -418,6 +563,27 @@ fn incremental_cache_ignores_results_from_before_named_type_admission() {
     std::fs::rename(cache.join(incremental_cache_key(&units, &options)), cache.join(old_key)).unwrap();
     assert!(!compile_file(&source, options.clone()).unwrap().cache_hit);
     assert!(compile_file(&source, options).unwrap().cache_hit);
+}
+
+#[test]
+fn incremental_cache_ignores_results_from_before_the_security_soundness_fixes() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = Utf8Path::from_path(temp.path()).unwrap();
+    let source = root.join("entry.cell");
+    std::fs::write(&source, "module sample; pub action main() { require true; }").unwrap();
+    let options = CompileOptions { target: Some("riscv64-elf".into()), ..CompileOptions::default() };
+    let current = compile_file(&source, options.clone()).unwrap();
+    let cache = incremental_cache_dir(&source).unwrap();
+    let units = collect_cache_units_for_compile_file(&source, &current.metadata.source_units).unwrap();
+    // An entry a v399 compiler wrote for these exact sources and options.
+    let previous_generation = "project-source-set-v399-named-type-admission";
+    let old_key = cache_key_for_generation(&units, &options, previous_generation);
+    assert_ne!(old_key, incremental_cache_key(&units, &options));
+    std::fs::rename(cache.join(incremental_cache_key(&units, &options)), cache.join(&old_key)).unwrap();
+    let rebuilt = compile_file(&source, options.clone()).unwrap();
+    assert!(!rebuilt.cache_hit, "an entry from the previous generation must not be a hit");
+    assert_eq!(rebuilt.metadata.source_hash, current.metadata.source_hash);
+    assert!(compile_file(&source, options).unwrap().cache_hit, "the rebuilt entry is reusable");
 }
 
 pub(super) fn source_set_hash(cache_units: &[SourceUnitMetadata]) -> String {

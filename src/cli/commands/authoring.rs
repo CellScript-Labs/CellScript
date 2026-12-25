@@ -11,7 +11,7 @@ use crate::fmt::format_source;
 use crate::package::PackageManager;
 use crate::source_loading::load_format_modules_for_input;
 use crate::{compile_path, load_modules_for_input, CompileOptions};
-use camino::Utf8Path;
+use camino::{Utf8Path, Utf8PathBuf};
 use colored::Colorize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -62,16 +62,19 @@ impl CommandExecutor {
         generator.set_compile_metadata(&compile_result.metadata);
         let docs = generator.generate()?;
         let output = match args.output_format {
-            OutputFormat::Html => PathBuf::from("docs/cellscript-api.html"),
-            OutputFormat::Markdown => PathBuf::from("docs/cellscript-api.md"),
-            OutputFormat::Json => PathBuf::from("docs/cellscript-api.json"),
+            OutputFormat::Html => Utf8PathBuf::from("docs/cellscript-api.html"),
+            OutputFormat::Markdown => Utf8PathBuf::from("docs/cellscript-api.md"),
+            OutputFormat::Json => Utf8PathBuf::from("docs/cellscript-api.json"),
         };
+        // `docs` comes with the package the user compiled: a link there
+        // would carry the generated file out of it.
         if let Some(parent) = output.parent() {
-            std::fs::create_dir_all(parent)?;
+            crate::package::prepare_output_directory(parent, &output)?;
         }
-        std::fs::write(&output, docs)?;
+        crate::package::refuse_symlinked_output(&output)?;
+        crate::package::write_output(&output, docs.as_bytes())?;
 
-        Ok(output)
+        Ok(output.into_std_path_buf())
     }
 
     pub(super) fn fmt(args: FmtArgs) -> Result<()> {

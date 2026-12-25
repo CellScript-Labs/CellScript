@@ -439,8 +439,14 @@ pub(super) fn collect_cell_files(root: &Path) -> Result<Vec<PathBuf>> {
     while let Some(dir) = stack.pop() {
         for entry in std::fs::read_dir(&dir)? {
             let entry = entry?;
+            // The kind of the entry itself, not of what it points at: a link
+            // is left alone, or a cycle of directory links never ends.
+            let file_type = entry.file_type()?;
+            if file_type.is_symlink() {
+                continue;
+            }
             let path = entry.path();
-            if path.is_dir() {
+            if file_type.is_dir() {
                 stack.push(path);
             } else if path.extension().and_then(|ext| ext.to_str()) == Some("cell") {
                 files.push(path);
@@ -448,4 +454,26 @@ pub(super) fn collect_cell_files(root: &Path) -> Result<Vec<PathBuf>> {
         }
     }
     Ok(files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::collect_cell_files;
+
+    /// [MED-23] A cycle of directory links in an untrusted package is not a
+    /// tree to walk.
+    #[cfg(unix)]
+    #[test]
+    fn a_cycle_of_directory_links_ends_collection() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("tests");
+        std::fs::create_dir_all(root.join("cases")).unwrap();
+        std::fs::write(root.join("cases/first.cell"), "module first;\n").unwrap();
+        std::fs::write(root.join("cases/second.cell"), "module second;\n").unwrap();
+        std::os::unix::fs::symlink(&root, root.join("cases/again")).unwrap();
+        std::os::unix::fs::symlink(root.join("cases/first.cell"), root.join("linked.cell")).unwrap();
+        let mut files = collect_cell_files(&root).unwrap();
+        files.sort();
+        assert_eq!(files, vec![root.join("cases/first.cell"), root.join("cases/second.cell")]);
+    }
 }
