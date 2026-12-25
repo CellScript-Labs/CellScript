@@ -639,14 +639,12 @@ fn projection<'a, 'b>(
     }
 }
 
-fn decision(
+fn decision<'a, 'b>(
     block: &IrBlock,
     instructions: &[IrInstruction],
-    root: &IrVar,
-    value: &KnownEnum<'_>,
+    values: &mut HashMap<usize, Probe<'a, 'b>>,
     layouts: &HashMap<String, IrEnumLayout>,
 ) -> Option<bool> {
-    let mut values = HashMap::from([(root.id, Probe::Enum(Some(value)))]);
     fn bool_value(values: &HashMap<usize, Probe<'_, '_>>, operand: &IrOperand) -> Option<Option<bool>> {
         match operand {
             IrOperand::Const(IrConst::Bool(value)) => Some(Some(*value)),
@@ -669,14 +667,14 @@ fn decision(
                 (dest, Probe::Tag(value.map(|value| value.variant.tag)))
             }
             IrInstruction::EnumPayload { dest, operand, enum_name, variant, field_index } => {
-                (dest, projection(&values, operand, enum_name, variant, *field_index, layouts, &dest.ty)?)
+                (dest, projection(values, operand, enum_name, variant, *field_index, layouts, &dest.ty)?)
             }
             IrInstruction::Binary { dest, op: BinaryOp::Eq, left: IrOperand::Var(var), right: IrOperand::Const(IrConst::U8(tag)) } => {
                 let Probe::Tag(value) = values.get(&var.id)? else { return None };
                 (dest, Probe::Bool(value.map(|value| value == *tag)))
             }
             IrInstruction::Binary { dest, op: op @ (BinaryOp::And | BinaryOp::Or), left, right } => {
-                let (left, right) = (bool_value(&values, left)?, bool_value(&values, right)?);
+                let (left, right) = (bool_value(values, left)?, bool_value(values, right)?);
                 // An inactive variant can contain arbitrary bytes. Its tag
                 // is unknown and can disappear only behind a decisive test.
                 let decisive = *op == BinaryOp::Or;
@@ -694,7 +692,7 @@ fn decision(
         }
     }
     let IrTerminator::Branch { cond, .. } = &block.terminator else { return None };
-    bool_value(&values, cond)?
+    bool_value(values, cond)?
 }
 
 fn plan<'a>(
@@ -757,7 +755,7 @@ struct Dispatch<'a> {
 
 struct MatchArm<'a> {
     decision: &'a IrBlock,
-    checks: &'a [IrInstruction],
+    checks: Vec<(&'a IrBlock, &'a [IrInstruction])>,
     body: BlockId,
 }
 
@@ -769,14 +767,16 @@ impl<'a> Dispatch<'a> {
         discarded: &mut Discarded,
     ) -> Option<Vec<MatchArm<'a>>> {
         let mut cursor = self.head.id;
-        let mut previous = None;
+        let mut previous = HashSet::new();
         let mut arms = Vec::new();
         // The dispatch region has no outside ingress after its first decision.
         loop {
             let block = *analysis.blocks.get(&cursor)?;
             if !removed.insert(cursor)
                 || (analysis.pinned(cursor) && !(self.retains_head && cursor == self.head.id))
-                || previous.is_some_and(|previous| analysis.predecessors(cursor) != [previous])
+                || (!previous.is_empty()
+                    && (analysis.predecessors(cursor).len() != previous.len()
+                        || analysis.predecessors(cursor).iter().any(|id| !previous.contains(id))))
             {
                 return None;
             }
@@ -793,12 +793,43 @@ impl<'a> Dispatch<'a> {
                         discarded.instruction(instruction, true);
                     }
                     discarded.read(cond);
-                    arms.push(MatchArm { decision: block, checks, body: *then_block });
-                    previous = Some(cursor);
+                    previous.clear();
+                    previous.insert(cursor);
+                    let mut guards = vec![(block, checks)];
+                    let mut decision = block;
+                    let mut body = *then_block;
+                    // A nested variant is tested only after its enclosing tag
+                    // passed. Every failed guard must select the same next arm.
+                    while let Some(&guard) = analysis.blocks.get(&body) {
+                        let IrTerminator::Branch { cond: IrOperand::Var(test), then_block: matched, else_block: failed } =
+                            &guard.terminator
+                        else {
+                            break;
+                        };
+                        if failed != else_block || !matches!(guard.instructions.first(), Some(IrInstruction::EnumPayload { .. })) {
+                            break;
+                        }
+                        if analysis.predecessors(body) != [decision.id]
+                            || analysis.pinned(body)
+                            || guard.failure.is_some()
+                            || !removed.insert(body)
+                        {
+                            return None;
+                        }
+                        previous.insert(body);
+                        for instruction in &guard.instructions {
+                            discarded.instruction(instruction, true);
+                        }
+                        discarded.read(test);
+                        guards.push((guard, &guard.instructions));
+                        decision = guard;
+                        body = *matched;
+                    }
+                    arms.push(MatchArm { decision, checks: guards, body });
                     cursor = *else_block;
                 }
                 IrTerminator::Jump(target) if block.instructions.is_empty() => {
-                    arms.push(MatchArm { decision: block, checks, body: *target });
+                    arms.push(MatchArm { decision: block, checks: Vec::new(), body: *target });
                     break;
                 }
                 _ => return None,
@@ -819,10 +850,14 @@ fn selected_arm(
     value: &KnownEnum<'_>,
     layouts: &HashMap<String, IrEnumLayout>,
 ) -> Option<BlockId> {
-    for arm in arms {
-        if matches!(arm.decision.terminator, IrTerminator::Jump(_)) || decision(arm.decision, arm.checks, root, value, layouts)? {
-            return Some(arm.body);
+    'arms: for arm in arms {
+        let mut values = HashMap::from([(root.id, Probe::Enum(Some(value)))]);
+        for &(block, checks) in &arm.checks {
+            if !decision(block, checks, &mut values, layouts)? {
+                continue 'arms;
+            }
         }
+        return Some(arm.body);
     }
     None
 }

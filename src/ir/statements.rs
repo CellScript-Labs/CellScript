@@ -107,9 +107,8 @@ impl IrGenerator<'_> {
                 if let BindingPattern::Record(pattern) | BindingPattern::Required(pattern) = &let_stmt.pattern {
                     if let BindingPattern::Required(crate::ast::MatchPattern::Variant { path, .. }) = &let_stmt.pattern {
                         // Check the tag before loading any variant-specific payload.
-                        let tag = crate::ast::MatchPattern::Variant { path: path.clone(), fields: Vec::new() };
                         let condition =
-                            self.lower_match_pattern_condition(&tag, lowered.operand.clone(), active, blocks, let_stmt.span)?;
+                            self.lower_match_variant_tag_condition(path, lowered.operand.clone(), active, blocks, let_stmt.span)?;
                         active = self.lower_requirement_with_failure(
                             condition,
                             active,
