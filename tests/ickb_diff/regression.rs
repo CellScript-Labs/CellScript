@@ -3,10 +3,10 @@
 use super::*;
 use std::sync::OnceLock;
 
-const SOURCE: &str = "cae740f44ecd1664331f320bfbfec4c02bce860b";
-const BENCHMARK: &str = "9120a799eec0636f863fc11617a6e5f37bae1505";
-const FIRST: &str = "0x21a4f7e1795c7710035770af4085c35d667f87046f902b4d07c9e32244470a37";
-const REPEAT: &str = "0xf96d82f181500b35137f47f9f64b04a8b3dd9f71eb94a193f8e8c13ad624b966";
+const SOURCE: &str = "fcd91aa246ba537d6feba70595b44e28a5841189";
+const BENCHMARK: &str = "181a0079ec30287afe6ef49bfc643a4190e5df1d";
+const FIRST: &str = "0x67da035d1ec25fde61e55f4509476854ba1d95327c9d6e13c1e33baa2f112a00";
+const REPEAT: &str = "0xef38bb909c6dd45b8e581128617e44cc9b53a176b92ea856d42d9b07783d655e";
 
 fn read(name: &str) -> Vec<u8> {
     let path = matrix_path().parent().unwrap().join("regression-0.40").join(name);
@@ -46,7 +46,6 @@ fn regression_preserves_the_scenario_inventory_and_cannot_approve_a_claim() {
             "original_ickb_binary_sha256",
             "original_ickb_status",
             "original_ickb_exit_code",
-            "original_cycles",
             "cellscript_status",
             "tx_size_bytes",
             "occupied_capacity_shannons",
@@ -55,6 +54,20 @@ fn regression_preserves_the_scenario_inventory_and_cannot_approve_a_claim() {
         ] {
             assert_eq!(old["execution"][field], row["execution"][field], "{scenario}: {field}");
         }
+        // The historical harness loaded 128 extra ELF header bytes per
+        // CellScript helper, including on the original iCKB side. CKB charges
+        // one cycle per four loaded bytes. The rejected cases report zero.
+        let before = old["execution"]["original_cycles"].as_u64().unwrap();
+        let deps = old["execution"]["normalized_fixture"]["cell_deps"].as_array().unwrap();
+        let two_helpers = deps.iter().any(|dep| dep == "always_success_funding_lock" || dep == "always_success_lock");
+        let saved = if before == 0 {
+            0
+        } else if two_helpers {
+            64
+        } else {
+            32
+        };
+        assert_eq!(row["execution"]["original_cycles"], before.checked_sub(saved).unwrap(), "{scenario}: original_cycles");
         old["execution"] = row["execution"].clone();
     }
     assert!(errors.is_empty(), "{errors:#?}");
@@ -72,8 +85,8 @@ fn both_clean_exports_bind_the_same_stable_execution_bytes() {
     assert_eq!(receipt["inputs"]["benchmark_commit"], BENCHMARK);
     assert_eq!(receipt["inputs"]["baseline_matrix_sha256"], provenance::digest(matrix_path().as_std_path()));
     assert_eq!(receipt["inputs"]["claim_manifest_sha256"], provenance::digest(claim_manifest_path().as_std_path()));
-    assert_eq!(receipt["inputs"]["cargo_lock_sha256"], "0xc5a2558a7399dbb0826aa4cd0210398c088f568533a304428d8dbc4d09edf423");
-    assert_eq!(receipt["runner_sha256"], "0x19eeabbb9f6540c7822078720676f87326a29069e9a31237949a8ef85bb1741a");
+    assert_eq!(receipt["inputs"]["cargo_lock_sha256"], "0x1b1a072885d6451659effca4d120f64bb8de1bc2fcdec72f12a4176352cc1fdd");
+    assert_eq!(receipt["runner_sha256"], "0xa06d1ecb7557524e88704c5e04dfa6adcccbdc0feb9db8970fb507ac6b66e2fc");
     receipt["candidate_matrix_sha256"] = json!(REPEAT);
     assert_eq!(receipt, repeat);
 
