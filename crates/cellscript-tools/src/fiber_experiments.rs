@@ -22,13 +22,9 @@ const PREVIOUS_SCHEMAS: &[&str] =
 
 pub const RECEIPT_SCHEMA: &str = "cellscript-fiber-execution-receipt-v1";
 
-/// Verification root for Fiber execution receipts: the operator's Ed25519
-/// public key. Aggregate `all workflows passed` claims in generated reports
-/// count only executions whose receipt verifies against this key, so a
-/// self-reported or forged execution record can no longer carry the claim.
-/// The checked-in value is a fixture pair for the test chain; operators
-/// replace it with their production key when taking ownership of the
-/// profile (and keep the matching private key off the repository).
+/// The public half of the fixture pair this crate's own unit tests sign with.
+/// Its private half is committed beside it, so it verifies nothing outside
+/// those tests: [`receipt_trust_root`] refuses it.
 pub const RECEIPT_TRUST_ROOT: [u8; 32] = [
     0xe0, 0x18, 0xa9, 0x8f, 0x10, 0x94, 0xa7, 0x6e, 0xb8, 0xe1, 0x12, 0x9a, 0x0f, 0x96, 0x1a, 0xcb, 0xb7, 0x9e, 0x77, 0x2e, 0x88,
     0x8b, 0x6f, 0x71, 0xa6, 0x53, 0xdf, 0x50, 0x7b, 0xb9, 0x7f, 0x99,
@@ -51,6 +47,7 @@ fn receipt_message(suite: &str, execution: &Value) -> Result<Vec<u8>> {
     if let Some(object) = unsigned.as_object_mut() {
         object.remove("receipt");
     }
+    unsigned.sort_all_objects();
     Ok(format!("{RECEIPT_SCHEMA}:{suite}:{}", stable_json_compact(&unsigned)?).into_bytes())
 }
 
@@ -68,10 +65,36 @@ pub fn sign_execution_receipt(suite: &str, execution: &mut Value, signer_pkcs8: 
     Ok(())
 }
 
+const RECEIPT_TRUST_ROOT_VARIABLE: &str = "CELLSCRIPT_FIBER_RECEIPT_TRUST_ROOT";
+
+/// The operator's Ed25519 public key receipts are verified against: 32 bytes
+/// in hex, read from `CELLSCRIPT_FIBER_RECEIPT_TRUST_ROOT`. `None` when none
+/// is configured, and then no receipt verifies.
+pub fn receipt_trust_root() -> Option<Vec<u8>> {
+    if cfg!(test) {
+        // This crate's unit tests sign with the committed fixture pair.
+        return Some(RECEIPT_TRUST_ROOT.to_vec());
+    }
+    parse_receipt_trust_root(&std::env::var(RECEIPT_TRUST_ROOT_VARIABLE).ok()?)
+}
+
+/// An operator key as configured. The committed fixture pair is public, so
+/// it is never an operator key.
+pub fn parse_receipt_trust_root(text: &str) -> Option<Vec<u8>> {
+    let root = hex::decode(text.trim()).ok()?;
+    (root.len() == 32 && root != RECEIPT_TRUST_ROOT).then_some(root)
+}
+
 /// Verify one execution's receipt against the operator trust root. `false`
 /// covers missing, malformed, foreign-key, cross-suite, and tampered-body
-/// receipts alike: none of them may back a pass claim.
+/// receipts alike, and every receipt when no operator key is configured:
+/// none of them may back a pass claim.
 pub fn receipt_signature_valid(suite: &str, execution: &Value) -> bool {
+    let Some(root) = receipt_trust_root() else { return false };
+    receipt_signature_valid_against(&root, suite, execution)
+}
+
+fn receipt_signature_valid_against(root: &[u8], suite: &str, execution: &Value) -> bool {
     if execution.pointer("/receipt/schema").and_then(Value::as_str) != Some(RECEIPT_SCHEMA) {
         return false;
     }
@@ -82,12 +105,12 @@ pub fn receipt_signature_valid(suite: &str, execution: &Value) -> bool {
     let Ok(message) = receipt_message(suite, execution) else {
         return false;
     };
-    UnparsedPublicKey::new(&ED25519, RECEIPT_TRUST_ROOT).verify(&message, &signature).is_ok()
+    UnparsedPublicKey::new(&ED25519, root).verify(&message, &signature).is_ok()
 }
 
 /// Independent verification-root entry for report consumers (the operator
 /// profile fixture): every workflow that claims `status: passed` must carry
-/// a receipt that verifies against [`RECEIPT_TRUST_ROOT`]. Reports with
+/// a receipt that verifies against [`receipt_trust_root`]. Reports with
 /// unsigned or forged pass claims are rejected wholesale.
 pub fn verify_report_receipts(report: &Value) -> bool {
     let Some(workflows) = report["workflows"].as_array() else {
@@ -1004,6 +1027,15 @@ mod tests {
     }
 
     #[test]
+    fn receipt_wire_bytes_match_certification() {
+        let execution = json!({"z": [{"b": "中", "a": 1}], "receipt": null, "a": "🍎"});
+        assert_eq!(
+            receipt_message("test", &execution).unwrap(),
+            br#"cellscript-fiber-execution-receipt-v1:test:{"a":"\ud83c\udf4e","z":[{"a":1,"b":"\u4e2d"}]}"#
+        );
+    }
+
+    #[test]
     fn genuine_receipt_verifies_but_tampering_and_reuse_do_not() {
         let suite = "udt-router-pay";
         let execution = signed_execution(suite);
@@ -1151,6 +1183,20 @@ mod tests {
             candidate["workflow_coverage"][field] = json!(999);
             assert!(!verify_required_workflows(&candidate), "inconsistent {field}");
         }
+    }
+
+    /// [MED-19] The committed fixture pair is public: it is not an operator.
+    #[test]
+    fn the_committed_fixture_key_is_not_an_operator_key() {
+        use ring::signature::KeyPair;
+
+        let operator = Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new()).unwrap();
+        let root = Ed25519KeyPair::from_pkcs8(operator.as_ref()).unwrap().public_key().as_ref().to_vec();
+        assert_eq!(parse_receipt_trust_root(&hex::encode(&root)), Some(root.clone()));
+        assert_eq!(parse_receipt_trust_root(&hex::encode(RECEIPT_TRUST_ROOT)), None);
+        assert_eq!(parse_receipt_trust_root(&hex::encode([1u8; 32])), Some(vec![1u8; 32]));
+        assert_eq!(parse_receipt_trust_root(&hex::encode([1u8; 31])), None);
+        assert_eq!(parse_receipt_trust_root("zz"), None);
     }
 
     #[test]

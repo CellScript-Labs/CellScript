@@ -108,6 +108,66 @@ fn btc_transaction_parser_rejects_unknown_segwit_flags() {
     assert!(parse_bitcoin_tx(&bytes).is_none(), "unsupported witness flags must not be accepted as public BTC evidence");
 }
 
+/// [MED-21] A 64-byte transaction stands in for a merkle node, a witness
+/// record no input fills has a second spelling, and an index the branch does
+/// not reach is no position in the block.
+#[test]
+fn btc_spv_rejects_merkle_node_transactions_empty_witnesses_and_unreached_indexes() {
+    let prevout = test_hex32(0x44);
+    let transaction = |script_pubkey: u64, witness: Option<u64>| {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&2u32.to_le_bytes());
+        if witness.is_some() {
+            bytes.extend_from_slice(&[0x00, 0x01]);
+        }
+        push_test_compact_size(&mut bytes, 1);
+        bytes.extend_from_slice(&bitcoin_internal_hash_from_display(&prevout).unwrap());
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        push_test_compact_size(&mut bytes, 0);
+        bytes.extend_from_slice(&0xffff_ffffu32.to_le_bytes());
+        push_test_compact_size(&mut bytes, 1);
+        bytes.extend_from_slice(&10_000u64.to_le_bytes());
+        push_test_compact_size(&mut bytes, script_pubkey);
+        bytes.extend_from_slice(&vec![0x51; script_pubkey as usize]);
+        if let Some(items) = witness {
+            push_test_compact_size(&mut bytes, items);
+            for _ in 0..items {
+                push_test_compact_size(&mut bytes, 1);
+                bytes.push(0x51);
+            }
+        }
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes
+    };
+    // The same transaction one byte either side of 64 is a transaction.
+    for size in [3_u64, 5] {
+        let parsed = parse_bitcoin_tx(&transaction(size, None)).unwrap_or_else(|| panic!("{size}-byte script must parse"));
+        assert_eq!(parsed.outputs[0].script_pubkey, vec![0x51; size as usize]);
+    }
+    let node = transaction(4, None);
+    assert_eq!(node.len(), 64);
+    assert!(parse_bitcoin_tx(&node).is_none(), "a 64-byte transaction is a merkle node, not evidence");
+
+    assert!(parse_bitcoin_tx(&transaction(1, Some(0))).is_none(), "a witness record no input fills is a second spelling");
+    assert!(parse_bitcoin_tx(&transaction(1, Some(1))).is_some(), "a witness an input fills is the transaction");
+
+    let txid = test_hex32(0x33);
+    let (first, second) = (test_hex32(0x51), test_hex32(0x52));
+    let one = [first];
+    let two = [one[0].clone(), second];
+    let beyond: [(Vec<String>, i64); 4] = [(vec![], 1), (one.to_vec(), 2), (two.to_vec(), 4), (one.to_vec(), i64::MAX)];
+    assert!(bitcoin_merkle_root_display(&txid, &[], 0).is_some());
+    assert!(bitcoin_merkle_root_display(&txid, &one, 1).is_some());
+    assert!(bitcoin_merkle_root_display(&txid, &two, 3).is_some());
+    for (branch, index) in beyond {
+        assert!(
+            bitcoin_merkle_root_display(&txid, &branch, index).is_none(),
+            "index {index} is beyond a {}-level branch",
+            branch.len()
+        );
+    }
+}
+
 #[test]
 fn external_identity_rejects_local_only_names() {
     assert!(is_external_identity("NervosExternalAuditLtd"));

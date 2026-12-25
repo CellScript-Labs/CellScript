@@ -1,5 +1,5 @@
 use super::package_sources::{
-    canonical_schema_checks, canonical_schema_hash, canonical_schema_lines, expected_files, manifest_metadata, read_cell_sources,
+    canonical_schema_checks, canonical_schema_hash, canonical_schema_lines, expected_files, manifest_metadata, read_package_sources,
     toml_str,
 };
 use super::{
@@ -12,7 +12,7 @@ use serde_json::{json, Map, Value};
 use std::path::Path;
 
 pub(super) fn validate_core_security_source(repo_root: &Path) -> Result<Value> {
-    let source = read_cell_sources(&repo_root.join(CORE_ROOT).join("src"))?;
+    let source = read_package_sources(&repo_root.join(CORE_ROOT))?;
     let fixture_files = expected_files(repo_root, &repo_root.join(CORE_ROOT).join("fixtures"), EXPECTED_CORE_FIXTURES)?;
     let checks = json!({
         "fixture_set_exact": json_pointer_bool(&fixture_files, "/exact"),
@@ -50,7 +50,7 @@ pub(crate) fn validate_agreement_profile_conformance(
 ) -> Result<Value> {
     let core_metadata = manifest_metadata(core_manifest_path)?;
     let agreement_metadata = manifest_metadata(agreement_manifest_path)?;
-    let agreement_source = read_cell_sources(&agreement_root.join("src"))?;
+    let agreement_source = read_package_sources(agreement_root)?;
     let schema_path = repo_root.join(CANONICAL_SCHEMA);
     let schema_hash = canonical_schema_hash(&schema_path)?;
     let schema_checks = canonical_schema_checks(&schema_path)?;

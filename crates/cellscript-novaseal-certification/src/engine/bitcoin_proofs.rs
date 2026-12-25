@@ -206,6 +206,12 @@ pub(super) fn parse_bitcoin_tx_hex(value: &str) -> Option<BitcoinTxSummary> {
 }
 
 pub(super) fn parse_bitcoin_tx(bytes: &[u8]) -> Option<BitcoinTxSummary> {
+    // A transaction of exactly 64 bytes is two 32-byte words. As a merkle
+    // leaf it would read as an internal node with the halves for children
+    // (CVE-2017-12842), so no such transaction is evidence of anything.
+    if bytes.len() == 64 {
+        return None;
+    }
     let mut cursor = 0usize;
     let version = read_slice(bytes, &mut cursor, 4)?.to_vec();
     let mut segwit = false;
@@ -253,12 +259,20 @@ pub(super) fn parse_bitcoin_tx(bytes: &[u8]) -> Option<BitcoinTxSummary> {
     }
     let outputs_bytes = bytes.get(outputs_start..cursor)?.to_vec();
     if segwit {
+        let mut items = 0usize;
         for _ in 0..input_count {
             let item_count = read_varint(bytes, &mut cursor)?;
+            items += usize::try_from(item_count).ok()?;
             for _ in 0..item_count {
                 let item_len = read_varint(bytes, &mut cursor)?;
                 read_slice(bytes, &mut cursor, usize::try_from(item_len).ok()?)?;
             }
+        }
+        // The marker and the flag promise a witness. A record in which no
+        // input has one says only what its shorter legacy encoding says, and
+        // the two spellings hash to two different wtxids.
+        if items == 0 {
+            return None;
         }
     }
     let lock_time = read_slice(bytes, &mut cursor, 4)?.to_vec();
@@ -382,6 +396,11 @@ pub(super) fn bitcoin_merkle_root_display(txid_display: &str, branch_display: &[
         }
         current = bitcoin_double_sha256(&preimage);
         index >>= 1;
+    }
+    // One level consumes one bit of the index. Bits left over name a position
+    // beyond the leaves the branch describes.
+    if index != 0 {
+        return None;
     }
     Some(bitcoin_display_hash_from_internal(&current))
 }

@@ -870,6 +870,14 @@ deployment.
 
 ### Fiber integration evidence
 
+Set `CELLSCRIPT_FIBER_RECEIPT_TRUST_ROOT` to the operator's Ed25519 public
+key (32 bytes encoded as 64 hex digits without a prefix) when verifying
+workflow receipts. Both the experiment runner and NovaSeal certification
+reject the published test key. A missing or invalid key leaves the pass
+claim unverified. A signature covers the suite and the execution record,
+including its checkout identity. Certification also checks the local Fiber
+checkout against the reported revision.
+
 The no-profile Fiber path has a separate, non-gating acceptance entry point:
 
 ```bash

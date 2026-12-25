@@ -171,6 +171,8 @@ fn fiber_workflow_fixture(
         execution["bruno_cwd"] = Value::String(bruno_cwd.to_string());
         execution["bruno_compatibility_patches"] = json!([patch]);
     }
+    // The receipt is the operator's word on the record as it is reported.
+    sign_execution_receipt(suite, &mut execution);
     json!({
         "suite": suite,
         "status": "passed",
@@ -184,6 +186,38 @@ fn fiber_workflow_fixture(
         "evidence_files": [format!("tests/bruno/e2e/{suite}/step.bru")],
         "execution": execution,
     })
+}
+
+/// An operator key made for this test process. The pair `cellscript-tools`
+/// commits is public and is refused by the reader, so it cannot stand in.
+struct TestReceiptKey {
+    pkcs8: Vec<u8>,
+    root: [u8; 32],
+}
+
+fn test_receipt_key() -> &'static TestReceiptKey {
+    static KEY: std::sync::OnceLock<TestReceiptKey> = std::sync::OnceLock::new();
+    KEY.get_or_init(|| {
+        let pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new()).unwrap();
+        let pair = ring::signature::Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
+        TestReceiptKey {
+            pkcs8: pkcs8.as_ref().to_vec(),
+            root: ring::signature::KeyPair::public_key(&pair).as_ref().try_into().unwrap(),
+        }
+    })
+}
+
+fn sign_execution_receipt(suite: &str, execution: &mut Value) {
+    let message = super::fiber_receipts::receipt_message(suite, execution).unwrap();
+    let pair = ring::signature::Ed25519KeyPair::from_pkcs8(&test_receipt_key().pkcs8).unwrap();
+    execution["receipt"] = json!({
+        "schema": super::fiber_receipts::RECEIPT_SCHEMA,
+        "signature": hex::encode(pair.sign(&message).as_ref()),
+    });
+}
+
+fn checked_fiber_node_execution_summary(repo_root: &Path, report: Option<&Value>) -> Value {
+    super::endpoint_evidence::fiber_node_execution_summary(repo_root, Some(&test_receipt_key().root), report)
 }
 
 fn complete_fiber_node_execution_report(repo_root: &Path, fiber_repo: &Path) -> Value {
@@ -234,7 +268,8 @@ fn fiber_node_execution_requires_exact_suite_profile_and_execution_contract() {
     std::fs::create_dir_all(&repo_root).unwrap();
     std::fs::create_dir_all(&fiber_repo).unwrap();
 
-    let passed = fiber_node_execution_summary(&repo_root, Some(&complete_fiber_node_execution_report(&repo_root, &fiber_repo)));
+    let passed =
+        checked_fiber_node_execution_summary(&repo_root, Some(&complete_fiber_node_execution_report(&repo_root, &fiber_repo)));
     assert!(json_pointer_bool(&passed, "/all_required_workflows_executed_passed"));
     assert!(json_pointer_bool(&passed, "/checks/workflow_suites_exact"));
     assert!(json_pointer_bool(&passed, "/checks/profiles_covered_exact"));
@@ -259,8 +294,12 @@ fn fiber_node_execution_requires_exact_suite_profile_and_execution_contract() {
     std::fs::write(drift_fiber_repo.join("post-run-change.txt"), "checkout advanced after archived run\n").unwrap();
     run_fixture_git(&drift_fiber_repo, &["add", "post-run-change.txt"]);
     run_fixture_git_with_identity(&drift_fiber_repo, &["commit", "-m", "advance checkout after archived run"]);
-    let drifted_checkout = fiber_node_execution_summary(&repo_root, Some(&archived_report));
-    assert!(json_pointer_bool(&drifted_checkout, "/all_required_workflows_executed_passed"));
+    // [MED-19] The run is archived against a checkout that has since moved:
+    // the report is a clean record of a repository that is not on disk, and
+    // its pass cannot be reproduced. It is not an executed pass.
+    let drifted_checkout = checked_fiber_node_execution_summary(&repo_root, Some(&archived_report));
+    assert!(!json_pointer_bool(&drifted_checkout, "/all_required_workflows_executed_passed"));
+    assert!(!json_pointer_bool(&drifted_checkout, "/checks/clean_expected_fiber_repo"));
     assert!(json_pointer_bool(&drifted_checkout, "/checks/fiber_repo_git_provenance_verified"));
     assert!(!json_pointer_bool(&drifted_checkout, "/checks/fiber_repo_current_checkout_matches_report"));
     assert!(!json_pointer_bool(&drifted_checkout, "/fiber_repo_git_provenance/verified"));
@@ -268,7 +307,7 @@ fn fiber_node_execution_requires_exact_suite_profile_and_execution_contract() {
 
     let mut contradictory_partial = complete_fiber_node_execution_report(&repo_root, &fiber_repo);
     contradictory_partial["workflow_coverage"]["partial_execution_passed"] = json!(true);
-    let failed_contradictory_partial = fiber_node_execution_summary(&repo_root, Some(&contradictory_partial));
+    let failed_contradictory_partial = checked_fiber_node_execution_summary(&repo_root, Some(&contradictory_partial));
     assert!(!json_pointer_bool(&failed_contradictory_partial, "/all_required_workflows_executed_passed"));
     assert!(!json_pointer_bool(&failed_contradictory_partial, "/checks/reported_partial_execution_semantics"));
 
@@ -277,19 +316,19 @@ fn fiber_node_execution_requires_exact_suite_profile_and_execution_contract() {
     unexpected_suite["suite"] = json!("unexpected-suite");
     unexpected_suite["mapped_profiles"] = json!([EXPECTED_FIBER_CANDIDATE_PROFILE]);
     extra_suite["workflows"].as_array_mut().unwrap().push(unexpected_suite);
-    let failed_extra_suite = fiber_node_execution_summary(&repo_root, Some(&extra_suite));
+    let failed_extra_suite = checked_fiber_node_execution_summary(&repo_root, Some(&extra_suite));
     assert!(!json_pointer_bool(&failed_extra_suite, "/all_required_workflows_executed_passed"));
     assert!(!json_pointer_bool(&failed_extra_suite, "/checks/workflow_suites_exact"));
 
     let mut wrong_profile = complete_fiber_node_execution_report(&repo_root, &fiber_repo);
     wrong_profile["workflows"][0]["mapped_profiles"] = json!([EXPECTED_FUNGIBLE_XUDT_PROFILE]);
-    let failed_profile = fiber_node_execution_summary(&repo_root, Some(&wrong_profile));
+    let failed_profile = checked_fiber_node_execution_summary(&repo_root, Some(&wrong_profile));
     assert!(!json_pointer_bool(&failed_profile, "/all_required_workflows_executed_passed"));
     assert!(!json_pointer_bool(&failed_profile, "/workflow_checks/open-use-close-a-channel/mapped_profiles_exact"));
 
     let mut dirty_repo = complete_fiber_node_execution_report(&repo_root, &fiber_repo);
     dirty_repo["fiber_repo"]["dirty"] = Value::Bool(true);
-    let failed_dirty_repo = fiber_node_execution_summary(&repo_root, Some(&dirty_repo));
+    let failed_dirty_repo = checked_fiber_node_execution_summary(&repo_root, Some(&dirty_repo));
     assert!(!json_pointer_bool(&failed_dirty_repo, "/all_required_workflows_executed_passed"));
     assert!(!json_pointer_bool(&failed_dirty_repo, "/checks/clean_expected_fiber_repo"));
     assert!(!json_pointer_bool(&failed_dirty_repo, "/checks/fiber_repo_git_provenance_verified"));
@@ -297,7 +336,7 @@ fn fiber_node_execution_requires_exact_suite_profile_and_execution_contract() {
 
     let mut forged_commit = complete_fiber_node_execution_report(&repo_root, &fiber_repo);
     forged_commit["fiber_repo"]["commit"] = json!("0123456789abcdef0123456789abcdef01234567");
-    let failed_forged_commit = fiber_node_execution_summary(&repo_root, Some(&forged_commit));
+    let failed_forged_commit = checked_fiber_node_execution_summary(&repo_root, Some(&forged_commit));
     assert!(!json_pointer_bool(&failed_forged_commit, "/all_required_workflows_executed_passed"));
     assert!(json_pointer_bool(&failed_forged_commit, "/checks/fiber_repo_git_provenance_verified"));
     assert!(!json_pointer_bool(
@@ -308,7 +347,7 @@ fn fiber_node_execution_requires_exact_suite_profile_and_execution_contract() {
 
     let mut stale_execution_commit = complete_fiber_node_execution_report(&repo_root, &fiber_repo);
     stale_execution_commit["workflows"][0]["execution"]["fiber_repo"]["commit"] = json!("0123456789abcdef0123456789abcdef01234567");
-    let failed_stale_execution_commit = fiber_node_execution_summary(&repo_root, Some(&stale_execution_commit));
+    let failed_stale_execution_commit = checked_fiber_node_execution_summary(&repo_root, Some(&stale_execution_commit));
     assert!(!json_pointer_bool(&failed_stale_execution_commit, "/all_required_workflows_executed_passed"));
     assert!(!json_pointer_bool(
         &failed_stale_execution_commit,
@@ -317,7 +356,7 @@ fn fiber_node_execution_requires_exact_suite_profile_and_execution_contract() {
 
     let mut missing_execution_repo = complete_fiber_node_execution_report(&repo_root, &fiber_repo);
     missing_execution_repo["workflows"][0]["execution"].as_object_mut().unwrap().remove("fiber_repo");
-    let failed_missing_execution_repo = fiber_node_execution_summary(&repo_root, Some(&missing_execution_repo));
+    let failed_missing_execution_repo = checked_fiber_node_execution_summary(&repo_root, Some(&missing_execution_repo));
     assert!(!json_pointer_bool(&failed_missing_execution_repo, "/all_required_workflows_executed_passed"));
     assert!(!json_pointer_bool(
         &failed_missing_execution_repo,
@@ -326,38 +365,38 @@ fn fiber_node_execution_requires_exact_suite_profile_and_execution_contract() {
 
     let mut missing_logs = complete_fiber_node_execution_report(&repo_root, &fiber_repo);
     missing_logs["workflows"][0]["execution"]["stdout_log"] = Value::String(String::new());
-    let failed_logs = fiber_node_execution_summary(&repo_root, Some(&missing_logs));
+    let failed_logs = checked_fiber_node_execution_summary(&repo_root, Some(&missing_logs));
     assert!(!json_pointer_bool(&failed_logs, "/all_required_workflows_executed_passed"));
     assert!(!json_pointer_bool(&failed_logs, "/workflow_checks/open-use-close-a-channel/execution_logs_present"));
 
     let mut assumed_nodes_running = complete_fiber_node_execution_report(&repo_root, &fiber_repo);
     assumed_nodes_running["workflows"][0]["execution"]["started_node"] = Value::Bool(false);
-    let failed_assumed_nodes_running = fiber_node_execution_summary(&repo_root, Some(&assumed_nodes_running));
+    let failed_assumed_nodes_running = checked_fiber_node_execution_summary(&repo_root, Some(&assumed_nodes_running));
     assert!(!json_pointer_bool(&failed_assumed_nodes_running, "/all_required_workflows_executed_passed"));
     assert!(!json_pointer_bool(&failed_assumed_nodes_running, "/workflow_checks/open-use-close-a-channel/execution_started_node"));
 
     let mut wrong_command = complete_fiber_node_execution_report(&repo_root, &fiber_repo);
     wrong_command["workflows"][0]["execution"]["command"] =
         json!(["npm", "exec", "--", "@usebruno/cli", "run", "e2e/invoice-ops", "-r", "--env", "test"]);
-    let failed_wrong_command = fiber_node_execution_summary(&repo_root, Some(&wrong_command));
+    let failed_wrong_command = checked_fiber_node_execution_summary(&repo_root, Some(&wrong_command));
     assert!(!json_pointer_bool(&failed_wrong_command, "/all_required_workflows_executed_passed"));
     assert!(!json_pointer_bool(&failed_wrong_command, "/workflow_checks/open-use-close-a-channel/execution_command_exact"));
 
     let mut nonzero_returncode = complete_fiber_node_execution_report(&repo_root, &fiber_repo);
     nonzero_returncode["workflows"][0]["execution"]["returncode"] = json!(1);
-    let failed_nonzero_returncode = fiber_node_execution_summary(&repo_root, Some(&nonzero_returncode));
+    let failed_nonzero_returncode = checked_fiber_node_execution_summary(&repo_root, Some(&nonzero_returncode));
     assert!(!json_pointer_bool(&failed_nonzero_returncode, "/all_required_workflows_executed_passed"));
     assert!(!json_pointer_bool(&failed_nonzero_returncode, "/workflow_checks/open-use-close-a-channel/execution_returncode_zero"));
 
     let mut zero_duration = complete_fiber_node_execution_report(&repo_root, &fiber_repo);
     zero_duration["workflows"][0]["execution"]["duration_seconds"] = json!(0.0);
-    let failed_zero_duration = fiber_node_execution_summary(&repo_root, Some(&zero_duration));
+    let failed_zero_duration = checked_fiber_node_execution_summary(&repo_root, Some(&zero_duration));
     assert!(!json_pointer_bool(&failed_zero_duration, "/all_required_workflows_executed_passed"));
     assert!(!json_pointer_bool(&failed_zero_duration, "/workflow_checks/open-use-close-a-channel/execution_duration_positive"));
 
     let mut missing_evidence_file = complete_fiber_node_execution_report(&repo_root, &fiber_repo);
     missing_evidence_file["workflows"][0]["evidence_files"] = json!(["tests/bruno/e2e/open-use-close-a-channel/missing.bru"]);
-    let failed_evidence = fiber_node_execution_summary(&repo_root, Some(&missing_evidence_file));
+    let failed_evidence = checked_fiber_node_execution_summary(&repo_root, Some(&missing_evidence_file));
     assert!(!json_pointer_bool(&failed_evidence, "/all_required_workflows_executed_passed"));
     assert!(!json_pointer_bool(&failed_evidence, "/workflow_checks/open-use-close-a-channel/evidence_files_exist"));
 
@@ -369,14 +408,14 @@ fn fiber_node_execution_requires_exact_suite_profile_and_execution_contract() {
         .find(|workflow| json_pointer_str(workflow, "/suite") == Some("cross-chain-hub"))
         .unwrap();
     cross_chain_hub["execution"]["bruno_compatibility_patches"] = json!(["e2e/cross-chain-hub/missing-patch.bru"]);
-    let failed_patch = fiber_node_execution_summary(&repo_root, Some(&missing_patch_file));
+    let failed_patch = checked_fiber_node_execution_summary(&repo_root, Some(&missing_patch_file));
     assert!(!json_pointer_bool(&failed_patch, "/all_required_workflows_executed_passed"));
     assert!(!json_pointer_bool(&failed_patch, "/workflow_checks/cross-chain-hub/bruno_compatibility_patch_files_exist"));
 
     let mut unsafe_empty_patch_metadata = complete_fiber_node_execution_report(&repo_root, &fiber_repo);
     unsafe_empty_patch_metadata["workflows"][0]["execution"]["bruno_cwd"] = Value::String("/tmp/fiber/tests/bruno".to_string());
     unsafe_empty_patch_metadata["workflows"][0]["execution"]["bruno_compatibility_patches"] = json!([]);
-    let failed_unsafe_empty_patch_metadata = fiber_node_execution_summary(&repo_root, Some(&unsafe_empty_patch_metadata));
+    let failed_unsafe_empty_patch_metadata = checked_fiber_node_execution_summary(&repo_root, Some(&unsafe_empty_patch_metadata));
     assert!(!json_pointer_bool(&failed_unsafe_empty_patch_metadata, "/all_required_workflows_executed_passed"));
     assert!(!json_pointer_bool(
         &failed_unsafe_empty_patch_metadata,
@@ -396,7 +435,7 @@ fn fiber_node_execution_requires_exact_suite_profile_and_execution_contract() {
         symlink(&outside, &symlink_path).unwrap();
         symlink_evidence["workflows"][0]["evidence_files"] = json!([rel_path]);
 
-        let failed_symlink = fiber_node_execution_summary(&repo_root, Some(&symlink_evidence));
+        let failed_symlink = checked_fiber_node_execution_summary(&repo_root, Some(&symlink_evidence));
         assert!(!json_pointer_bool(&failed_symlink, "/all_required_workflows_executed_passed"));
         assert!(!json_pointer_bool(&failed_symlink, "/workflow_checks/open-use-close-a-channel/evidence_files_exist"));
         std::fs::remove_file(&symlink_path).unwrap();
@@ -418,7 +457,7 @@ fn fiber_node_execution_requires_exact_suite_profile_and_execution_contract() {
         std::fs::write(outside_patch, "meta { name: outside-patched }\n").unwrap();
         symlink(&outside_bruno_root, &bruno_root).unwrap();
 
-        let failed_symlink_bruno_root = fiber_node_execution_summary(&repo_root, Some(&symlink_bruno_root));
+        let failed_symlink_bruno_root = checked_fiber_node_execution_summary(&repo_root, Some(&symlink_bruno_root));
         assert!(!json_pointer_bool(&failed_symlink_bruno_root, "/all_required_workflows_executed_passed"));
         assert!(!json_pointer_bool(
             &failed_symlink_bruno_root,
@@ -442,6 +481,7 @@ fn external_endpoint_coverage_requires_public_btc_spv_evidence() {
         "all_required_workflows_executed_passed": true,
         "checks": {
             "fiber_repo_git_provenance_verified": true,
+            "fiber_repo_current_checkout_matches_report": true,
         },
         "workflow_coverage": {
             "all_required_workflows_executed": true,
@@ -612,4 +652,81 @@ fn all_profile_production_matrix_keeps_btc_and_fiber_evidence_separate() {
     let unstated =
         build_profile_production_completeness(&profile_certification, &stateful_acceptance, &passed, &passed, &passed, &passed);
     assert_eq!(json_pointer_str(&unstated, "/status"), Some("external_required"), "a network class must be stated");
+}
+
+/// [MED-19] A claimed pass is the operator's signed word. The signature is
+/// verified here against the operator's key, and the checkout on disk must be
+/// the one the report ran on.
+#[test]
+fn fiber_node_execution_counts_only_receipts_the_operator_signed() {
+    use super::endpoint_evidence::{external_endpoint_coverage_summary, fiber_node_execution_summary as checked};
+    use super::fiber_receipts::{parse_receipt_trust_root, receipt_signature_valid, FIXTURE_RECEIPT_TRUST_ROOT};
+    if !git_available() {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let repo_root = temp.path().join("cellscript");
+    let fiber_repo = temp.path().join("fiber");
+    std::fs::create_dir_all(&repo_root).unwrap();
+    std::fs::create_dir_all(&fiber_repo).unwrap();
+    let report = complete_fiber_node_execution_report(&repo_root, &fiber_repo);
+    let root = test_receipt_key().root;
+    assert!(checked(&repo_root, Some(&root), Some(&report))["all_required_workflows_executed_passed"].as_bool().unwrap());
+
+    // No operator key: nothing can be verified, so nothing is claimed.
+    let rootless = checked(&repo_root, None, Some(&report));
+    assert!(!json_pointer_bool(&rootless, "/all_required_workflows_executed_passed"));
+    assert!(!json_pointer_bool(&rootless, "/checks/receipt_trust_root_configured"));
+    assert!(!json_pointer_bool(&rootless, "/workflow_checks/open-use-close-a-channel/execution_receipt_signature_valid"));
+    assert!(json_pointer_bool(&rootless, "/checks/fiber_repo_current_checkout_matches_report"));
+
+    // Another operator's key, the committed public fixture pair, a receipt
+    // moved to another suite, and an edited execution record verify nothing.
+    let other = ring::signature::Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new()).unwrap();
+    let other_pair = ring::signature::Ed25519KeyPair::from_pkcs8(other.as_ref()).unwrap();
+    let other_root = ring::signature::KeyPair::public_key(&other_pair).as_ref().to_vec();
+    assert!(!checked(&repo_root, Some(&other_root), Some(&report))["all_required_workflows_executed_passed"].as_bool().unwrap());
+    assert!(!checked(&repo_root, Some(&FIXTURE_RECEIPT_TRUST_ROOT), Some(&report))["all_required_workflows_executed_passed"]
+        .as_bool()
+        .unwrap());
+    let suite = EXPECTED_FIBER_WORKFLOWS[0].0;
+    let execution = &report["workflows"][0]["execution"];
+    assert!(receipt_signature_valid(&root, suite, execution));
+    assert!(!receipt_signature_valid(&root, "another-suite", execution));
+    assert!(!receipt_signature_valid(&FIXTURE_RECEIPT_TRUST_ROOT, suite, execution));
+    let mut edited = report.clone();
+    edited["workflows"][0]["execution"]["returncode"] = json!(1);
+    assert!(!checked(&repo_root, Some(&root), Some(&edited))["all_required_workflows_executed_passed"].as_bool().unwrap());
+    assert!(!json_pointer_bool(
+        &checked(&repo_root, Some(&root), Some(&edited)),
+        "/workflow_checks/open-use-close-a-channel/execution_receipt_signature_valid"
+    ));
+    let mut unsigned = report.clone();
+    let hub = EXPECTED_FIBER_WORKFLOWS
+        .iter()
+        .position(|(suite, _)| *suite == "cross-chain-hub")
+        .unwrap_or_else(|| panic!("the suite inventory names cross-chain-hub"));
+    unsigned["workflows"][hub]["execution"].as_object_mut().unwrap().remove("receipt");
+    let unsigned = checked(&repo_root, Some(&root), Some(&unsigned));
+    assert!(!json_pointer_bool(&unsigned, "/all_required_workflows_executed_passed"));
+    assert!(!json_pointer_bool(&unsigned, "/workflow_checks/cross-chain-hub/execution_receipt_signature_valid"));
+
+    // The operator key is read from the environment and never is the fixture.
+    assert_eq!(parse_receipt_trust_root(&hex::encode(root)), Some(root.to_vec()));
+    assert_eq!(parse_receipt_trust_root(&format!(" 0x{} ", hex::encode(root))), None);
+    assert_eq!(parse_receipt_trust_root(&hex::encode(FIXTURE_RECEIPT_TRUST_ROOT)), None);
+    assert_eq!(parse_receipt_trust_root(&hex::encode([7u8; 31])), None);
+    assert_eq!(parse_receipt_trust_root("not hex"), None);
+
+    // A report about a checkout that moved on does not cover the endpoint.
+    let passed = checked_fiber_node_execution_summary(&repo_root, Some(&report));
+    let live = json!({ "required_live_checks_passed": true });
+    let covered = |fiber: &Value| external_endpoint_coverage_summary(&Value::Null, fiber, &live, &live, &live, &live);
+    assert_eq!(json_pointer_str(&covered(&passed), "/fiber/status"), Some("passed"));
+    let mut moved = passed.clone();
+    moved["checks"]["fiber_repo_current_checkout_matches_report"] = json!(false);
+    let moved_coverage = covered(&moved);
+    assert_eq!(json_pointer_str(&moved_coverage, "/fiber/status"), Some("external_required"));
+    assert!(!json_pointer_bool(&moved_coverage, "/checks/fiber_git_provenance_verified"));
+    assert!(!json_pointer_bool(&moved_coverage, "/checks/fiber_node_workflows_passed"));
 }

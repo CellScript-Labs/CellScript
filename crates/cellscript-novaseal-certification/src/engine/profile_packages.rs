@@ -1,4 +1,4 @@
-use super::package_sources::{canonical_schema_hash, expected_files, manifest_metadata, read_cell_sources, toml_str};
+use super::package_sources::{canonical_schema_hash, expected_files, manifest_metadata, read_package_sources, toml_str};
 use super::report_files::json_load_path;
 use super::{
     find_actions, json_pointer_bool, json_pointer_str, object_values_all_true, rel, value_is_present, BTC_TX_COMMITMENT_MANIFEST,
@@ -54,7 +54,7 @@ pub(super) fn validate_fungible_xudt_profile_package(repo_root: &Path) -> Result
     let manifest_path = repo_root.join(FUNGIBLE_XUDT_MANIFEST);
     let manifest = if manifest_path.is_file() { Some(manifest_metadata(&manifest_path)?) } else { None };
     let metadata_str = |key: &str| manifest.as_ref().and_then(|metadata| toml_str(metadata, key));
-    let source = if root.join("src").is_dir() { read_cell_sources(&root.join("src"))? } else { String::new() };
+    let source = read_package_sources(&root)?;
     let schema_path = repo_root.join(CANONICAL_SCHEMA);
     let schema_hash = canonical_schema_hash(&schema_path)?;
     let source_checks = REQUIRED_FUNGIBLE_XUDT_SOURCE_PATTERNS
@@ -173,7 +173,7 @@ pub(super) fn validate_rwa_receipt_profile_package(repo_root: &Path) -> Result<V
     let manifest_path = repo_root.join(RWA_RECEIPT_MANIFEST);
     let manifest = if manifest_path.is_file() { Some(manifest_metadata(&manifest_path)?) } else { None };
     let metadata_str = |key: &str| manifest.as_ref().and_then(|metadata| toml_str(metadata, key));
-    let source = if root.join("src").is_dir() { read_cell_sources(&root.join("src"))? } else { String::new() };
+    let source = read_package_sources(&root)?;
     let schema_path = repo_root.join(CANONICAL_SCHEMA);
     let schema_hash = canonical_schema_hash(&schema_path)?;
     let source_checks = REQUIRED_RWA_RECEIPT_SOURCE_PATTERNS
@@ -292,7 +292,7 @@ pub(super) fn validate_btc_tx_commitment_profile_package(repo_root: &Path) -> Re
     let manifest_path = repo_root.join(BTC_TX_COMMITMENT_MANIFEST);
     let manifest = if manifest_path.is_file() { Some(manifest_metadata(&manifest_path)?) } else { None };
     let metadata_str = |key: &str| manifest.as_ref().and_then(|metadata| toml_str(metadata, key));
-    let source = if root.join("src").is_dir() { read_cell_sources(&root.join("src"))? } else { String::new() };
+    let source = read_package_sources(&root)?;
     let schema_path = repo_root.join(CANONICAL_SCHEMA);
     let schema_hash = canonical_schema_hash(&schema_path)?;
     let source_checks = REQUIRED_BTC_TX_COMMITMENT_SOURCE_PATTERNS
@@ -415,7 +415,7 @@ pub(super) fn validate_btc_utxo_seal_profile_package(repo_root: &Path) -> Result
     let manifest_path = repo_root.join(BTC_UTXO_SEAL_MANIFEST);
     let manifest = if manifest_path.is_file() { Some(manifest_metadata(&manifest_path)?) } else { None };
     let metadata_str = |key: &str| manifest.as_ref().and_then(|metadata| toml_str(metadata, key));
-    let source = if root.join("src").is_dir() { read_cell_sources(&root.join("src"))? } else { String::new() };
+    let source = read_package_sources(&root)?;
     let schema_path = repo_root.join(CANONICAL_SCHEMA);
     let schema_hash = canonical_schema_hash(&schema_path)?;
     let source_checks = REQUIRED_BTC_UTXO_SEAL_SOURCE_PATTERNS
@@ -529,7 +529,7 @@ pub(super) fn validate_dual_seal_profile_package(repo_root: &Path) -> Result<Val
     let manifest_path = repo_root.join(DUAL_SEAL_MANIFEST);
     let manifest = if manifest_path.is_file() { Some(manifest_metadata(&manifest_path)?) } else { None };
     let metadata_str = |key: &str| manifest.as_ref().and_then(|metadata| toml_str(metadata, key));
-    let source = if root.join("src").is_dir() { read_cell_sources(&root.join("src"))? } else { String::new() };
+    let source = read_package_sources(&root)?;
     let schema_path = repo_root.join(CANONICAL_SCHEMA);
     let schema_hash = canonical_schema_hash(&schema_path)?;
     let source_checks = REQUIRED_DUAL_SEAL_SOURCE_PATTERNS
@@ -648,7 +648,7 @@ pub(super) fn validate_fiber_candidate_profile_package(repo_root: &Path) -> Resu
     let manifest_path = repo_root.join(FIBER_CANDIDATE_MANIFEST);
     let manifest = if manifest_path.is_file() { Some(manifest_metadata(&manifest_path)?) } else { None };
     let metadata_str = |key: &str| manifest.as_ref().and_then(|metadata| toml_str(metadata, key));
-    let source = if root.join("src").is_dir() { read_cell_sources(&root.join("src"))? } else { String::new() };
+    let source = read_package_sources(&root)?;
     let schema_path = repo_root.join(CANONICAL_SCHEMA);
     let schema_hash = canonical_schema_hash(&schema_path)?;
     let source_checks = REQUIRED_FIBER_CANDIDATE_SOURCE_PATTERNS

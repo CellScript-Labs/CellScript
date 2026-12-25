@@ -1,6 +1,6 @@
 use super::endpoint_evidence::{external_endpoint_coverage_summary, fiber_node_execution_summary, live_planned_profile_summary};
 use super::live_reports::{agreement_live_summary_passed, core_live_summary_passed, live_agreement_summary, live_core_summary};
-use super::package_sources::read_cell_sources;
+use super::package_sources::read_package_sources;
 use super::report_files::json_load_path_optional;
 use super::{
     blocker, find_actions, has_agreement_origination_surface, has_core_bootstrap_surface, has_dispatcher_surface, json_pointer_bool,
@@ -20,8 +20,8 @@ pub(super) fn build_stateful_acceptance_report(
     agreement_conformance: &Value,
     btc_spv_evidence: &Value,
 ) -> Result<Value> {
-    let core_source = read_cell_sources(&repo_root.join(CORE_ROOT).join("src"))?;
-    let agreement_source = read_cell_sources(&repo_root.join(AGREEMENT_ROOT).join("src"))?;
+    let core_source = read_package_sources(&repo_root.join(CORE_ROOT))?;
+    let agreement_source = read_package_sources(&repo_root.join(AGREEMENT_ROOT))?;
     let core_actions = find_actions(&core_source);
     let agreement_actions = find_actions(&agreement_source);
     let core_combined =
@@ -204,7 +204,9 @@ pub(super) fn build_stateful_acceptance_report(
             ("balance_commitment_replay_rejected", "balance_commitment_replay_dry_run"),
         ],
     )?;
-    let fiber_node_experiments = fiber_node_execution_summary(repo_root, fiber_node_experiments_report.as_ref());
+    let receipt_trust_root = super::fiber_receipts::receipt_trust_root();
+    let fiber_node_experiments =
+        fiber_node_execution_summary(repo_root, receipt_trust_root.as_deref(), fiber_node_experiments_report.as_ref());
     let external_endpoint_coverage = external_endpoint_coverage_summary(
         btc_spv_evidence,
         &fiber_node_experiments,

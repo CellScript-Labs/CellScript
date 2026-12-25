@@ -6,7 +6,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 pub(super) fn live_verifier_facts(repo_root: &Path, rel_path: &str) -> Result<Value> {
     let payload = json_load(repo_root, rel_path)?;
@@ -203,51 +203,156 @@ pub(super) fn toml_str<'a>(value: &'a toml::Value, key: &str) -> Option<&'a str>
     value.get(key).and_then(toml::Value::as_str)
 }
 
-/// The code of the `.cell` files directly under `src_root`, with comments and
-/// string contents removed. The source-pattern checks must only be satisfied
-/// by code: a guard that a comment or a message string names is not a guard.
-/// A symlinked source is refused rather than followed.
-pub(super) fn read_cell_sources(src_root: &Path) -> Result<String> {
-    if symlink_metadata_optional(src_root)?.is_none() {
-        return Ok(String::new());
-    }
-    if std::fs::symlink_metadata(src_root)?.file_type().is_symlink() || !src_root.is_dir() {
-        return Ok(String::new());
-    }
-    let canonical_root = src_root.canonicalize()?;
-    let mut paths = Vec::new();
-    for entry in std::fs::read_dir(src_root)? {
-        let path = entry?.path();
-        if !path.extension().is_some_and(|ext| ext == "cell") {
-            continue;
+/// The most nested source directory and the most source files a certified
+/// package may hold, as the compiler's own discovery bounds them.
+const MAX_CELL_SOURCE_DEPTH: usize = 64;
+const MAX_CELL_SOURCE_FILES: usize = 4096;
+
+/// The code of the `.cell` files a package compiles, with comments and string
+/// contents removed. The source-pattern checks must only be satisfied by
+/// code: a guard that a comment or a message string names is not a guard.
+///
+/// The file set is the compiler's: every `.cell` file under the manifest's
+/// `source_roots`, or else under `src`, and the entry file. A symlinked
+/// root, directory or source is refused rather than followed or skipped:
+/// the certifier reads exactly what the compiler compiles, and a root that
+/// cannot be read is an error, never an empty source.
+pub(super) fn read_package_sources(package_root: &Path) -> Result<String> {
+    let (source_roots, entry) = package_source_selection(package_root)?;
+    let mut roots = source_roots.iter().map(|root| package_root.join(root)).collect::<Vec<_>>();
+    if source_roots.is_empty() {
+        let default = package_root.join("src");
+        if symlink_metadata_optional(&default)?.is_some() {
+            roots.push(default);
         }
-        let metadata = std::fs::symlink_metadata(&path)?;
-        if !metadata.is_file() && !metadata.file_type().is_symlink() {
-            continue;
-        }
-        if safe_regular_file_within_root(&canonical_root, &path)?.is_none() {
-            return Err(Error::invalid(format!(
-                "refusing to read CellScript source {}: it is a symlink or resolves outside {}; \
-                 certified sources must be regular files inside the package",
-                path.display(),
-                src_root.display()
-            )));
-        }
-        paths.push(path);
     }
-    paths.sort();
+    let mut paths = BTreeSet::new();
+    for root in &roots {
+        collect_cell_sources(root, &mut paths, 0)?;
+    }
+    if let Some(entry) = &entry {
+        let path = package_root.join(entry);
+        let confined = safe_regular_file_within_root(&package_root.canonicalize()?, &path)?
+            .ok_or_else(|| Error::invalid(source_refusal(&path)))?;
+        paths.insert(confined);
+    }
     let mut source = String::new();
     for path in paths {
-        source.push_str(&code_only(&std::fs::read_to_string(path)?));
+        source.push_str(&code_only(&std::fs::read_to_string(&path)?));
         source.push('\n');
     }
     Ok(source)
 }
 
-/// Removes `//` and `/* */` comments and the contents of `"..."` literals,
-/// keeping every newline so that a pattern never spans two lines of code.
-/// The certification engine lexes nothing else: an unterminated comment or
-/// string removes the rest of the file.
+/// The sources under one root, for a caller that names it. A root that does
+/// not exist reads as no source; one that exists and cannot be read safely
+/// is an error.
+#[cfg(test)]
+pub(super) fn read_cell_sources(src_root: &Path) -> Result<String> {
+    if symlink_metadata_optional(src_root)?.is_none() {
+        return Ok(String::new());
+    }
+    let mut paths = BTreeSet::new();
+    collect_cell_sources(src_root, &mut paths, 0)?;
+    let mut source = String::new();
+    for path in paths {
+        source.push_str(&code_only(&std::fs::read_to_string(&path)?));
+        source.push('\n');
+    }
+    Ok(source)
+}
+
+fn source_refusal(path: &Path) -> String {
+    format!(
+        "refusing to read CellScript source {}: it is a symlink or resolves outside the package; \
+         certified sources must be regular files inside the package",
+        path.display()
+    )
+}
+
+/// The `source_roots` and `entry` a package manifest selects, each a relative
+/// path that stays inside the package, as the compiler requires of them.
+fn package_source_selection(package_root: &Path) -> Result<(Vec<String>, Option<String>)> {
+    let manifest_path = package_root.join("Cell.toml");
+    if symlink_metadata_optional(&manifest_path)?.is_none() {
+        return Ok((Vec::new(), None));
+    }
+    let manifest = toml_value(&manifest_path)?;
+    let package = manifest.get("package");
+    let source_roots = match package.and_then(|package| package.get("source_roots")) {
+        Some(toml::Value::Array(roots)) => roots
+            .iter()
+            .map(|root| root.as_str().map(str::to_owned).ok_or_else(|| Error::invalid("package source_roots must be strings")))
+            .collect::<Result<Vec<_>>>()?,
+        Some(_) => return Err(Error::invalid("package source_roots must be an array")),
+        None => Vec::new(),
+    };
+    let entry = package.and_then(|package| toml_str(package, "entry")).map(str::to_owned);
+    for (label, selection) in
+        source_roots.iter().map(|root| ("package source root", root)).chain(entry.as_ref().map(|entry| ("package entry", entry)))
+    {
+        let path = Path::new(selection);
+        if selection.is_empty()
+            || selection.chars().any(char::is_control)
+            || path.is_absolute()
+            || path.components().any(|component| !matches!(component, Component::Normal(_)))
+        {
+            return Err(Error::invalid(format!("{label} '{selection}' must be a relative path that stays inside the package root")));
+        }
+        // A configured selection exists; the compiler refuses one that does not.
+        if symlink_metadata_optional(&package_root.join(selection))?.is_none() {
+            return Err(Error::invalid(format!("{label} '{selection}' does not exist in the package")));
+        }
+    }
+    Ok((source_roots, entry))
+}
+
+/// Every `.cell` file under `directory`, at any depth. The compiler's skips
+/// apply: VCS and build state, and a directory that is itself a package.
+fn collect_cell_sources(directory: &Path, files: &mut BTreeSet<PathBuf>, depth: usize) -> Result<()> {
+    if depth > MAX_CELL_SOURCE_DEPTH {
+        return Err(Error::invalid(format!(
+            "CellScript source directory '{}' nests deeper than the limit of {MAX_CELL_SOURCE_DEPTH}",
+            directory.display()
+        )));
+    }
+    let metadata = std::fs::symlink_metadata(directory)?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(Error::invalid(source_refusal(directory)));
+    }
+    let root = directory.canonicalize()?;
+    for entry in std::fs::read_dir(directory)? {
+        let entry = entry?;
+        let path = entry.path();
+        let file_type = entry.file_type()?;
+        if file_type.is_symlink() {
+            return Err(Error::invalid(source_refusal(&path)));
+        }
+        if file_type.is_dir() {
+            if matches!(path.file_name().and_then(std::ffi::OsStr::to_str), Some(".git" | ".cell" | "target"))
+                || path.join("Cell.toml").exists()
+            {
+                continue;
+            }
+            collect_cell_sources(&path, files, depth + 1)?;
+        } else if file_type.is_file() && path.extension().is_some_and(|ext| ext == "cell") {
+            let confined = safe_regular_file_within_root(&root, &path)?.ok_or_else(|| Error::invalid(source_refusal(&path)))?;
+            if files.len() >= MAX_CELL_SOURCE_FILES {
+                return Err(Error::invalid(format!(
+                    "package source discovery exceeds the admission budget of {MAX_CELL_SOURCE_FILES} files"
+                )));
+            }
+            files.insert(confined);
+        }
+    }
+    Ok(())
+}
+
+/// Removes `//` and `/* */` comments, nested as the compiler's lexer nests
+/// them, and the contents of `"..."` literals, keeping every newline so that
+/// a pattern never spans two lines of code. The certification engine lexes
+/// nothing else: an unterminated comment or string removes the rest of the
+/// file, as the compiler refuses it.
 fn code_only(source: &str) -> String {
     let chars = source.chars().collect::<Vec<_>>();
     let mut code = String::with_capacity(source.len());
@@ -263,13 +368,30 @@ fn code_only(source: &str) -> String {
             }
             ('/', Some('*')) => {
                 index += 2;
-                while index < chars.len() {
-                    if chars[index] == '*' && chars.get(index + 1) == Some(&'/') {
-                        index += 2;
-                        break;
+                // Block comments nest as the compiler's lexer reads them: an
+                // inner `/* ... */` does not close the comment around it, so
+                // code between the two closers is still commented out.
+                let mut depth = 1_usize;
+                while index < chars.len() && depth > 0 {
+                    match (chars[index], chars.get(index + 1)) {
+                        ('/', Some('*')) => {
+                            depth += 1;
+                            index += 2;
+                            code.push(' ');
+                        }
+                        ('*', Some('/')) => {
+                            depth -= 1;
+                            index += 2;
+                        }
+                        ('\n', _) => {
+                            code.push('\n');
+                            index += 1;
+                        }
+                        _ => {
+                            code.push(' ');
+                            index += 1;
+                        }
                     }
-                    code.push(if chars[index] == '\n' { '\n' } else { ' ' });
-                    index += 1;
                 }
             }
             ('"', _) => {
