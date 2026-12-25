@@ -194,6 +194,23 @@ fn wrapped((value, overflow): (u128, bool), width: Option<u8>) -> Result<u128, S
     }
 }
 
+/// The types kept for a binding: the unsigned widths, records, and the arrays
+/// and tuples that state their elements' types.
+fn tracks_type(ty: &Type) -> bool {
+    unsigned_width(ty).is_some() || matches!(ty, Type::Named(_) | Type::Array(..) | Type::Tuple(_))
+}
+
+/// What indexing a value of type `ty` reads, or what a loop over it binds:
+/// the element of an array, through a reference as the compiler's projection
+/// rule states it.
+fn element_type(ty: &Type) -> Option<Type> {
+    match ty {
+        Type::Array(element, _) => Some((**element).clone()),
+        Type::Ref(inner) | Type::MutRef(inner) => element_type(inner),
+        _ => None,
+    }
+}
+
 /// The type of a binary expression from the types of its operands.
 fn binary_result_type(op: BinaryOp, left: Option<Type>, right: Option<Type>) -> Option<Type> {
     match op {
@@ -262,10 +279,20 @@ impl SimulateInterpreter {
                     functions.insert(f.name.clone(), (f.params.clone(), f.body.clone(), TailValue::callable(f.return_type.as_ref())));
                 }
                 Item::Action(a) => {
-                    functions.insert(
-                        format!("action::{}", a.name),
-                        (a.params.clone(), a.body.clone(), TailValue::callable(a.return_type.as_ref())),
-                    );
+                    // Output ports follow the parameters: a caller supplies the
+                    // candidate output Cells for the body's checks to decide on.
+                    let mut params = a.params.clone();
+                    params.extend(a.outputs.iter().map(|output| Param {
+                        name: output.name.clone(),
+                        ty: output.ty.clone(),
+                        is_mut: false,
+                        is_ref: false,
+                        is_read_ref: false,
+                        source: ParamSource::Output,
+                        span: output.span,
+                    }));
+                    functions
+                        .insert(format!("action::{}", a.name), (params, a.body.clone(), TailValue::callable(a.return_type.as_ref())));
                 }
                 Item::Lock(l) => {
                     functions
@@ -285,6 +312,10 @@ impl SimulateInterpreter {
                     return_types.extend(a.return_type.as_ref().map(|ty| (format!("action::{}", a.name), ty.clone())));
                 }
                 Item::Struct(def) => {
+                    struct_fields
+                        .insert(def.name.clone(), def.fields.iter().map(|field| (field.name.clone(), field.ty.clone())).collect());
+                }
+                Item::Resource(def) => {
                     struct_fields
                         .insert(def.name.clone(), def.fields.iter().map(|field| (field.name.clone(), field.ty.clone())).collect());
                 }
@@ -385,7 +416,7 @@ impl SimulateInterpreter {
             let value = if param.ty == Type::I32 { Self::cast_i32(arg.clone())? } else { arg.clone() };
             let value = Self::conform(value, unsigned_width(&param.ty))?;
             self.set_binding(&param.name, value);
-            if unsigned_width(&param.ty).is_some() || matches!(param.ty, Type::Named(_)) {
+            if tracks_type(&param.ty) {
                 self.binding_types.insert(param.name.clone(), param.ty.clone());
             }
             if let Some(collection) = parse_bounded_collection_type(&param.ty) {
@@ -458,12 +489,7 @@ impl SimulateInterpreter {
                         )?;
                         self.bind_values(bindings.unwrap_or_default());
                     }
-                    pattern => self.bind_pattern(pattern, value),
-                }
-                if let (Some(ty), BindingPattern::Name(name)) = (binding_type, &let_stmt.pattern)
-                    && (unsigned_width(&ty).is_some() || matches!(ty, Type::Named(_)))
-                {
-                    self.binding_types.insert(name.clone(), ty);
+                    pattern => self.bind_pattern(pattern, value, binding_type.as_ref()),
                 }
                 Ok(None)
             }
@@ -513,9 +539,11 @@ impl SimulateInterpreter {
                     SimValue::Array(items) => items.clone(),
                     _ => vec![iterable],
                 };
+                // A loop variable has the iterable's element type.
+                let element = self.expr_type(&for_stmt.iterable).and_then(|ty| element_type(&ty));
                 for item in &items {
                     self.bump_steps()?;
-                    self.bind_pattern(&for_stmt.pattern, item.clone());
+                    self.bind_pattern(&for_stmt.pattern, item.clone(), element.as_ref());
                     if let Some(value) = self.exec_stmts(&for_stmt.body, TailValue::Discard)? {
                         match value {
                             SimValue::LoopBreak(label)
@@ -666,6 +694,12 @@ impl SimulateInterpreter {
             }
             Expr::Destroy(destroy) => {
                 self.has_cell_ops = true;
+                // A quantity burn has no on-chain implementation: the VM exits
+                // at the statement itself, whatever its operand would be.
+                if matches!(destroy.policy, DestructionPolicy::BurnAmount { .. }) {
+                    let error = crate::runtime_errors::CellScriptRuntimeError::QuantityBurnRuntimeRequired;
+                    return Err(SimulateError::RuntimeError { code: error.code(), name: error.name().to_string() });
+                }
                 let value = self.eval_expr(&destroy.expr)?;
                 self.trace.push(TraceEvent::Destroy { description: value.to_string() });
                 Ok(SimValue::Unit)
@@ -797,23 +831,47 @@ impl SimulateInterpreter {
                 Ok(SimValue::Unit)
             }
             Expr::Preserve(preserve) => {
-                self.trace.push(TraceEvent::Assert {
-                    condition: SimValue::Bool(true),
-                    message: format!("preserve {} from {}", preserve.output_name, preserve.input_name),
-                });
-                Ok(SimValue::Bool(true))
+                // Each listed field of the output keeps the input's value.
+                // Only concrete cells decide it: one the simulator merely
+                // traced would pass any preservation claim.
+                let mut equal = true;
+                let mut compared = Vec::new();
+                for field in &preserve.fields {
+                    let before = self.cell_field(&preserve.input_name, field)?;
+                    let after = self.cell_field(&preserve.output_name, field)?;
+                    equal &= before == after;
+                    compared.push(format!("{field}: {before} -> {after}"));
+                }
+                self.check_assertion(
+                    SimValue::Bool(equal),
+                    format!("preserve {} from {}", preserve.output_name, preserve.input_name),
+                    &compared,
+                )?;
+                Ok(SimValue::Bool(equal))
             }
-            Expr::ReplaceRelation(relation) => {
-                self.trace.push(TraceEvent::Assert {
-                    condition: SimValue::Bool(true),
-                    message: format!("replace {} -> {}", relation.before, relation.after),
-                });
-                Ok(SimValue::Bool(true))
-            }
+            // An authoring successor relation is rewritten by the compiler
+            // into field and metadata requirements; nothing here evaluates it.
+            Expr::ReplaceRelation(relation) => Err(SimulateError::Unsupported {
+                description: format!("replace {} -> {} is not evaluated by the simulator", relation.before, relation.after),
+            }),
             Expr::StdlibCall(call) => {
                 let qualified = format!("std::{}::{}", call.namespace, call.name);
-                self.trace.push(TraceEvent::Assert { condition: SimValue::Bool(true), message: format!("stdlib: {}", qualified) });
-                Ok(SimValue::Bool(true))
+                // `std::accounting::conserved(output, input)` requires equal `amount` fields.
+                if qualified == "std::accounting::conserved" {
+                    let [Expr::Identifier(output), Expr::Identifier(input)] = call.args.as_slice() else {
+                        return Err(SimulateError::Unsupported { description: format!("{qualified} expects two cells") });
+                    };
+                    let before = self.cell_field(input, "amount")?;
+                    let after = self.cell_field(output, "amount")?;
+                    self.check_assertion(
+                        SimValue::Bool(before == after),
+                        format!("{qualified}({output}, {input})"),
+                        &[format!("amount: {before} -> {after}")],
+                    )?;
+                    return Ok(SimValue::Bool(before == after));
+                }
+                // Every other helper lowers to checks this interpreter does not run.
+                Err(SimulateError::Unsupported { description: format!("{qualified} is not evaluated by the simulator") })
             }
         }
     }
@@ -1017,6 +1075,8 @@ impl SimulateInterpreter {
             Expr::StructInit(init) => Some(Type::Named(init.ty.clone())),
             Expr::FieldAccess(access) => match self.expr_type(&access.expr)? {
                 Type::Named(owner) => self.struct_fields.get(&owner)?.get(&access.field).cloned(),
+                // `tuple.0` names a field by position.
+                Type::Tuple(items) => access.field.parse::<usize>().ok().and_then(|index| items.get(index).cloned()),
                 _ => None,
             },
             Expr::Call(call) => match call.func.as_ref() {
@@ -1025,7 +1085,40 @@ impl SimulateInterpreter {
             },
             Expr::Binary(binary) => binary_result_type(binary.op, self.expr_type(&binary.left), self.expr_type(&binary.right)),
             Expr::If(if_expr) => self.expr_type(&if_expr.then_branch),
+            Expr::Block(statements) => statements.last().and_then(|statement| match statement {
+                Stmt::Expr(expression) | Stmt::Discard(expression) => self.expr_type(expression),
+                _ => None,
+            }),
+            // An index reads the element of what it indexes, as on chain.
+            Expr::Index(index) => self.expr_type(&index.expr).and_then(|ty| element_type(&ty)),
+            Expr::Tuple(expressions) => {
+                Some(Type::Tuple(expressions.iter().map(|expression| self.expr_type(expression)).collect::<Option<Vec<_>>>()?))
+            }
+            Expr::Array(expressions) if !expressions.is_empty() => {
+                let element = self.expr_type(&expressions[0])?;
+                expressions[1..]
+                    .iter()
+                    .all(|expression| self.expr_type(expression) == Some(element.clone()))
+                    .then(|| Type::Array(Box::new(element), expressions.len()))
+            }
             _ => None,
+        }
+    }
+
+    /// A field of a concrete record or Cell binding. Anything else decides no check.
+    fn cell_field(&self, cell: &str, field: &str) -> Result<SimValue, SimulateError> {
+        match self.env.get(cell) {
+            Some(SimValue::Struct { fields, .. }) => {
+                fields.iter().find(|(name, _)| name == field).map(|(_, value)| value.clone()).ok_or_else(|| {
+                    SimulateError::Unsupported {
+                        description: format!("'{cell}' has no concrete '{field}' field; the simulator cannot decide a check of it"),
+                    }
+                })
+            }
+            Some(value) => Err(Self::undecided(value, &format!("the '{field}' field of '{cell}'"))),
+            None => Err(SimulateError::Unsupported {
+                description: format!("'{cell}' has no concrete value; the simulator cannot decide a check of it"),
+            }),
         }
     }
 
@@ -1207,7 +1300,11 @@ impl SimulateInterpreter {
     fn eval_call(&mut self, call: &CallExpr) -> Result<SimValue, SimulateError> {
         let func_name = match call.func.as_ref() {
             Expr::Identifier(name) => name.clone(),
-            _ => return Ok(SimValue::Simulated { ty: "call".to_string(), description: "indirect call".to_string() }),
+            _ => {
+                return Err(SimulateError::Unsupported {
+                    description: "the simulator does not evaluate an indirect or method call".to_string(),
+                })
+            }
         };
 
         if func_name == "__cellscript_consume_each" {
@@ -1308,8 +1405,11 @@ impl SimulateInterpreter {
                 fields: args.into_iter().enumerate().map(|(index, value)| (index.to_string(), value)).collect(),
             });
         }
-
-        Ok(SimValue::Simulated { ty: "call_result".to_string(), description: format!("{}()", func_name) })
+        // No other call is evaluated. A runtime verifier dropped here would
+        // report success for a program the chain rejects.
+        Err(SimulateError::Unsupported {
+            description: format!("{func_name} is not evaluated by the simulator; run a CKB-VM transaction fixture"),
+        })
     }
 
     fn eval_bounded_consume_each(&mut self, call: &CallExpr) -> Result<SimValue, SimulateError> {
@@ -1428,16 +1528,27 @@ impl SimulateInterpreter {
         }
     }
 
-    fn bind_pattern(&mut self, pattern: &BindingPattern, value: SimValue) {
+    /// `ty` is the declared or inferred type of the value: an element of a
+    /// tuple pattern has the type at its position.
+    fn bind_pattern(&mut self, pattern: &BindingPattern, value: SimValue, ty: Option<&Type>) {
         match pattern {
             BindingPattern::Name(name) => {
                 self.trace.push(TraceEvent::Bind { name: name.clone(), value: value.clone() });
                 self.set_binding(name, value);
+                if ty.is_some_and(tracks_type) {
+                    self.binding_types.insert(name.clone(), ty.cloned().unwrap());
+                }
             }
             BindingPattern::Tuple(patterns) => {
                 if let SimValue::Tuple(values) = value {
-                    for (p, v) in patterns.iter().zip(values) {
-                        self.bind_pattern(p, v);
+                    let items = ty.and_then(|ty| match ty {
+                        Type::Tuple(items) => Some(items.as_slice()),
+                        _ => None,
+                    });
+                    for ((pattern, value), item) in
+                        patterns.iter().zip(values).zip(items.unwrap_or(&[]).iter().map(Some).chain(std::iter::repeat(None)))
+                    {
+                        self.bind_pattern(pattern, value, item);
                     }
                 }
             }
@@ -2247,5 +2358,133 @@ pub action infinite() -> u64 {
         let mut interp = SimulateInterpreter::new(&module, 2);
         let result = interp.simulate_action("infinite", &[]);
         assert!(matches!(result, Err(SimulateError::StepLimitExceeded { max: 2 })));
+    }
+
+    #[test]
+    fn narrow_elements_keep_their_width_through_unannotated_bindings() {
+        // An index, a tuple field, a block, a loop variable and a destructuring
+        // binding all hand the element's width to the local they create.
+        let program = |check: &str| {
+            format!(
+                "module narrow; pub action run() -> u64 {{
+                    let arr = [200 as u8, 100 as u8, 7 as u8];
+                    let a = arr[0];
+                    let b = arr[1];
+                    let sum = a + b;
+                    require sum == {check};
+                    let pair = (200 as u8, 100 as u8);
+                    let (x, y) = pair;
+                    require x + y == 44;
+                    let z = {{ arr[2] }};
+                    require z + 100 == 107;
+                    let mut total: u8 = 0;
+                    for item in arr {{ total = total + item; }}
+                    require total == 51;
+                    return 7;
+                }}"
+            )
+        };
+        let module = parse_module(&program("44"));
+        assert_eq!(SimulateInterpreter::new(&module, 10_000).simulate_action("run", &[]).unwrap().return_value, SimValue::Integer(7));
+        // The sum wraps to 8 bits on chain; it is not 300.
+        let module = parse_module(&program("300"));
+        let result = SimulateInterpreter::new(&module, 10_000).simulate_action("run", &[]);
+        assert!(matches!(result, Err(SimulateError::RuntimeError { code: 5, .. })), "{result:?}");
+    }
+
+    #[test]
+    fn narrow_shifts_reject_the_amounts_the_chain_rejects() {
+        for (shift, rejected) in [(7, false), (8, true)] {
+            let module = parse_module(&format!(
+                "module shifts; pub action run() -> u64 {{
+                    let arr = [1 as u8, 2 as u8];
+                    let a = arr[0];
+                    let moved = a << {shift};
+                    let direct = arr[0] << {shift};
+                    require moved == direct;
+                    return 7;
+                }}"
+            ));
+            let result = SimulateInterpreter::new(&module, 10_000).simulate_action("run", &[]);
+            if rejected {
+                assert!(matches!(result, Err(SimulateError::RuntimeError { code: 65, .. })), "shift by {shift}: {result:?}");
+            } else {
+                assert!(result.is_ok(), "shift by {shift}: {result:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_the_simulator_does_not_evaluate_does_not_pass() {
+        let unsupported = |source: &str, name: &str, args: &[SimValue]| {
+            let result = SimulateInterpreter::new(&parse_module(source), 1_000).simulate_action(name, args);
+            match result {
+                Err(SimulateError::Unsupported { description }) => description,
+                other => panic!("{other:?}"),
+            }
+        };
+        // A runtime verifier in statement position, a method call, and a
+        // helper pattern: none is evaluated, so none reports success.
+        let description = unsupported(
+            "module closed; pub action run(witness h: Byte32, witness m: Byte32, witness p: Byte32, witness s: Byte32) {
+                 verifier::btc::bip340::require_signature(h, m, p, s);
+             }",
+            "run",
+            &[SimValue::Integer(1), SimValue::Integer(2), SimValue::Integer(3), SimValue::Integer(4)],
+        );
+        assert!(description.contains("require_signature is not evaluated"), "{description}");
+        let description = unsupported(
+            "module closed; pub action run() -> u64 { let mut v: Vec<u64> = Vec::new(); v.push(1); return 7; }",
+            "run",
+            &[],
+        );
+        assert!(description.contains("indirect or method call"), "{description}");
+        let description = unsupported(
+            "module closed; pub resource Token has store, consume { amount: u64, }
+             pub action transfer(input token: Token, output next: Token) {
+                 replace token -> next { data { amount = same, }; lock = same; capacity = same; type_script = same; }
+             }",
+            "transfer",
+            &[],
+        );
+        assert!(description.contains("replace token -> next is not evaluated"), "{description}");
+        // A quantity burn has no on-chain implementation: the VM exits.
+        let module = parse_module(
+            "module closed; pub resource Token has store, consume, burn { amount: u64, }
+             pub action burn(input token: Token) { burn_amount(token, field = amount); }",
+        );
+        let result = SimulateInterpreter::new(&module, 1_000).simulate_action("burn", &[]);
+        assert!(matches!(result, Err(SimulateError::RuntimeError { code: 89, .. })), "{result:?}");
+    }
+
+    #[test]
+    fn preserve_and_conserved_compare_concrete_amounts() {
+        let coin = |amount: u128| SimValue::Struct { name: "Coin".into(), fields: vec![("amount".into(), SimValue::Integer(amount))] };
+        let program = |body: &str| {
+            format!(
+                "module accounting; pub resource Coin has store, consume {{ amount: u64, }}
+                 pub action keep(input before: Coin, output after: Coin) {{ {body} }}"
+            )
+        };
+        for body in ["preserve after from before { amount }", "std::accounting::conserved(after, before)"] {
+            let module = parse_module(&program(body));
+            let equal = SimulateInterpreter::new(&module, 1_000).simulate_action("keep", &[coin(5), coin(5)]);
+            assert!(equal.is_ok(), "{body}: {equal:?}");
+            // A changed amount fails the check instead of passing it.
+            let module = parse_module(&program(body));
+            let result = SimulateInterpreter::new(&module, 1_000).simulate_action("keep", &[coin(5), coin(6)]);
+            assert!(matches!(result, Err(SimulateError::RuntimeError { code: 5, .. })), "{body}: {result:?}");
+            // A cell the simulator only traced decides nothing.
+            let module = parse_module(&program(body));
+            let result = SimulateInterpreter::new(&module, 1_000).simulate_action("keep", &[]);
+            assert!(matches!(result, Err(SimulateError::Unsupported { .. })), "{body}: {result:?}");
+        }
+        // Other standard-library helpers are not evaluated.
+        let module = parse_module(&program("std::cell::same_lock(after, before)"));
+        let result = SimulateInterpreter::new(&module, 1_000).simulate_action("keep", &[coin(5), coin(5)]);
+        assert!(
+            matches!(result, Err(SimulateError::Unsupported { ref description }) if description.contains("std::cell::same_lock is not evaluated")),
+            "{result:?}"
+        );
     }
 }
