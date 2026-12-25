@@ -396,6 +396,7 @@ name = "cellscript-ckb-adapter"
 version = "0.40.0-alpha.1"
 dependencies = [
  "anyhow",
+ "cellscript",
  "cellscript-artifact-checker",
  "ckb-hash",
  "ckb-jsonrpc-types",
@@ -461,8 +462,8 @@ dependencies = [
  "blake2b_simd",
  "cellscript-canonical-json",
  "hex",
- "serde_json",
  "ring",
+ "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "thiserror 1.0.69",

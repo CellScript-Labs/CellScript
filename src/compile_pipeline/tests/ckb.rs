@@ -1230,51 +1230,88 @@ pub action mint(witness plans: BoundedList<Plan, 2>) -> u64 {
         return 0;
 }
 "#;
-        let result = compile(source, CompileOptions { target_profile: Some("ckb".to_string()), ..Default::default() }).unwrap();
-        let action = result.metadata.actions.iter().find(|action| action.name == "mint").unwrap();
-        let mut element = vec![1_u8; 40];
-        element[32..].copy_from_slice(&7_u64.to_le_bytes());
-        let plan = encode_bounded_output_plan_v1(&[element], 40, 2).unwrap();
-        let witness = action.entry_witness_args(&[EntryWitnessArg::Bytes(plan.clone())]).unwrap();
-        let current_script_hash = format!("0x{}", "09".repeat(32));
-        let mut tx = serde_json::json!({
-            "current_script_hash": current_script_hash.clone(),
-            "witnesses": [{ "input_type": format!("0x{}", crate::hex_encode(&witness)) }],
-            "outputs": [{
-                "data": format!("0x{}", crate::hex_encode(&7_u64.to_le_bytes())),
-                "lock_hash": format!("0x{}", "01".repeat(32)),
-                "type_hash": current_script_hash.clone(),
-                "capacity_shannons": 10_000_000_000_u64
-            }],
-            "bounded_output_plan_evidence": [{
-                "schema": "cellscript-bounded-output-plan-evidence-v1",
-                "version": 1,
-                "action": "mint",
-                "binding": "plans",
-                "witness_index": 0,
-                "witness_field": "input_type",
-                "plan_payload": format!("0x{}", crate::hex_encode(&plan)),
-                "current_script_hash": current_script_hash,
-                "group_output_indexes": [0]
-            }]
-        });
-        let report = crate::assumptions::validate_transaction_against_metadata(&result.metadata, &tx);
-        assert_eq!(report.status, "ok", "{:?}", report.violations);
-        assert_eq!(report.checked_assumptions, ["bounded-output-plan:mint:plans"]);
+    let result = compile(source, CompileOptions { target_profile: Some("ckb".to_string()), ..Default::default() }).unwrap();
+    let action = result.metadata.actions.iter().find(|action| action.name == "mint").unwrap();
+    let mut element = vec![1_u8; 40];
+    element[32..].copy_from_slice(&7_u64.to_le_bytes());
+    let plan = encode_bounded_output_plan_v1(&[element], 40, 2).unwrap();
+    let witness = action.entry_witness_args(&[EntryWitnessArg::Bytes(plan.clone())]).unwrap();
+    let current_script_hash = format!("0x{}", "09".repeat(32));
+    let mut tx = serde_json::json!({
+        "current_script_hash": current_script_hash.clone(),
+        "witnesses": [{ "input_type": format!("0x{}", crate::hex_encode(&witness)) }],
+        "outputs": [{
+            "data": format!("0x{}", crate::hex_encode(&7_u64.to_le_bytes())),
+            "lock_hash": format!("0x{}", "01".repeat(32)),
+            "type_hash": current_script_hash.clone(),
+            "capacity_shannons": 10_000_000_000_u64
+        }],
+        "bounded_output_plan_evidence": [{
+            "schema": "cellscript-bounded-output-plan-evidence-v1",
+            "version": 1,
+            "action": "mint",
+            "binding": "plans",
+            "witness_index": 0,
+            "witness_field": "input_type",
+            "plan_payload": format!("0x{}", crate::hex_encode(&plan)),
+            "current_script_hash": current_script_hash,
+            "group_output_indexes": [0]
+        }]
+    });
+    let report = crate::assumptions::validate_transaction_against_metadata(&result.metadata, &tx);
+    assert_eq!(report.status, "ok", "{:?}", report.violations);
+    assert_eq!(report.checked_assumptions, ["bounded-output-plan:mint:plans"]);
 
-        for (pointer, replacement, expected) in [
-            ("/outputs/0/data", serde_json::json!("0x0800000000000000"), "data does not exactly materialize"),
-            ("/outputs/0/lock_hash", serde_json::json!(format!("0x{}", "02".repeat(32))), "lock_hash does not equal"),
-            ("/outputs/0/type_hash", serde_json::json!(format!("0x{}", "08".repeat(32))), "do not exactly enumerate"),
-            ("/outputs/0/capacity_shannons", serde_json::json!(9_999_999_999_u64), "is below floor"),
-            ("/bounded_output_plan_evidence/0/group_output_indexes", serde_json::json!([0, 0]), "unique, strictly"),
-            ("/bounded_output_plan_evidence/0/plan_payload", serde_json::json!("0x435342504c76310000000000"), "does not match"),
-        ] {
-            let previous = tx.pointer(pointer).cloned().unwrap();
-            *tx.pointer_mut(pointer).unwrap() = replacement;
-            let report = crate::assumptions::validate_transaction_against_metadata(&result.metadata, &tx);
-            assert_eq!(report.status, "failed");
-            assert!(report.violations.iter().any(|violation| violation.message.contains(expected)), "{:?}", report.violations);
-            *tx.pointer_mut(pointer).unwrap() = previous;
-        }
+    for (pointer, replacement, expected) in [
+        ("/outputs/0/data", serde_json::json!("0x0800000000000000"), "data does not exactly materialize"),
+        ("/outputs/0/lock_hash", serde_json::json!(format!("0x{}", "02".repeat(32))), "lock_hash does not equal"),
+        ("/outputs/0/type_hash", serde_json::json!(format!("0x{}", "08".repeat(32))), "has no executing Script Group"),
+        ("/outputs/0/capacity_shannons", serde_json::json!(9_999_999_999_u64), "is below floor"),
+        ("/bounded_output_plan_evidence/0/group_output_indexes", serde_json::json!([0, 0]), "unique, strictly"),
+        ("/bounded_output_plan_evidence/0/plan_payload", serde_json::json!("0x435342504c76310000000000"), "does not match"),
+    ] {
+        let previous = tx.pointer(pointer).cloned().unwrap();
+        *tx.pointer_mut(pointer).unwrap() = replacement;
+        let report = crate::assumptions::validate_transaction_against_metadata(&result.metadata, &tx);
+        assert_eq!(report.status, "failed");
+        assert!(report.violations.iter().any(|violation| violation.message.contains(expected)), "{:?}", report.violations);
+        *tx.pointer_mut(pointer).unwrap() = previous;
     }
+    // A second output of the group that the evidence leaves out.
+    let mut partial = tx.clone();
+    partial["outputs"].as_array_mut().unwrap().push(tx["outputs"][0].clone());
+    let report = crate::assumptions::validate_transaction_against_metadata(&result.metadata, &partial);
+    assert_eq!(report.status, "failed");
+    assert!(
+        report.violations.iter().any(|violation| violation.message.contains("do not exactly enumerate")),
+        "{:?}",
+        report.violations
+    );
+
+    // The witness the entry reads is its group's: here the group has no
+    // input, so the witness at the group's first output index. A copy of
+    // the payload at any other index is never read and stands for no plan.
+    let current = format!("0x{}", "09".repeat(32));
+    let mut decoy = tx.clone();
+    decoy["witnesses"].as_array_mut().unwrap().push(tx["witnesses"][0].clone());
+    decoy["bounded_output_plan_evidence"][0]["witness_index"] = serde_json::json!(1);
+    let report = crate::assumptions::validate_transaction_against_metadata(&result.metadata, &decoy);
+    assert_eq!(report.status, "failed", "a decoy witness must not stand for the plan: {:?}", report.violations);
+    assert!(
+        report.violations.iter().any(|violation| violation.message.contains("executing Script Group reads witness 0")),
+        "{:?}",
+        report.violations
+    );
+    // With a second input in the group ahead of the first, the entry reads that one instead.
+    let mut unrelated = tx["outputs"][0].clone();
+    unrelated["type_hash"] = serde_json::json!(format!("0x{}", "77".repeat(32)));
+    let mut member = tx["outputs"][0].clone();
+    member["type_hash"] = serde_json::json!(current);
+    decoy["inputs"] = serde_json::json!([unrelated, member]);
+    decoy["bounded_output_plan_evidence"][0]["witness_index"] = serde_json::json!(1);
+    let report = crate::assumptions::validate_transaction_against_metadata(&result.metadata, &decoy);
+    assert_eq!(report.status, "ok", "the group's own witness satisfies the plan: {:?}", report.violations);
+    decoy["bounded_output_plan_evidence"][0]["witness_index"] = serde_json::json!(0);
+    let report = crate::assumptions::validate_transaction_against_metadata(&result.metadata, &decoy);
+    assert_eq!(report.status, "failed");
+}

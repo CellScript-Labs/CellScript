@@ -13,6 +13,9 @@ path = "src/bin/cellscript-deploy.rs"
 
 [dependencies]
 anyhow = "1.0"
+# The compiler's deterministic ProtocolBundle composition checks are re-run on
+# every report this adapter materializes. No CLI, LSP or VM feature is needed.
+cellscript = { path = "../..", default-features = false }
 ckb-jsonrpc-types = "1.0.0"
 ckb-hash = "1.0.0"
 ckb-sdk = { path = "../../../ckb-sdk-rust" }

@@ -82,6 +82,7 @@ impl CommandExecutor {
                 &budgets,
             )
             .map_err(|error| crate::error::CompileError::without_span(error.to_string()))?;
+            crate::protocol_bundle::bind_report_to_metadata(&report, &metadata)?;
             (Some(report), Some(lowering_record_path), Some(source_map_path))
         } else {
             if args.lowering_record.is_some() || args.source_map.is_some() {

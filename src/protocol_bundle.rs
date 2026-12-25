@@ -805,7 +805,7 @@ fn assemble_protocol_report(
         policies: input.policies.clone(),
     };
     canonicalize_bundle(&mut bundle);
-    let mut conflicts = detect_conflicts(&bundle)?;
+    let mut conflicts = protocol_bundle_conflicts(&bundle)?;
     for (artifact, validation) in &metadata_validation {
         if validation.status != "ok" {
             push_conflict(
@@ -820,10 +820,7 @@ fn assemble_protocol_report(
     }
     conflicts.sort();
     conflicts.dedup();
-    let bundle_hash_value = serde_json::to_value(&bundle)
-        .map_err(|error| CompileError::without_span(format!("failed to canonicalize ProtocolBundle for hashing: {error}")))?;
-    let bundle_hash = canonical_hash(&bundle.schema, &bundle_hash_value)
-        .map_err(|error| CompileError::without_span(format!("failed to hash ProtocolBundle: {error}")))?;
+    let bundle_hash = report_bundle_hash(&bundle, &conflicts)?;
     let status = if conflicts.is_empty() { "ok" } else { "failed" };
     Ok(ProtocolBundleReport {
         schema: if compiled {
@@ -1104,7 +1101,15 @@ fn validate_witness_materialization(index: usize, field: &str, commitment: Optio
         return Ok(());
     };
     canonical_hex_bytes(bytes, &format!("witness[{index}].{field}_bytes"))?;
-    if let Some(commitment) = commitment {
+    // Concrete bytes are what materialization packs. Without a commitment the
+    // skeleton states nothing about them, and no claim can be checked against
+    // what the transaction then carries.
+    let Some(commitment) = commitment else {
+        return Err(CompileError::without_span(format!(
+            "witness[{index}].{field}_bytes has no {field} commitment: the transaction would carry uncommitted bytes"
+        )));
+    };
+    {
         let raw = hex::decode(&bytes[2..]).map_err(|error| {
             CompileError::without_span(format!("failed to decode witness[{index}].{field}_bytes after validation: {error}"))
         })?;
@@ -1221,6 +1226,7 @@ fn admit_artifact(
     let metadata: CompileMetadata = serde_json::from_slice(&metadata_bytes).map_err(|error| {
         CompileError::without_span(format!("failed to parse ProtocolBundle metadata '{}': {}", metadata_path.display(), error))
     })?;
+    bind_report_to_metadata(&report, &metadata)?;
     if metadata.artifact_format != "RISC-V ELF" {
         return Err(CompileError::without_span(format!("ProtocolBundle artifact '{}' must be a RISC-V ELF", input.id)));
     }
@@ -1233,6 +1239,31 @@ fn admit_artifact(
     }
     let identity = resolve_artifact_identity(input, base, &metadata, Some(&report), None)?;
     Ok((identity, Some(report), metadata))
+}
+
+/// The checker binds its report to the compile metadata it read as JSON. The
+/// compiler reads the same file with its typed reader: a file that reads
+/// differently there is refused before any of its fields is trusted.
+pub(crate) fn bind_report_to_metadata(report: &CheckerReport, metadata: &CompileMetadata) -> Result<()> {
+    let mut value = serde_json::to_value(metadata)
+        .map_err(|error| CompileError::without_span(format!("failed to encode ProtocolBundle metadata: {error}")))?;
+    let digest = |value: &serde_json::Value| {
+        canonical_hash(cellscript_artifact_checker::CHECKED_METADATA_DOMAIN, value)
+            .map_err(|error| CompileError::without_span(format!("failed to hash ProtocolBundle metadata: {error}")))
+    };
+    if digest(&value)? == report.metadata_hash {
+        return Ok(());
+    }
+    // Large projections use positional operation and operand rows. Rebuild
+    // that wire form from the typed read, keeping every other field bound.
+    cellscript_artifact_checker::compact_metadata_operations(&mut value)
+        .map_err(|error| CompileError::without_span(format!("failed to pack ProtocolBundle operations: {error}")))?;
+    if digest(&value)? != report.metadata_hash {
+        return Err(CompileError::without_span(
+            "compile metadata reads differently as compiler metadata than as the JSON the checker checked",
+        ));
+    }
+    Ok(())
 }
 
 fn check_artifact_evidence(id: &str, [elf, metadata, lowering, source_map]: [&[u8]; 4]) -> Result<CheckerReport> {
@@ -1706,6 +1737,34 @@ fn resolve_closed_role_participant(
     ))
 }
 
+/// The deterministic composition conflicts of a resolved bundle, exactly as
+/// `cellc protocol bundle check` reports them.
+///
+/// A report's status and conflicts are not covered by its digest, so a runtime
+/// adapter re-runs these checks on the bundle it received before it
+/// materializes anything. Artifact admission and builder validation are not
+/// repeated here: they need the artifacts themselves.
+pub fn protocol_bundle_conflicts(bundle: &ResolvedProtocolBundle) -> Result<Vec<ProtocolBundleConflict>> {
+    let mut bundle = bundle.clone();
+    canonicalize_bundle(&mut bundle);
+    detect_conflicts(&bundle)
+}
+
+/// The digest a report carries. Only a passed report carries the digest that
+/// admits its bundle. A failed one carries, under another domain, a digest of
+/// the bundle and of the conflicts that failed it, so it can never be taken
+/// for the admission of the same bundle with its conflicts removed.
+fn report_bundle_hash(bundle: &ResolvedProtocolBundle, conflicts: &[ProtocolBundleConflict]) -> Result<String> {
+    let value = serde_json::to_value(bundle)
+        .map_err(|error| CompileError::without_span(format!("failed to canonicalize ProtocolBundle for hashing: {error}")))?;
+    let (domain, value) = if conflicts.is_empty() {
+        (bundle.schema.clone(), value)
+    } else {
+        (format!("{}#failed", bundle.schema), serde_json::json!({ "bundle": value, "conflicts": conflicts }))
+    };
+    canonical_hash(&domain, &value).map_err(|error| CompileError::without_span(format!("failed to hash ProtocolBundle: {error}")))
+}
+
 fn canonicalize_bundle(bundle: &mut ResolvedProtocolBundle) {
     bundle.deployment_lines.sort_by(|left, right| left.artifact.cmp(&right.artifact));
     bundle.roles.sort_by(|left, right| {
@@ -2144,9 +2203,28 @@ fn detect_witness_conflicts(bundle: &ResolvedProtocolBundle, conflicts: &mut Vec
                 }
                 Some(&raw.commitment)
             }
-            (ProtocolWitnessSlot::WitnessArgs(args), ProtocolWitnessField::Lock) => args.lock.as_ref(),
-            (ProtocolWitnessSlot::WitnessArgs(args), ProtocolWitnessField::InputType) => args.input_type.as_ref(),
-            (ProtocolWitnessSlot::WitnessArgs(args), ProtocolWitnessField::OutputType) => args.output_type.as_ref(),
+            (ProtocolWitnessSlot::WitnessArgs(args), ProtocolWitnessField::Lock) => {
+                validate_witness_materialization(claim.index as usize, "lock", args.lock.as_deref(), args.lock_bytes.as_deref())?;
+                args.lock.as_ref()
+            }
+            (ProtocolWitnessSlot::WitnessArgs(args), ProtocolWitnessField::InputType) => {
+                validate_witness_materialization(
+                    claim.index as usize,
+                    "input_type",
+                    args.input_type.as_deref(),
+                    args.input_type_bytes.as_deref(),
+                )?;
+                args.input_type.as_ref()
+            }
+            (ProtocolWitnessSlot::WitnessArgs(args), ProtocolWitnessField::OutputType) => {
+                validate_witness_materialization(
+                    claim.index as usize,
+                    "output_type",
+                    args.output_type.as_deref(),
+                    args.output_type_bytes.as_deref(),
+                )?;
+                args.output_type.as_ref()
+            }
             _ => return Err(CompileError::without_span(format!("witness {} mixes raw and WitnessArgs claims", claim.index))),
         };
         if let Some(commitment) = &claim.value_commitment {
@@ -2864,6 +2942,113 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_report_carries_no_digest_that_admits_its_bundle() {
+        let bundle = bundle();
+        let admitting = canonical_hash(&bundle.schema, &serde_json::to_value(&bundle).unwrap()).unwrap();
+        assert_eq!(report_bundle_hash(&bundle, &[]).unwrap(), admitting);
+
+        // A report with a conflict hashes under another domain and covers the
+        // conflict, so the same bundle minus the conflict never hashes alike.
+        let mut conflict = ProtocolBundleConflict {
+            code: "PB200".to_string(),
+            class: "input-ownership".to_string(),
+            key: "input[0]".to_string(),
+            artifacts: vec!["order".to_string(), "token".to_string()],
+            detail: "an exclusive cell role is also claimed by another artifact".to_string(),
+        };
+        let failed = report_bundle_hash(&bundle, std::slice::from_ref(&conflict)).unwrap();
+        assert_eq!(failed.len(), admitting.len());
+        assert_ne!(failed, admitting);
+        conflict.code = "PB201".to_string();
+        assert_ne!(report_bundle_hash(&bundle, &[conflict]).unwrap(), failed);
+    }
+
+    /// [MED-12] The compiler reads a metadata file with its typed reader and
+    /// the checker with a JSON one. A report is bound to the content the
+    /// checker read, so the two readings must agree on all of it.
+    #[test]
+    fn a_report_is_bound_to_the_metadata_the_compiler_reads() {
+        use cellscript_artifact_checker::{CheckerReport, ElfSummary, EvidenceState, MachineRange, CHECKED_METADATA_DOMAIN};
+        let metadata = crate::compile_metadata(
+            "module bound;\npub action run(witness n: u64) -> u64 { return n + 1; }",
+            crate::CURRENT_EDITION,
+            None,
+        )
+        .unwrap();
+        let report = |metadata: &serde_json::Value| CheckerReport {
+            schema: String::new(),
+            checker_name: String::new(),
+            checker_version: String::new(),
+            checker_policy_schema: String::new(),
+            artifact_hash: String::new(),
+            lowering_record_hash: String::new(),
+            source_map_hash: String::new(),
+            metadata_hash: canonical_hash(CHECKED_METADATA_DOMAIN, metadata).unwrap(),
+            binding_verification: EvidenceState::Verified,
+            structural_verification: EvidenceState::Verified,
+            lowering_record_verification: EvidenceState::Verified,
+            typed_semantics_verification: EvidenceState::Verified,
+            ckb_vm_evidence: EvidenceState::NotExecuted,
+            chain_evidence: EvidenceState::NotProvided,
+            semantic_equivalence_claimed: false,
+            elf: ElfSummary {
+                class: String::new(),
+                endian: String::new(),
+                machine: String::new(),
+                entry: 0,
+                text_range: MachineRange { start: 0, end: 0 },
+                text_size_bytes: 0,
+                rodata_range: MachineRange { start: 0, end: 0 },
+                rodata_size_bytes: 0,
+                instruction_count: 0,
+                syscall_count: 0,
+                section_count: 0,
+                load_segment_count: 0,
+            },
+        };
+        let checked = serde_json::to_value(&metadata).unwrap();
+        bind_report_to_metadata(&report(&checked), &metadata).unwrap();
+        let mut packed = checked.clone();
+        cellscript_artifact_checker::compact_metadata_operations(&mut packed).unwrap();
+        assert_ne!(packed, checked);
+        let decoded: CompileMetadata = serde_json::from_value(packed.clone()).unwrap();
+        bind_report_to_metadata(&report(&packed), &decoded).unwrap();
+        packed["runtime"]["unrecognized"] = serde_json::json!(true);
+        assert!(bind_report_to_metadata(&report(&packed), &decoded).is_err());
+
+        // A field the typed reader does not retain, or another value for one
+        // it does, is a reading other than the one the checker bound.
+        let mut extra = checked.clone();
+        extra["runtime"]["verifier_obligations"] =
+            serde_json::json!([{ "feature": "destroy-output-scan:extra", "status": "checked-runtime", "detail": "" }]);
+        assert!(bind_report_to_metadata(&report(&extra), &metadata).is_err());
+        let mut other = metadata.clone();
+        other.source_hash = Some("0x1".repeat(32));
+        assert!(bind_report_to_metadata(&report(&checked), &other).is_err());
+    }
+
+    #[test]
+    fn received_bundle_conflicts_do_not_depend_on_the_order_the_bundle_arrives_in() {
+        assert!(protocol_bundle_conflicts(&bundle()).unwrap().is_empty());
+
+        let mut received = bundle();
+        received.artifacts.swap(0, 1);
+        let owner = role("order", "order-input", ProtocolCellLocation::Input, ProtocolRoleOwnership::Exclusive);
+        let mut observer = role("token", "token-observer", ProtocolCellLocation::Input, ProtocolRoleOwnership::Exclusive);
+        observer.expected_lock = Some(script("c"));
+        received.roles = vec![observer.clone(), owner.clone()];
+        let conflicts = protocol_bundle_conflicts(&received).unwrap();
+        let codes = conflicts.iter().map(|conflict| conflict.code.as_str()).collect::<Vec<_>>();
+        assert_eq!(codes, ["PB200", "PB204"], "{conflicts:?}");
+
+        received.roles.swap(0, 1);
+        observer.expected_lock = None;
+        received.roles = vec![owner, observer];
+        let shared = protocol_bundle_conflicts(&received).unwrap();
+        assert_eq!(shared.iter().map(|conflict| conflict.code.as_str()).collect::<Vec<_>>(), ["PB200"], "{shared:?}");
+    }
+
+    #[test]
     fn raw_slots_bind_exact_bytes_schema_owner_and_signing_domain() {
         let mut valid = bundle();
         let commitment = format!("0x{}", hex_encode(&ckb_blake2b256(&[])));
@@ -3070,6 +3255,42 @@ mod tests {
         assert_eq!(protocol_json_commitment(&value).unwrap(), protocol_json_commitment(&value).unwrap());
         assert!(protocol_json_commitment(&value).unwrap().starts_with("0x"));
         assert_eq!(protocol_json_commitment(&value).unwrap().len(), 66);
+    }
+
+    /// [MED-16] Bytes without a commitment would be packed into the transaction
+    /// while nothing in the skeleton states what they are.
+    #[test]
+    fn concrete_witness_bytes_require_their_commitment() {
+        for field in ["lock", "input_type", "output_type"] {
+            let mut transaction = bundle().transaction;
+            let ProtocolWitnessSlot::WitnessArgs(args) = &mut transaction.witnesses[0] else { unreachable!() };
+            match field {
+                "lock" => {
+                    args.lock = None;
+                    args.lock_bytes = Some("0x0102".to_string());
+                }
+                "input_type" => {
+                    args.input_type = None;
+                    args.input_type_bytes = Some("0x0102".to_string());
+                }
+                _ => {
+                    args.output_type = None;
+                    args.output_type_bytes = Some("0x0102".to_string());
+                }
+            }
+            let error = validate_transaction(&transaction).unwrap_err();
+            assert!(error.to_string().contains(&format!("witness[0].{field}_bytes has no {field} commitment")), "{field}: {error}");
+
+            // With the commitment the same bytes are the transaction's field.
+            let ProtocolWitnessSlot::WitnessArgs(args) = &mut transaction.witnesses[0] else { unreachable!() };
+            let commitment = Some(format!("0x{}", hex_encode(&ckb_blake2b256(&[1_u8, 2]))));
+            match field {
+                "lock" => args.lock = commitment,
+                "input_type" => args.input_type = commitment,
+                _ => args.output_type = commitment,
+            }
+            validate_transaction(&transaction).unwrap();
+        }
     }
 
     #[test]

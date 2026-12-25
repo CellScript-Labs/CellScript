@@ -633,6 +633,7 @@ name = "cellscript-ckb-adapter"
 version = "0.40.0-alpha.1"
 dependencies = [
  "anyhow",
+ "cellscript",
  "cellscript-artifact-checker",
  "ckb-hash",
  "ckb-jsonrpc-types",

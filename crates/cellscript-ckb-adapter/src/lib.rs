@@ -60,6 +60,8 @@ pub const SCRIPT_CODE_DEP_EVIDENCE_SCHEMA: &str = "cellscript-ckb-script-code-de
 pub const DEPLOYMENT_MANIFEST_SCHEMA: &str = "cellscript-ckb-deployment-manifest-v0.19";
 pub const DEPLOY_EVIDENCE_SCHEMA: &str = "cellscript-ckb-deploy-evidence-v0.19";
 pub const BOUNDED_OUTPUT_PLAN_EVIDENCE_SCHEMA: &str = "cellscript-bounded-output-plan-evidence-v1";
+/// The compiled entry ABI kind of a bounded output Plan parameter.
+const BOUNDED_OUTPUT_PLAN_ABI_KIND: &str = "bounded-output-plan-v1";
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ActionPlan {
@@ -74,6 +76,45 @@ pub struct ActionPlan {
     pub bounded_output_plans: Vec<BoundedOutputPlanContractDraft>,
     pub transaction_draft: TransactionDraft,
     pub adapter_contract: AdapterContract,
+    /// The compiled entry ABI of the action. It locates every parameter of
+    /// the action's `CSARGv1` witness.
+    #[serde(default)]
+    pub entry_witness_abi: Option<EntryWitnessAbiDraft>,
+    #[serde(default)]
+    pub bounded_output_context: Option<BoundedOutputContext>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct BoundedOutputContext {
+    /// Deployed action Type Script, independently of the witness claim.
+    pub type_script: ScriptDraft,
+    /// One resolved Type Script (or null) per previous output in transaction order.
+    pub input_types: Vec<Option<ScriptDraft>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct EntryWitnessAbiDraft {
+    #[serde(default)]
+    pub constraints: Option<EntryAbiConstraintsDraft>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct EntryAbiConstraintsDraft {
+    #[serde(default)]
+    pub unsupported: bool,
+    #[serde(default)]
+    pub params: Vec<EntryAbiParamDraft>,
+}
+
+/// One parameter of the compiled entry ABI: how many witness bytes it reads,
+/// and whether they are a `u32` length followed by that many bytes.
+#[derive(Debug, Clone, Deserialize)]
+pub struct EntryAbiParamDraft {
+    pub name: String,
+    #[serde(default)]
+    pub abi_kind: String,
+    #[serde(default)]
+    pub witness_bytes: usize,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -158,6 +199,10 @@ pub struct BoundedOutputPlanEvidenceDraft {
     pub plan_payload: String,
     pub current_script_hash: String,
     pub group_output_indexes: Vec<usize>,
+    /// Draft inputs that carry the evidence's Type Script, in transaction
+    /// order. Empty when the group is made of outputs only.
+    #[serde(default)]
+    pub group_input_indexes: Vec<usize>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1090,6 +1135,39 @@ fn validate_bounded_output_plan_evidence(plan: &ActionPlan, outputs: &[CellOutpu
             plan.bounded_output_plans.len()
         );
     }
+    let entry_params = plan
+        .entry_witness_abi
+        .as_ref()
+        .and_then(|abi| abi.constraints.as_ref())
+        .filter(|constraints| !constraints.unsupported)
+        .map(|constraints| constraints.params.as_slice())
+        .ok_or_else(|| anyhow::anyhow!("bounded output plans require the plan's supported entry_witness_abi constraints"))?;
+    let context = plan
+        .bounded_output_context
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("bounded output plans require a resolved bounded_output_context"))?;
+    if context.input_types.len() != plan.transaction_draft.inputs.len() {
+        bail!("bounded_output_context must resolve the Type Script of every transaction input");
+    }
+    let deployed = parse_script_draft("bounded_output_context.type_script", &context.type_script)?;
+    let mut group_input_indexes = Vec::new();
+    for (index, script) in context.input_types.iter().enumerate() {
+        if let Some(script) = script
+            && parse_script_draft("bounded_output_context.input_types[]", script)? == deployed
+        {
+            group_input_indexes.push(index);
+        }
+    }
+    let actual_group_indexes = outputs
+        .iter()
+        .enumerate()
+        .filter_map(|(index, output)| (output.output.type_().to_opt().as_ref() == Some(&deployed)).then_some(index))
+        .collect::<Vec<_>>();
+    let executing_witness_index = group_input_indexes
+        .first()
+        .or_else(|| actual_group_indexes.first())
+        .copied()
+        .ok_or_else(|| anyhow::anyhow!("bounded output context names no Cell of its Script Group"))?;
     let mut evidence_bindings = HashSet::new();
     for contract in &plan.bounded_output_plans {
         let evidence = plan
@@ -1122,6 +1200,27 @@ fn validate_bounded_output_plan_evidence(plan: &ActionPlan, outputs: &[CellOutpu
                 contract.binding
             );
         }
+        if evidence.group_input_indexes != group_input_indexes {
+            bail!("bounded output input indexes do not exactly enumerate the resolved Type Script group");
+        }
+        let current_script_hash =
+            parse_byte32_hex("bounded_output_plan_evidence[].current_script_hash", &evidence.current_script_hash)?;
+        if current_script_hash.as_slice() != deployed.calc_script_hash().as_slice() {
+            bail!("bounded output current_script_hash does not match the deployed Type Script");
+        }
+        if actual_group_indexes != evidence.group_output_indexes {
+            bail!("bounded output indexes do not exactly enumerate outputs with the current Type Script hash");
+        }
+        // The output group uses its transaction output index directly, even with funding inputs.
+        if evidence.witness_index != executing_witness_index {
+            bail!(
+                "bounded output evidence for '{}' names witness {}, but the executing Script Group reads witness {}",
+                contract.binding,
+                evidence.witness_index,
+                executing_witness_index
+            );
+        }
+        // One action executes as one Script: its Plan bindings share a group.
         let witness = witnesses
             .get(evidence.witness_index)
             .ok_or_else(|| anyhow::anyhow!("bounded output witness index {} is out of range", evidence.witness_index))?;
@@ -1130,34 +1229,10 @@ fn validate_bounded_output_plan_evidence(plan: &ActionPlan, outputs: &[CellOutpu
             .to_opt()
             .ok_or_else(|| anyhow::anyhow!("bounded output witness {} has no input_type", evidence.witness_index))?
             .raw_data();
-        if !input_type.starts_with(b"CSARGv1\0") {
-            bail!("bounded output witness input_type does not use the compiled CSARGv1 entry ABI");
-        }
-        let mut framed_payload = Vec::with_capacity(payload.len() + 4);
-        framed_payload.extend_from_slice(
-            &u32::try_from(payload.len()).map_err(|_| anyhow::anyhow!("bounded output plan length exceeds u32"))?.to_le_bytes(),
-        );
-        framed_payload.extend_from_slice(&payload);
-        if input_type.windows(framed_payload.len()).filter(|window| *window == framed_payload.as_slice()).count() != 1 {
-            bail!("bounded output plan_payload is not present exactly once in WitnessArgs.input_type");
-        }
-        let current_script_hash =
-            parse_byte32_hex("bounded_output_plan_evidence[].current_script_hash", &evidence.current_script_hash)?;
-        let current_script_hash = current_script_hash.as_slice();
-        let actual_group_indexes = outputs
-            .iter()
-            .enumerate()
-            .filter_map(|(index, output)| {
-                output
-                    .output
-                    .type_()
-                    .to_opt()
-                    .filter(|script| script.calc_script_hash().as_slice() == current_script_hash)
-                    .map(|_| index)
-            })
-            .collect::<Vec<_>>();
-        if actual_group_indexes != evidence.group_output_indexes {
-            bail!("bounded output indexes do not exactly enumerate outputs with the current Type Script hash");
+        match entry_witness_parameter(&input_type, entry_params, &contract.binding) {
+            Ok(parameter) if parameter == payload => {}
+            Ok(_) => bail!("bounded output plan_payload is not the Plan parameter at its compiled position in WitnessArgs.input_type"),
+            Err(error) => bail!("bounded output witness {}: {error}", evidence.witness_index),
         }
         for (ordinal, output_index) in evidence.group_output_indexes.iter().copied().enumerate() {
             let output = outputs
@@ -1195,6 +1270,55 @@ fn validate_bounded_output_plan_evidence(plan: &ActionPlan, outputs: &[CellOutpu
         }
     }
     Ok(())
+}
+
+/// The bytes of the `target` parameter in a `CSARGv1` entry witness, at the
+/// position the compiled entry ABI gives it. A parameter that reads no
+/// witness bytes is passed over, a pointer parameter is a `u32` length and
+/// that many bytes, and every other parameter is its fixed width. The
+/// witness must end where the ABI does.
+fn entry_witness_parameter(input_type: &[u8], params: &[EntryAbiParamDraft], target: &str) -> Result<Vec<u8>> {
+    if !input_type.starts_with(ENTRY_WITNESS_PAYLOAD_MAGIC) {
+        bail!("input_type does not start with the compiled CSARGv1 entry ABI magic");
+    }
+    let mut cursor = ENTRY_WITNESS_PAYLOAD_MAGIC.len();
+    let mut selected = None;
+    for param in params {
+        let kind = param.abi_kind.as_str();
+        let framed = matches!(kind, "bounded-output-plan-v1" | "schema-pointer" | "schema-pointer+type-hash-pointer");
+        let width = match kind {
+            "bounded-type-group-inputs-v1" | "lock-args-fixed-byte" | "lock-args-scalar" => 0,
+            _ if framed => 4,
+            "fixed-byte-pointer" | "scalar" => param.witness_bytes,
+            other => bail!("entry parameter '{}' has no admitted witness kind '{other}'", param.name),
+        };
+        let end =
+            cursor.checked_add(width).ok_or_else(|| anyhow::anyhow!("entry parameter '{}' overflows the witness", param.name))?;
+        let mut bytes =
+            input_type.get(cursor..end).ok_or_else(|| anyhow::anyhow!("witness truncates entry parameter '{}'", param.name))?;
+        cursor = end;
+        if framed {
+            let length = u32::from_le_bytes(bytes.try_into().expect("a four-byte parameter length")) as usize;
+            let end =
+                cursor.checked_add(length).ok_or_else(|| anyhow::anyhow!("entry parameter '{}' overflows the witness", param.name))?;
+            bytes =
+                input_type.get(cursor..end).ok_or_else(|| anyhow::anyhow!("witness truncates entry parameter '{}'", param.name))?;
+            cursor = end;
+        }
+        if param.name == target {
+            if kind != BOUNDED_OUTPUT_PLAN_ABI_KIND {
+                bail!("entry ABI has no '{BOUNDED_OUTPUT_PLAN_ABI_KIND}' parameter named '{target}'");
+            }
+            if selected.is_some() {
+                bail!("entry ABI states two '{target}' parameters");
+            }
+            selected = Some(bytes.to_vec());
+        }
+    }
+    if cursor != input_type.len() {
+        bail!("witness has {} bytes outside the compiled entry ABI", input_type.len() - cursor);
+    }
+    selected.ok_or_else(|| anyhow::anyhow!("entry ABI has no '{target}' parameter"))
 }
 
 fn compare_scan_selector_evidence_field(
@@ -2724,6 +2848,7 @@ pub fn sample_action_plan() -> ActionPlan {
         metadata_hash: Some("1".repeat(64)),
         action_scan_selectors: None,
         bounded_output_plans: Vec::new(),
+        bounded_output_context: None,
         transaction_draft: TransactionDraft {
             state: "resolved".to_string(),
             can_submit: true,
@@ -2747,6 +2872,7 @@ pub fn sample_action_plan() -> ActionPlan {
             resolved_tx_required_fields: vec!["inputs".to_string(), "outputs".to_string(), "witnesses".to_string()],
             acceptance_report_template: None,
         },
+        entry_witness_abi: None,
     }
 }
 
@@ -2982,7 +3108,7 @@ mod tests {
             (
                 "/transaction_draft/outputs/0/type/code_hash",
                 serde_json::json!(format!("0x{}", hex::encode([0x67_u8; 32]))),
-                "do not exactly enumerate",
+                "names no Cell",
             ),
             ("/transaction_draft/outputs/0/capacity", serde_json::json!(9_999_999_999_u64), "below floor"),
             (
@@ -2990,12 +3116,36 @@ mod tests {
                 serde_json::json!(1),
                 "do not exactly enumerate",
             ),
+            // A copy after the funding input is outside the group witness slot.
+            (
+                "/transaction_draft/witnesses",
+                serde_json::json!([
+                    { "lock": valid["transaction_draft"]["witnesses"][0]["lock"] },
+                    { "input_type": valid["transaction_draft"]["witnesses"][0]["input_type"] }
+                ]),
+                "witness 0 has no input_type",
+            ),
+            (
+                "/transaction_draft/bounded_output_plan_evidence/0/witness_index",
+                serde_json::json!(1),
+                "executing Script Group reads witness 0",
+            ),
+            // The Plan is read at its compiled parameter position only.
+            (
+                "/entry_witness_abi/constraints/params",
+                serde_json::json!([
+                    { "name": "nonce", "abi_kind": "scalar", "witness_bytes": 8 },
+                    { "name": "plans", "abi_kind": "bounded-output-plan-v1", "witness_bytes": 4 }
+                ]),
+                "truncates entry parameter 'plans'",
+            ),
+            ("/entry_witness_abi", serde_json::Value::Null, "entry_witness_abi"),
             (
                 "/transaction_draft/bounded_output_plan_evidence/0/plan_payload",
                 serde_json::json!(
                     "0x435342504c7631000100000000000000000000000000000000000000000000000000000000000000000000002b00000000000000"
                 ),
-                "not present exactly once",
+                "compiled position",
             ),
         ] {
             let mut changed = valid.clone();
@@ -3004,6 +3154,58 @@ mod tests {
             let error = resolve_materialized_action_plan(&parsed).unwrap_err().to_string();
             assert!(error.contains(expected), "{pointer}: {error}");
         }
+    }
+
+    #[test]
+    fn bounded_output_plan_payload_is_read_at_its_compiled_witness_position() {
+        let valid = bounded_output_action_plan_json();
+        let mut plan = valid.clone();
+        let input_type = plan["transaction_draft"]["witnesses"][0]["input_type"].as_str().unwrap().to_string();
+        // Bytes after the Plan are outside the compiled entry ABI.
+        plan["transaction_draft"]["witnesses"][0]["input_type"] = serde_json::json!(format!("{input_type}{}", "00".repeat(8)));
+        let error = bounded_output_error(&plan);
+        assert!(error.contains("8 bytes outside the compiled entry ABI"), "{error}");
+
+        // The same Plan bytes after a parameter the compiled ABI states, with
+        // the scalar itself left out of the witness: the Plan is no longer at
+        // its position, and the bytes read as its length are Plan bytes.
+        let mut plan = valid.clone();
+        plan["entry_witness_abi"]["constraints"]["params"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, serde_json::json!({ "name": "nonce", "abi_kind": "scalar", "witness_bytes": 8 }));
+        let error = bounded_output_error(&plan);
+        assert!(error.contains("truncates entry parameter 'plans'"), "{error}");
+
+        // A parameter of another kind is not the Plan.
+        let mut plan = valid;
+        plan["entry_witness_abi"]["constraints"]["params"][0]["abi_kind"] = serde_json::json!("schema-pointer");
+        let error = bounded_output_error(&plan);
+        assert!(error.contains("has no 'bounded-output-plan-v1' parameter"), "{error}");
+    }
+
+    #[test]
+    fn bounded_output_evidence_names_the_cells_of_its_script_group() {
+        let mut plan = bounded_output_action_plan_json();
+        // A hash that matches no output with an empty Plan: nothing executes
+        // this Script, so the evidence stands for no plan.
+        let evidence = &mut plan["transaction_draft"]["bounded_output_plan_evidence"][0];
+        evidence["plan_payload"] = serde_json::json!("0x435342504c76310000000000");
+        evidence["group_output_indexes"] = serde_json::json!([]);
+        evidence["current_script_hash"] = serde_json::json!(format!("0x{}", hex::encode([0x99_u8; 32])));
+        assert!(bounded_output_error(&plan).contains("does not match the deployed Type Script"));
+
+        let mut plan = bounded_output_action_plan_json();
+        plan["transaction_draft"]["bounded_output_plan_evidence"][0]["group_input_indexes"] = serde_json::json!([0]);
+        assert!(bounded_output_error(&plan).contains("resolved Type Script group"));
+        plan["bounded_output_context"]["input_types"][0] = plan["bounded_output_context"]["type_script"].clone();
+        let parsed = parse_action_plan(&serde_json::to_vec(&plan).unwrap()).unwrap();
+        resolve_materialized_action_plan(&parsed).unwrap();
+
+        plan["bounded_output_context"]["input_types"] = serde_json::json!([]);
+        assert!(bounded_output_error(&plan).contains("every transaction input"));
+        plan["bounded_output_context"] = serde_json::Value::Null;
+        assert!(bounded_output_error(&plan).contains("bounded_output_context"));
     }
 
     #[test]
@@ -3843,7 +4045,32 @@ mod tests {
             "args": format!("0x{}", hex::encode([0x77_u8; 4]))
         });
         plan["transaction_draft"]["outputs_data"][0] = serde_json::json!(format!("0x{}", hex::encode(42_u64.to_le_bytes())));
-        plan["transaction_draft"]["witnesses"][0]["input_type"] = serde_json::json!(format!("0x{}", hex::encode(&input_type)));
+        // The funding Lock and the output-only Type group both read witness zero.
+        plan["bounded_output_context"] = serde_json::json!({
+            "type_script": plan["transaction_draft"]["outputs"][0]["type"],
+            "input_types": [null]
+        });
+        plan["transaction_draft"]["witnesses"] = serde_json::json!([
+            { "lock": format!("0x{}", hex::encode([0x88_u8; 65])), "input_type": format!("0x{}", hex::encode(&input_type)) }
+        ]);
+        plan["entry_witness_abi"] = serde_json::json!({
+            "required": true,
+            "params": [{
+                "name": "plans",
+                "ty": "BoundedList<Plan, 2>",
+                "source": "witness",
+                "schema_pointer_abi": true,
+                "schema_length_abi": true,
+                "bounded_runtime_contract": BOUNDED_OUTPUT_PLAN_ABI_KIND
+            }],
+            "constraints": {
+                "entry_kind": "action",
+                "entry_name": "mint",
+                "param_count": 1,
+                "unsupported": false,
+                "params": [{ "name": "plans", "ty": "BoundedList<Plan, 2>", "abi_kind": BOUNDED_OUTPUT_PLAN_ABI_KIND, "witness_bytes": 4, "supported": true }]
+            }
+        });
         plan["bounded_output_plans"] = serde_json::json!([{
             "schema": "cellscript-bounded-output-plan-contract",
             "version": 1,
@@ -3890,6 +4117,11 @@ mod tests {
             "group_output_indexes": [0]
         }]);
         plan
+    }
+
+    fn bounded_output_error(plan: &serde_json::Value) -> String {
+        let parsed = parse_action_plan(&serde_json::to_vec(plan).unwrap()).unwrap();
+        resolve_materialized_action_plan(&parsed).unwrap_err().to_string()
     }
 
     fn manifest_with_single_deployment(code_hash: [u8; 32], hash_type: &str, dep_type: &str, out_point: &str) -> DeploymentManifest {
