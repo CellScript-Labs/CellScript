@@ -5,14 +5,14 @@ use super::*;
 /// emitted machine code and the ELF layout. A result cached by an earlier
 /// compiler would hand back an artifact that predates them, so the generation
 /// moves with it.
-const ARTIFACT_CACHE_VERSION: &str = "project-source-set-v401-request-binding";
+const ARTIFACT_CACHE_VERSION: &str = "project-source-set-v402-authoring-v18";
 
 // Cache files are optional. Larger results can still be compiled directly.
 const CACHE_ARTIFACT_BYTES: usize = 64 * 1024 * 1024;
 const CACHE_METADATA_BYTES: usize = 16 * 1024 * 1024;
 
 /// Include the options that aren't uniquely recoverable from a finished
-/// artifact, such as pass isolation and optional source catalogs. This detects
+/// artifact, such as optional source catalogs. This detects
 /// misplaced entries. A cache writer can recompute it, so the compiler must
 /// independently compare the current sources and the metadata below.
 fn cache_request_binding(key: &str, metadata: &[u8]) -> [u8; 32] {
@@ -82,7 +82,9 @@ pub(super) fn incremental_cache_result(
     refresh_recency: bool,
 ) -> Option<CompileResult> {
     let max_entries = incremental_cache_max_entries();
-    if max_entries == 0 {
+    // Isolated passes have no independent wire identity. Run those experiments
+    // afresh, without consuming or populating the normal compilation cache.
+    if max_entries == 0 || options.diagnostics != CompilerDiagnostics::default() {
         return None;
     }
     let cache_dir = incremental_cache_dir(path)?;
@@ -229,7 +231,7 @@ pub(super) fn incremental_cache_store(
     result: &CompileResult,
 ) {
     let max_entries = incremental_cache_max_entries();
-    if max_entries == 0 {
+    if max_entries == 0 || options.diagnostics != CompilerDiagnostics::default() {
         return;
     }
     let Some(cache_dir) = incremental_cache_dir(path) else { return };
@@ -473,6 +475,21 @@ fn cache_key_for_generation(cache_units: &[SourceUnitMetadata], options: &Compil
     });
     key_input.push_str(&format!("-primitive-{}", options.primitive_assurance.as_deref().unwrap_or("default")));
     hex_encode(&ckb_blake2b256(key_input.as_bytes()))
+}
+
+#[test]
+fn diagnostic_compilation_neither_reads_nor_populates_the_persistent_cache() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = Utf8Path::from_path(temp.path()).unwrap().join("entry.cell");
+    std::fs::write(&source, "module sample; pub action main() { require true; }").unwrap();
+    let options = CompileOptions { diagnostics: CompilerDiagnostics::without_optimizations(), ..Default::default() };
+    let first = compile_file(&source, options.clone()).unwrap();
+    let units = collect_cache_units_for_compile_file(&source, &first.metadata.source_units).unwrap();
+    let entry = incremental_cache_dir(&source).unwrap().join(incremental_cache_key(&units, &options));
+    assert!(!entry.exists());
+    assert!(!compile_file(&source, options).unwrap().cache_hit);
+    assert!(!compile_file(&source, CompileOptions::default()).unwrap().cache_hit);
+    assert!(compile_file(&source, CompileOptions::default()).unwrap().cache_hit);
 }
 
 #[test]
