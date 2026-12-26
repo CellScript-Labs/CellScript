@@ -30,7 +30,11 @@ every path that succeeds. Before such a path ends, the consumed type must:
 - be converted into an output of another type the path produces. The input
   must declare `burn` and supply a value to an output field, directly or via
   an immutable binding. Each consumed input needs its own connection to a
-  field. This check alone does not establish arithmetic conservation.
+  field. Every successful `if` or `match` arm of a field expression must
+  supply that input. Using it only in a condition or in a discarded block
+  statement leaves the output unaccounted for. For example,
+  `if choice { before.amount } else { 0 }` cannot justify converting
+  `before`. This check alone does not establish arithmetic conservation.
 - be retired by an explicit type-wide absence proof: `destroy_singleton_type`
   or `retire`, which take the place of `consume`; a value is disposed of once,
   so `consume` followed by such a proof is rejected as a double disposition.

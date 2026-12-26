@@ -355,6 +355,46 @@ fn a_successor_on_one_path_does_not_account_for_a_consume_on_another() {
 }
 
 #[test]
+fn a_conversion_requires_a_value_source_on_every_successful_field_path() {
+    let wrap = |value: &str| {
+        format!(
+            "pub action wrap(input t: Token, witness choice: u64) {{
+            let amount = t.amount;
+            consume t;
+            create Spare {{ amount: {value} }};
+        }}"
+        )
+    };
+    let missing = "without a successor output";
+    for field in [
+        "if choice > 0 { amount } else { 0 }",
+        "if amount > 0 { 1 } else { 0 }",
+        "match choice { 0 => 0, _ => amount, }",
+        "1 + (if choice > 0 { 0 } else { amount })",
+        "{ let unused = amount; 0 }",
+        "{ let x = if choice > 0 { amount } else { 0 }; x }",
+    ] {
+        rejected(&wrap(field), missing);
+    }
+    rejected(
+        "pub action wrap(input t: Token, witness choice: bool, output next: LockedAsset) {
+            let picked = if choice { t.amount } else { 0 };
+            consume t;
+            require next.amount == picked;
+        }",
+        missing,
+    );
+    for field in [
+        "if choice > 0 { amount } else { t.amount }",
+        "match choice { 0 => amount, _ => t.amount, }",
+        "if choice > 0 { require false; 0 } else { amount }",
+        "{ let x = amount; x }",
+    ] {
+        accepted(&wrap(field));
+    }
+}
+
+#[test]
 fn only_an_explicit_absence_proof_retires_a_consumed_value() {
     let missing = "without a successor output";
     // The type-wide proof covers values consumed earlier on the path.

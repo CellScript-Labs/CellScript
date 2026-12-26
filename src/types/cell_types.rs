@@ -242,7 +242,8 @@ impl TypeChecker<'_> {
                 }
                 Ok(())
             }
-            // A quantity burn is checked against the named amount at runtime.
+            // Only the field and its type are checked here. The backend rejects
+            // quantity burns until it can prove the amount delta.
             DestructionPolicy::BurnAmount { field } => {
                 let Some(field_ty) = field_type(field) else {
                     return Err(CompileError::new(format!("burn_amount field '{field}' does not exist on type '{type_name}'"), span));

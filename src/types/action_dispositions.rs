@@ -15,15 +15,83 @@
 //! The `burn` capability authorizes the second and third dispositions; on its
 //! own it is none of them.
 use super::{
-    action_consumed_bindings, expr_span, expr_uses_identifier, output_field_constraint, stmt_span, ActionDisposition,
-    ActionOutputBinding, TypeChecker,
+    action_consumed_bindings, expr_span, output_field_constraint, stmt_span, ActionDisposition, ActionOutputBinding, TypeChecker,
 };
 use crate::ast::{
     ast_named_cell_type_name, expression_fails_closed, statement_fails_closed, ActionDef, BinaryOp, BindingPattern, Capability,
-    DestructionPolicy, Expr, LifecycleStmt, Stmt,
+    DestructionPolicy, Expr, LetStmt, LifecycleStmt, Stmt,
 };
 use crate::error::{CompileError, Result, Span};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+type Sources = BTreeMap<String, BTreeSet<String>>;
+
+/// Inputs contributing to the resulting value on every successful path.
+/// A condition chooses a value. Merely reading an input to make that choice
+/// does not transfer it into the result.
+fn value_sources(expr: &Expr, bindings: &Sources) -> BTreeSet<String> {
+    let sources = |expr: &Expr| value_sources(expr, bindings);
+    let common = |left: BTreeSet<String>, right: BTreeSet<String>| left.intersection(&right).cloned().collect();
+    match expr {
+        Expr::Identifier(name) => bindings.get(name).cloned().unwrap_or_default(),
+        Expr::If(value) => [value.then_branch.as_ref(), value.else_branch.as_ref()]
+            .into_iter()
+            .filter(|arm| !expression_fails_closed(arm))
+            .map(sources)
+            .reduce(common)
+            .unwrap_or_default(),
+        Expr::Match(value) => value
+            .arms
+            .iter()
+            .filter(|arm| !expression_fails_closed(&arm.value))
+            .map(|arm| sources(&arm.value))
+            .reduce(common)
+            .unwrap_or_default(),
+        Expr::Block(stmts) => {
+            let Some((Stmt::Expr(tail), body)) = stmts.split_last() else { return BTreeSet::new() };
+            let mut local = std::borrow::Cow::Borrowed(bindings);
+            for stmt in body {
+                if let Stmt::Let(binding) = stmt {
+                    bind_sources(local.to_mut(), binding);
+                }
+            }
+            value_sources(tail, &local)
+        }
+        Expr::FieldAccess(field) => sources(&field.expr),
+        Expr::Index(index) => sources(&index.expr),
+        Expr::Cast(cast) => sources(&cast.expr),
+        Expr::Unary(unary) => sources(&unary.expr),
+        Expr::Binary(binary) => {
+            let mut inputs = sources(&binary.left);
+            if binary.op.short_circuit_value().is_none() {
+                inputs.extend(sources(&binary.right));
+            }
+            inputs
+        }
+        Expr::Call(call) => {
+            let mut inputs = BTreeSet::new();
+            if let Expr::FieldAccess(method) = call.func.as_ref() {
+                inputs.extend(sources(&method.expr));
+            }
+            inputs.extend(call.args.iter().flat_map(sources));
+            inputs
+        }
+        Expr::StdlibCall(call) => call.args.iter().flat_map(sources).collect(),
+        Expr::StructInit(init) => init.value_exprs().flat_map(sources).collect(),
+        Expr::Tuple(items) | Expr::Array(items) => items.iter().flat_map(sources).collect(),
+        _ => BTreeSet::new(),
+    }
+}
+
+fn bind_sources(bindings: &mut Sources, binding: &LetStmt) {
+    if let BindingPattern::Name(name) = &binding.pattern {
+        let sources = value_sources(&binding.value, bindings);
+        bindings.remove(name);
+        if !binding.is_mut && !sources.is_empty() {
+            bindings.insert(name.clone(), sources);
+        }
+    }
+}
 
 /// Dispositions are keyed by the source range of the statement that performed
 /// it; `Span` itself is not a map key.
@@ -53,7 +121,7 @@ struct DispositionState {
     continued: BTreeSet<String>,
     converted: BTreeSet<String>,
     /// Immutable bindings through which an input can reach an output.
-    sources: BTreeMap<String, BTreeSet<String>>,
+    sources: Sources,
     /// The types whose outputs this path proved absent.
     absent: BTreeSet<String>,
 }
@@ -76,16 +144,8 @@ impl DispositionState {
         Ok(())
     }
 
-    fn sources_of(&self, expr: &Expr) -> BTreeSet<String> {
-        self.sources
-            .iter()
-            .filter(|(name, _)| expr_uses_identifier(expr, name))
-            .flat_map(|(_, sources)| sources.iter().cloned())
-            .collect()
-    }
-
     fn output_field(&mut self, expr: &Expr) {
-        for source in self.sources_of(expr) {
+        for source in value_sources(expr, &self.sources) {
             if let Some(pending) = self.pending.get_mut(&source) {
                 pending.convertible = true;
             }
@@ -269,6 +329,15 @@ impl DispositionWalk<'_> {
                 state = None;
             }
         }
+        // Names local to a block can be reused outside it. Only the effects
+        // on consumed values survive leaving the scope.
+        if let Some(state) = state.as_mut() {
+            for stmt in stmts {
+                if let Stmt::Let(LetStmt { pattern: BindingPattern::Name(name), .. }) = stmt {
+                    state.sources.remove(name);
+                }
+            }
+        }
         Ok(state)
     }
 
@@ -309,14 +378,8 @@ impl DispositionWalk<'_> {
             },
             Stmt::Let(let_stmt) => {
                 let mut state = self.expr(&let_stmt.value, Some(state))?;
-                if let Some(state) = state.as_mut()
-                    && let BindingPattern::Name(name) = &let_stmt.pattern
-                {
-                    let sources = state.sources_of(&let_stmt.value);
-                    state.sources.remove(name);
-                    if !let_stmt.is_mut && !sources.is_empty() {
-                        state.sources.insert(name.clone(), sources);
-                    }
+                if let Some(state) = state.as_mut() {
+                    bind_sources(&mut state.sources, let_stmt);
                 }
                 Ok(state)
             }
