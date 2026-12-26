@@ -13,7 +13,7 @@ The converter cannot infer the intended identity or quantity proof.
 
 Build the old reader outside the current compiler. With a clean checkout of
 `281689b635185c3b939cc960f8def00fcff739cb` at `$OLD`, run the following from
-the v17 checkout using the pinned Rust toolchain.
+the v18 checkout using the pinned Rust toolchain.
 
 ```bash
 export CARGO_TARGET_DIR="$(mktemp -d)"
@@ -25,7 +25,7 @@ rustc --edition=2024 tools/authoring-migration/v14.rs \
     -L dependency="$CARGO_TARGET_DIR/debug/deps" -o "$OLD_READER"
 export CARGO_TARGET_DIR="$(mktemp -d)"
 cargo build --locked -p cellscript --bin cellc
-export V17_CELLC="$CARGO_TARGET_DIR/debug/cellc"
+export V18_CELLC="$CARGO_TARGET_DIR/debug/cellc"
 node tools/authoring-migration/migrate.mjs input converted dev library app
 node tools/authoring-migration/migrate.mjs converted repeat dev library app
 diff -rq converted repeat
@@ -48,7 +48,7 @@ become a single pair of vectors. For computed argument expressions, review
 the evaluation order and use inline offset and length pairs where appropriate.
 
 The tool permits changes to source hashes in locks and rejects other graph
-changes. Inspect `.authoring-v17.json` for before and after file digests and
+changes. Inspect `.authoring-v18.json` for before and after file digests and
 the tab-separated declaration inventory. A second run checks that receipt and
 the current frozen packages before copying unchanged files. Keep the receipt
 with the review evidence. Separately verify the exported interface, policy

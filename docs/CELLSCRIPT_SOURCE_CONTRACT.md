@@ -5,7 +5,17 @@ sets `edition = "2027"`; unknown or missing values are errors. Standalone native
 and language-service defaults use the same contract, and browser callers pass
 it explicitly.
 
-Source semantics are `cellscript-source-semantics-2027-0.33-authoring-v17`.
+Source semantics are `cellscript-source-semantics-2027-0.33-authoring-v18`.
+When migrating from authoring-v17, upgrade the compiler, LSP, editor,
+artifact checker and browser bundle together. The Cargo version is unchanged.
+Under `verifier::btc::bip340`, pass the expected verifier data hash as a
+compile-time constant in `require_signature(VERIFIER, message, key, signature)`
+or `require_signature_from_cell_dep(index, VERIFIER, message, key, signature)`.
+The previous three- and four-argument forms respectively are rejected.
+Review each bare `consume` for a successor or a conversion on every successful
+path. See [linear ownership](CELLSCRIPT_LINEAR_OWNERSHIP.md) for explicit
+retirement policies. Recompile and review new artifact identities before use.
+
 The capability registry and operation entailment both use version 2.
 A destruction operation requires both `consume` and `burn`. Every such
 operation identifies its policy explicitly. Native callers use
@@ -57,8 +67,8 @@ depth and the original domain-specific limits remain checked. See the
 
 The native convergence candidate uses metadata 82, typed semantics v19 and lowering
 records v16, semantic foundation v8 and package interface v9. Native,
-editor and canonical distributed WASM consumers must agree on the authoring-v17
-identity. The [source grammar pairing gate](CELLSCRIPT_GATE_POLICY.md#source-grammar-pairing-for-authoring-v17)
+editor and canonical distributed WASM consumers must agree on the authoring-v18
+identity. The [source grammar pairing gate](CELLSCRIPT_GATE_POLICY.md#source-grammar-pairing-for-authoring-v18)
 checks the current consumers.
 Verified Type group entry
 contracts record the selected binding and coverage policies. For fixed

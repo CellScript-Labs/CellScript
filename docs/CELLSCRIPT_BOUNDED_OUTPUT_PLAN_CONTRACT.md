@@ -6,6 +6,37 @@ This document fixes the executable meaning of a witness
 `BoundedList<Plan, N>` consumed by `create_each`. It closes the bounded output
 plan and one-to-one GroupOutput correspondence part of issue #8.
 
+## Rust adapter migration
+
+Rust callers constructing `ActionPlan` directly must initialize
+`entry_witness_abi` and `bounded_output_context`. A plan without bounded
+outputs can leave both as `None`. For bounded outputs, use the compiled
+action's ABI, the deployed Type Script and the Type Script of each resolved
+previous output in transaction order. Preserve untyped inputs as `None`.
+
+For example, a transaction with two inputs and only the second in the
+deployed Type group can populate an existing plan as follows. Here
+`abi` is an `EntryWitnessAbiDraft` and `deployed` is a `ScriptDraft`.
+
+```rust
+use cellscript_ckb_adapter::BoundedOutputContext;
+
+plan.entry_witness_abi = Some(abi);
+plan.bounded_output_context = Some(BoundedOutputContext {
+    type_script: deployed.clone(),
+    input_types: vec![None, Some(deployed)],
+});
+for evidence in &mut plan.transaction_draft.bounded_output_plan_evidence {
+    evidence.group_input_indexes = vec![1];
+    evidence.witness_index = 1;
+}
+```
+
+Include `group_input_indexes` in each `BoundedOutputPlanEvidenceDraft`
+literal. An output-only group uses an empty vector and the first group
+output's transaction index for the witness. The adapter derives both group
+lists and the executing witness position again before accepting evidence.
+
 ## Accepted source shape
 
 ```cellscript

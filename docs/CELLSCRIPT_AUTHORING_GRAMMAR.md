@@ -36,10 +36,10 @@ deployment ABIs have separate identities. A spelling change does not implicitly
 change an entry payload or its `WitnessArgs.input_type` placement. See the
 [current source contract](CELLSCRIPT_SOURCE_CONTRACT.md).
 
-## Explicit source syntax: authoring-v17
+## Explicit source syntax: authoring-v18
 
 The current source-semantics identity is
-`cellscript-source-semantics-2027-0.33-authoring-v17`. There is one current
+`cellscript-source-semantics-2027-0.33-authoring-v18`. There is one current
 parser, with no legacy syntax switch. A source epoch is independent of the
 Cargo release version and of deployed wire/hash domains.
 

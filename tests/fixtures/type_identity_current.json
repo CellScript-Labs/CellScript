@@ -7,8 +7,8 @@
     },
     {
       "case": "empty",
-      "checked_projection_sha256": "136290656aa77ccbcf1e705e3268ca39105a48a0b07b66c5504eb83c9aa26c8e",
-      "declared_interface_hash": "54ceb249c78e1803eea0159e18d8f9a38e3cf8777c62f1254ec732064ca912f9",
+      "checked_projection_sha256": "e07f88445faba912a3e7ea69535ae1853878bc433344a1abc292d0d5b75e6f78",
+      "declared_interface_hash": "360c7962947cf144180be0f79707dd10dc592a536ecaf07301a26208ecfa1b8e",
       "edition": "2027",
       "elf_sha256": "d6f9caa9cb6a10f59321559e30fc40260612df2186d813503dd3437050f82789",
       "instantiations": [
@@ -82,8 +82,8 @@
     },
     {
       "case": "empty",
-      "checked_projection_sha256": "136290656aa77ccbcf1e705e3268ca39105a48a0b07b66c5504eb83c9aa26c8e",
-      "declared_interface_hash": "54ceb249c78e1803eea0159e18d8f9a38e3cf8777c62f1254ec732064ca912f9",
+      "checked_projection_sha256": "e07f88445faba912a3e7ea69535ae1853878bc433344a1abc292d0d5b75e6f78",
+      "declared_interface_hash": "360c7962947cf144180be0f79707dd10dc592a536ecaf07301a26208ecfa1b8e",
       "edition": "2027",
       "elf_sha256": "aae48361d70e32530bfae32c8c387c47802a96fbededacf39bef7a940dff7246",
       "instantiations": [
@@ -204,8 +204,8 @@
     },
     {
       "case": "nested",
-      "checked_projection_sha256": "b92360c123741246645f97ddafc7896ce161fcd58d970ab730585c77bccc91d6",
-      "declared_interface_hash": "81645b849dd4e1bda04a01744250e44a0c64ea2bfc44ae7cc251b73f5d939ecf",
+      "checked_projection_sha256": "77fa2ba2af34be1b9dbf18b199624c7ca7f13eca6a011a32ae1c05edef0c9143",
+      "declared_interface_hash": "23b3b68a727f77ca97b21d40633f386925b45622fbf1100d62ea7bebc5d826cf",
       "edition": "2027",
       "elf_sha256": "00957126670188d50a463e4e2c5b3ea447585cfdc17f58bf675645fd3cb17a41",
       "instantiations": [
@@ -324,8 +324,8 @@
     },
     {
       "case": "nested",
-      "checked_projection_sha256": "b92360c123741246645f97ddafc7896ce161fcd58d970ab730585c77bccc91d6",
-      "declared_interface_hash": "81645b849dd4e1bda04a01744250e44a0c64ea2bfc44ae7cc251b73f5d939ecf",
+      "checked_projection_sha256": "77fa2ba2af34be1b9dbf18b199624c7ca7f13eca6a011a32ae1c05edef0c9143",
+      "declared_interface_hash": "23b3b68a727f77ca97b21d40633f386925b45622fbf1100d62ea7bebc5d826cf",
       "edition": "2027",
       "elf_sha256": "8311b5499bd72e855048cbbf2d5597f339ab94f80a55c6c71401960c191c605d",
       "instantiations": [

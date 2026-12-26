@@ -686,6 +686,21 @@ running during locked builds. Registry API checks also validate the complete
 `cellscript-registry-profile-catalog-v1` and prove that only CellScript source
 profiles are dependency-resolving.
 
+The v5 lock schema now uses length-framed package source hashes. When a
+locked root or dependency matches the earlier unframed digest, verify the
+files and revisions against a trusted copy, run `cellc lock` explicitly and
+review the resulting diff. Locked and frozen checks never repin on failure.
+Dependency resolution still allows ordinary edits to the root package.
+After an edit the old digest may no longer be recognizable. Frozen interface
+validation separately requires the exact root source hash.
+
+Treat the incremental compiler cache as trusted local build state. The
+request binding detects misplaced entries. Anyone with write access can
+recompute it. Isolate the cache between trust domains and build from reviewed
+sources in a fresh directory for independent evidence. Compilations that
+change diagnostic passes bypass persistent reads and writes because the
+artifact metadata does not independently record those switches.
+
 Transactional package changes additionally preserve
 `cellscript-upgrade-plan-v2`: planning must leave source locks byte-identical,
 package-scoped selection must retain unrelated node records, and apply must
@@ -877,6 +892,12 @@ reject the published test key. A missing or invalid key leaves the pass
 claim unverified. A signature covers the suite and the execution record,
 including its checkout identity. Certification also checks the local Fiber
 checkout against the reported revision.
+
+Provision the key file independently of the receipt and its checkout. For
+example, in the environment running the verification step, use
+`export CELLSCRIPT_FIBER_RECEIPT_TRUST_ROOT="$(cat /etc/cellscript/fiber-operator.pub.hex)"`.
+The file contains the public key alone. Replace the example path with the
+operator-managed file for that environment.
 
 The no-profile Fiber path has a separate, non-gating acceptance entry point:
 
@@ -1110,7 +1131,7 @@ a hash boundary. Source paths and spans live only in source-map v4, while
 source bytes have a separate `SourceDigest`.
 
 Edition 2027 is the only supported source edition; that status is not a grammar
-freeze or release claim. Its `cellscript-source-semantics-2027-0.33-authoring-v17`
+freeze or release claim. Its `cellscript-source-semantics-2027-0.33-authoring-v18`
 frontend uses the shared value/declaration/statement kernel and authoring grammar.
 Entry parameters have explicit source prefixes and named Cell outputs use inline
 ports. Ordinary modules may contain multiple actions/locks; those source
@@ -1209,7 +1230,7 @@ selected type, 16-byte field, runtime helper, witness policy, the legacy
 32-byte input-Lock authority and tagged 33-byte input-Type-Script authority,
 and the unauthorised non-empty/conservation contract.
 Ordinary action compilation must not emit it.
-The current authoring-v17 candidate selects it through structured IR entry
+The current authoring-v18 candidate selects it through structured IR entry
 provenance and reports its conditional rule in `selected-profile-invariant`
 and `selected-profile-aggregate` records. Native validation rejects relabeling
 that owner-or-conservation condition as checked unconditional source equality.
@@ -1574,7 +1595,7 @@ with `cargo test --locked -p cellscript --test cli cellc_scheduler_plan -- --tes
 The [Myelin contract](CELLSCRIPT_MYELIN_HANDOFF.md) requires an independent
 consumer pin and authenticated binding before admission.
 
-## Source grammar pairing for authoring-v17
+## Source grammar pairing for authoring-v18
 
 Run the compiler, editor and browser with the same grammar identity.
 The native and browser parsers reject implicit destruction policies and
@@ -1605,7 +1626,7 @@ The release rebuild must leave both `website/public/wasm` and
 `website/src/data/compiler-artifact.json` clean. The worker uses the latter
 to address the bundle by its content hash.
 
-The 0.40 editor and playground must use authoring-v17 snippets and reject a compiler
+The 0.40 editor and playground must use authoring-v18 snippets and reject a compiler
 with a different source contract. This does not claim target execution,
 publication, deployment or production acceptance. Component builds and focused
 behavioral checks retain their own evidence; they do not replace gates.
