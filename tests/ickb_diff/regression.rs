@@ -3,10 +3,10 @@
 use super::*;
 use std::sync::OnceLock;
 
-const SOURCE: &str = "fcd91aa246ba537d6feba70595b44e28a5841189";
-const BENCHMARK: &str = "181a0079ec30287afe6ef49bfc643a4190e5df1d";
-const FIRST: &str = "0x67da035d1ec25fde61e55f4509476854ba1d95327c9d6e13c1e33baa2f112a00";
-const REPEAT: &str = "0xef38bb909c6dd45b8e581128617e44cc9b53a176b92ea856d42d9b07783d655e";
+const SOURCE: &str = "3581626c9e3b991f3f291c8fd6a523dee6799476";
+const BENCHMARK: &str = "d080bf6594e7fab301dcc9422ace792eadb81cd7";
+const FIRST: &str = "0x7e04a0f3471833086f445f3fd52abe7793f61465ecbb85337a8a9a56c424925d";
+const REPEAT: &str = "0x748644214adab978ecf9ff55246c2206f6b985b9e1704035e47a20052343a04d";
 
 fn read(name: &str) -> Vec<u8> {
     let path = matrix_path().parent().unwrap().join("regression-0.40").join(name);
@@ -86,7 +86,7 @@ fn both_clean_exports_bind_the_same_stable_execution_bytes() {
     assert_eq!(receipt["inputs"]["baseline_matrix_sha256"], provenance::digest(matrix_path().as_std_path()));
     assert_eq!(receipt["inputs"]["claim_manifest_sha256"], provenance::digest(claim_manifest_path().as_std_path()));
     assert_eq!(receipt["inputs"]["cargo_lock_sha256"], "0x1b1a072885d6451659effca4d120f64bb8de1bc2fcdec72f12a4176352cc1fdd");
-    assert_eq!(receipt["runner_sha256"], "0xa06d1ecb7557524e88704c5e04dfa6adcccbdc0feb9db8970fb507ac6b66e2fc");
+    assert_eq!(receipt["runner_sha256"], "0xa24dfd7c32b898fecbaa11319703357e9652f928426ea0602a0d17649bf97363");
     receipt["candidate_matrix_sha256"] = json!(REPEAT);
     assert_eq!(receipt, repeat);
 
