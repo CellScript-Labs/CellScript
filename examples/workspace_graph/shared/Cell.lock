@@ -6,11 +6,11 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "shared"
 version = "1.0.0"
-source_hash = "fabce4987294876cd5185acb9061018b720b92562a2240458877b18976c04504"
-compiler_requirement = ">=0.40.0-alpha.1"
-resolver_compiler_version = "0.40.0-alpha.1"
+source_hash = "4a1cc7d86925669c06916a8af5af4b1578b1efe685ff5d9a2d5fee271fc966de"
+compiler_requirement = ">=0.40.0-beta.1"
+resolver_compiler_version = "0.40.0-beta.1"
 
 [root]
-manifest_digest = "sha256:7dedc63096e4e6a740e0ad9dc1884dbd10ae632f402d3316b278acbde5642beb"
+manifest_digest = "sha256:e5e339bfe6679e63fbddca01b0ec62c19d0b79c39f40ef7a9cc8a2725be8d578"
 
 [dependencies]

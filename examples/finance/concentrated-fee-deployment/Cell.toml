@@ -1,5 +1,5 @@
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "finance_concentrated_fee_deployment"
 version = "0.1.0"

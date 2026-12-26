@@ -7273,12 +7273,12 @@ fn package_resolution_erases_distinct_imported_and_private_helpers() {
     std::fs::create_dir_all(dependency.join("src")).unwrap();
     std::fs::write(
         root.join("Cell.toml"),
-        "[package]\nname = \"inline_modules\"\nversion = \"0.1.0\"\nedition = \"2027\"\ncellscript_version = \">=0.40.0-alpha.1\"\nentry = \"src/main.cell\"\n[dependencies]\narithmetic = { path = \"../arithmetic\" }\n",
+        "[package]\nname = \"inline_modules\"\nversion = \"0.1.0\"\nedition = \"2027\"\ncellscript_version = \">=0.40.0-beta.1\"\nentry = \"src/main.cell\"\n[dependencies]\narithmetic = { path = \"../arithmetic\" }\n",
     )
     .unwrap();
     std::fs::write(
         dependency.join("Cell.toml"),
-        "[package]\nname = \"arithmetic\"\nversion = \"0.1.0\"\nedition = \"2027\"\ncellscript_version = \">=0.40.0-alpha.1\"\nentry = \"src/main.cell\"\n",
+        "[package]\nname = \"arithmetic\"\nversion = \"0.1.0\"\nedition = \"2027\"\ncellscript_version = \">=0.40.0-beta.1\"\nentry = \"src/main.cell\"\n",
     )
     .unwrap();
     std::fs::write(

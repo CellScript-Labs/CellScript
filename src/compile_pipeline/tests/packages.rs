@@ -192,7 +192,7 @@
             root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -222,7 +222,7 @@ source_roots = ["src", "shared"]
             dep_root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "dep_pkg"
 version = "0.1.0"
@@ -245,7 +245,7 @@ pub resource Token has store, replace, relock, consume, burn {
             app_root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "app_pkg"
 version = "0.1.0"
@@ -292,7 +292,7 @@ pub action pass_through(input token: Token) -> Token {
         std::fs::create_dir_all(app_root.join("src")).unwrap();
         std::fs::write(
             dep_root.join("Cell.toml"),
-            "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"legacy_time\"\nversion = \"0.1.0\"\n",
+            "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"legacy_time\"\nversion = \"0.1.0\"\n",
         )
         .unwrap();
         std::fs::write(
@@ -303,7 +303,7 @@ pub action pass_through(input token: Token) -> Token {
         std::fs::write(
             app_root.join("Cell.toml"),
             r#"[package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "typed_app"
 version = "0.1.0"
@@ -364,7 +364,7 @@ pub action inspect() -> u64 { return legacy_epoch(); }
             dep_root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "generic_dep"
 version = "0.1.0"
@@ -391,7 +391,7 @@ pub fn swap<T: fixed_value>(pair: Pair<T>) -> Pair<T> {
             app_root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "generic_app"
 version = "0.1.0"
@@ -497,7 +497,7 @@ pub fn hide(input: Token) -> Boxed<Token> {
             root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "nested_layout"
 version = "0.1.0"
@@ -554,7 +554,7 @@ pub action inspect(witness signed: Signed) -> u64 {
             root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -590,7 +590,7 @@ pub action ping() -> u64 {
             root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -632,7 +632,7 @@ pub action ping() -> u64 {
             root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -671,7 +671,7 @@ pub action ping() -> u64 {
             root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -710,7 +710,7 @@ pub action ping() -> u64 {
             root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -749,7 +749,7 @@ pub action ping() -> u64 {
             root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -789,7 +789,7 @@ pub action ping() -> u64 {
             root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -829,7 +829,7 @@ pub action ping() -> u64 {
             root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -867,7 +867,7 @@ pub action ping() -> u64 {
             root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -906,7 +906,7 @@ pub action ping() -> u64 {
             root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -942,7 +942,7 @@ pub action ping() -> u64 {
             root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -995,7 +995,7 @@ pub action pass(input token: Token) -> Token {
             dep_root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "dep_pkg"
 version = "0.1.0"
@@ -1022,7 +1022,7 @@ pub action dep_ping() -> u64 {
             app_root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "app_pkg"
 version = "0.1.0"
@@ -1060,7 +1060,7 @@ pub action app_ping() -> u64 {
             root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -1110,7 +1110,7 @@ pub action pass(input token: Token) -> Token {
             root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "bad-import"
 version = "0.1.0"
@@ -1159,7 +1159,7 @@ pub action pass(input token: Token) -> Token {
             root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "unreferenced-bad"
 version = "0.1.0"
@@ -1208,7 +1208,7 @@ pub action broken() -> u64 {
             root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "cache-drift"
 version = "0.1.0"
@@ -1273,7 +1273,7 @@ pub resource Pair {
             root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -1311,7 +1311,7 @@ pub action ping() -> u64 {
             root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"

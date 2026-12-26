@@ -6,38 +6,38 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "launch"
 version = "0.1.0"
-source_hash = "d4e479fb4dcefb5ae49e2e7716e3e41331d387e750d8d37d27f4d38d8bfa502f"
-compiler_requirement = ">=0.40.0-alpha.1"
-resolver_compiler_version = "0.40.0-alpha.1"
+source_hash = "0dc6f375ce018afb18c5216a53e99374eb1f3d17879cfa5110d55044699571c3"
+compiler_requirement = ">=0.40.0-beta.1"
+resolver_compiler_version = "0.40.0-beta.1"
 
 [root]
-manifest_digest = "sha256:d898417d5def19a8529875c9a05ecdc917d7eed465f06595b54ea92c7c338435"
+manifest_digest = "sha256:c7ecaca95b43209418cbcd9141ea5e375bc48404893afef22588c59b277036e3"
 
 [root.dependencies]
-amm_pool = "amm_pool@0.1.0|path:../amm_pool|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default"
-token = "token@0.1.0|path:../token|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default"
+amm_pool = "amm_pool@0.1.0|path:../amm_pool|compiler=3e3d302e34302e302d626574612e31|env=default|features=default"
+token = "token@0.1.0|path:../token|compiler=3e3d302e34302e302d626574612e31|env=default|features=default"
 
-[dependencies."amm_pool@0.1.0|path:../amm_pool|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default"]
+[dependencies."amm_pool@0.1.0|path:../amm_pool|compiler=3e3d302e34302e302d626574612e31|env=default|features=default"]
 name = "amm_pool"
 version = "0.1.0"
-source_hash = "c382b779eddedc646863f63f213199161f017c21f125a93306c1ce45e4d34e01"
-manifest_digest = "sha256:9d6bfe235b678c96b47769ae85b4037a62077fb0fa9b2e9b2f2982603ae6afc4"
-compiler_requirement = ">=0.40.0-alpha.1"
-resolver_compiler_version = "0.40.0-alpha.1"
+source_hash = "8f33bd8eeb5f9ed307b1f4c469977e79f5c180fec725662f990d14807fcd9422"
+manifest_digest = "sha256:8371cd6c6ae1761f957726d168e08b85200998f20f6218b2764293bc3361a030"
+compiler_requirement = ">=0.40.0-beta.1"
+resolver_compiler_version = "0.40.0-beta.1"
 
-[dependencies."amm_pool@0.1.0|path:../amm_pool|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default".source.Path]
+[dependencies."amm_pool@0.1.0|path:../amm_pool|compiler=3e3d302e34302e302d626574612e31|env=default|features=default".source.Path]
 path = "../amm_pool"
 
-[dependencies."amm_pool@0.1.0|path:../amm_pool|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default".dependencies]
-token = "token@0.1.0|path:../token|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default"
+[dependencies."amm_pool@0.1.0|path:../amm_pool|compiler=3e3d302e34302e302d626574612e31|env=default|features=default".dependencies]
+token = "token@0.1.0|path:../token|compiler=3e3d302e34302e302d626574612e31|env=default|features=default"
 
-[dependencies."token@0.1.0|path:../token|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default"]
+[dependencies."token@0.1.0|path:../token|compiler=3e3d302e34302e302d626574612e31|env=default|features=default"]
 name = "token"
 version = "0.1.0"
-source_hash = "30fec4274f5e281b94810c11221ec9c66ec8116faae1ab5a1efef83c04022388"
-manifest_digest = "sha256:c54be0977fb582d6218757db967c6fadfe4c71e8d3d1c8c8672ac6cc680660a9"
-compiler_requirement = ">=0.40.0-alpha.1"
-resolver_compiler_version = "0.40.0-alpha.1"
+source_hash = "b40dfd270a5ab42fd451900625a6bd8c1af15474940692a2c33c5e232a7f5128"
+manifest_digest = "sha256:459af813d0cc5c529c4844f3ed6b2fc0dda84006689b1d5f0aac48903700ad2b"
+compiler_requirement = ">=0.40.0-beta.1"
+resolver_compiler_version = "0.40.0-beta.1"
 
-[dependencies."token@0.1.0|path:../token|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default".source.Path]
+[dependencies."token@0.1.0|path:../token|compiler=3e3d302e34302e302d626574612e31|env=default|features=default".source.Path]
 path = "../token"

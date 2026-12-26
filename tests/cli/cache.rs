@@ -5,7 +5,7 @@ fn cellc_source_contract_builds_and_plans_keep_separate_cache_entries() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::create_dir(root.join("src")).unwrap();
-    std::fs::write(root.join("Cell.toml"), "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"source_contract_cache\"\nversion = \"0.1.0\"\n")
+    std::fs::write(root.join("Cell.toml"), "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"source_contract_cache\"\nversion = \"0.1.0\"\n")
         .unwrap();
     std::fs::write(root.join("src/main.cell"), "module source_contract_cache;\npub struct Value has copy, drop, store, fixed, serializable, non_linear { amount: u64, }\npub fn unused(value: u64) -> u64 { value }\npub action verify(witness value: Value) {  require value.amount == 1; }\n").unwrap();
     let mut elf = None;
@@ -76,7 +76,7 @@ fn cellc_build_separates_compiled_and_independently_checked_output() {
     let root = temp.path();
     std::fs::create_dir(root.join("src")).unwrap();
     std::fs::write(root.join("Cell.toml"), r#"[package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "assurance_modes"
 version = "0.1.0"
@@ -179,7 +179,7 @@ fn cellc_incremental_cache_hit_on_second_build() {
     std::fs::write(
         root.join("Cell.toml"),
         r#"[package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "cache_test"
 version = "0.1.0"
@@ -223,7 +223,7 @@ fn cellc_incremental_cache_invalidated_on_source_change() {
     std::fs::write(
         root.join("Cell.toml"),
         r#"[package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "inval_test"
 version = "0.1.0"
@@ -271,7 +271,7 @@ fn cellc_clean_cache_flag_removes_incremental_cache() {
     std::fs::write(
         root.join("Cell.toml"),
         r#"[package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "clean_test"
 version = "0.1.0"
@@ -347,7 +347,7 @@ fn cellc_entry_action_bypasses_incremental_cache() {
     std::fs::write(
         root.join("Cell.toml"),
         r#"[package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "entry_bypass"
 version = "0.1.0"

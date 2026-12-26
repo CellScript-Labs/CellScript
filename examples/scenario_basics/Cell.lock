@@ -6,11 +6,11 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "scenario_basics"
 version = "0.1.0"
-source_hash = "76ab72012e5e5bbcf0a72482028088d17659f3a6dcbae12594442ed037d4f0dd"
-compiler_requirement = ">=0.40.0-alpha.1"
-resolver_compiler_version = "0.40.0-alpha.1"
+source_hash = "ede6ca2d20a6919b8790d6a9e4b6b5e90a14e13df50d902beec7a4e64ba2b8f6"
+compiler_requirement = ">=0.40.0-beta.1"
+resolver_compiler_version = "0.40.0-beta.1"
 
 [root]
-manifest_digest = "sha256:54df5478bab47b6747a49ae377167760034dac740e58fb302c95cfdd691a1020"
+manifest_digest = "sha256:bde430ea062cf0e8af5a685bf413905b4d324565577c3495f7634585221e6bdc"
 
 [dependencies]

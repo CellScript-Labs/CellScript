@@ -376,7 +376,7 @@ fn cellc_explain_collections_reports_preallocation_and_growth_without_writing_ar
     std::fs::create_dir(root.join("src")).unwrap();
     std::fs::write(
         root.join("Cell.toml"),
-        "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nname = \"budgets\"\nversion = \"0.1.0\"\nedition = \"2027\"\n",
+        "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nname = \"budgets\"\nversion = \"0.1.0\"\nedition = \"2027\"\n",
     )
     .unwrap();
     std::fs::write(root.join("src/main.cell"), include_str!("../../examples/language/batches/multi_asset_transfer.cell")).unwrap();
@@ -419,7 +419,7 @@ fn cellc_explain_collections_reports_actual_stack_storage_without_building_artif
     let temp=tempfile::tempdir().unwrap();
     let root=temp.path();
     std::fs::create_dir(root.join("src")).unwrap();
-    std::fs::write(root.join("Cell.toml"),"[package]\nname=\"storage\"\nversion=\"0.1.0\"\nedition=\"2027\"\ncellscript_version=\">=0.40.0-alpha.1\"\n").unwrap();
+    std::fs::write(root.join("Cell.toml"),"[package]\nname=\"storage\"\nversion=\"0.1.0\"\nedition=\"2027\"\ncellscript_version=\">=0.40.0-beta.1\"\n").unwrap();
     std::fs::write(root.join("src/main.cell"),include_str!("../syntax_combo/authoring/collection-stack-capacity.cell")).unwrap();
     let output=cellc_command().current_dir(root).args(["explain","collections","--json"]).output().unwrap();
     assert!(output.status.success(),"{}",String::from_utf8_lossy(&output.stderr));
@@ -442,7 +442,7 @@ fn cellc_explain_collections_resolves_unused_imported_records_and_shared_shortfa
     std::fs::create_dir(root.join("src")).unwrap();
     std::fs::write(
         root.join("Cell.toml"),
-        "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nname = \"budgets\"\nversion = \"0.1.0\"\nedition = \"2027\"\n",
+        "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nname = \"budgets\"\nversion = \"0.1.0\"\nedition = \"2027\"\n",
     )
     .unwrap();
     std::fs::write(root.join("src/values.cell"), "module values;\npub struct Pair<T: fixed_value> { left: T, right: T, }").unwrap();
@@ -495,7 +495,7 @@ fn cellc_explain_generics_reports_checked_vec_instantiations() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"

@@ -169,7 +169,7 @@ mod tests {
         let genesis = format!("0x{}", "11".repeat(32));
         std::fs::write(
             package.join("Cell.toml"),
-            format!("[package]\nname = \"fixture\"\nversion = \"1.0.0\"\nedition = \"2027\"\ncellscript_version = \">=0.40.0-alpha.1\"\n[environments.dev]\nchain_id = \"test-chain\"\ngenesis_hash = \"{genesis}\"\n"),
+            format!("[package]\nname = \"fixture\"\nversion = \"1.0.0\"\nedition = \"2027\"\ncellscript_version = \">=0.40.0-beta.1\"\n[environments.dev]\nchain_id = \"test-chain\"\ngenesis_hash = \"{genesis}\"\n"),
         )
         .unwrap();
         let source_path = package.join("src/main.cell");

@@ -279,7 +279,7 @@ fn compile_fixture(source: &str) -> (tempfile::TempDir, FrozenCompiledModule, Fr
     fs::write(
         root.join("Cell.toml"),
         format!(
-            "[package]\nname = \"migration_command_fixture\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\n\
+            "[package]\nname = \"migration_command_fixture\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\n\
              [dependencies]\nfinance_concentrated_position_migration = {{ path = \"../command\" }}\n\
              [environments.dev]\nchain_id = \"migration-command-test\"\ngenesis_hash = \"0x{}\"\n\
              [build]\ntarget = \"riscv64-elf\"\ntarget_profile = \"ckb\"\n",

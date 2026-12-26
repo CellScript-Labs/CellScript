@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::Command;
 
 const MANIFEST: &str =
-    "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"demo\"\nversion = \"0.1.0\"\n";
+    "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"demo\"\nversion = \"0.1.0\"\n";
 const SOURCE: &str = "module demo::main;\n\npub action ping() -> u64 {\n    1\n}\n";
 
 fn utf8(path: &Path) -> Utf8PathBuf {

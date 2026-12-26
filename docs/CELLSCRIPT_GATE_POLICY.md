@@ -110,6 +110,14 @@ and be preserved on the successor. This evidence covers the field bound only.
 Exact multiplication, payment to a recipient and balances across Cells need
 independent checks.
 
+## 0.40.0-beta.1 prerelease publication — 2026-12-26
+
+The maintainer authorized a manual GitHub prerelease for this beta after
+local validation, with the full gate result and pending evidence disclosed.
+The [beta notes](releases/CELLSCRIPT_0_40_BETA_1_RELEASE_NOTES.md) list the
+open items. This decision leaves the acceptance ledger, gate checks and
+stable release criteria unchanged and applies only to this tag.
+
 ## 0.40.0-alpha.1 preview publication — 2026-12-20
 
 The maintainer authorized this preview after local tests, the website build

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.40.0-beta.1 - 2026-12-26
+
+Update the compiler and editor together. The new source contract is
+`authoring-v18` on Edition 2027. Rebuild artifacts and review the new locks.
+
+- BIP340 calls now require a constant verifier data hash. The compiler checks
+  the chosen dependency before invoking it.
+- Resource conversions must use the input on every successful path. Order
+  and MetaPoint pairs reject duplicate claims even in sparse transactions.
+- The backend preserves signed loads and wide values across calls. The
+  independent checker enforces stricter artifact and control-flow checks.
+- Package hashes include field lengths. Diagnostic compilations bypass
+  persistent caches. Bounded output builders must supply the deployed Script
+  and the resolved input types.
+
+Use test assets. The [migration and validation notes](docs/releases/CELLSCRIPT_0_40_BETA_1_RELEASE_NOTES.md)
+list the pending acceptance items for this prerelease.
+
 ## 0.40.0-alpha.1 - 2026-12-20
 
 You can now connect several actions in one transaction and check who receives

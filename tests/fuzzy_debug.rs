@@ -368,7 +368,7 @@ fn fuzzy_unicode_hex_inputs_are_controlled_errors() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "fuzzy_cli_hex"
 version = "0.1.0"

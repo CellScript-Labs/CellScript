@@ -104,7 +104,7 @@ fn cellscript_mcp_check_tool_preserves_structured_boundaries() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "mcp-demo"
 version = "0.1.0"
@@ -257,7 +257,7 @@ fn mcp_demo_package(root: &std::path::Path) {
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(
         root.join("Cell.toml"),
-        "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"mcp-demo\"\nversion = \"0.1.0\"\n",
+        "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"mcp-demo\"\nversion = \"0.1.0\"\n",
     )
     .unwrap();
     std::fs::write(
@@ -303,7 +303,7 @@ fn mcp_named_package(root: &std::path::Path, name: &str) {
         root.join("Cell.toml"),
         format!(
             r#"[package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "{name}"
 version = "0.1.0"
@@ -330,7 +330,7 @@ pub action ping() -> u64 {{
 fn package_with_dependency(name: &str, alias: &str, path: &str) -> String {
     format!(
         r#"[package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "{name}"
 version = "0.1.0"
@@ -556,7 +556,7 @@ fn cellc_refuses_packages_outside_its_source_root() {
     std::fs::write(
         root.join("lib/Cell.toml"),
         r#"[package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "lib"
 version = "0.1.0"

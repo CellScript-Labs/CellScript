@@ -23,13 +23,13 @@ fn bundled_package_graph_exercises_alias_features_test_scope_and_ckb_environment
     let lock_text = String::from_utf8(lock_before.clone()).unwrap();
     for needle in [
         "schema = \"cellscript-lock-v0.30-single-package-coordinate-v1\"",
-        "compiler_requirement = \">=0.40.0-alpha.1\"",
+        "compiler_requirement = \">=0.40.0-beta.1\"",
         "[environments.mainnet.dependencies]",
         "[environments.mainnet.dev_dependencies]",
         "[environments.testnet.dependencies]",
         "[environments.testnet.dev_dependencies]",
-        "network_contracts@1.0.0|path:deps/contracts-mainnet|compiler=3e3d302e34302e302d616c7068612e31|env=environment-independent:root=6d61696e6e6574",
-        "network_contracts@2.0.0|path:deps/contracts-testnet|compiler=3e3d302e34302e302d616c7068612e31|env=environment-independent:root=746573746e6574",
+        "network_contracts@1.0.0|path:deps/contracts-mainnet|compiler=3e3d302e34302e302d626574612e31|env=environment-independent:root=6d61696e6e6574",
+        "network_contracts@2.0.0|path:deps/contracts-testnet|compiler=3e3d302e34302e302d626574612e31|env=environment-independent:root=746573746e6574",
         "chain=636b622d6d61696e6e6574:genesis=0x1111111111111111111111111111111111111111111111111111111111111111",
         "chain=636b622d746573746e6574:genesis=0x2222222222222222222222222222222222222222222222222222222222222222",
     ] {
@@ -77,7 +77,7 @@ members = ["pkg_a", "pkg_b"]
     std::fs::write(
         pkg_a.join("Cell.toml"),
         r#"[package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "pkg_a"
 version = "0.1.0"
@@ -102,7 +102,7 @@ pub action hello() -> u64 {
     std::fs::write(
         pkg_b.join("Cell.toml"),
         r#"[package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "pkg_b"
 version = "0.1.0"
@@ -153,7 +153,7 @@ members = ["alpha", "beta"]
     std::fs::write(
         alpha.join("Cell.toml"),
         r#"[package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "alpha"
 version = "0.1.0"
@@ -174,7 +174,7 @@ pub action run() -> u64 {  let x: u64 = 1; return x; }
     std::fs::write(
         beta.join("Cell.toml"),
         r#"[package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "beta"
 version = "0.1.0"
@@ -222,7 +222,7 @@ members = ["lib_a"]
     std::fs::write(
         lib_a.join("Cell.toml"),
         r#"[package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "lib_a"
 version = "0.1.0"
@@ -292,7 +292,7 @@ members = ["shared_types", "app"]
     std::fs::write(
         shared.join("Cell.toml"),
         r#"[package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "shared_types"
 version = "0.1.0"
@@ -318,7 +318,7 @@ pub resource Token has store, replace, relock, consume, burn {
     std::fs::write(
         app.join("Cell.toml"),
         r#"[package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "app"
 version = "0.1.0"
@@ -619,7 +619,7 @@ fn cellc_update_plan_includes_package_workspace_root_and_members() {
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(
         root.join("Cell.toml"),
-        "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"root_package\"\nversion = \"1.0.0\"\n\n[workspace]\nmembers = [\"member\"]\n",
+        "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"root_package\"\nversion = \"1.0.0\"\n\n[workspace]\nmembers = [\"member\"]\n",
     )
     .unwrap();
     std::fs::write(root.join("src/main.cell"), "module root_package;\n\npub action run() -> u64 {\n    \n        1\n}\n")

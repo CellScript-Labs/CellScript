@@ -12,7 +12,7 @@ fn nested_call_aliases_require_independent_nominal_bindings_and_exact_bounds() {
         std::fs::create_dir_all(package.join("src")).unwrap();
         let dependencies =
             if owner == "consumer" { "[dependencies]\nleft = { path = \"../left\" }\nright = { path = \"../right\" }\n" } else { "" };
-        std::fs::write(package.join("Cell.toml"), format!("[package]\nname = \"{owner}\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\n{dependencies}")).unwrap();
+        std::fs::write(package.join("Cell.toml"), format!("[package]\nname = \"{owner}\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\n{dependencies}")).unwrap();
         let source = if owner == "consumer" {
             "module consumer;\nuse left::Entry as First;\nuse left::Entry as Alias;\nuse right::Entry as Other;\npub fn inspect(value: NestedRecordView<Alias, 8>) -> u64 { return value.key; }\npub action verify(witness values: NestedValues<First, 2, 8, 128>) -> u64 {  require inspect(values[0]) == 42; return 0; }".into()
         } else {

@@ -3,7 +3,7 @@
 </p>
 
 [![Development: 0.40](https://img.shields.io/badge/development-0.40-5865f2.svg)](BRANCHES.md)
-[![Prerelease: v0.40.0-alpha.1](https://img.shields.io/badge/prerelease-v0.40.0--alpha.1-d99b27.svg)](https://github.com/CellScript-Labs/CellScript/releases/tag/v0.40.0-alpha.1)
+[![Prerelease: v0.40.0-beta.1](https://img.shields.io/badge/prerelease-v0.40.0--beta.1-d99b27.svg)](https://github.com/CellScript-Labs/CellScript/releases/tag/v0.40.0-beta.1)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE-MIT)
 [![Rust 1.97.1](https://img.shields.io/badge/rust-1.97.1-orange.svg)](rust-toolchain.toml)
 
@@ -22,7 +22,7 @@ contracts to concrete transaction bytes, signing and execution evidence.
 
 ## Current status
 
-**[Try 0.40 Alpha 1](docs/releases/CELLSCRIPT_0_40_ALPHA_1_RELEASE_NOTES.md)**
+**[Try 0.40 Beta 1](docs/releases/CELLSCRIPT_0_40_BETA_1_RELEASE_NOTES.md)**
 with a [token transfer](https://cellscript.dev/playground/?example=token) or
 [follow a payment through two channels](https://cellscript.dev/fiber/).
 Use test assets while this version is in preview.
@@ -79,13 +79,13 @@ measurements that describe the delivered work.
 | Identity | Current value | Meaning |
 | --- | --- | --- |
 | Development branch | `0.40`, formerly `0.36` | Ongoing development |
-| Native workspace version | `0.40.0-alpha.1` | The version in the current Cargo manifests |
+| Native workspace version | `0.40.0-beta.1` | The version in the current Cargo manifests |
 | Source edition | `2027` | The sole current source contract across native and browser analysis |
-| Prerelease | [`v0.40.0-alpha.1`](https://github.com/CellScript-Labs/CellScript/releases/tag/v0.40.0-alpha.1) | First 0.40 preview |
+| Prerelease | [`v0.40.0-beta.1`](https://github.com/CellScript-Labs/CellScript/releases/tag/v0.40.0-beta.1) | First 0.40 beta |
 | Latest stable-tagged release | [`v0.33.0`](https://github.com/CellScript-Labs/CellScript/releases/tag/v0.33.0) | A separately versioned release with its own source and evidence |
 | Rust toolchain | `1.97.1` | Pinned by [rust-toolchain.toml](rust-toolchain.toml) |
 
-The language and public APIs remain evolving alpha contracts. The
+The language and public APIs remain evolving prerelease contracts. The
 [source contract](docs/CELLSCRIPT_SOURCE_CONTRACT.md),
 [branch context](BRANCHES.md) and [changelog](CHANGELOG.md) distinguish current
 development, published artifacts and historical evidence. Browser, editor and
@@ -130,7 +130,7 @@ parent directory where the two repositories can be siblings. An existing
 `../ckb-sdk-rust` checkout must match the documented `v5.1.0` pin.
 
 ~~~bash
-git clone --branch v0.40.0-alpha.1 --single-branch https://github.com/CellScript-Labs/CellScript.git
+git clone --branch v0.40.0-beta.1 --single-branch https://github.com/CellScript-Labs/CellScript.git
 git clone --branch v5.1.0 --depth 1 https://github.com/nervosnetwork/ckb-sdk-rust.git
 cd CellScript
 
@@ -189,7 +189,7 @@ Use `cellc --help` and `cellc <command> --help` for command-specific arguments.
 
 ### Use a published binary
 
-Download the compiler and standalone checker from the [0.40 Alpha 1 release](https://github.com/CellScript-Labs/CellScript/releases/tag/v0.40.0-alpha.1).
+Download the compiler and standalone checker from the [0.40 Beta 1 release](https://github.com/CellScript-Labs/CellScript/releases/tag/v0.40.0-beta.1).
 Verify the archive against the attached `SHA256SUMS` before unpacking it.
 For the stable version, use the [0.33.0 release](https://github.com/CellScript-Labs/CellScript/releases/tag/v0.33.0)
 with its own source and instructions.
@@ -417,7 +417,7 @@ A package version and its compiler requirement are separate:
 name = "my_contract"
 version = "0.1.0"
 edition = "2027"
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 entry = "src/main.cell"
 source_roots = ["src"]
 
@@ -427,7 +427,7 @@ target_profile = "ckb"
 ~~~
 
 Prerelease matching follows the documented SemVer rules. A broad stable-only
-range such as `>=0.31.0` does not automatically admit an alpha compiler.
+range such as `>=0.31.0` does not automatically admit a prerelease compiler.
 Edition, compiler release, lock schema, artifact/checker versions, target
 profile and exact reproducible build identity remain independent.
 

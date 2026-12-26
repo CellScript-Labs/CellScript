@@ -401,7 +401,7 @@ pub fn checked_value(value: u64) -> u64 { checked(value);
         std::fs::write(
             directory.path().join("Cell.toml"),
             format!(
-                "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nname = \"verifier_failure\"\nversion = \"0.1.0\"\nedition = \"{}\"\n",
+                "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nname = \"verifier_failure\"\nversion = \"0.1.0\"\nedition = \"{}\"\n",
                 edition.as_str()
             ),
         )

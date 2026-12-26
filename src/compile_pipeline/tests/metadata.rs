@@ -397,7 +397,7 @@ pub action mint(witness amount: u64) -> Receipt {
             root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "type_hash_deploy_manifest"
 version = "1.0.0"

@@ -917,7 +917,7 @@ fn qualified_and_aliased_generic_constructors_reach_checked_package_elf() {
     let package = tempfile::tempdir().unwrap();
     let directory = package.path();
     std::fs::create_dir(directory.join("src")).unwrap();
-    std::fs::write(directory.join("Cell.toml"), "[package]\nname = \"constructor_aliases\"\nversion = \"0.1.0\"\nedition = \"2027\"\ncellscript_version = \">=0.40.0-alpha.1\"\nentry = \"src/main.cell\"\n").unwrap();
+    std::fs::write(directory.join("Cell.toml"), "[package]\nname = \"constructor_aliases\"\nversion = \"0.1.0\"\nedition = \"2027\"\ncellscript_version = \">=0.40.0-beta.1\"\nentry = \"src/main.cell\"\n").unwrap();
     let library = "module shapes; pub struct lower_pair<T: fixed_value> { left: T, right: T, } pub fn identity<T: fixed_value>(value: T) -> T { value }";
     let source = "module constructors; use shapes::{lower_pair as Alias, identity as ident}; pub action main() -> u64 { let a = new Alias<u64> { left: 7, right: 8, }; let b = new shapes::lower_pair<u64> { left: 7, right: 9, }; require shapes::identity::<u64>(a.left) == ident::<u64>(b.left); return 0; }";
     for (main, shapes) in [(source.to_owned(), library.to_owned()), (formatted(source), formatted(library))] {

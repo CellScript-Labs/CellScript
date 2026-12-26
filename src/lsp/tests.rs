@@ -230,7 +230,7 @@ fn collection_storage_hover_refreshes_imported_generic_widths_from_unsaved_depen
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(
         root.join("Cell.toml"),
-        "[package]\nname=\"storage\"\nversion=\"0.1.0\"\nedition=\"2027\"\ncellscript_version=\">=0.40.0-alpha.1\"\n",
+        "[package]\nname=\"storage\"\nversion=\"0.1.0\"\nedition=\"2027\"\ncellscript_version=\">=0.40.0-beta.1\"\n",
     )
     .unwrap();
     let schema = "module schema; pub struct Pair<T: fixed_value> {left:T,right:T,}";
@@ -1426,7 +1426,7 @@ fn lock_and_type_package_diagnostics_validate_the_selected_action_and_unsaved_ch
 name = "shared"
 version = "0.1.0"
 edition = "2027"
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 entry = "src/main.cell"
 [[artifacts]]
 name = "shared"
@@ -1464,7 +1464,7 @@ fn lifecycle_role_hover_uses_the_selected_artifact_policy_projection() {
 name = "policies"
 version = "0.1.0"
 edition = "2027"
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 entry = "src/main.cell"
 [[artifacts]]
 name = "fixed"
@@ -1888,7 +1888,7 @@ fn test_manifest_edition_selects_the_preview_frontend() {
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(
             root.join("Cell.toml"),
-            "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"preview\"\nversion = \"0.1.0\"\nentry = \"src/main.cell\"\n",
+            "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"preview\"\nversion = \"0.1.0\"\nentry = \"src/main.cell\"\n",
         )
         .unwrap();
     let source = "module preview;\npub action main(witness value: u64) -> u64 { return value; }\n";
@@ -2031,7 +2031,7 @@ fn test_workspace_goto_definition_across_modules() {
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(
             root.join("Cell.toml"),
-            "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/main.cell\"\n",
+            "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/main.cell\"\n",
         )
         .unwrap();
     std::fs::write(root.join("src/types.cell"), "module demo::types;\n\npub resource Token {\n    amount: u64,\n}\n").unwrap();
@@ -2057,7 +2057,7 @@ fn test_workspace_references_across_modules() {
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(
             root.join("Cell.toml"),
-            "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/main.cell\"\n",
+            "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/main.cell\"\n",
         )
         .unwrap();
     let types_source = "module demo::types;\n\npub resource Token {\n    amount: u64,\n}\n";
@@ -2084,7 +2084,7 @@ fn test_workspace_rename_groups_edits_by_file() {
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(
             root.join("Cell.toml"),
-            "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/main.cell\"\n",
+            "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/main.cell\"\n",
         )
         .unwrap();
     let types_source = "module demo::types;\n\npub resource Token {\n    amount: u64,\n}\n";

@@ -6,23 +6,23 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "nft"
 version = "0.1.0"
-source_hash = "5ddfdcb5a9a875cba886fcfb7ed907b2bec5b2309b122739883355236eab7dab"
-compiler_requirement = ">=0.40.0-alpha.1"
-resolver_compiler_version = "0.40.0-alpha.1"
+source_hash = "3de18a14f9ee8bdac26aa1e2b689f6fd3749fc7d88d9da6565e615edfaeac90a"
+compiler_requirement = ">=0.40.0-beta.1"
+resolver_compiler_version = "0.40.0-beta.1"
 
 [root]
-manifest_digest = "sha256:ed3235244a62a8885c08f96f1a00a28d2f11ddd5807625fdb5e6d5390a02ceeb"
+manifest_digest = "sha256:c774a8fd55736c956051993c2ffbdabed4c27af479b6f5b6998a45f349950573"
 
 [root.dependencies]
-token = "token@0.1.0|path:../token|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default"
+token = "token@0.1.0|path:../token|compiler=3e3d302e34302e302d626574612e31|env=default|features=default"
 
-[dependencies."token@0.1.0|path:../token|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default"]
+[dependencies."token@0.1.0|path:../token|compiler=3e3d302e34302e302d626574612e31|env=default|features=default"]
 name = "token"
 version = "0.1.0"
-source_hash = "30fec4274f5e281b94810c11221ec9c66ec8116faae1ab5a1efef83c04022388"
-manifest_digest = "sha256:c54be0977fb582d6218757db967c6fadfe4c71e8d3d1c8c8672ac6cc680660a9"
-compiler_requirement = ">=0.40.0-alpha.1"
-resolver_compiler_version = "0.40.0-alpha.1"
+source_hash = "b40dfd270a5ab42fd451900625a6bd8c1af15474940692a2c33c5e232a7f5128"
+manifest_digest = "sha256:459af813d0cc5c529c4844f3ed6b2fc0dda84006689b1d5f0aac48903700ad2b"
+compiler_requirement = ">=0.40.0-beta.1"
+resolver_compiler_version = "0.40.0-beta.1"
 
-[dependencies."token@0.1.0|path:../token|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default".source.Path]
+[dependencies."token@0.1.0|path:../token|compiler=3e3d302e34302e302d626574612e31|env=default|features=default".source.Path]
 path = "../token"

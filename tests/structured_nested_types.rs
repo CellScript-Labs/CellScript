@@ -122,7 +122,7 @@ fn nested_record_aliases_bind_the_declaring_owner_across_calls() {
             } else {
                 ""
             };
-            std::fs::write(package.join("Cell.toml"),format!("[package]\nname = \"{owner}\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"{edition}\"\n{dependencies}")).unwrap();
+            std::fs::write(package.join("Cell.toml"),format!("[package]\nname = \"{owner}\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"{edition}\"\n{dependencies}")).unwrap();
             if owner != "consumer" {
                 std::fs::write(
                     package.join("src/main.cell"),

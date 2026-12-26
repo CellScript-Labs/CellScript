@@ -115,7 +115,7 @@ fn amount(program: &Program, value: u128) -> Vec<u8> {
 fn capacity_trap(programs: &Programs) -> Program {
     let root = programs._directory.path().join("capacity-trap");
     std::fs::create_dir_all(root.join("src")).unwrap();
-    std::fs::write(root.join("Cell.toml"),"[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"finance_capacity_trap\"\nversion = \"0.1.0\"\nentry = \"src/main.cell\"\n\n[build]\ntarget = \"riscv64-elf\"\ntarget_profile = \"ckb\"\n").unwrap();
+    std::fs::write(root.join("Cell.toml"),"[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"finance_capacity_trap\"\nversion = \"0.1.0\"\nentry = \"src/main.cell\"\n\n[build]\ntarget = \"riscv64-elf\"\ntarget_profile = \"ckb\"\n").unwrap();
     std::fs::write(root.join("src/main.cell"), include_str!("fixtures/finance_capacity_trap.cell")).unwrap();
     Program::compile(&root, "capacity-trap", true)
 }

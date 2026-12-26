@@ -199,7 +199,7 @@ fn cellc_check_production_distinguishes_fixed_and_dynamic_helper_outputs() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"

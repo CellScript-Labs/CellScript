@@ -196,7 +196,7 @@ fn cellc_constraints_subcommand_surfaces_ckb_deployment_manifest() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -763,7 +763,7 @@ pub resource Token has store, replace, relock, consume, burn {
         app_root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "app"
 version = "0.1.0"
@@ -844,7 +844,7 @@ fn cellc_check_all_targets_checks_asm_and_elf_without_writing_artifacts() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -906,7 +906,7 @@ fn cellc_build_accepts_pure_ckb_target_profile_without_vm_abi_trailer() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -979,7 +979,7 @@ fn cellc_build_uses_manifest_policy_before_writing_artifacts() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -1036,7 +1036,7 @@ fn cellc_schema_ack_creates_and_verifies_a_focused_receipt() {
             root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 name = "schema-ack-demo"
 version = "0.1.0"
 edition = "2027"
@@ -1151,7 +1151,7 @@ fn cellc_check_denies_metadata_only_declared_invariant() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -1201,7 +1201,7 @@ fn cellc_check_production_rejects_unlowered_u64_conservation() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -1252,7 +1252,7 @@ fn cellc_metadata_subcommand_emits_lowering_runtime_json() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -1311,7 +1311,7 @@ fn cellc_metadata_reports_multiple_compile_diagnostics() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -1348,7 +1348,7 @@ fn cellc_expand_reports_native_pool_and_metadata_only_audit() {
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(root.join("Cell.toml"), r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "native-pool-preview"
 version = "0.1.0"
@@ -1446,7 +1446,7 @@ fn cellc_atomic_swap_full_lifecycle_build_check_audit_receipt() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -1554,7 +1554,7 @@ fn cellc_multi_phase_dao_flow_lifecycle_build_check_audit_receipt() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -1702,7 +1702,7 @@ fn cellc_entry_witness_subcommand_emits_parameterized_witness_json() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -1881,7 +1881,7 @@ fn cellc_abi_subcommand_explains_entry_witness_layout() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -1937,7 +1937,7 @@ fn cellc_entry_witness_subcommand_encodes_schema_backed_params() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -1991,7 +1991,7 @@ fn cellc_entry_witness_subcommand_rejects_wrong_width_fixed_bytes() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -2078,7 +2078,7 @@ fn cellc_build_writes_lockfile_deployment_ref_from_deployed_toml() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -2128,7 +2128,7 @@ pub action mint(witness amount: u64) -> Token {
 schema = "cellscript-deployed-v2"
 
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -2211,7 +2211,7 @@ fn cellc_build_omits_lockfile_deployment_when_artifact_hash_mismatches() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -2247,7 +2247,7 @@ pub action mint(witness amount: u64) -> Token {
 schema = "cellscript-deployed-v2"
 
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"

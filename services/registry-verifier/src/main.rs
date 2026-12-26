@@ -576,7 +576,7 @@ action main() {
 edition = "2027"
 name = "demo"
 version = "1.2.3"
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 namespace = "cellscript"
 entry = "src/main.cell"
 "#,

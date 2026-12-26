@@ -33,7 +33,7 @@ fn diagnostic_snapshots_use_unsaved_dependency_sources_before_resolution() {
     std::fs::create_dir(&src).unwrap();
     std::fs::write(
         root.path().join("Cell.toml"),
-        "[package]\nname = \"overlay\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\n",
+        "[package]\nname = \"overlay\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\n",
     )
     .unwrap();
     let entry = src.join("main.cell");
@@ -193,7 +193,7 @@ fn measure(modules: usize, uses: usize, imported: bool) {
     std::fs::create_dir(&src).unwrap();
     std::fs::write(
         root.path().join("Cell.toml"),
-        "[package]\nname = \"role_latency\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\n",
+        "[package]\nname = \"role_latency\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\n",
     )
     .unwrap();
     std::fs::write(src.join("schema.cell"), "module schema;\npub struct Entry { revision: u64, payload: Vec<u8>, }\n").unwrap();

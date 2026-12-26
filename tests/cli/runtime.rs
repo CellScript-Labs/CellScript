@@ -18,7 +18,7 @@ fn cellc_run_simulate_json_reports_steps_and_null_cycles() {
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(
         root.join("Cell.toml"),
-        "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"demo\"\nversion = \"0.1.0\"\n",
+        "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"demo\"\nversion = \"0.1.0\"\n",
     )
     .unwrap();
     std::fs::write(root.join("src/main.cell"), "module demo::main;\npub action main() -> u64 {\n    \n        0\n}\n").unwrap();
@@ -49,7 +49,7 @@ fn cellc_run_subcommand_executes_pure_elf_package() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -95,7 +95,7 @@ fn cellc_run_subcommand_rejects_parameterized_schema_elf() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -138,7 +138,7 @@ fn cellc_run_subcommand_rejects_ckb_runtime_elf() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -180,7 +180,7 @@ fn backend_outcome(source: &str, simulate: bool) -> Result<(), u64> {
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(
         root.join("Cell.toml"),
-        "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"demo\"\nversion = \"0.1.0\"\n",
+        "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"demo\"\nversion = \"0.1.0\"\n",
     )
     .unwrap();
     std::fs::write(root.join("src").join("main.cell"), source).unwrap();

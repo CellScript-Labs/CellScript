@@ -140,7 +140,7 @@ fn package_manifest_requires_a_known_explicit_edition() {
     let missing = toml::from_str::<PackageManifest>(
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 name = "demo"
 version = "0.1.0"
 "#,
@@ -151,7 +151,7 @@ version = "0.1.0"
     let unsupported = toml::from_str::<PackageManifest>(
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "unsupported"
 name = "demo"
 version = "0.1.0"
@@ -164,7 +164,7 @@ version = "0.1.0"
     let preview = toml::from_str::<PackageManifest>(
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -248,7 +248,7 @@ fn transitive_path_package_rejects_incompatible_compiler_before_source_loading()
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "app"
 version = "1.0.0"
@@ -262,7 +262,7 @@ path = "deps/middle"
         root.join("deps/middle/Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "middle"
 version = "1.0.0"
@@ -323,7 +323,7 @@ cellscript_version = ">=999.0.0"
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "app"
 version = "1.0.0"
@@ -360,7 +360,7 @@ fn aliases_reuse_one_package_coordinate_but_distinct_paths_fail_closed() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "app"
 version = "1.0.0"
@@ -409,7 +409,7 @@ fn locked_resolution_rejects_duplicate_coordinate_nodes_and_discards_the_partial
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "app"
 version = "1.0.0"
@@ -433,7 +433,7 @@ path = "deps/second"
         namespace: None,
         source_hash: Some(registry::compute_source_hash(root).unwrap()),
         compiler_source_hash: None,
-        compiler_requirement: ">=0.40.0-alpha.1".to_string(),
+        compiler_requirement: ">=0.40.0-beta.1".to_string(),
         resolver_compiler_version: crate::VERSION.to_string(),
     };
     lockfile.root.manifest_digest = compute_manifest_digest(root).unwrap();
@@ -450,7 +450,7 @@ path = "deps/second"
             namespace: Some("cellscript".to_string()),
             source_hash: Some(registry::compute_source_hash(&package_root).unwrap()),
             manifest_digest: manifest_digest(&manifest),
-            compiler_requirement: ">=0.40.0-alpha.1".to_string(),
+            compiler_requirement: ">=0.40.0-beta.1".to_string(),
         };
         let node_id = package_node_id(&package, &ResolutionOptions::default(), None);
         lockfile.root.dependencies.insert(alias.to_string(), node_id.clone());
@@ -497,7 +497,7 @@ fn package_coordinates_keep_namespaces_distinct() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "app"
 version = "1.0.0"
@@ -606,7 +606,7 @@ fn feature_variants_for_one_coordinate_fail_before_source_loading() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "app"
 version = "1.0.0"
@@ -638,7 +638,7 @@ fn lockfile_binds_root_and_transitive_compiler_requirements() {
     let dependency_manifest = root.join("deps/math/Cell.toml");
     let dependency_source = std::fs::read_to_string(&dependency_manifest)
         .unwrap()
-        .replace("cellscript_version = \">=0.40.0-alpha.1\"", "cellscript_version = \">=0.16, >=0.40.0-alpha.1\"");
+        .replace("cellscript_version = \">=0.40.0-beta.1\"", "cellscript_version = \">=0.16, >=0.40.0-beta.1\"");
     std::fs::write(&dependency_manifest, dependency_source).unwrap();
     std::fs::write(
         root.join("Cell.toml"),
@@ -647,7 +647,7 @@ fn lockfile_binds_root_and_transitive_compiler_requirements() {
 edition = "2027"
 name = "app"
 version = "1.0.0"
-cellscript_version = ">=0.20, >=0.40.0-alpha.1"
+cellscript_version = ">=0.20, >=0.40.0-beta.1"
 
 [dependencies.math]
 path = "deps/math"
@@ -658,19 +658,19 @@ version = "1.2.3"
 
     write_test_lock(root, &ResolutionOptions::default());
     let mut lockfile = Lockfile::read_from_root(root).unwrap().unwrap();
-    assert_eq!(lockfile.package.compiler_requirement, ">=0.20, >=0.40.0-alpha.1");
+    assert_eq!(lockfile.package.compiler_requirement, ">=0.20, >=0.40.0-beta.1");
     assert_eq!(lockfile.package.resolver_compiler_version, crate::VERSION);
     let node = lockfile.root.dependencies.get("math").unwrap().clone();
     assert!(node.contains("compiler=3e3d302e3136"), "{node}");
     let dependency = lockfile.dependencies.get(&node).unwrap();
-    assert_eq!(dependency.compiler_requirement, ">=0.16, >=0.40.0-alpha.1");
+    assert_eq!(dependency.compiler_requirement, ">=0.16, >=0.40.0-beta.1");
     assert_eq!(dependency.resolver_compiler_version, crate::VERSION);
 
     lockfile.dependencies.get_mut(&node).unwrap().compiler_requirement = "*".to_string();
     lockfile.write_to_root(root).unwrap();
     let error = PackageManager::new(root).resolve_locked_dependencies(&ResolutionOptions::default()).unwrap_err();
     assert!(
-        error.message.contains("compiler requirement '*' does not match Cell.toml '>=0.16, >=0.40.0-alpha.1'"),
+        error.message.contains("compiler requirement '*' does not match Cell.toml '>=0.16, >=0.40.0-beta.1'"),
         "{}",
         error.message
     );
@@ -685,7 +685,7 @@ fn locked_resolution_revalidates_active_compiler_without_selecting_a_replacement
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "app"
 version = "1.0.0"
@@ -701,7 +701,7 @@ version = "1.2.3"
     let dependency_manifest = root.join("deps/math/Cell.toml");
     let future_manifest = std::fs::read_to_string(&dependency_manifest)
         .unwrap()
-        .replace("cellscript_version = \">=0.40.0-alpha.1\"", "cellscript_version = \">=999.0.0\"");
+        .replace("cellscript_version = \">=0.40.0-beta.1\"", "cellscript_version = \">=999.0.0\"");
     std::fs::write(&dependency_manifest, future_manifest).unwrap();
     std::fs::write(root.join("deps/math/src/lib.cell"), "this source must not be parsed").unwrap();
 
@@ -801,7 +801,7 @@ fn package_manager_resolves_local_path_dependencies() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "app"
 version = "0.1.0"
@@ -816,7 +816,7 @@ path = "deps/math"
         root.join("deps/math/Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "math"
 version = "0.1.0"
@@ -878,7 +878,7 @@ fn package_manager_allows_path_dependency_without_version() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "app"
 version = "0.1.0"
@@ -892,7 +892,7 @@ path = "deps/math"
         root.join("deps/math/Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "math"
 version = "0.2.0"
@@ -918,7 +918,7 @@ fn package_manager_resolves_transitive_local_path_dependencies() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "app"
 version = "0.1.0"
@@ -933,7 +933,7 @@ path = "deps/math"
         root.join("deps/math/Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "math"
 version = "0.1.0"
@@ -948,7 +948,7 @@ path = "../util"
         root.join("deps/util/Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "util"
 version = "0.1.0"
@@ -975,7 +975,7 @@ fn package_manager_rejects_transitive_path_dependency_cycles() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "app"
 version = "0.1.0"
@@ -989,7 +989,7 @@ path = "deps/a"
         root.join("deps/a/Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "a"
 version = "0.1.0"
@@ -1003,7 +1003,7 @@ path = "../b"
         root.join("deps/b/Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "b"
 version = "0.1.0"
@@ -1046,7 +1046,7 @@ fn write_path_package(root: &Path, relative: &str, name: &str, version: &str) {
     std::fs::write(
         package.join("Cell.toml"),
         format!(
-            "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"{name}\"\nversion = \"{version}\"\n"
+            "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"{name}\"\nversion = \"{version}\"\n"
         ),
     )
     .unwrap();
@@ -1062,7 +1062,7 @@ fn locked_resolution_requires_explicit_lock_and_detects_source_drift() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "app"
 version = "0.1.0"
@@ -1129,7 +1129,7 @@ fn a_lock_from_before_hash_framing_names_its_migration() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "app"
 version = "0.1.0"
@@ -1206,7 +1206,7 @@ fn external_resolver_is_bounded_normalized_and_absent_from_locked_builds() {
         format!(
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "app"
 version = "0.1.0"
@@ -1259,7 +1259,7 @@ fn moving_git_branch_changes_only_after_explicit_repin() {
         format!(
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "app"
 version = "0.1.0"
@@ -1335,7 +1335,7 @@ fn git_package_rejects_incompatible_compiler_before_source_loading() {
     let manifest_path = dependency_repo.join("Cell.toml");
     let manifest = std::fs::read_to_string(&manifest_path)
         .unwrap()
-        .replace("cellscript_version = \">=0.40.0-alpha.1\"", "cellscript_version = \">=999.0.0\"");
+        .replace("cellscript_version = \">=0.40.0-beta.1\"", "cellscript_version = \">=999.0.0\"");
     std::fs::write(&manifest_path, manifest).unwrap();
     std::fs::write(dependency_repo.join("src/lib.cell"), "this source must not be parsed").unwrap();
     for arguments in [
@@ -1354,7 +1354,7 @@ fn git_package_rejects_incompatible_compiler_before_source_loading() {
         format!(
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "app"
 version = "1.0.0"
@@ -1389,7 +1389,7 @@ fn optional_features_and_dev_dependencies_select_locked_subgraphs() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "app"
 version = "0.1.0"
@@ -1444,7 +1444,7 @@ fn environment_overrides_bind_chain_identity_and_dependency_graph() {
         format!(
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "app"
 version = "0.1.0"
@@ -1514,7 +1514,7 @@ fn transitive_environment_selection_uses_chain_identity_across_local_names_and_a
     std::fs::write(
             root.join("deps/common/Cell.toml"),
             format!(
-                "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"common\"\nversion = \"1.0.0\"\n\n[environments.live]\nchain_id = \"ckb\"\ngenesis_hash = \"0x{genesis}\"\n"
+                "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"common\"\nversion = \"1.0.0\"\n\n[environments.live]\nchain_id = \"ckb\"\ngenesis_hash = \"0x{genesis}\"\n"
             ),
         )
         .unwrap();
@@ -1522,7 +1522,7 @@ fn transitive_environment_selection_uses_chain_identity_across_local_names_and_a
         std::fs::write(
                 root.join(relative).join("Cell.toml"),
                 format!(
-                    "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"{name}\"\nversion = \"1.0.0\"\n\n[dependencies.common]\npath = \"../common\"\n\n[environments.{local_environment}]\nchain_id = \"ckb\"\ngenesis_hash = \"0x{genesis}\"\n"
+                    "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"{name}\"\nversion = \"1.0.0\"\n\n[dependencies.common]\npath = \"../common\"\n\n[environments.{local_environment}]\nchain_id = \"ckb\"\ngenesis_hash = \"0x{genesis}\"\n"
                 ),
             )
             .unwrap();
@@ -1530,7 +1530,7 @@ fn transitive_environment_selection_uses_chain_identity_across_local_names_and_a
     std::fs::write(
             root.join("Cell.toml"),
             format!(
-                "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.left]\npath = \"deps/left\"\nuse_environment = \"production\"\n\n[dependencies.right]\npath = \"deps/right\"\n\n[environments.mainnet]\nchain_id = \"ckb\"\ngenesis_hash = \"0x{genesis}\"\n"
+                "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.left]\npath = \"deps/left\"\nuse_environment = \"production\"\n\n[dependencies.right]\npath = \"deps/right\"\n\n[environments.mainnet]\nchain_id = \"ckb\"\ngenesis_hash = \"0x{genesis}\"\n"
             ),
         )
         .unwrap();
@@ -1568,7 +1568,7 @@ fn transitive_environment_mismatch_and_ambiguity_fail_before_overrides_apply() {
     std::fs::write(
             root.join("deps/child/Cell.toml"),
             format!(
-                "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"child\"\nversion = \"1.0.0\"\n\n[dependencies.base]\npath = \"../base\"\n\n[environments.mainnet]\nchain_id = \"ckb\"\ngenesis_hash = \"0x{}\"\n\n[dependency_overrides.mainnet.base]\npath = \"../alternate\"\n",
+                "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"child\"\nversion = \"1.0.0\"\n\n[dependencies.base]\npath = \"../base\"\n\n[environments.mainnet]\nchain_id = \"ckb\"\ngenesis_hash = \"0x{}\"\n\n[dependency_overrides.mainnet.base]\npath = \"../alternate\"\n",
                 "22".repeat(32)
             ),
         )
@@ -1576,7 +1576,7 @@ fn transitive_environment_mismatch_and_ambiguity_fail_before_overrides_apply() {
     std::fs::write(
             root.join("Cell.toml"),
             format!(
-                "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.child]\npath = \"deps/child\"\n\n[environments.mainnet]\nchain_id = \"ckb\"\ngenesis_hash = \"0x{}\"\n",
+                "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.child]\npath = \"deps/child\"\n\n[environments.mainnet]\nchain_id = \"ckb\"\ngenesis_hash = \"0x{}\"\n",
                 "11".repeat(32)
             ),
         )
@@ -1588,7 +1588,7 @@ fn transitive_environment_mismatch_and_ambiguity_fail_before_overrides_apply() {
     std::fs::write(
             root.join("deps/child/Cell.toml"),
             format!(
-                "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"child\"\nversion = \"1.0.0\"\n\n[dependencies.base]\npath = \"../base\"\n\n[environments.mainnet]\nchain_id = \"ckb-fork\"\ngenesis_hash = \"0x{}\"\n\n[dependency_overrides.mainnet.base]\npath = \"../alternate\"\n",
+                "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"child\"\nversion = \"1.0.0\"\n\n[dependencies.base]\npath = \"../base\"\n\n[environments.mainnet]\nchain_id = \"ckb-fork\"\ngenesis_hash = \"0x{}\"\n\n[dependency_overrides.mainnet.base]\npath = \"../alternate\"\n",
                 "11".repeat(32)
             ),
         )
@@ -1599,7 +1599,7 @@ fn transitive_environment_mismatch_and_ambiguity_fail_before_overrides_apply() {
     std::fs::write(
             root.join("deps/child/Cell.toml"),
             format!(
-                "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"child\"\nversion = \"1.0.0\"\n\n[environments.one]\nchain_id = \"ckb\"\ngenesis_hash = \"0x{0}\"\n\n[environments.two]\nchain_id = \"ckb\"\ngenesis_hash = \"0x{0}\"\n",
+                "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"child\"\nversion = \"1.0.0\"\n\n[environments.one]\nchain_id = \"ckb\"\ngenesis_hash = \"0x{0}\"\n\n[environments.two]\nchain_id = \"ckb\"\ngenesis_hash = \"0x{0}\"\n",
                 "11".repeat(32)
             ),
         )
@@ -1618,7 +1618,7 @@ fn explicit_environment_independence_skips_foreign_overrides_but_preserves_the_r
     std::fs::write(
             root.join("deps/child/Cell.toml"),
             format!(
-                "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"child\"\nversion = \"1.0.0\"\n\n[dependencies.base]\npath = \"../base\"\n\n[environments.foreign]\nchain_id = \"ckb-fork\"\ngenesis_hash = \"0x{}\"\n\n[dependency_overrides.foreign.base]\npath = \"../alternate\"\n",
+                "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"child\"\nversion = \"1.0.0\"\n\n[dependencies.base]\npath = \"../base\"\n\n[environments.foreign]\nchain_id = \"ckb-fork\"\ngenesis_hash = \"0x{}\"\n\n[dependency_overrides.foreign.base]\npath = \"../alternate\"\n",
                 "22".repeat(32)
             ),
         )
@@ -1626,7 +1626,7 @@ fn explicit_environment_independence_skips_foreign_overrides_but_preserves_the_r
     std::fs::write(
             root.join("Cell.toml"),
             format!(
-                "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.child]\npath = \"deps/child\"\nenvironment_independent = true\n\n[environments.mainnet]\nchain_id = \"ckb\"\ngenesis_hash = \"0x{}\"\n",
+                "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.child]\npath = \"deps/child\"\nenvironment_independent = true\n\n[environments.mainnet]\nchain_id = \"ckb\"\ngenesis_hash = \"0x{}\"\n",
                 "11".repeat(32)
             ),
         )
@@ -1648,14 +1648,14 @@ fn locked_environment_mapping_rejects_a_rebound_dependency_manifest() {
     std::fs::write(
             root.join("deps/child/Cell.toml"),
             format!(
-                "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"child\"\nversion = \"1.0.0\"\n\n[environments.production]\nchain_id = \"ckb\"\ngenesis_hash = \"0x{genesis}\"\n"
+                "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"child\"\nversion = \"1.0.0\"\n\n[environments.production]\nchain_id = \"ckb\"\ngenesis_hash = \"0x{genesis}\"\n"
             ),
         )
         .unwrap();
     std::fs::write(
             root.join("Cell.toml"),
             format!(
-                "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.child]\npath = \"deps/child\"\n\n[environments.mainnet]\nchain_id = \"ckb\"\ngenesis_hash = \"0x{genesis}\"\n"
+                "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.child]\npath = \"deps/child\"\n\n[environments.mainnet]\nchain_id = \"ckb\"\ngenesis_hash = \"0x{genesis}\"\n"
             ),
         )
         .unwrap();
@@ -1666,7 +1666,7 @@ fn locked_environment_mapping_rejects_a_rebound_dependency_manifest() {
     std::fs::write(
             root.join("deps/child/Cell.toml"),
             format!(
-                "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"child\"\nversion = \"1.0.0\"\n\n[environments.renamed]\nchain_id = \"ckb\"\ngenesis_hash = \"0x{genesis}\"\n"
+                "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"child\"\nversion = \"1.0.0\"\n\n[environments.renamed]\nchain_id = \"ckb\"\ngenesis_hash = \"0x{genesis}\"\n"
             ),
         )
         .unwrap();
@@ -1701,7 +1701,7 @@ fn transitive_external_resolver_uses_validated_identity_without_inherited_name_l
     std::fs::write(
             owner.join("Cell.toml"),
             format!(
-                "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"owner\"\nversion = \"1.0.0\"\n\n[resolvers.local]\ncommand = \"{}\"\nsha256 = \"sha256:{digest}\"\n\n[dependencies.math]\nversion = \"^1.2.0\"\nresolver = \"local\"\n",
+                "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"owner\"\nversion = \"1.0.0\"\n\n[resolvers.local]\ncommand = \"{}\"\nsha256 = \"sha256:{digest}\"\n\n[dependencies.math]\nversion = \"^1.2.0\"\nresolver = \"local\"\n",
                 resolver_path.display()
             ),
         )
@@ -1737,7 +1737,7 @@ fn build_dependencies_fail_closed_until_isolated_execution_exists() {
     let manifest: PackageManifest = toml::from_str(
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "app"
 version = "0.1.0"
@@ -1758,7 +1758,7 @@ fn lockfile_consistency_reports_stale_and_mismatched_path_sources() {
     let manifest: PackageManifest = toml::from_str(
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "app"
 version = "0.1.0"
@@ -1807,7 +1807,7 @@ fn lockfile_consistency_allows_resolved_transitive_path_dependencies() {
     let manifest: PackageManifest = toml::from_str(
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "app"
 version = "0.1.0"
@@ -1912,7 +1912,7 @@ schema = "cellscript-lock-v0.24-graph-v1"
 resolver_model = "legacy"
 
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 
 [root]
@@ -1934,7 +1934,7 @@ fn package_manager_rejects_registry_dependencies_fail_closed() {
         temp.path().join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "app"
 version = "0.1.0"
@@ -1960,7 +1960,7 @@ fn package_manager_git_dependency_fails_for_invalid_url() {
         temp.path().join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "app"
 version = "0.1.0"
@@ -2058,7 +2058,7 @@ fn deployed_manifest_rejects_legacy_identity() {
 version = 1
 
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "token"
 version = "0.3.0"
@@ -2085,7 +2085,7 @@ version = 2
 schema = "cellscript-deployed-v2"
 
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "token"
 version = "0.3.0"
@@ -2257,7 +2257,7 @@ fn a_downloaded_package_selects_local_sources_only_inside_itself() {
     write_path_package(root, "bundle-repo/lib", "bundle_lib", "1.0.0");
     let bundle_manifest = |path: &str, dependency: &str| {
         format!(
-            "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"bundle\"\nversion = \"1.0.0\"\n\n[dependencies.inner]\npackage = \"{dependency}\"\nversion = \"1.0.0\"\npath = \"{path}\"\n"
+            "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"bundle\"\nversion = \"1.0.0\"\n\n[dependencies.inner]\npackage = \"{dependency}\"\nversion = \"1.0.0\"\npath = \"{path}\"\n"
         )
     };
     std::fs::write(repository.join("Cell.toml"), bundle_manifest("lib", "bundle_lib")).unwrap();
@@ -2265,7 +2265,7 @@ fn a_downloaded_package_selects_local_sources_only_inside_itself() {
     std::fs::write(
         root.join("Cell.toml"),
         format!(
-            "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.bundle]\npackage = \"bundle\"\nversion = \"1.0.0\"\ngit = \"{}\"\n",
+            "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.bundle]\npackage = \"bundle\"\nversion = \"1.0.0\"\ngit = \"{}\"\n",
             repository.display()
         ),
     )

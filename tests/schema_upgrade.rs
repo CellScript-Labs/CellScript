@@ -57,7 +57,7 @@ impl Fixture {
                 root.join("Cell.toml"),
                 concat!(
                     "[package]\nname = \"token\"\nversion = \"1.0.0\"\nedition = \"2027\"\n",
-                    "cellscript_version = \">=0.40.0-alpha.1\"\nentry = \"src/main.cell\"\n"
+                    "cellscript_version = \">=0.40.0-beta.1\"\nentry = \"src/main.cell\"\n"
                 ),
             )
             .unwrap();
@@ -322,7 +322,7 @@ fn standalone_receipts_bind_helper_bodies_without_binding_source_whitespace() {
 
 fn package(root: &Path, name: &str, source: &str, dependency: bool) {
     std::fs::create_dir_all(root.join("src")).unwrap();
-    let mut manifest = format!("[package]\nname = \"{name}\"\nversion = \"1.0.0\"\nedition = \"2027\"\ncellscript_version = \">=0.40.0-alpha.1\"\nentry = \"src/main.cell\"\n");
+    let mut manifest = format!("[package]\nname = \"{name}\"\nversion = \"1.0.0\"\nedition = \"2027\"\ncellscript_version = \">=0.40.0-beta.1\"\nentry = \"src/main.cell\"\n");
     if dependency {
         manifest.push_str("\n[dependencies.library]\npath = \"../library\"\n");
     }

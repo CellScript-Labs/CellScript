@@ -6,7 +6,7 @@
   "source_revision_policy": "exact-40-hex-release-commit-required",
   "compiler": {
     "package": "cellscript",
-    "package_version": "0.40.0-alpha.1",
+    "package_version": "0.40.0-beta.1",
     "rust_toolchain": "1.97.1",
     "edition": "2027",
     "target_profile": "ckb"

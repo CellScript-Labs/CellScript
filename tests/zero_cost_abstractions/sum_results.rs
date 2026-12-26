@@ -67,7 +67,7 @@ fn package(root: &std::path::Path, name: &str, dependencies: &str, source: &str)
 name = "{name}"
 version = "0.1.0"
 edition = "2027"
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 entry = "src/main.cell"
 {dependencies}
 "#

@@ -7,7 +7,8 @@ it explicitly.
 
 Source semantics are `cellscript-source-semantics-2027-0.33-authoring-v18`.
 When migrating from authoring-v17, upgrade the compiler, LSP, editor,
-artifact checker and browser bundle together. The Cargo version is unchanged.
+artifact checker and browser bundle together. Beta 1 pairs these consumers
+at `0.40.0-beta.1`. Always check the source semantics as well as the version.
 Under `verifier::btc::bip340`, pass the expected verifier data hash as a
 compile-time constant in `require_signature(VERIFIER, message, key, signature)`
 or `require_signature_from_cell_dep(index, VERIFIER, message, key, signature)`.

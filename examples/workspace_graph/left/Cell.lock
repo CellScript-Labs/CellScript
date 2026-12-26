@@ -6,23 +6,23 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "left"
 version = "1.0.0"
-source_hash = "c9d50afe6edbff0f976551e7a85acf8a743ae77f49b347c17caa34aa3cfd2bcc"
-compiler_requirement = ">=0.40.0-alpha.1"
-resolver_compiler_version = "0.40.0-alpha.1"
+source_hash = "b47cf3dacb263ea1fc76fc7509b7444990c4f7db7691d70953cdc1b77185b869"
+compiler_requirement = ">=0.40.0-beta.1"
+resolver_compiler_version = "0.40.0-beta.1"
 
 [root]
-manifest_digest = "sha256:4df6419d696481b107d5e36e7f2d8efa02aea504e9a087084ffba0bd74a6ffc1"
+manifest_digest = "sha256:6357eb5038b6b14757c401318ba6cf7762deceadc3a394e250c6cf8602c30460"
 
 [root.dependencies]
-shared = "shared@1.0.0|path:../shared|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default"
+shared = "shared@1.0.0|path:../shared|compiler=3e3d302e34302e302d626574612e31|env=default|features=default"
 
-[dependencies."shared@1.0.0|path:../shared|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default"]
+[dependencies."shared@1.0.0|path:../shared|compiler=3e3d302e34302e302d626574612e31|env=default|features=default"]
 name = "shared"
 version = "1.0.0"
-source_hash = "fabce4987294876cd5185acb9061018b720b92562a2240458877b18976c04504"
-manifest_digest = "sha256:7dedc63096e4e6a740e0ad9dc1884dbd10ae632f402d3316b278acbde5642beb"
-compiler_requirement = ">=0.40.0-alpha.1"
-resolver_compiler_version = "0.40.0-alpha.1"
+source_hash = "4a1cc7d86925669c06916a8af5af4b1578b1efe685ff5d9a2d5fee271fc966de"
+manifest_digest = "sha256:e5e339bfe6679e63fbddca01b0ec62c19d0b79c39f40ef7a9cc8a2725be8d578"
+compiler_requirement = ">=0.40.0-beta.1"
+resolver_compiler_version = "0.40.0-beta.1"
 
-[dependencies."shared@1.0.0|path:../shared|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default".source.Path]
+[dependencies."shared@1.0.0|path:../shared|compiler=3e3d302e34302e302d626574612e31|env=default|features=default".source.Path]
 path = "../shared"

@@ -65,7 +65,7 @@ fn builtin_nominal_collision_rejects_import_aliases_in_metadata_and_executable_p
         std::fs::create_dir(root.path().join("src")).unwrap();
         std::fs::write(
             root.path().join("Cell.toml"),
-            "[package]\nname = \"builtin_alias\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\n",
+            "[package]\nname = \"builtin_alias\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\n",
         )
         .unwrap();
         std::fs::write(root.path().join("src/provider.cell"), "module provider;\npub struct Pair { left: u64, right: u64, }").unwrap();
@@ -135,7 +135,7 @@ fn fixture(root: &std::path::Path, edition: CellScriptEdition, read_owner: &str,
             if owner == "consumer" { "[dependencies]\nleft = { path = \"../left\" }\nright = { path = \"../right\" }\n" } else { "" };
         std::fs::write(
             package.join("Cell.toml"),
-            format!("[package]\nname = \"{owner}\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"{edition}\"\n{dependencies}"),
+            format!("[package]\nname = \"{owner}\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"{edition}\"\n{dependencies}"),
         )
         .unwrap();
         let source = if owner == "consumer" {
@@ -251,7 +251,7 @@ fn nested_record_specializations_compare_resolved_phantom_arguments() {
         std::fs::create_dir(root.path().join("src")).unwrap();
         std::fs::write(
             root.path().join("Cell.toml"),
-            "[package]\nname = \"nested_nominal_arguments\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\n",
+            "[package]\nname = \"nested_nominal_arguments\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\n",
         )
         .unwrap();
         for owner in ["left", "right"] {
@@ -442,7 +442,7 @@ fn external_template_requests_do_not_merge_equal_local_argument_names_from_diffe
         let edition = CellScriptEdition::Edition2027;
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir(root.path().join("src")).unwrap();
-        std::fs::write(root.path().join("Cell.toml"), format!("[package]\nname = \"scoped_requests\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"{edition}\"\n")).unwrap();
+        std::fs::write(root.path().join("Cell.toml"), format!("[package]\nname = \"scoped_requests\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"{edition}\"\n")).unwrap();
         for (file, source) in [
             ("main", "module scoped_requests;\nuse first::read as read_first;\nuse second::read as read_second;\npub action verify() -> u64 {  require read_first() == 42; require read_second() == 9; return 0; }"),
             ("templates", "module templates;\npub struct Box<T: fixed_value> { value: T, }"),
@@ -484,7 +484,7 @@ fn linked_template_labels_keep_owners_and_unambiguous_packed_domains() {
         for committed in [false, true] {
             let root = tempfile::tempdir().unwrap();
             std::fs::create_dir(root.path().join("src")).unwrap();
-            std::fs::write(root.path().join("Cell.toml"), format!("[package]\nname = \"linked_templates\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"{edition}\"\n")).unwrap();
+            std::fs::write(root.path().join("Cell.toml"), format!("[package]\nname = \"linked_templates\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"{edition}\"\n")).unwrap();
             let files = if committed {
                 vec![
                     ("main", "module linked_templates;\nuse left::Value as Arg;\nuse first::make;\npub action verify(witness opening: Opening<Arg>) -> u64 {  let expected = make(); let value = commitment::open(expected, opening); require value.amount == 42; return 0; }".to_string()),
@@ -539,7 +539,7 @@ fn imported_signatures_cannot_capture_an_unrelated_requester_type_with_the_same_
     for accepted in [false, true] {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir(root.path().join("src")).unwrap();
-        std::fs::write(root.path().join("Cell.toml"), "[package]\nname = \"signature_owners\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\n").unwrap();
+        std::fs::write(root.path().join("Cell.toml"), "[package]\nname = \"signature_owners\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\n").unwrap();
         std::fs::write(
             root.path().join("src/left.cell"),
             "module left;\npub struct Value { amount: u64, tag: u32, }\npub fn inspect(value: Value) -> u64 { return value.amount; }",
@@ -582,7 +582,7 @@ fn builtin_spelling_in_a_module_coordinate_is_not_a_builtin_type_alias() {
     std::fs::create_dir(root.path().join("src")).unwrap();
     std::fs::write(
         root.path().join("Cell.toml"),
-        "[package]\nname = \"qualified_case\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\n",
+        "[package]\nname = \"qualified_case\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\n",
     )
     .unwrap();
     for owner in ["Hash", "hash"] {
@@ -616,7 +616,7 @@ fn prelude_option_results_keep_one_identity_across_modules_and_owned_register_re
         let edition = CellScriptEdition::Edition2027;
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir(root.path().join("src")).unwrap();
-        std::fs::write(root.path().join("Cell.toml"), format!("[package]\nname = \"option_calls\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"{edition}\"\n")).unwrap();
+        std::fs::write(root.path().join("Cell.toml"), format!("[package]\nname = \"option_calls\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"{edition}\"\n")).unwrap();
         std::fs::write(
             root.path().join("src/provider.cell"),
             r#"
@@ -686,7 +686,7 @@ fn prelude_option_arguments_keep_their_nominal_owners_across_import_aliases() {
         for (owner, accepted) in [("left", true), ("right", false)] {
             let root = tempfile::tempdir().unwrap();
             std::fs::create_dir(root.path().join("src")).unwrap();
-            std::fs::write(root.path().join("Cell.toml"), format!("[package]\nname = \"option_owners\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"{edition}\"\n")).unwrap();
+            std::fs::write(root.path().join("Cell.toml"), format!("[package]\nname = \"option_owners\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"{edition}\"\n")).unwrap();
             for owner in ["left", "right"] {
                 std::fs::write(
                     root.path().join(format!("src/{owner}.cell")),
@@ -738,7 +738,7 @@ fn inferred_prelude_results_retain_their_qualified_layout_and_instantiation_clos
         let edition = CellScriptEdition::Edition2027;
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir(root.path().join("src")).unwrap();
-        std::fs::write(root.path().join("Cell.toml"), format!("[package]\nname = \"inferred_option\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"{edition}\"\n")).unwrap();
+        std::fs::write(root.path().join("Cell.toml"), format!("[package]\nname = \"inferred_option\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"{edition}\"\n")).unwrap();
         std::fs::write(root.path().join("src/provider.cell"), "module provider;\npub fn maybe(amount: u64) -> Option<u64> { return Option::Some::<u64>(amount); }\npub fn relay(value: Option<u64>) -> Option<u64> { return value; }\npub fn inspect(value: Option<u64>) -> u64 { return match value { Option::Some(amount) => amount, Option::None => 0 }; }\n").unwrap();
         std::fs::write(root.path().join("src/main.cell"), "module inferred_option;\nuse provider::maybe;\nuse provider::relay;\nuse provider::inspect;\npub action verify() -> u64 {  let value = maybe(42); let other = maybe(9); require inspect(relay(value)) == 42; require inspect(other) == 9; return 0; }\n").unwrap();
         let locked = common::cellc_command().current_dir(root.path()).args(["lock", "--json"]).output().unwrap();
@@ -773,7 +773,7 @@ fn imported_generic_results_resolve_equivalent_argument_aliases_before_linking()
         for (owner, accepted) in [("left", true), ("right", false)] {
             let root = tempfile::tempdir().unwrap();
             std::fs::create_dir(root.path().join("src")).unwrap();
-            std::fs::write(root.path().join("Cell.toml"), format!("[package]\nname = \"generic_results\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"{edition}\"\n")).unwrap();
+            std::fs::write(root.path().join("Cell.toml"), format!("[package]\nname = \"generic_results\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"{edition}\"\n")).unwrap();
             for owner in ["left", "right"] {
                 std::fs::write(root.path().join(format!("src/{owner}.cell")), format!("module {owner};\npub struct Value has copy, drop, store, fixed, serializable, non_linear {{ amount: u64, }}\n")).unwrap();
             }

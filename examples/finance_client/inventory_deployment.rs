@@ -117,7 +117,7 @@ fn write_profile(
     let return_deltas = profile != Profile::Wallet;
     fs::create_dir_all(package.join("src"))?;
     let manifest = r#"[package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0-beta.1"
 edition = "2027"
 name = "finance_inventory_settlement_parent"
 version = "0.1.0"

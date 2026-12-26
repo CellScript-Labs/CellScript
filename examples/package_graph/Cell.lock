@@ -6,99 +6,99 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "package_graph_demo"
 version = "0.1.0"
-source_hash = "a51031006dc9b7b5bb7d1fefaabc020cc30f750b30877578f2737eed6392475e"
-compiler_requirement = ">=0.40.0-alpha.1"
-resolver_compiler_version = "0.40.0-alpha.1"
+source_hash = "87b9fdc471edf7f13209b0d52afd2cae32d70fdcbb48219883610e9ec2cd2485"
+compiler_requirement = ">=0.40.0-beta.1"
+resolver_compiler_version = "0.40.0-beta.1"
 
 [root]
-manifest_digest = "sha256:7081d6fe488573916f623ab887e96a89af3b8f7b45de4d921286e66c7bb625fd"
+manifest_digest = "sha256:dc378c3b9aa7a71f05dadb4b4dd9736265229234e9d74a305442f9d07b7defe2"
 
-[dependencies."audit_helpers@0.4.2|path:deps/audit-helpers|compiler=3e3d302e34302e302d616c7068612e31|env=environment-independent:root=6d61696e6e6574:local=-:chain=636b622d6d61696e6e6574:genesis=0x1111111111111111111111111111111111111111111111111111111111111111|features=default"]
+[dependencies."audit_helpers@0.4.2|path:deps/audit-helpers|compiler=3e3d302e34302e302d626574612e31|env=environment-independent:root=6d61696e6e6574:local=-:chain=636b622d6d61696e6e6574:genesis=0x1111111111111111111111111111111111111111111111111111111111111111|features=default"]
 name = "audit_helpers"
 version = "0.4.2"
-source_hash = "d2335ff5c4275e68071d2a2f139bb29f7f5f77851fb65307b8171d27dc7d4995"
-manifest_digest = "sha256:cbe22b888b7b19effc747e23600e7e8704e4d6369a36e57dfe82d0dc4fff4666"
-compiler_requirement = ">=0.40.0-alpha.1"
-resolver_compiler_version = "0.40.0-alpha.1"
+source_hash = "e7f708c67b269b4e0379dfb38297fdf91ce30c1b6f8187bd9d162eec66396e68"
+manifest_digest = "sha256:6d10044148d256a94e5a70b4ceb84d7fb7d113e7e76196e8819a70197868f86e"
+compiler_requirement = ">=0.40.0-beta.1"
+resolver_compiler_version = "0.40.0-beta.1"
 
-[dependencies."audit_helpers@0.4.2|path:deps/audit-helpers|compiler=3e3d302e34302e302d616c7068612e31|env=environment-independent:root=6d61696e6e6574:local=-:chain=636b622d6d61696e6e6574:genesis=0x1111111111111111111111111111111111111111111111111111111111111111|features=default".source.Path]
+[dependencies."audit_helpers@0.4.2|path:deps/audit-helpers|compiler=3e3d302e34302e302d626574612e31|env=environment-independent:root=6d61696e6e6574:local=-:chain=636b622d6d61696e6e6574:genesis=0x1111111111111111111111111111111111111111111111111111111111111111|features=default".source.Path]
 path = "deps/audit-helpers"
 
-[dependencies."audit_helpers@0.4.2|path:deps/audit-helpers|compiler=3e3d302e34302e302d616c7068612e31|env=environment-independent:root=746573746e6574:local=-:chain=636b622d746573746e6574:genesis=0x2222222222222222222222222222222222222222222222222222222222222222|features=default"]
+[dependencies."audit_helpers@0.4.2|path:deps/audit-helpers|compiler=3e3d302e34302e302d626574612e31|env=environment-independent:root=746573746e6574:local=-:chain=636b622d746573746e6574:genesis=0x2222222222222222222222222222222222222222222222222222222222222222|features=default"]
 name = "audit_helpers"
 version = "0.4.2"
-source_hash = "d2335ff5c4275e68071d2a2f139bb29f7f5f77851fb65307b8171d27dc7d4995"
-manifest_digest = "sha256:cbe22b888b7b19effc747e23600e7e8704e4d6369a36e57dfe82d0dc4fff4666"
-compiler_requirement = ">=0.40.0-alpha.1"
-resolver_compiler_version = "0.40.0-alpha.1"
+source_hash = "e7f708c67b269b4e0379dfb38297fdf91ce30c1b6f8187bd9d162eec66396e68"
+manifest_digest = "sha256:6d10044148d256a94e5a70b4ceb84d7fb7d113e7e76196e8819a70197868f86e"
+compiler_requirement = ">=0.40.0-beta.1"
+resolver_compiler_version = "0.40.0-beta.1"
 
-[dependencies."audit_helpers@0.4.2|path:deps/audit-helpers|compiler=3e3d302e34302e302d616c7068612e31|env=environment-independent:root=746573746e6574:local=-:chain=636b622d746573746e6574:genesis=0x2222222222222222222222222222222222222222222222222222222222222222|features=default".source.Path]
+[dependencies."audit_helpers@0.4.2|path:deps/audit-helpers|compiler=3e3d302e34302e302d626574612e31|env=environment-independent:root=746573746e6574:local=-:chain=636b622d746573746e6574:genesis=0x2222222222222222222222222222222222222222222222222222222222222222|features=default".source.Path]
 path = "deps/audit-helpers"
 
-[dependencies."canonical_math@1.2.3|path:deps/canonical-math|compiler=3e3d302e34302e302d616c7068612e31|env=environment-independent:root=6d61696e6e6574:local=-:chain=636b622d6d61696e6e6574:genesis=0x1111111111111111111111111111111111111111111111111111111111111111|features=default"]
+[dependencies."canonical_math@1.2.3|path:deps/canonical-math|compiler=3e3d302e34302e302d626574612e31|env=environment-independent:root=6d61696e6e6574:local=-:chain=636b622d6d61696e6e6574:genesis=0x1111111111111111111111111111111111111111111111111111111111111111|features=default"]
 name = "canonical_math"
 version = "1.2.3"
-source_hash = "186b0f000ca3bd94bba5f8c6b0dbb5b4c95df7099c3aa37853bc50014324ac8e"
-manifest_digest = "sha256:60f9660b37045392868f69489f9859d1ad79c97286d063e87f2e362f25bc8010"
-compiler_requirement = ">=0.40.0-alpha.1"
-resolver_compiler_version = "0.40.0-alpha.1"
+source_hash = "b29956caebda45bf7d2d1c997261afb4c0c8e93dbabf35f5b91a15d202c994da"
+manifest_digest = "sha256:60848302b7c7cbff5de2bcbd8bb5c26540287d81beafcea717d74e526bf7a6c4"
+compiler_requirement = ">=0.40.0-beta.1"
+resolver_compiler_version = "0.40.0-beta.1"
 
-[dependencies."canonical_math@1.2.3|path:deps/canonical-math|compiler=3e3d302e34302e302d616c7068612e31|env=environment-independent:root=6d61696e6e6574:local=-:chain=636b622d6d61696e6e6574:genesis=0x1111111111111111111111111111111111111111111111111111111111111111|features=default".source.Path]
+[dependencies."canonical_math@1.2.3|path:deps/canonical-math|compiler=3e3d302e34302e302d626574612e31|env=environment-independent:root=6d61696e6e6574:local=-:chain=636b622d6d61696e6e6574:genesis=0x1111111111111111111111111111111111111111111111111111111111111111|features=default".source.Path]
 path = "deps/canonical-math"
 
-[dependencies."canonical_math@1.2.3|path:deps/canonical-math|compiler=3e3d302e34302e302d616c7068612e31|env=environment-independent:root=746573746e6574:local=-:chain=636b622d746573746e6574:genesis=0x2222222222222222222222222222222222222222222222222222222222222222|features=default"]
+[dependencies."canonical_math@1.2.3|path:deps/canonical-math|compiler=3e3d302e34302e302d626574612e31|env=environment-independent:root=746573746e6574:local=-:chain=636b622d746573746e6574:genesis=0x2222222222222222222222222222222222222222222222222222222222222222|features=default"]
 name = "canonical_math"
 version = "1.2.3"
-source_hash = "186b0f000ca3bd94bba5f8c6b0dbb5b4c95df7099c3aa37853bc50014324ac8e"
-manifest_digest = "sha256:60f9660b37045392868f69489f9859d1ad79c97286d063e87f2e362f25bc8010"
-compiler_requirement = ">=0.40.0-alpha.1"
-resolver_compiler_version = "0.40.0-alpha.1"
+source_hash = "b29956caebda45bf7d2d1c997261afb4c0c8e93dbabf35f5b91a15d202c994da"
+manifest_digest = "sha256:60848302b7c7cbff5de2bcbd8bb5c26540287d81beafcea717d74e526bf7a6c4"
+compiler_requirement = ">=0.40.0-beta.1"
+resolver_compiler_version = "0.40.0-beta.1"
 
-[dependencies."canonical_math@1.2.3|path:deps/canonical-math|compiler=3e3d302e34302e302d616c7068612e31|env=environment-independent:root=746573746e6574:local=-:chain=636b622d746573746e6574:genesis=0x2222222222222222222222222222222222222222222222222222222222222222|features=default".source.Path]
+[dependencies."canonical_math@1.2.3|path:deps/canonical-math|compiler=3e3d302e34302e302d626574612e31|env=environment-independent:root=746573746e6574:local=-:chain=636b622d746573746e6574:genesis=0x2222222222222222222222222222222222222222222222222222222222222222|features=default".source.Path]
 path = "deps/canonical-math"
 
-[dependencies."network_contracts@1.0.0|path:deps/contracts-mainnet|compiler=3e3d302e34302e302d616c7068612e31|env=environment-independent:root=6d61696e6e6574:local=-:chain=636b622d6d61696e6e6574:genesis=0x1111111111111111111111111111111111111111111111111111111111111111|features=default"]
+[dependencies."network_contracts@1.0.0|path:deps/contracts-mainnet|compiler=3e3d302e34302e302d626574612e31|env=environment-independent:root=6d61696e6e6574:local=-:chain=636b622d6d61696e6e6574:genesis=0x1111111111111111111111111111111111111111111111111111111111111111|features=default"]
 name = "network_contracts"
 version = "1.0.0"
-source_hash = "5ecafeb0d69b84a317a513dab410886eb27de43c03445fb8dec18705ebc519f9"
-manifest_digest = "sha256:dbadf569aaa01e652ab6d7c840d274d1c2f7a388de4608ea6f030843c67d06d8"
-compiler_requirement = ">=0.40.0-alpha.1"
-resolver_compiler_version = "0.40.0-alpha.1"
+source_hash = "f34049b033f9a4c36c065af81fe9fbf2adc3e0071ee63defc4067902e8dc7c31"
+manifest_digest = "sha256:496b7ef4c935172a56e9ee466dd3bfcb7cde97fced64c362c86208021eecdf9b"
+compiler_requirement = ">=0.40.0-beta.1"
+resolver_compiler_version = "0.40.0-beta.1"
 
-[dependencies."network_contracts@1.0.0|path:deps/contracts-mainnet|compiler=3e3d302e34302e302d616c7068612e31|env=environment-independent:root=6d61696e6e6574:local=-:chain=636b622d6d61696e6e6574:genesis=0x1111111111111111111111111111111111111111111111111111111111111111|features=default".source.Path]
+[dependencies."network_contracts@1.0.0|path:deps/contracts-mainnet|compiler=3e3d302e34302e302d626574612e31|env=environment-independent:root=6d61696e6e6574:local=-:chain=636b622d6d61696e6e6574:genesis=0x1111111111111111111111111111111111111111111111111111111111111111|features=default".source.Path]
 path = "deps/contracts-mainnet"
 
-[dependencies."network_contracts@2.0.0|path:deps/contracts-testnet|compiler=3e3d302e34302e302d616c7068612e31|env=environment-independent:root=746573746e6574:local=-:chain=636b622d746573746e6574:genesis=0x2222222222222222222222222222222222222222222222222222222222222222|features=default"]
+[dependencies."network_contracts@2.0.0|path:deps/contracts-testnet|compiler=3e3d302e34302e302d626574612e31|env=environment-independent:root=746573746e6574:local=-:chain=636b622d746573746e6574:genesis=0x2222222222222222222222222222222222222222222222222222222222222222|features=default"]
 name = "network_contracts"
 version = "2.0.0"
-source_hash = "91abff6347daaa987b109ed545fa6c5c7a1743eb62beb10eb808385eb4b896a0"
-manifest_digest = "sha256:b8e52ec31887861fd0bc71078b1a6bd57a270502e5caf1e5a0b2d4a04f788b58"
-compiler_requirement = ">=0.40.0-alpha.1"
-resolver_compiler_version = "0.40.0-alpha.1"
+source_hash = "98d404228bd2f53bdb4bd8dde85c164e055bd68ed74aecabb533451d8fb09af5"
+manifest_digest = "sha256:96e1f608999c755f1063d3a1569545ea290f8fa14616a8941c67b4d961c20734"
+compiler_requirement = ">=0.40.0-beta.1"
+resolver_compiler_version = "0.40.0-beta.1"
 
-[dependencies."network_contracts@2.0.0|path:deps/contracts-testnet|compiler=3e3d302e34302e302d616c7068612e31|env=environment-independent:root=746573746e6574:local=-:chain=636b622d746573746e6574:genesis=0x2222222222222222222222222222222222222222222222222222222222222222|features=default".source.Path]
+[dependencies."network_contracts@2.0.0|path:deps/contracts-testnet|compiler=3e3d302e34302e302d626574612e31|env=environment-independent:root=746573746e6574:local=-:chain=636b622d746573746e6574:genesis=0x2222222222222222222222222222222222222222222222222222222222222222|features=default".source.Path]
 path = "deps/contracts-testnet"
 
-[dependencies."scenario_test_support@0.1.0|path:deps/test-support|compiler=3e3d302e34302e302d616c7068612e31|env=environment-independent:root=6d61696e6e6574:local=-:chain=636b622d6d61696e6e6574:genesis=0x1111111111111111111111111111111111111111111111111111111111111111|features=default"]
+[dependencies."scenario_test_support@0.1.0|path:deps/test-support|compiler=3e3d302e34302e302d626574612e31|env=environment-independent:root=6d61696e6e6574:local=-:chain=636b622d6d61696e6e6574:genesis=0x1111111111111111111111111111111111111111111111111111111111111111|features=default"]
 name = "scenario_test_support"
 version = "0.1.0"
-source_hash = "0a22513b8c17069e97b8cda79bd55d7190deea48077f422e50d8d4bf9f702a06"
-manifest_digest = "sha256:c29e06725619d5254bf33002ef3cf62b24a065090e4eda75ce5256af60e8c5e8"
-compiler_requirement = ">=0.40.0-alpha.1"
-resolver_compiler_version = "0.40.0-alpha.1"
+source_hash = "b328786c15d32a2001e59277350e443570e922f02a004fc928d6ab5a4ccf3217"
+manifest_digest = "sha256:75b1b921360b18f91853bd45a7964805c955fca2dd23d28545c60d2a51f8ad35"
+compiler_requirement = ">=0.40.0-beta.1"
+resolver_compiler_version = "0.40.0-beta.1"
 
-[dependencies."scenario_test_support@0.1.0|path:deps/test-support|compiler=3e3d302e34302e302d616c7068612e31|env=environment-independent:root=6d61696e6e6574:local=-:chain=636b622d6d61696e6e6574:genesis=0x1111111111111111111111111111111111111111111111111111111111111111|features=default".source.Path]
+[dependencies."scenario_test_support@0.1.0|path:deps/test-support|compiler=3e3d302e34302e302d626574612e31|env=environment-independent:root=6d61696e6e6574:local=-:chain=636b622d6d61696e6e6574:genesis=0x1111111111111111111111111111111111111111111111111111111111111111|features=default".source.Path]
 path = "deps/test-support"
 
-[dependencies."scenario_test_support@0.1.0|path:deps/test-support|compiler=3e3d302e34302e302d616c7068612e31|env=environment-independent:root=746573746e6574:local=-:chain=636b622d746573746e6574:genesis=0x2222222222222222222222222222222222222222222222222222222222222222|features=default"]
+[dependencies."scenario_test_support@0.1.0|path:deps/test-support|compiler=3e3d302e34302e302d626574612e31|env=environment-independent:root=746573746e6574:local=-:chain=636b622d746573746e6574:genesis=0x2222222222222222222222222222222222222222222222222222222222222222|features=default"]
 name = "scenario_test_support"
 version = "0.1.0"
-source_hash = "0a22513b8c17069e97b8cda79bd55d7190deea48077f422e50d8d4bf9f702a06"
-manifest_digest = "sha256:c29e06725619d5254bf33002ef3cf62b24a065090e4eda75ce5256af60e8c5e8"
-compiler_requirement = ">=0.40.0-alpha.1"
-resolver_compiler_version = "0.40.0-alpha.1"
+source_hash = "b328786c15d32a2001e59277350e443570e922f02a004fc928d6ab5a4ccf3217"
+manifest_digest = "sha256:75b1b921360b18f91853bd45a7964805c955fca2dd23d28545c60d2a51f8ad35"
+compiler_requirement = ">=0.40.0-beta.1"
+resolver_compiler_version = "0.40.0-beta.1"
 
-[dependencies."scenario_test_support@0.1.0|path:deps/test-support|compiler=3e3d302e34302e302d616c7068612e31|env=environment-independent:root=746573746e6574:local=-:chain=636b622d746573746e6574:genesis=0x2222222222222222222222222222222222222222222222222222222222222222|features=default".source.Path]
+[dependencies."scenario_test_support@0.1.0|path:deps/test-support|compiler=3e3d302e34302e302d626574612e31|env=environment-independent:root=746573746e6574:local=-:chain=636b622d746573746e6574:genesis=0x2222222222222222222222222222222222222222222222222222222222222222|features=default".source.Path]
 path = "deps/test-support"
 
 [environments.mainnet]
@@ -106,21 +106,21 @@ chain_id = "ckb-mainnet"
 genesis_hash = "0x1111111111111111111111111111111111111111111111111111111111111111"
 
 [environments.mainnet.dependencies]
-audit = "audit_helpers@0.4.2|path:deps/audit-helpers|compiler=3e3d302e34302e302d616c7068612e31|env=environment-independent:root=6d61696e6e6574:local=-:chain=636b622d6d61696e6e6574:genesis=0x1111111111111111111111111111111111111111111111111111111111111111|features=default"
-contracts = "network_contracts@1.0.0|path:deps/contracts-mainnet|compiler=3e3d302e34302e302d616c7068612e31|env=environment-independent:root=6d61696e6e6574:local=-:chain=636b622d6d61696e6e6574:genesis=0x1111111111111111111111111111111111111111111111111111111111111111|features=default"
-core = "canonical_math@1.2.3|path:deps/canonical-math|compiler=3e3d302e34302e302d616c7068612e31|env=environment-independent:root=6d61696e6e6574:local=-:chain=636b622d6d61696e6e6574:genesis=0x1111111111111111111111111111111111111111111111111111111111111111|features=default"
+audit = "audit_helpers@0.4.2|path:deps/audit-helpers|compiler=3e3d302e34302e302d626574612e31|env=environment-independent:root=6d61696e6e6574:local=-:chain=636b622d6d61696e6e6574:genesis=0x1111111111111111111111111111111111111111111111111111111111111111|features=default"
+contracts = "network_contracts@1.0.0|path:deps/contracts-mainnet|compiler=3e3d302e34302e302d626574612e31|env=environment-independent:root=6d61696e6e6574:local=-:chain=636b622d6d61696e6e6574:genesis=0x1111111111111111111111111111111111111111111111111111111111111111|features=default"
+core = "canonical_math@1.2.3|path:deps/canonical-math|compiler=3e3d302e34302e302d626574612e31|env=environment-independent:root=6d61696e6e6574:local=-:chain=636b622d6d61696e6e6574:genesis=0x1111111111111111111111111111111111111111111111111111111111111111|features=default"
 
 [environments.mainnet.dev_dependencies]
-test_support = "scenario_test_support@0.1.0|path:deps/test-support|compiler=3e3d302e34302e302d616c7068612e31|env=environment-independent:root=6d61696e6e6574:local=-:chain=636b622d6d61696e6e6574:genesis=0x1111111111111111111111111111111111111111111111111111111111111111|features=default"
+test_support = "scenario_test_support@0.1.0|path:deps/test-support|compiler=3e3d302e34302e302d626574612e31|env=environment-independent:root=6d61696e6e6574:local=-:chain=636b622d6d61696e6e6574:genesis=0x1111111111111111111111111111111111111111111111111111111111111111|features=default"
 
 [environments.testnet]
 chain_id = "ckb-testnet"
 genesis_hash = "0x2222222222222222222222222222222222222222222222222222222222222222"
 
 [environments.testnet.dependencies]
-audit = "audit_helpers@0.4.2|path:deps/audit-helpers|compiler=3e3d302e34302e302d616c7068612e31|env=environment-independent:root=746573746e6574:local=-:chain=636b622d746573746e6574:genesis=0x2222222222222222222222222222222222222222222222222222222222222222|features=default"
-contracts = "network_contracts@2.0.0|path:deps/contracts-testnet|compiler=3e3d302e34302e302d616c7068612e31|env=environment-independent:root=746573746e6574:local=-:chain=636b622d746573746e6574:genesis=0x2222222222222222222222222222222222222222222222222222222222222222|features=default"
-core = "canonical_math@1.2.3|path:deps/canonical-math|compiler=3e3d302e34302e302d616c7068612e31|env=environment-independent:root=746573746e6574:local=-:chain=636b622d746573746e6574:genesis=0x2222222222222222222222222222222222222222222222222222222222222222|features=default"
+audit = "audit_helpers@0.4.2|path:deps/audit-helpers|compiler=3e3d302e34302e302d626574612e31|env=environment-independent:root=746573746e6574:local=-:chain=636b622d746573746e6574:genesis=0x2222222222222222222222222222222222222222222222222222222222222222|features=default"
+contracts = "network_contracts@2.0.0|path:deps/contracts-testnet|compiler=3e3d302e34302e302d626574612e31|env=environment-independent:root=746573746e6574:local=-:chain=636b622d746573746e6574:genesis=0x2222222222222222222222222222222222222222222222222222222222222222|features=default"
+core = "canonical_math@1.2.3|path:deps/canonical-math|compiler=3e3d302e34302e302d626574612e31|env=environment-independent:root=746573746e6574:local=-:chain=636b622d746573746e6574:genesis=0x2222222222222222222222222222222222222222222222222222222222222222|features=default"
 
 [environments.testnet.dev_dependencies]
-test_support = "scenario_test_support@0.1.0|path:deps/test-support|compiler=3e3d302e34302e302d616c7068612e31|env=environment-independent:root=746573746e6574:local=-:chain=636b622d746573746e6574:genesis=0x2222222222222222222222222222222222222222222222222222222222222222|features=default"
+test_support = "scenario_test_support@0.1.0|path:deps/test-support|compiler=3e3d302e34302e302d626574612e31|env=environment-independent:root=746573746e6574:local=-:chain=636b622d746573746e6574:genesis=0x2222222222222222222222222222222222222222222222222222222222222222|features=default"

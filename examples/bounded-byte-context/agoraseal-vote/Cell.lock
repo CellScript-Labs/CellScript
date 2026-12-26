@@ -6,11 +6,11 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "agoraseal-vote"
 version = "0.1.0"
-source_hash = "56cd711b62d80891d4646dd2c9dbabff5576810bf8d73e510e6ad6ab5316a16a"
-compiler_requirement = ">=0.40.0-alpha.1"
-resolver_compiler_version = "0.40.0-alpha.1"
+source_hash = "5bee1b06f46b3d1217222a87c12912d45a730c15c6b762e3b407e1fd9fee06c0"
+compiler_requirement = ">=0.40.0-beta.1"
+resolver_compiler_version = "0.40.0-beta.1"
 
 [root]
-manifest_digest = "sha256:e9441ef0d498b7b966f1c3df8943ea6fcec18c2f005ef34cf680bc2569d72ab0"
+manifest_digest = "sha256:f79f846868a04f48db5c312d2b999edc66aef5e58ad2434be6f764f6ace85986"
 
 [dependencies]

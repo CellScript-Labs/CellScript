@@ -6,11 +6,11 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "rgbpp-identity-adapter"
 version = "0.1.0"
-source_hash = "cff82a431f6d72a439b611c3f91cf8aa22b2a9f463dcf9fa6f9831af4b31d10e"
-compiler_requirement = ">=0.40.0-alpha.1"
-resolver_compiler_version = "0.40.0-alpha.1"
+source_hash = "5297311ae4ab4794184fb19b057956a1c332113cc1b56713976823e2df3dd758"
+compiler_requirement = ">=0.40.0-beta.1"
+resolver_compiler_version = "0.40.0-beta.1"
 
 [root]
-manifest_digest = "sha256:f1822cc44f743e4872bbd8321e4553b63c5a85c22015ac656bab98f20ac1f38a"
+manifest_digest = "sha256:0885cec1ab6fd3f497a25133036f8eaba125c084c520944709ebb2316084f263"
 
 [dependencies]

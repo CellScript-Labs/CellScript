@@ -1,6 +1,11 @@
 # Branch Context
 
-## 0.40 — first preview
+## 0.40 — Beta 1
+
+Use the signed `v0.40.0-beta.1` tag to reproduce the
+[beta](docs/releases/CELLSCRIPT_0_40_BETA_1_RELEASE_NOTES.md). The beta
+comes from `fix/0.40-security-audit`. The `0.40` branch stays at its own
+revision. The publication decision applies only to this GitHub prerelease.
 
 Current source uses authoring-v18. See the [one-way migration](tools/authoring-migration/README.md)
 for v14 packages. Regenerate interfaces, builders and artifacts together.

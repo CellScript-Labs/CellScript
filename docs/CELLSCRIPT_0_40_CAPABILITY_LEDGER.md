@@ -1,7 +1,9 @@
 # CellScript 0.40 capability acceptance
 
-The [ledger](../tests/fixtures/capability_ledger.json) covers Authoring v17
-on the 0.40 development line. Its [implementation baseline](https://github.com/CellScript-Labs/CellScript/commit/88c25a0f9511b1ae1329a76b8d86f34b1320374c)
+The [ledger](../tests/fixtures/capability_ledger.json) records the original
+Authoring v17 scope of the 0.40 development line. Beta 1 uses authoring-v18.
+Its publication leaves the pending decisions below unchanged. The
+[implementation baseline](https://github.com/CellScript-Labs/CellScript/commit/88c25a0f9511b1ae1329a76b8d86f34b1320374c)
 precedes the acceptance changes. The first preview uses 0.40.0-alpha.1. The exact Git commit under test belongs in the gate and
 test receipts. The baseline does not select a final release commit.
 

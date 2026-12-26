@@ -13,7 +13,7 @@ fn compile_consumer(root: &Path, callback: &Program, child: bool) -> Program {
     std::fs::create_dir_all(directory.join("src")).unwrap();
     std::fs::write(
         directory.join("Cell.toml"),
-        "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"finance_inventory_hook_parent\"\nversion = \"0.1.0\"\nentry = \"src/main.cell\"\n\n[dependencies]\nfinance_inventory_hook = { path = \"../inventory-hook\" }\n\n[build]\ntarget = \"riscv64-elf\"\ntarget_profile = \"ckb\"\n",
+        "[package]\ncellscript_version = \">=0.40.0-beta.1\"\nedition = \"2027\"\nname = \"finance_inventory_hook_parent\"\nversion = \"0.1.0\"\nentry = \"src/main.cell\"\n\n[dependencies]\nfinance_inventory_hook = { path = \"../inventory-hook\" }\n\n[build]\ntarget = \"riscv64-elf\"\ntarget_profile = \"ckb\"\n",
     )
     .unwrap();
     let callback_hash = hash_literal(&cellscript_artifact_checker::ckb_blake2b256(callback.code()));
