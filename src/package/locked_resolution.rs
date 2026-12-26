@@ -1,7 +1,7 @@
 use super::{
     active_lockfile_override, compiler_error_with_incoming_edge, compute_manifest_digest, dependency_environment_context,
     dependency_resolution_options, lock_dependency_consistency_issues, locked_source_to_package_source, manifest_digest,
-    normalized_genesis_hash, package_node_id, registry, root_environment_context, validate_locked_root_compiler_contract, Dependency,
+    normalized_genesis_hash, package_node_id, registry, root_environment_context, validate_locked_root_contract, Dependency,
     DependencyScope, LockedDependency, LockedSource, Lockfile, PackageManager, PackageManifest, ResolutionOptions, ResolvedPackage,
     SelectedEnvironmentContext,
 };
@@ -30,7 +30,7 @@ impl PackageManager {
         let selected = self.selected_dependencies(&manifest, options, true)?;
         if selected.is_empty() {
             if let Some(lockfile) = active_lockfile_override(&self.root)?.or(Lockfile::read_from_root(&self.root)?) {
-                validate_locked_root_compiler_contract(&lockfile, &manifest)?;
+                validate_locked_root_contract(&self.root, &lockfile, &manifest)?;
                 let actual_manifest_digest = compute_manifest_digest(&self.root)?;
                 if !lockfile.root.manifest_digest.is_empty() && lockfile.root.manifest_digest != actual_manifest_digest {
                     return Err(CompileError::without_span(format!(
@@ -47,7 +47,7 @@ impl PackageManager {
                 "Cell.toml declares dependencies but Cell.lock is missing; run 'cellc lock' or 'cellc update' explicitly",
             )
         })?;
-        validate_locked_root_compiler_contract(&lockfile, &manifest)?;
+        validate_locked_root_contract(&self.root, &lockfile, &manifest)?;
         let manifest_bytes = registry::read_regular_package_bytes(&self.root.join("Cell.toml"), registry::MAX_MANIFEST_INPUT_BYTES)?;
         let actual_manifest_digest = manifest_digest(&manifest_bytes);
         if lockfile.root.manifest_digest != actual_manifest_digest {

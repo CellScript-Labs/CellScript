@@ -1090,6 +1090,37 @@ version = "^1.2.0"
 /// A lock written before source hashes were framed records the unframed
 /// digest of unchanged sources. It is refused with its migration, not as drift.
 #[test]
+fn legacy_root_lock_requires_an_explicit_repin_but_local_edits_remain_allowed() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    write_path_package(root, "", "app", "0.1.0");
+    for with_dep in [false, true] {
+        if with_dep {
+            write_path_package(root, "deps/math", "math", "1.2.3");
+            let path = root.join("Cell.toml");
+            let mut manifest = std::fs::read_to_string(&path).unwrap();
+            manifest.push_str("\n[dependencies.math]\npath = \"deps/math\"\nversion = \"^1.2.0\"\n");
+            std::fs::write(path, manifest).unwrap();
+        }
+        let options = ResolutionOptions { offline: true, ..Default::default() };
+        write_test_lock(root, &options);
+        let lock_path = root.join("Cell.lock");
+        let current = std::fs::read_to_string(&lock_path).unwrap();
+        let old = current.replace(&registry::compute_source_hash(root).unwrap(), &registry::unframed_source_hash(root).unwrap());
+        std::fs::write(&lock_path, &old).unwrap();
+        let mut manager = PackageManager::new(root);
+        let error = manager.resolve_locked_dependencies(&options).unwrap_err();
+        assert_eq!(error.code, Some(crate::error::DiagnosticCode::E2600));
+        assert!(error.message.contains("root package") && error.message.contains("cellc lock"), "{error}");
+        assert_eq!(std::fs::read_to_string(&lock_path).unwrap(), old);
+        write_test_lock(root, &options);
+        manager.resolve_locked_dependencies(&options).unwrap();
+        std::fs::write(root.join("src/lib.cell"), format!("module app;\n// edited {with_dep}\n")).unwrap();
+        manager.resolve_locked_dependencies(&options).unwrap();
+    }
+}
+
+#[test]
 fn a_lock_from_before_hash_framing_names_its_migration() {
     let temp = tempdir().unwrap();
     let root = temp.path();

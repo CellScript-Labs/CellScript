@@ -1638,7 +1638,7 @@ fn locked_source_to_package_source(source: &LockedSource) -> PackageSource {
     }
 }
 
-fn validate_locked_root_compiler_contract(lockfile: &Lockfile, manifest: &PackageManifest) -> Result<()> {
+fn validate_locked_root_contract(root: &Path, lockfile: &Lockfile, manifest: &PackageManifest) -> Result<()> {
     if lockfile.package.compiler_requirement != manifest.package.cellscript_version {
         return Err(CompileError::without_span(format!(
             "Cell.lock compiler requirement '{}' does not match Cell.toml '{}'; run 'cellc update' explicitly",
@@ -1654,6 +1654,11 @@ fn validate_locked_root_compiler_contract(lockfile: &Lockfile, manifest: &Packag
             "incoming_edge": serde_json::Value::Null,
             "phase": "locked-root-validation",
         })));
+    }
+    // The editable root need not match the lock on every build. Recognize a
+    // pre-framing lock for migration without treating local edits as drift.
+    if registry::lock_records_unframed_source_hash(lockfile.package.source_hash.as_deref(), root) {
+        return Err(registry::unframed_lock_refusal("root package"));
     }
     // `validate_manifest_package_contract` already checked the active compiler.
     // Keep the lock's resolver version informational so a later compatible
