@@ -17,7 +17,7 @@ use ckb_testtool::ckb_types::{
 };
 use ckb_testtool::context::Context;
 
-const MAX_CYCLES: u64 = 10_000_000;
+pub(super) const MAX_CYCLES: u64 = 10_000_000;
 
 /// Outside the signed byte domain. A verification or resource failure
 /// cannot stand in for a contract returning a legitimate -1.
@@ -447,7 +447,7 @@ where
     execute_with_limit(elf_bytes, fixture, MAX_CYCLES, transform, setup, observe)
 }
 
-fn execute_with_limit<F, S, O, T>(
+pub(super) fn execute_with_limit<F, S, O, T>(
     elf_bytes: &[u8],
     fixture: &CkbVmFixture,
     max_cycles: u64,

@@ -3,7 +3,7 @@ use super::super::{
     CellScriptRuntimeError, CodeGenerator, LoadOp, StoreOp, CKB_INDEX_OUT_OF_BOUND, CKB_INPUT_FIELD_OUT_POINT, CKB_LENGTH_NOT_ENOUGH,
     CKB_SOURCE_GROUP_FLAG, CKB_SOURCE_INPUT, CKB_SOURCE_OUTPUT,
 };
-use super::metapoints::PAIR_BITMAP_BYTES;
+use super::metapoints::PAIR_WINDOW_BYTES;
 use super::{OrderMasterDataOffsets, OrderMasterFailureLabels};
 
 impl CodeGenerator {
@@ -43,7 +43,7 @@ impl CodeGenerator {
         const DATA_BUFFER_OFFSET: usize = 232;
         const PAIRED_OFFSET: usize = 248;
         const FRAME_SIZE: usize = align_frame(RA_OFFSET + 8);
-        const RA_OFFSET: usize = PAIRED_OFFSET + PAIR_BITMAP_BYTES;
+        const RA_OFFSET: usize = PAIRED_OFFSET + PAIR_WINDOW_BYTES;
 
         let invalid = self.fresh_label("match_master_source_invalid");
         let input_source_ok = self.fresh_label("match_master_input_source_ok");
@@ -73,7 +73,6 @@ impl CodeGenerator {
 
         self.emit_stack_adjustment(-(FRAME_SIZE as i64));
         self.emit_stack_store("ra", RA_OFFSET);
-        self.emit_zero_pair_bitmap(PAIRED_OFFSET);
         self.emit_stack_store("a0", INPUT_VIEW_OFFSET);
         self.emit_stack_store("a1", OUTPUT_VIEW_OFFSET);
         self.emit_stack_store("a2", ACTION_OFFSET_OFFSET);
@@ -163,6 +162,7 @@ impl CodeGenerator {
         self.emit(format!("j {}", output_count_loop));
 
         self.emit_label(&output_count_done);
+        let window = self.emit_pair_window_start(PAIRED_OFFSET);
         self.emit_stack_store("zero", INPUT_INDEX_OFFSET);
         self.emit_stack_store("zero", INPUT_COUNT_OFFSET);
         self.emit_label(&input_loop);
@@ -205,6 +205,7 @@ impl CodeGenerator {
             OrderMasterFailureLabels { invalid_action: &invalid_action, malformed: &malformed, out_point_failed: &out_point_failed },
         );
         self.emit_stack_store("zero", OUTPUT_INDEX_OFFSET);
+        self.emit_reset_pair_candidates(PAIRED_OFFSET);
         self.emit_label(&output_match_loop);
         self.emit_stack_load("a0", OUTPUT_SOURCE_OFFSET);
         self.emit_stack_load("a1", OUTPUT_INDEX_OFFSET);
@@ -225,6 +226,7 @@ impl CodeGenerator {
         self.emit(format!("j {}", output_match_advance));
 
         self.emit_label(&output_match_candidate);
+        self.emit_pair_candidate(PAIRED_OFFSET);
         self.emit_load_order_master_out_point_from_data(
             OrderMasterDataOffsets {
                 source: OUTPUT_SOURCE_OFFSET,
@@ -252,7 +254,7 @@ impl CodeGenerator {
         self.emit(format!("beqz t2, {}", output_match_equal));
         self.emit(format!("j {}", output_match_advance));
         self.emit_label(&output_match_equal);
-        self.emit_require_unpaired_target(OUTPUT_INDEX_OFFSET, PAIRED_OFFSET, &cardinality);
+        self.emit_require_unpaired_target(PAIRED_OFFSET, &cardinality);
         self.emit_stack_load("t0", MATCH_COUNT_OFFSET);
         self.emit_add_immediate("t0", "t0", 1);
         self.emit_stack_store("t0", MATCH_COUNT_OFFSET);
@@ -280,6 +282,7 @@ impl CodeGenerator {
         self.emit_stack_load("t1", OUTPUT_COUNT_OFFSET);
         self.emit("sub t2, t0, t1");
         self.emit(format!("bnez t2, {}", cardinality));
+        self.emit_next_pair_window(PAIRED_OFFSET, OUTPUT_COUNT_OFFSET, &window);
         self.emit("li a0, 0");
         self.emit(format!("j {}", done));
 

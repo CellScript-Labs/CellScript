@@ -6,9 +6,10 @@ use super::super::{
     CKB_SOURCE_VIEW_OUTPUT, CKB_SOURCE_VIEW_SHIFT,
 };
 
-/// Frame bytes that record which related cells are already paired. Each bit is
-/// one cell index, so a scan may pair at most `PAIR_BITMAP_BYTES * 8` cells.
-pub(super) const PAIR_BITMAP_BYTES: usize = 128;
+/// One bit per eligible target in the current window, then the window base
+/// and the candidate counter. Unrelated cells never consume a bit.
+const PAIR_BITMAP_BYTES: usize = 128;
+pub(super) const PAIR_WINDOW_BYTES: usize = PAIR_BITMAP_BYTES + 16;
 
 impl CodeGenerator {
     pub(super) fn emit_runtime_metapoint_relative_requirement_helper(&mut self, enabled: bool) {
@@ -340,7 +341,7 @@ impl CodeGenerator {
         const TYPE_HASH_BUFFER_OFFSET: usize = 128;
         const DATA_BUFFER_OFFSET: usize = 160;
         const PAIRED_OFFSET: usize = 168;
-        const RA_OFFSET: usize = PAIRED_OFFSET + PAIR_BITMAP_BYTES;
+        const RA_OFFSET: usize = PAIRED_OFFSET + PAIR_WINDOW_BYTES;
         const STACK_SIZE: usize = align_frame(RA_OFFSET + 8);
 
         let invalid = self.fresh_label("metapoint_pair_source_invalid");
@@ -379,7 +380,6 @@ impl CodeGenerator {
 
         self.emit_stack_adjustment(-(STACK_SIZE as i64));
         self.emit_stack_store("ra", RA_OFFSET);
-        self.emit_zero_pair_bitmap(PAIRED_OFFSET);
         if distance_from_base_data {
             self.emit_stack_store("a1", DATA_OFFSET_OFFSET);
             self.emit_stack_store("zero", DISTANCE_OFFSET);
@@ -387,9 +387,6 @@ impl CodeGenerator {
             self.emit_sign_extend_i32("a1");
             self.emit_stack_store("a1", DISTANCE_OFFSET);
         }
-        self.emit_stack_store("zero", BASE_INDEX_OFFSET);
-        self.emit_stack_store("zero", BASE_COUNT_OFFSET);
-        self.emit_stack_store("zero", RELATED_COUNT_OFFSET);
         if related_filter {
             self.emit_stack_store("a2", EXPECTED_HASH_PTR_OFFSET);
             self.emit_stack_store("a4", FILTER_RULE_OFFSET);
@@ -446,6 +443,10 @@ impl CodeGenerator {
         self.emit("sub t2, t0, t1");
         self.emit(format!("bnez t2, {}", hash_failed));
 
+        let window = self.emit_pair_window_start(PAIRED_OFFSET);
+        self.emit_stack_store("zero", BASE_INDEX_OFFSET);
+        self.emit_stack_store("zero", BASE_COUNT_OFFSET);
+        self.emit_stack_store("zero", RELATED_COUNT_OFFSET);
         self.emit_label(&outer_loop);
         self.emit_stack_load("a0", SOURCE_OFFSET);
         self.emit_stack_load("a1", BASE_INDEX_OFFSET);
@@ -471,6 +472,7 @@ impl CodeGenerator {
         self.emit_stack_store("t0", BASE_COUNT_OFFSET);
         self.emit_stack_store("zero", MATCH_COUNT_OFFSET);
         self.emit_stack_store("zero", RELATED_INDEX_OFFSET);
+        self.emit_reset_pair_candidates(PAIRED_OFFSET);
         if distance_from_base_data {
             self.emit("# cellscript abi: load signed i32 MetaPoint distance from the base cell data");
             self.emit("li t0, 4");
@@ -524,6 +526,7 @@ impl CodeGenerator {
         self.emit(format!("j {}", advance_related));
 
         self.emit_label(&inner_role_candidate);
+        self.emit_pair_candidate(PAIRED_OFFSET);
         if related_filter {
             self.emit_metapoint_related_cell_filter_check(
                 SOURCE_OFFSET,
@@ -561,7 +564,7 @@ impl CodeGenerator {
         self.emit(format!("j {}", inner_loop));
 
         self.emit_label(&relation_matched);
-        self.emit_require_unpaired_target(RELATED_INDEX_OFFSET, PAIRED_OFFSET, &cardinality);
+        self.emit_require_unpaired_target(PAIRED_OFFSET, &cardinality);
         self.emit_stack_load("t0", MATCH_COUNT_OFFSET);
         self.emit_add_immediate("t0", "t0", 1);
         self.emit_stack_store("t0", MATCH_COUNT_OFFSET);
@@ -611,6 +614,7 @@ impl CodeGenerator {
         self.emit_stack_load("t1", RELATED_COUNT_OFFSET);
         self.emit("sub t2, t0, t1");
         self.emit(format!("bnez t2, {}", cardinality));
+        self.emit_next_pair_window(PAIRED_OFFSET, RELATED_COUNT_OFFSET, &window);
         self.emit("li a0, 0");
         self.emit(format!("j {}", done));
 
@@ -748,22 +752,51 @@ impl CodeGenerator {
 
         self.emit_label(&data_rule_done);
     }
-    /// Clear the frame bytes that record which related cells are already paired.
-    pub(super) fn emit_zero_pair_bitmap(&mut self, bitmap_offset: usize) {
+
+    /// Recount all matches on each pass. Only duplicate tracking is windowed.
+    pub(super) fn emit_pair_window_start(&mut self, bitmap_offset: usize) -> String {
+        let window = self.fresh_label("pair_window");
+        self.emit_stack_store("zero", bitmap_offset + PAIR_BITMAP_BYTES);
+        self.emit_label(&window);
         self.emit("# cellscript abi: no related cell is paired yet");
         for word in 0..PAIR_BITMAP_BYTES / 8 {
             self.emit_stack_store("zero", bitmap_offset + 8 * word);
         }
+        window
     }
 
-    /// Record that the cell whose index sits in frame slot `index_offset` has
-    /// been paired, and jump to `paired_again` when another base already
-    /// claimed it. Equal base and related counts with one match per base then
-    /// make the pairing one-to-one; an index beyond the bitmap fails closed.
-    pub(super) fn emit_require_unpaired_target(&mut self, index_offset: usize, bitmap_offset: usize, paired_again: &str) {
-        self.emit_stack_load("t0", index_offset);
+    /// Each base scans the same ordered candidates. Count them before testing
+    /// the relation so a target has the same ordinal for every base.
+    pub(super) fn emit_reset_pair_candidates(&mut self, bitmap_offset: usize) {
+        self.emit_stack_store("zero", bitmap_offset + PAIR_BITMAP_BYTES + 8);
+    }
+
+    pub(super) fn emit_pair_candidate(&mut self, bitmap_offset: usize) {
+        let counter = bitmap_offset + PAIR_BITMAP_BYTES + 8;
+        self.emit_stack_load("t0", counter);
+        self.emit_add_immediate("t0", "t0", 1);
+        self.emit_stack_store("t0", counter);
+    }
+
+    pub(super) fn emit_next_pair_window(&mut self, bitmap_offset: usize, count_offset: usize, window: &str) {
+        self.emit_stack_load("t0", bitmap_offset + PAIR_BITMAP_BYTES);
+        self.emit_add_immediate("t0", "t0", (PAIR_BITMAP_BYTES * 8) as i64);
+        self.emit_stack_store("t0", bitmap_offset + PAIR_BITMAP_BYTES);
+        self.emit_stack_load("t1", count_offset);
+        self.emit(format!("bltu t0, t1, {window}"));
+    }
+
+    /// Convert the one-based ordinal to a bit in this window. Earlier targets
+    /// underflow the unsigned range check. Each target is checked on exactly
+    /// one pass, even with more candidates than bits. Clobbers t0..t6.
+    pub(super) fn emit_require_unpaired_target(&mut self, bitmap_offset: usize, paired_again: &str) {
+        let skip = self.fresh_label("pair_outside_window");
+        self.emit_stack_load("t0", bitmap_offset + PAIR_BITMAP_BYTES + 8);
+        self.emit_add_immediate("t0", "t0", -1);
+        self.emit_stack_load("t1", bitmap_offset + PAIR_BITMAP_BYTES);
+        self.emit("sub t0, t0, t1");
         self.emit(format!("li t1, {}", PAIR_BITMAP_BYTES * 8));
-        self.emit(format!("bgeu t0, t1, {paired_again}"));
+        self.emit(format!("bgeu t0, t1, {skip}"));
         self.emit("srli t1, t0, 3");
         self.emit_add_immediate("t2", "sp", 0);
         self.emit("add t1, t2, t1");
@@ -777,5 +810,6 @@ impl CodeGenerator {
         self.emit(format!("bnez t6, {paired_again}"));
         self.emit("or t5, t5, t4");
         self.emit_store(StoreOp::Byte, "t5", "t1", 0);
+        self.emit_label(&skip);
     }
 }

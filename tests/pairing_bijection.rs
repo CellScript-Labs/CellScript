@@ -16,6 +16,7 @@ struct Placement {
     lock_inputs: Vec<usize>,
     lock_outputs: Vec<usize>,
     type_input: Option<usize>,
+    type_outputs: Vec<usize>,
 }
 
 const ORDER_SOURCE: &str = r#"
@@ -66,16 +67,25 @@ fn execute(compiled: &cellscript::CompileResult, input_data: &[Vec<u8>], output_
     fixture.witnesses = (0..input_data.len()).map(|_| witness.as_bytes()).collect();
 
     let lock_outputs = placement.lock_outputs.clone();
+    let type_outputs = placement.type_outputs.clone();
     let lock_inputs = placement.lock_inputs.clone();
     let input_data = input_data.to_vec();
-    let (execution, ()) = ckb_script_runner::execute_cellscript_script_with_context_setup_and_observer(
+    // Only the 2050-output stress case doubles the scan length. Keep the
+    // ordinary verifier limit for both sides of the old index boundary.
+    let limit = if output_data.len() == 2050 { 2 * ckb_script_runner::MAX_CYCLES } else { ckb_script_runner::MAX_CYCLES };
+    let (execution, ()) = ckb_script_runner::execute_with_limit(
         strip_vm_abi_trailer(&compiled.artifact_bytes),
         &fixture,
+        limit,
         move |tx, under_test| {
             let mut outputs = tx.outputs().into_iter().collect::<Vec<_>>();
+            for (index, output) in outputs.iter_mut().enumerate() {
+                if !type_outputs.contains(&index) {
+                    *output = output.clone().as_builder().type_(packed::ScriptOpt::from(None)).build();
+                }
+            }
             for index in lock_outputs {
-                outputs[index] =
-                    outputs[index].clone().as_builder().lock(under_test.clone()).type_(packed::ScriptOpt::from(None)).build();
+                outputs[index] = outputs[index].clone().as_builder().lock(under_test.clone()).build();
             }
             tx.as_advanced_builder().set_outputs(outputs).build()
         },
@@ -91,6 +101,8 @@ fn execute(compiled: &cellscript::CompileResult, input_data: &[Vec<u8>], output_
         },
         |_, _, _| (),
     );
+    assert_ne!(execution.exit_code, ckb_script_runner::NO_SCRIPT_EXIT, "{:?}", execution.captured_debug);
+    eprintln!("pairing outputs={} cycles={}", output_data.len(), execution.cycles);
     execution.exit_code
 }
 
@@ -108,12 +120,36 @@ fn distance(distance: i32) -> Vec<u8> {
 
 fn order_placement() -> Placement {
     // Every order cell is Lock-only, so the script runs once for the Lock group of Input 0.
-    Placement { lock_inputs: vec![0, 1], lock_outputs: vec![0, 1], type_input: None }
+    Placement { lock_inputs: vec![0, 1], lock_outputs: vec![0, 1], type_input: None, type_outputs: vec![] }
 }
 
 fn metapoint_placement() -> Placement {
     // Output 0 and Output 1 are the bases; Output 2 and Output 3 stay Type-only.
-    Placement { lock_inputs: vec![0], lock_outputs: vec![0, 1], type_input: Some(1) }
+    Placement { lock_inputs: vec![0], lock_outputs: vec![0, 1], type_input: Some(1), type_outputs: vec![2, 3] }
+}
+
+#[test]
+fn sparse_pairs_are_independent_of_absolute_output_indexes() {
+    let mismatch = CellScriptRuntimeError::MetaPointCardinalityMismatch.code() as i64;
+    let orders = compile(ORDER_SOURCE, CompilerDiagnostics::default());
+    let points = compile(METAPOINT_SOURCE, CompilerDiagnostics::default());
+    for last in [1023, 1024, 2049] {
+        let placement = Placement { lock_outputs: vec![0, last], ..order_placement() };
+        let mut outputs = vec![Vec::new(); last + 1];
+        outputs[0] = order(A);
+        outputs[last] = order(B);
+        assert_eq!(execute(&orders, &[order(B), order(A)], &outputs, &placement), 0, "order {last}");
+        assert_eq!(execute(&orders, &[order(B), order(B)], &outputs, &placement), mismatch, "shared order {last}");
+
+        let placement = Placement { type_outputs: vec![last - 1, last], ..metapoint_placement() };
+        let inputs = [Vec::new(), Vec::new()];
+        outputs[last].clear();
+        outputs[0] = distance(last as i32);
+        outputs[1] = distance(last as i32 - 2);
+        assert_eq!(execute(&points, &inputs, &outputs, &placement), 0, "point {last}");
+        outputs[1] = distance(last as i32 - 1);
+        assert_eq!(execute(&points, &inputs, &outputs, &placement), mismatch, "shared point {last}");
+    }
 }
 
 #[test]
