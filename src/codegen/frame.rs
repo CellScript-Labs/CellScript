@@ -202,7 +202,12 @@ impl CodeGenerator {
 
     /// Emit `lbu rd, offset(sp)` through the centralized stack-offset gate.
     pub(super) fn emit_stack_load_byte(&mut self, rd: &str, offset: usize) {
-        self.emit_stack_access(LoadOp::ByteUnsigned, rd, offset);
+        self.emit_stack_load_byte_with_avoid(rd, offset, &[]);
+    }
+
+    /// Load one byte without using the live registers for address materialization.
+    pub(super) fn emit_stack_load_byte_with_avoid(&mut self, rd: &str, offset: usize, avoid: &[&str]) {
+        self.emit_stack_access_with_avoid(LoadOp::ByteUnsigned, rd, offset, avoid);
     }
 
     /// Emit `sd rs2, offset(sp)` through the centralized stack-offset gate.

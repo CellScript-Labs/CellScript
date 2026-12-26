@@ -97,17 +97,7 @@ impl CodeGenerator {
                 self.emit_fail(CellScriptRuntimeError::PackedHashPreimageMaterializationUnresolved);
                 return Ok(());
             }
-            self.emit("li t0, 0");
-            for byte_index in 0..width {
-                self.emit_load(LoadOp::ByteUnsigned, "t1", "t4", byte_index);
-                if byte_index != 0 {
-                    self.emit(format!("slli t1, t1, {}", byte_index * 8));
-                }
-                self.emit("or t0, t0, t1");
-            }
-            if **value_type == IrType::I32 {
-                self.emit_sign_extend_i32("t0");
-            }
+            self.emit_typed_scalar_load("t4", "t0", "t1", 0, width, value_type);
             self.emit_stack_store("t0", self.scalar_slot_offset(dest.id));
         }
         Ok(())

@@ -86,6 +86,32 @@ fn committed_source_authenticates_record_and_scalar_openings_in_both_profiles() 
 }
 
 #[test]
+fn authenticated_i32_openings_keep_the_sign_of_the_packed_value() {
+    let source = r#"
+module signed_opening;
+pub action verify(witness expected: Commitment<i32>, witness opening: Opening<i32>) -> u64 {
+    let value = commitment::open(expected, opening);
+    require value < 0;
+    return 0;
+}
+"#;
+    for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+        let result = cellscript::compile_with_executable_surface_policy(
+            source,
+            CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() },
+            ExecutableSurfacePolicy::DenyFailClosed,
+        )
+        .unwrap();
+        result.validate().unwrap();
+        for (value, expected) in [(i32::MIN, 0), (-1, 0), (0, 5), (i32::MAX, 5)] {
+            let bytes = value.to_le_bytes().to_vec();
+            let args = [EntryWitnessArg::Bytes(digest("i32", &bytes)), EntryWitnessArg::Bytes(bytes)];
+            assert_eq!(execute(&result, &args), expected, "{diagnostics} value={value}");
+        }
+    }
+}
+
+#[test]
 fn structural_array_and_tuple_openings_materialize_only_after_authentication() {
     for (ty, domain, value, predicate) in [
         ("[u8; 16]", "[u8; 16]", vec![7u8; 16], "value[0] == 7"),

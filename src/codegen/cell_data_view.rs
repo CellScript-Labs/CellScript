@@ -105,17 +105,7 @@ impl CodeGenerator {
         } else if width == 8 && layout.offset.is_multiple_of(8) {
             self.emit_stack_load("t0", buffer + layout.offset);
         } else {
-            self.emit("li t0, 0");
-            for byte in 0..width {
-                self.emit_stack_load_byte("t1", buffer + layout.offset + byte);
-                if byte != 0 {
-                    self.emit(format!("slli t1, t1, {}", byte * 8));
-                }
-                self.emit("or t0, t0, t1");
-            }
-            if layout.ty == IrType::I32 {
-                self.emit_sign_extend_i32("t0");
-            }
+            self.emit_typed_scalar_load("sp", "t0", "t1", buffer + layout.offset, width, &layout.ty);
         }
         self.emit_stack_store("t0", self.scalar_slot_offset(dest.id));
         self.emit(format!("j {done}"));
@@ -198,17 +188,7 @@ impl CodeGenerator {
                 }
                 self.emit_sp_addi("t0", output);
             } else {
-                self.emit("li t0, 0");
-                for byte in 0..width {
-                    self.emit_load(LoadOp::ByteUnsigned, "t1", "t4", byte);
-                    if byte > 0 {
-                        self.emit(format!("slli t1, t1, {}", byte * 8));
-                    }
-                    self.emit("or t0, t0, t1");
-                }
-                if field.ty == IrType::I32 {
-                    self.emit_sign_extend_i32("t0");
-                }
+                self.emit_typed_scalar_load("t4", "t0", "t1", 0, width, &field.ty);
             }
         }
         self.emit_stack_store("t0", self.scalar_slot_offset(dest.id));

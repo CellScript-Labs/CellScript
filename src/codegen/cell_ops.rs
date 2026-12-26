@@ -2608,13 +2608,19 @@ impl CodeGenerator {
     ) {
         self.emit(format!("li {}, 0", dest_reg));
         for byte_index in 0..width {
-            self.emit_memory_load_with_avoid(
-                LoadOp::ByteUnsigned,
-                scratch_reg,
-                base_reg,
-                offset + byte_index,
-                &[dest_reg, scratch_reg, base_reg],
-            );
+            // A large stack offset needs a scratch register while the partially
+            // assembled scalar is still live in dest_reg.
+            if base_reg == "sp" {
+                self.emit_stack_load_byte_with_avoid(scratch_reg, offset + byte_index, &[dest_reg]);
+            } else {
+                self.emit_memory_load_with_avoid(
+                    LoadOp::ByteUnsigned,
+                    scratch_reg,
+                    base_reg,
+                    offset + byte_index,
+                    &[dest_reg, scratch_reg, base_reg],
+                );
+            }
             if byte_index != 0 {
                 self.emit(format!("slli {}, {}, {}", scratch_reg, scratch_reg, byte_index * 8));
             }

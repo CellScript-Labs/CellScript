@@ -120,6 +120,11 @@ pub(super) fn is_srli(word: u32, rd: u32, rs1: u32, shift: u32) -> bool {
         && (word >> 20) & 0x3f == shift
 }
 
+pub(super) fn is_srai(word: u32, rd: u32, rs1: u32, shift: u32) -> bool {
+    // RV64 arithmetic and logical right shifts differ only in bit 30.
+    is_srli(word ^ (1 << 30), rd, rs1, shift)
+}
+
 pub(crate) fn is_slli(word: u32, rd: u32, rs1: u32, shift: u32) -> bool {
     word & 0x7f == 0x13
         && (word >> 12) & 0x7 == 1

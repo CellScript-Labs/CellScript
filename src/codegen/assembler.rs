@@ -2864,6 +2864,21 @@ mod tests {
     }
 
     #[test]
+    fn typed_scalar_loads_preserve_signedness_and_the_accumulator_across_large_offsets() {
+        for base in ["sp", "t4"] {
+            for ty in [IrType::I32, IrType::U32] {
+                let mut generator = CodeGenerator::new(CodegenOptions::default());
+                generator.emit_typed_scalar_load(base, "t6", "t2", 2047, 4, &ty);
+                let asm = generator.assembly.join("\n");
+                assert!(asm.contains(&format!("lbu t2, 2047({base})")), "{asm}");
+                assert_eq!(asm.matches(&format!("add t5, {base}, t5")).count(), 3, "{asm}");
+                assert_eq!(asm.matches("or t6, t6, t2").count(), 4, "{asm}");
+                assert_eq!(asm.ends_with("srai t6, t6, 32"), ty == IrType::I32, "{asm}");
+            }
+        }
+    }
+
+    #[test]
     fn aligned_cell_buffer_u64_load_uses_one_native_instruction() {
         let mut generator = CodeGenerator::new(CodegenOptions::default());
         generator.cell_buffer_offsets.insert(7, 64);

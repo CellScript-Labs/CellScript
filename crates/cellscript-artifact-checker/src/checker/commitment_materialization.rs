@@ -41,7 +41,11 @@ pub(super) fn validate(
     {
         return Err(error());
     }
+    let signed_i32 = contract.inner_type == "i32";
     if let [copy] = copies.as_slice() {
+        if signed_i32 {
+            return Err(error());
+        }
         let args = commitment_registers_before(elf, start, *copy);
         let stored = commitment_registers_before(elf, start, materialized)[5];
         let CommitmentMachineValue::StackAddress(buffer) = args[11] else { return Err(error()) };
@@ -78,7 +82,15 @@ pub(super) fn validate(
         return Err(error());
     }
     let store = commitment_word(elf, materialized)?;
-    let end = if is_sd(store, 5, 31, 0) { materialized.checked_sub(12).ok_or_else(error)? } else { materialized };
+    let mut end = if is_sd(store, 5, 31, 0) { materialized.checked_sub(12).ok_or_else(error)? } else { materialized };
+    // The signed result must be extended in t0 before any store address
+    // arithmetic. A four-byte unsigned opening must end at the final OR.
+    if signed_i32 {
+        end = end.checked_sub(8).ok_or_else(error)?;
+        if end < start || !is_slli(commitment_word(elf, end)?, 5, 5, 32) || !isa::is_srai(commitment_word(elf, end + 4)?, 5, 5, 32) {
+            return Err(error());
+        }
+    }
     let first = end.checked_sub(contract.width * 12).ok_or_else(error)?;
     if first < start || !is_addi(commitment_word(elf, first)?, 5, 0, 0) || commitment_registers_before(elf, start, first)[29] != source
     {
