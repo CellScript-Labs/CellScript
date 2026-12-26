@@ -2,7 +2,7 @@
   "policy-dense-1-width-8": {
     "elf_bytes": 4048,
     "positive_cycles": 11778,
-    "group_positive_cycles": 11196,
+    "group_positive_cycles": 11179,
     "group_rejection_cycles": 9017,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11424
@@ -10,23 +10,23 @@
   "policy-dense-2-width-8": {
     "elf_bytes": 5208,
     "positive_cycles": 12133,
-    "group_positive_cycles": 11551,
+    "group_positive_cycles": 11534,
     "group_rejection_cycles": 9311,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11424
   },
   "policy-dense-4-width-8": {
     "elf_bytes": 7536,
-    "positive_cycles": 12845,
-    "group_positive_cycles": 12263,
+    "positive_cycles": 12830,
+    "group_positive_cycles": 12216,
     "group_rejection_cycles": 9901,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11424
   },
   "policy-dense-8-width-8": {
     "elf_bytes": 12192,
-    "positive_cycles": 14269,
-    "group_positive_cycles": 13687,
+    "positive_cycles": 14194,
+    "group_positive_cycles": 13580,
     "group_rejection_cycles": 11081,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11424
@@ -58,7 +58,7 @@
   "policy-dense-1-width-32": {
     "elf_bytes": 3984,
     "positive_cycles": 13258,
-    "group_positive_cycles": 12676,
+    "group_positive_cycles": 12659,
     "group_rejection_cycles": 10503,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11472
@@ -114,7 +114,7 @@
   "policy-dense-1-width-128": {
     "elf_bytes": 3984,
     "positive_cycles": 18946,
-    "group_positive_cycles": 18364,
+    "group_positive_cycles": 18347,
     "group_rejection_cycles": 16215,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11568
@@ -193,8 +193,8 @@
   },
   "policy-high-8-width-32": {
     "elf_bytes": 12128,
-    "positive_cycles": 15862,
-    "group_positive_cycles": 15280,
+    "positive_cycles": 15745,
+    "group_positive_cycles": 15131,
     "group_rejection_cycles": 12679,
     "max_stack_frame_bytes": 5376,
     "static_call_chain_stack_bound_bytes": 11472
