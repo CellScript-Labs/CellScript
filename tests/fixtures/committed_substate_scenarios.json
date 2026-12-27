@@ -1,9 +1,9 @@
 {
   "artifact_identities": {
     "artifact_hash": "0x09dfaedfb176c90ba547da054503a04e15bc24d5b98e96e3134cc9832871ec64",
-    "lowering_record_hash": "0x832a38150d30a9cdd46dc5f800ae0e3d52a51c251f202bfdbf79b46487ff5292",
-    "source_map_hash": "0xa26fa97bae6db522b088c873d291a520c005fe388f8cd4574cbe3cd772023ec5",
-    "verified_bundle_id": "0x90825fc78b773388f61089d1f9ca260c4c060343a859d62117624aed8a13b901"
+    "lowering_record_hash": "0x9ecf18e0f25b0cf19f9cc11dbd4110b92428591b80db2a89d85228490a4f2d1b",
+    "source_map_hash": "0xf5bdbdd2b58cd0b6b79efb4df6061154b3653208f110ee58aef642da1e67996d",
+    "verified_bundle_id": "0x45bd9ab38ee6e39d8a50a3206e4252bf763a51b04b8f4dfb37e0f74dedf2b214"
   },
   "cases": [
     {
