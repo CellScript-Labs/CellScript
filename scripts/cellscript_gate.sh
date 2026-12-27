@@ -794,6 +794,12 @@ run_dev_gate() {
 }
 
 prepare_cost_evidence() {
+    export CELLSCRIPT_ABSTRACTION_REPORT_DIR="$ROOT_DIR/target/cellscript-cost/abstractions-$MODE"
+    mkdir -p "$CELLSCRIPT_ABSTRACTION_REPORT_DIR"
+    local family
+    for family in scans rollover transfer results quotes decisions; do
+        printf '{"status":"not-generated"}\n' >"$CELLSCRIPT_ABSTRACTION_REPORT_DIR/$family.json"
+    done
     printf '{"status":"not-generated","reason":"cost corpus has not completed"}\n' >"$CELLSCRIPT_COST_CORPUS_REPORT"
     printf '{"status":"not-generated","reason":"multi-Script corpus has not completed"}\n' >"$CELLSCRIPT_MULTI_SCRIPT_COST_REPORT"
 }
@@ -804,10 +810,10 @@ check_cost_evidence() {
         printf 'cost corpus did not produce passing execution evidence\n' >&2
         exit 1
     fi
-    # Both reports are invalidated before tests. The v2 consumer requires
-    # available group measurements and checks the frozen ceilings again.
+    # Validate all independently owned outputs after the full compiler suite.
     run cargo run --quiet --locked -p cellscript-tools --bin cellscript-tools -- \
-        --root "$ROOT_DIR" check-cost-evidence "$CELLSCRIPT_COST_CORPUS_REPORT" "$CELLSCRIPT_MULTI_SCRIPT_COST_REPORT"
+        --root "$ROOT_DIR" check-cost-evidence "$CELLSCRIPT_COST_CORPUS_REPORT" "$CELLSCRIPT_MULTI_SCRIPT_COST_REPORT" \
+        --abstractions "$CELLSCRIPT_ABSTRACTION_REPORT_DIR"
     printf 'CellScript cost corpus report: %s\n' "$CELLSCRIPT_COST_CORPUS_REPORT"
 }
 

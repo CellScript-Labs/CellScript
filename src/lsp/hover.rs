@@ -282,7 +282,7 @@ impl LspServer {
                 range: Some(range),
             }),
             Item::Lock(l) => Some(Hover { contents: format!("```cellscript\nlock {}\n```{}", l.name,
-                resolved_policy_hover(metadata,&format!("lock:{}",l.name),None)), range: Some(range) }),
+                super::hover_display::lock_review_hover(&l.name,metadata)), range: Some(range) }),
             Item::Invariant(i) => Some(Hover {
                 contents: format!(
                     "```cellscript\ninvariant {}\n```\n\nReads: {}\n\nBounded quantifiers: {}{}",

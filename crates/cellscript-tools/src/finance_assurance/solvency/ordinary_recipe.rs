@@ -129,6 +129,16 @@ pub(super) fn check(name: &str, dev: &Value, arc: &Value, tx: &packed::Transacti
     );
     if root.ends_with("-order") {
         check_order(root, &inputs, &outputs)?;
+        if name == "actual-order-partial-fill-with-cumulative-entitlement" {
+            for case in [dev, arc] {
+                check_partial_review(case, &inputs, &outputs, tx, cycles)?;
+            }
+            for field in
+                ["groups", "negative_controls", "transaction_cycles", "occupied_output_shannons", "serialized_transaction_hash"]
+            {
+                ensure!(dev["abstraction_review"][field] == arc["abstraction_review"][field], "assurance modes differ on {field}");
+            }
+        }
     } else {
         check_pool(name, root, &inputs, &outputs)?;
     }
@@ -389,5 +399,92 @@ pub(super) fn check_portfolio_reorg(record: &Value, first: &Value, second: Optio
             "portfolio rollback did not restore the original share input"
         );
     }
+    Ok(())
+}
+
+fn check_partial_review(case: &Value, inputs: &[Cell], outputs: &[Cell], tx: &packed::Transaction, total: u64) -> Result<()> {
+    let [state, escrow, funding, payment] = inputs else { anyhow::bail!("incomplete order inputs") };
+    let [next, keep, bought, paid, change, capacity_change] = outputs else { anyhow::bail!("missing maker payment or wallet change") };
+    let [sold, due] = fill([state, escrow], [next, keep])?;
+    let declaration = &case["cumulative_fill"];
+    let actual = balance(paid)?;
+    let donation = actual.checked_sub(due).context("underpaid order")?;
+    for (field, n) in [
+        ("sold", sold),
+        ("payment_due", due),
+        ("paid", actual),
+        ("donation", donation),
+        ("remaining", balance(keep)?),
+        ("filled", amount(&next.1[280..])?),
+        ("entitlement", amount(&next.1[296..])?),
+    ] {
+        ensure!(declaration[field] == n.to_string(), "signed order differs from declared {field}");
+    }
+    let signer = funding.0.lock();
+    ensure!(
+        payment.0.lock() == signer
+            && bought.0.lock() == signer
+            && change.0.lock() == signer
+            && capacity_change.0.lock() == signer
+            && paid.0.lock().calc_script_hash().as_slice() == &state.1[128..160]
+            && case["node_admission"]["signing"]["changed_lock_witness_indexes"] == json!([2]),
+        "changed signing or proceeds destination"
+    );
+    let ty = |cell: &Cell| cell.0.type_().to_opt().context("missing order asset");
+    let expected = [
+        ("Lock", state.0.lock(), vec![0], vec![]),
+        ("Lock", escrow.0.lock(), vec![1], vec![]),
+        ("Lock", signer, vec![2, 3], vec![]),
+        ("Type", ty(state)?, vec![0], vec![0]),
+        ("Type", ty(escrow)?, vec![1], vec![1, 2]),
+        ("Type", ty(payment)?, vec![3], vec![3, 4]),
+    ];
+    ensure!(ty(escrow)? == ty(bought)? && ty(payment)? == ty(paid)? && ty(payment)? == ty(change)?, "wrong partial fill asset");
+    let review = &case["abstraction_review"];
+    let occupied =
+        outputs.iter().try_fold(0u128, |sum, c| sum.checked_add(accounts::occupied(c)?).context("occupied capacity overflow"))?;
+    let planner = &review["planner"];
+    ensure!(
+        review["schema"] == "cellscript-partial-fill-review-v1"
+            && review["scope"] == "local-replay-of-signed-transaction"
+            && review["serialized_transaction_hash"] == case["serialized_transaction_hash"]
+            && review["transaction_bytes"] == tx.as_slice().len()
+            && review["witness_bytes"] == witness_size(tx)
+            && review["transaction_cycles"] == total
+            && review["occupied_output_shannons"] == u64::try_from(occupied)?
+            && planner["actions"] == 5
+            && planner["input_ports"] == 4
+            && planner["output_ports"] == 6
+            && number(&planner["compose_and_compare_ns"])? > 0,
+        "missing or stale partial fill observations"
+    );
+    let rows = review["groups"].as_array().context("missing group observations")?;
+    ensure!(rows.len() == expected.len(), "changed group count");
+    let mut sum = 0u64;
+    for (role, script, ins, outs) in expected {
+        let hash = hex0x(script.calc_script_hash().as_slice());
+        let group = rows.iter().find(|row| row["role"] == role && row["script_hash"] == hash).context("missing partial fill group")?;
+        let cycles = number(&group["cycles"])?;
+        ensure!(cycles > 0 && group["inputs"] == json!(ins) && group["outputs"] == json!(outs), "wrong signed group members");
+        sum = sum.checked_add(cycles).context("group total overflow")?;
+    }
+    ensure!(sum == total, "partial fill total differs from the signed node receipt");
+    let controls = &review["negative_controls"];
+    for (name, exit) in [("wrong_recipient", 47), ("insufficient_payment", 5), ("missing_payment", 5), ("stale_signature", -31)] {
+        let control = &controls[name];
+        let lock = if name == "stale_signature" { funding } else { state };
+        ensure!(
+            control["exit_category"] == "nonzero_exit"
+                && control["observation"]["exit_code"] == exit
+                && control["group"]["script_hash"] == hex0x(lock.0.lock().calc_script_hash().as_slice())
+                && control["observation"]["status"] == "measured"
+                && number(&control["observation"]["cycles"])? > 0,
+            "partial fill control {name} not rejected by the expected group"
+        );
+    }
+    ensure!(
+        controls["overlap"] == "exclusive-input-preflight" && controls["under_capacity"] == "occupied-capacity-preflight",
+        "missing partial fill allocation controls"
+    );
     Ok(())
 }

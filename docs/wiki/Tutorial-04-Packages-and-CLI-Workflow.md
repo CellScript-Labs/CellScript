@@ -813,3 +813,11 @@ identity check, not proof of implementation correctness.
 
 With a repeatable package workflow in place, continue with
 [CKB Target Profiles](https://github.com/CellScript-Labs/CellScript/wiki/Tutorial-05-CKB-Target-Profiles).
+
+## Review a call or a bounded scan
+
+Run `cellc profile src/main.cell --entry verify --abstractions --json` for
+a resolved `verify` entry. Check the caller and typed block before reading
+a retained-site count. The optional diagnostic control is built separately.
+[Native review v1](../CELLSCRIPT_ABSTRACTION_REVIEW.md) describes how to
+attach an observation. Omitting the flag preserves the original profile.

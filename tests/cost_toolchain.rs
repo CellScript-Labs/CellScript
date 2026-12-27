@@ -11,12 +11,14 @@ fn gate_rejects_stale_or_missing_cost_reports() {
     let run = |body: &str| {
         std::process::Command::new("bash")
             .arg("-c")
-            // This checks the shell's freshness lifecycle. The native v2
+            // This checks the shell's freshness lifecycle. The native
             // consumer has separate malformed-measurement tests.
             .arg(format!("set -euo pipefail\nrun() {{ :; }}\nprepare_cost_evidence() {{{functions}\n{body}"))
             .env("CELLSCRIPT_COST_CORPUS_REPORT", &report)
             .env("CELLSCRIPT_MULTI_SCRIPT_COST_REPORT", &multi_report)
             .env("ROOT_DIR", root.path())
+            .env("MODE","freshness-test")
+            .env("CELLSCRIPT_ABSTRACTION_REPORT_DIR",root.path().join("target/cellscript-cost/abstractions-freshness-test"))
             .output()
             .expect("run cost report gate")
     };
@@ -30,6 +32,10 @@ fn gate_rejects_stale_or_missing_cost_reports() {
     let skipped = run("prepare_cost_evidence\ncheck_cost_evidence");
     assert!(!skipped.status.success(), "stale passing evidence must fail when the corpus was skipped");
     assert!(String::from_utf8_lossy(&skipped.stderr).contains("cost corpus did not produce passing execution evidence"));
+    for family in ["rollover", "transfer", "scans", "results", "quotes", "decisions"] {
+        let file = root.path().join("target/cellscript-cost/abstractions-freshness-test").join(format!("{family}.json"));
+        assert_eq!(std::fs::read_to_string(file).unwrap().trim(), r#"{"status":"not-generated"}"#);
+    }
 }
 
 #[test]

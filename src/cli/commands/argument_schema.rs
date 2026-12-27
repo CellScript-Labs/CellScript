@@ -572,6 +572,9 @@ impl CliParser {
             .subcommand(
                 ClapCommand::new("profile")
                     .about("Emit v0.16 cycle/profile summary per action, lock, and ProofPlan record")
+                    .arg(Arg::new("abstractions").long("abstractions").action(clap::ArgAction::SetTrue).help("Explain obligations, call sites and resource costs without changing compilation"))
+                    .arg(Arg::new("observations").long("observations").value_name("FILE").requires("abstractions").help("Show externally supplied VM samples matching this independent artifact"))
+                    .arg(Arg::new("artifact-assurance").long("artifact-assurance").value_parser(["compiled", "independent"]).requires("abstractions").help("Report only evidence available in this assurance mode (default independent)"))
                     .arg(Arg::new("input").value_name("INPUT").help("Input .cell file, package directory, or Cell.toml"))
                     .arg(Arg::new("entry").long("entry").value_name("NAME").help("Limit profile to one action or lock"))
                     .arg(Arg::new("target").long("target").short('t').value_name("TARGET").help("Target architecture"))

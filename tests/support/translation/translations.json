@@ -1,0 +1,122 @@
+[
+  {
+    "project": "bitcoin-spv",
+    "driver": "a8788a385fe003ae8122f85f780b5023ec4eafe4",
+    "source": "a389f970d56a076127aaf1ab061a7ea03dc6573d",
+    "entries": 3
+  },
+  {
+    "project": "cells-contracts",
+    "driver": "3ac83ccdc458b54f0d0a4d09647544acb02227bf",
+    "source": "74e07e06def21652cf6b5f15e9d9cd1640cda2ab",
+    "entries": 4
+  },
+  {
+    "project": "cobuild",
+    "driver": "d7d08b01036313b36a8b3f0d734bd219c2d142d5",
+    "source": "5b0f200d6c816e83f8c612d138623e56ce4d3c0d",
+    "entries": 7
+  },
+  {
+    "project": "combine-lock",
+    "driver": "c8e9b054b4af7bbf12d1b4adeeed8256a8054792",
+    "source": "285d5112ae32198d803533a72af2aed60a9a7cf6",
+    "entries": 1
+  },
+  {
+    "project": "did-contracts",
+    "driver": "d42bca4bd45c200f6e805d184d18d62b9d5d478d",
+    "source": "ef18c7c10f04d24971a30049100329cfede780b8",
+    "entries": 2
+  },
+  {
+    "project": "fiber",
+    "driver": "4469981e87390ee226ebb0d4de2a8613015b6de7",
+    "source": "95f629195304db0caff17f3e6408495e23f009e1",
+    "entries": 5
+  },
+  {
+    "project": "force-bridge-eth",
+    "driver": "f8d04acc8807e679bfeeb93cb4f02494d58bfa68",
+    "source": "718b24059e8a8d6b15838e8245d575f2b9fab4f9",
+    "entries": 6
+  },
+  {
+    "project": "ickb",
+    "driver": "6ab07d0b8710f6a3076d921003e81e2ca05f7ce8",
+    "source": "e992113b6d6c00d066a458a60093f9b1205da9ad",
+    "entries": 3
+  },
+  {
+    "project": "mldsa-falcon",
+    "driver": "808fe41ef14135f28c478e14d06547a8452a6ac3",
+    "source": "4a75a9d143ae10a8df18dab0f8c02bb2dfa5f22e",
+    "entries": 9
+  },
+  {
+    "project": "nervina-dex",
+    "driver": "1eec05045a148201d75e2a4bce9a849f61976603",
+    "source": "30eba53485693df53a2ea2576c902558b9edf2b2",
+    "entries": 3
+  },
+  {
+    "project": "nft-scripts",
+    "driver": "eff22581ee6bbcda2a6720e85c7981cf1ea5f8c4",
+    "source": "f0696b69788be6017bc127ef956ac816e58e995d",
+    "entries": 3
+  },
+  {
+    "project": "nostr-binding",
+    "driver": "f07854cedc970a39fa631a928915daf72d859f37",
+    "source": "24def77ec9c6d5b407d5b5d1ef9b6b794b0438fa",
+    "entries": 2
+  },
+  {
+    "project": "perun",
+    "driver": "a51baf2d0ae8b660a3f3ff65b02cfd7697550b1a",
+    "source": "d3a7f4ee532d2a0c0a6b19f769b5cc75532b82dc",
+    "entries": 2
+  },
+  {
+    "project": "proxy-locks",
+    "driver": "4e5f0f1e0245de192cdd060ee7cea15b6bf3cd48",
+    "source": "378f76ca4dce4bc298a589b45a79a63360f10a7e",
+    "entries": 8
+  },
+  {
+    "project": "quantum-resistant-lock",
+    "driver": "04f524681dc0e973571feb6bcc7c5ff742083aa0",
+    "source": "6f62247aa734f5bb07b0a7ba8618973921e332d1",
+    "entries": 2
+  },
+  {
+    "project": "rgbpp",
+    "driver": "13499200f6e0e6f9b828d6b49decbe65c25a1147",
+    "source": "c75455b6c05e928df7e6ea7462fe5833da6a088b",
+    "entries": 2
+  },
+  {
+    "project": "session-kit",
+    "driver": "1649c49656134f1368a9a23fb8143ebdb151a049",
+    "source": "2845d85f11f3019872296469f904080df81163b4",
+    "entries": 1
+  },
+  {
+    "project": "spore",
+    "driver": "e1a5c7dd8b09ee7ea371ef648c5ce68c25e2ced0",
+    "source": "ad560a5eeb8663a24db280c5b1094aaebbf65aac",
+    "entries": 3
+  },
+  {
+    "project": "time-scripts",
+    "driver": "ffcc0d2c5e0fd50a3c59b977274da1a9b7fc7484",
+    "source": "6078bcb43a7b4e7da35f2e10cb1733270b3890a5",
+    "entries": 2
+  },
+  {
+    "project": "unique-cell",
+    "driver": "eab0475d7afd343375a44e5569fbef3ba5ac08db",
+    "source": "fc054c19fcc06bb7a20bb93357d32a4cd2eae070",
+    "entries": 1
+  }
+]

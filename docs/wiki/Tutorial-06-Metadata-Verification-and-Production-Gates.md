@@ -1009,3 +1009,13 @@ package or a build. The source-semantics identity distinguishes evolving alpha
 grammars even when compiler release numbers match. Editor/LSP and website WASM
 consumers must select the same identity. This query provides grammar pairing,
 not artifact verification or execution evidence.
+
+## Review an abstraction
+
+Follow a proof ID from its ordered obligation to its mapped intervals with
+`cellc profile src/main.cell --abstractions --json`. The independent
+view can expose machine ranges. Compiled assurance omits that evidence.
+Only matching observations can describe an execution. An absent transaction
+total on a rejection is intentional. See the
+[review contract](../CELLSCRIPT_ABSTRACTION_REVIEW.md) and
+[gate policy](../CELLSCRIPT_GATE_POLICY.md).

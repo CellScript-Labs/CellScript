@@ -375,3 +375,12 @@ The default website bundle remains a bounded metadata compiler. Its optional
 semantic language-service profile is separate. Neither profile produces browser
 ELF execution evidence. Example workspaces include the real imported source
 files, retaining each module's nominal identity.
+
+## Read a bounded input hover
+
+Hover over the action in the [bounded input example](../../tests/fixtures/bounded_group_input.cell).
+Native analysis identifies the entry heuristic, declared limit and final
+probe. It has no observed VM total or validated cycle bound. For checked
+call sites, frames and local observations open the
+[native abstraction review](../CELLSCRIPT_ABSTRACTION_REVIEW.md).
+The extension's existing Show Profile command still uses ordinary JSON.

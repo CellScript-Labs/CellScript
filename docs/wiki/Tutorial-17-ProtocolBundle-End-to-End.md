@@ -540,3 +540,12 @@ are not drop-in substitutes for each other or for participant authorization.
 
 These are design reviews. No selection has been finalized, no new service API
 is admitted, and no measurements comparing those candidates are claimed here.
+
+## Check a partial fill
+
+Use the [paired SDK example](../../examples/ckb-sdk-builder/README.md#partial-fill-review).
+Resolve state and escrow first, then match the maker payment and taker
+change against the signed Cells. The final signing group covers both the
+funding and payment inputs. Keep local group replay, the aggregate node
+receipt and the planner timing separate in the
+[abstraction review](../CELLSCRIPT_ABSTRACTION_REVIEW.md).

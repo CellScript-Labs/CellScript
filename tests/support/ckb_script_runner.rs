@@ -633,7 +633,7 @@ where
     (result, observation)
 }
 
-fn deterministic_fixture_out_point(domain: &[u8], index: usize) -> packed::OutPoint {
+pub fn deterministic_fixture_out_point(domain: &[u8], index: usize) -> packed::OutPoint {
     let mut preimage = domain.to_vec();
     preimage.extend_from_slice(&(index as u64).to_le_bytes());
     packed::OutPoint::new_builder()

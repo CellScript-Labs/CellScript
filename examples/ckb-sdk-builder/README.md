@@ -2219,3 +2219,24 @@ assurance modes. The same `check-finance-delegated-settlement-assurance`
 command accepts each matching pair. It replays the committed Recipe
 bundles and reconciles swap reserves and refunds, native payment
 capacity, and Position accrual and release.
+
+### Partial fill review
+
+Follow the [disposable node workflow](#disposable-financial-node-example)
+twice with the same application binary, compiler and reference profile.
+Use fresh run directories and select compiled then independent assurance.
+For each partial fill, compare the signed bytes and the six concrete groups
+in `abstraction_review`. The node reports aggregate cycles. The SDK replay
+resolves the same dependencies separately and measures the Lock and Type
+groups, including the native Type ID system script. A modified transaction
+is only replayed against its selected group locally.
+
+```sh
+cargo run --locked -p cellscript-tools --bin cellscript-tools -- \
+  check-finance-solvency target/finance-node/developer target/finance-node/architect \
+  --cellc "$PWD/target/debug/cellc" --output target/finance-node/partial-ledger.json
+```
+
+The [review contract](../../docs/CELLSCRIPT_ABSTRACTION_REVIEW.md)
+distinguishes a checked successor, custody, payment, balance conservation
+and external signing authority. Rebuild both modes after changing source.

@@ -1,3 +1,5 @@
+#[path = "cli/abstraction_review.rs"]
+mod abstraction_review;
 #[path = "support/ckb_script_runner.rs"]
 #[allow(dead_code)]
 mod ckb_script_runner;

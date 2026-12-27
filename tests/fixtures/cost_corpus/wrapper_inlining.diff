@@ -1,0 +1,10 @@
+--- a/src/ir/helper_inlining.rs
++++ b/src/ir/helper_inlining.rs
+@@ -279,0 +280,7 @@
++                2 if matches!(&functions[name].return_type, Some(IrType::Named(result))
++                    if records.iter().any(|record| record.name == *result
++                        && matches!(record.fields.as_slice(), [field]
++                            if matches!(&field.ty, IrType::Named(inner) if source.enum_layouts.contains_key(inner))))) =>
++                {
++                    MAX_DUPLICATED_STEPS
++                }

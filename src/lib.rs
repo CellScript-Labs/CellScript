@@ -136,6 +136,8 @@ pub use optimization_policy::{CompilerDiagnostics, OptimizationPass};
 // which pull native I/O (mio/std::net) that wasm32 cannot link. The
 // pure compiler core (lexer/parser/types/flow/ir/codegen/proof_plan)
 // stays ungated and is what the browser playground calls.
+#[cfg(not(feature = "wasm"))]
+pub mod abstraction_review;
 mod cell_data_view;
 pub mod cell_selection;
 #[cfg(all(feature = "cli", not(feature = "wasm")))]

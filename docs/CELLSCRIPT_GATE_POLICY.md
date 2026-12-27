@@ -1,5 +1,21 @@
 # CellScript Gate Policy
 
+For the [native abstraction review](CELLSCRIPT_ABSTRACTION_REVIEW.md),
+`backend` and `ci` invalidate the five sample files and the decision report
+under `target/cellscript-cost/abstractions-<mode>/` before the full compiler
+suite. The owning tests emit 136 independently checked local samples.
+After the suite, `check-cost-evidence` checks the existing cost and multi-Script
+reports, then checks the companion directory supplied with `--abstractions`.
+It writes `decisions.json` only after successful reconciliation. Frozen limits
+and the v3 wire format remain in force. Keep the CLI suite serial, including
+the cold and warm cache tests. Missing evidence cannot pass as an estimate.
+
+The [signed partial fill](../examples/ckb-sdk-builder/README.md#partial-fill-review)
+and [translation comparison](../tests/translation_replay.rs) require their
+own external inputs. A local sample never substitutes for either check.
+No node, solver or new runtime is required for ordinary compilation.
+
+
 For [packed transaction transcripts](CELLSCRIPT_SIGNING_TRANSCRIPT.md), run
 `cargo test --locked -p cellscript --test structured_vectors --test artifact_checker personalized`
 and `cargo test --locked -p cellscript --test cli personalized -- --test-threads=1`

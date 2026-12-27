@@ -1,9 +1,9 @@
 //! Branch-local successor relations in the authoring route.
 //!
 //! A `replace before -> after { ... }` declaration is checked sugar over the
-//! spelled-out successor forms in Edition 2027: these tests require identical
-//! generated machine code between the two spellings, execute the relation in
-//! the real CKB-VM, and reject incomplete, duplicated or out-of-scope
+//! spelled-out successor forms in Edition 2027. Check typed bindings and VM
+//! outcomes for each pair, require identical bytes for the rollover, and
+//! reject incomplete, duplicated or out-of-scope
 //! relations. This is differential compiler evidence, not a shared-policy
 //! dispatch or production deployment claim.
 
@@ -16,6 +16,9 @@ use ckb_testtool::ckb_types::{bytes::Bytes, packed, prelude::*};
 #[path = "support/ckb_script_runner.rs"]
 #[allow(dead_code)]
 mod ckb_script_runner;
+
+#[path = "support/abstraction_evidence.rs"]
+mod evidence;
 
 use ckb_script_runner::{build_simple_fixture, deterministic_always_success_lock_hash, execute_cellscript_script};
 
@@ -126,19 +129,46 @@ pub action roll(input note: Note,  output next: Note) {
 }
 "#;
 
-fn assert_identical_machine_code(relation: &CompileResult, explicit: &CompileResult) {
+fn assert_successor_obligations(relation: &CompileResult, explicit: &CompileResult) {
     relation.validate().expect("valid authoring compiler bundle");
     explicit.validate().expect("valid explicit successor compiler bundle");
     assert_eq!(&explicit.artifact_bytes[..4], b"\x7fELF");
     assert_eq!(relation.metadata.actions.len(), explicit.metadata.actions.len());
-    let obligations = |result: &CompileResult| -> Vec<String> {
-        result.metadata.actions[0].proof_plan.iter().map(|proof| proof.feature.clone()).collect::<Vec<_>>()
+    let left = &relation.metadata.actions[0];
+    let right = &explicit.metadata.actions[0];
+    let roles = |result: &CompileResult| {
+        result.metadata.actions[0].params.iter().map(|p| (p.name.clone(), p.ty.clone(), p.source.clone())).collect::<Vec<_>>()
     };
-    let mut relation_obligations = obligations(relation);
-    let mut explicit_obligations = obligations(explicit);
-    relation_obligations.sort();
-    explicit_obligations.sort();
-    assert_eq!(relation_obligations, explicit_obligations, "the relation must carry the identical obligation set");
+    assert_eq!(roles(relation), roles(explicit));
+    assert_eq!(left.effects, right.effects);
+    assert_eq!(left.ckb_runtime_accesses, right.ckb_runtime_accesses);
+    let proof = |result: &CompileResult| {
+        result.metadata.actions[0]
+            .proof_plan
+            .iter()
+            .map(|p| (p.feature.clone(), p.reads.clone(), p.on_chain_checked))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(proof(relation), proof(explicit));
+    assert!(left.proof_plan.iter().all(|p| p.on_chain_checked));
+    // The selected fixtures use the same local numbering for their input,
+    // output and witness roles. Compare the complete typed operands, including
+    // the lock operand of create, independently of branch and block numbering.
+    let bindings = |result: &CompileResult| {
+        result
+            .verified_lowering_record
+            .as_ref()
+            .unwrap()
+            .typed_semantics
+            .entries
+            .iter()
+            .flat_map(|e| &e.blocks)
+            .flat_map(|b| &b.operations)
+            .filter(|op| matches!(op.opcode.as_str(), "consume" | "create" | "cell-metadata-equality" | "field-access" | "type-hash"))
+            .map(|op| (op.opcode.clone(), op.detail.clone(), op.operands.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(bindings(relation), bindings(explicit));
 }
 
 #[test]
@@ -217,7 +247,7 @@ fn preserve_remains_a_local_field_whitelist_without_successor_envelope_guarantee
 fn exact_lock_relation_is_checked_sugar_over_the_explicit_transfer() {
     let relation = compile_2027(EXACT_LOCK_RELATION);
     let explicit = compile_explicit(EXACT_LOCK_EXPLICIT);
-    assert_identical_machine_code(&relation, &explicit);
+    assert_successor_obligations(&relation, &explicit);
 }
 
 #[test]
@@ -230,7 +260,7 @@ fn same_except_and_lock_same_execute_with_checked_field_updates() {
     // DenyFailClosed.
     let relation = compile_2027(SAME_LOCK_RELATION);
     let explicit = compile_explicit(SAME_LOCK_EXPLICIT);
-    assert_identical_machine_code(&relation, &explicit);
+    assert_successor_obligations(&relation, &explicit);
     assert!(
         relation.metadata.actions[0]
             .proof_plan
@@ -246,20 +276,18 @@ fn same_except_and_lock_same_execute_with_checked_field_updates() {
         data.extend_from_slice(&amount.to_le_bytes());
         Bytes::from(data)
     };
-    let run = |input_amount: u64, output_amount: u64| {
+    assert_eq!(relation.artifact_bytes, explicit.artifact_bytes, "rollover erasure contract");
+    let mut rows = Vec::new();
+    for (input_amount, output_amount, expected) in [(7, 8, 0), (7, 7, 3), (7, 9, 3)] {
         let mut fixture = build_simple_fixture(Bytes::default(), 1, 1);
         fixture.current_type_script_input_indices = vec![0];
         fixture.inputs[0].data = note_data(input_amount);
         fixture.outputs[0].data = note_data(output_amount);
-        let execution = execute_cellscript_script(strip_vm_abi_trailer(&relation.artifact_bytes), &fixture);
-        (execution.exit_code, execution.captured_debug.clone())
-    };
-    let (exit, debug) = run(7, 8);
-    assert_eq!(exit, 0, "a verifier-checked amount update must pass: {debug:?}");
-    let (exit, _) = run(7, 7);
-    assert_ne!(exit, 0, "skipping the declared update must reject");
-    let (exit, _) = run(7, 9);
-    assert_ne!(exit, 0, "an off-by-more update must reject");
+        for (form, result) in [("relation", &relation), ("explicit", &explicit)] {
+            rows.push(evidence::measure(&format!("rollover/{form}/{output_amount}"), result, &fixture, expected, true));
+        }
+    }
+    evidence::publish("rollover", rows);
 
     // Field validation still fails closed on unknown fields.
     let unknown_field = SAME_LOCK_RELATION.replace("amount = note.amount + 1", "ghost = note.amount + 1");
@@ -291,37 +319,57 @@ fn transfer_hash_witness(result: &CompileResult, recipient_lock_hash: [u8; 32]) 
 
 #[test]
 fn exact_lock_relation_executes_and_rejects_in_the_real_vm() {
-    let result = compile_2027(EXACT_LOCK_RELATION);
+    let relation = compile_2027(EXACT_LOCK_RELATION);
+    let explicit = compile_explicit(EXACT_LOCK_EXPLICIT);
     let recipient = deterministic_always_success_lock_hash();
-    let run = |fixture_witness: Bytes, amount: u64, output_amount: u64| {
-        let mut fixture = transfer_fixture(amount, output_amount);
-        fixture.witnesses = vec![fixture_witness];
+    let mut wrong = recipient;
+    wrong[0] ^= 0xff;
+    let mut rows = Vec::new();
+    for (amount, output, address, expected) in
+        [(7, 7, recipient, 0), (0, 0, recipient, 5), (7, 8, recipient, 3), (7, 7, wrong, 3), (0, 8, wrong, 5), (7, 8, wrong, 3)]
+    {
+        let mut fixture = transfer_fixture(amount, output);
+        let witness = transfer_witness(&relation, address);
+        assert_eq!(witness, transfer_witness(&explicit, address));
+        fixture.witnesses = vec![witness];
+        for (form, result) in [("relation", &relation), ("explicit", &explicit)] {
+            let case = format!("transfer/{form}/{amount}-{output}-{}", if address == wrong { "wrong" } else { "correct" });
+            let sample = evidence::measure(&case, result, &fixture, expected, true);
+            if form == "relation" && expected == 0 {
+                assert!(sample.transaction_cycles.unwrap() <= 9_500);
+            }
+            rows.push(sample);
+        }
+    }
+    evidence::publish("transfer", rows);
+}
+
+#[test]
+fn implicit_fields_follow_the_schema_and_a_wrong_binding_changes_outcomes() {
+    // The new implicit field has the same width as amount. A projection
+    // accidentally reading it can pass all feature-name checks.
+    let source = SAME_LOCK_RELATION.replace("amount: u64,", "amount: u64, revision: u64,");
+    let correct = compile_2027(&source);
+    let crossed = errors_2027(&source.replace("note.amount + 1", "note.revision + 1"));
+    assert!(crossed.contains("resource-conservation:Note"), "{crossed}");
+    let wrong = compile_2027(&source.replace("amount = note.amount + 1", "revision = note.revision + 1"));
+    let features =
+        |result: &CompileResult| result.metadata.actions[0].proof_plan.iter().map(|p| p.feature.clone()).collect::<Vec<_>>();
+    assert_eq!(features(&correct), features(&wrong));
+    let data = |amount: u64, revision: u64| {
+        let mut bytes = deterministic_always_success_lock_hash().to_vec();
+        bytes.extend_from_slice(&amount.to_le_bytes());
+        bytes.extend_from_slice(&revision.to_le_bytes());
+        Bytes::from(bytes)
+    };
+    for (result, revision, expected) in [(&correct, 41, 0), (&correct, 42, 3), (&wrong, 41, 3)] {
+        let mut fixture = build_simple_fixture(Bytes::new(), 1, 1);
+        fixture.current_type_script_input_indices = vec![0];
+        fixture.inputs[0].data = data(7, 41);
+        fixture.outputs[0].data = data(8, revision);
         let execution = execute_cellscript_script(strip_vm_abi_trailer(&result.artifact_bytes), &fixture);
-        (execution.exit_code, execution.captured_debug.clone(), execution.cycles)
-    };
-
-    let witness = transfer_witness(&result, recipient);
-    let (exit, debug, cycles) = run(witness.clone(), 7, 7);
-    assert_eq!(exit, 0, "preserving transfer must pass: {debug:?}");
-    // Regression budget: the compact layout and single-instruction small
-    // immediates brought this fixture from 10,772 down to 8,573 cycles.
-    // Headroom guards against accidental codegen regressions without
-    // pinning the exact optimization.
-    assert!(cycles <= 9_500, "relation transfer cycles regressed past budget: {cycles}");
-
-    let (exit, _, _) = run(witness.clone(), 0, 0);
-    assert_ne!(exit, 0, "amount guard must reject zero");
-
-    let (exit, _, _) = run(witness.clone(), 7, 8);
-    assert_ne!(exit, 0, "mutated successor data must reject");
-
-    let wrong_recipient = {
-        let mut hash = recipient;
-        hash[0] ^= 0xff;
-        hash
-    };
-    let (exit, _, _) = run(transfer_witness(&result, wrong_recipient), 7, 7);
-    assert_ne!(exit, 0, "a successor locked to another recipient must reject");
+        assert_eq!(execution.exit_code, expected, "{execution:?}");
+    }
 }
 
 #[test]
@@ -356,9 +404,10 @@ fn formatted_relation_round_trips_into_identical_machine_code() {
     assert!(formatted.contains("replace token -> next"), "{formatted}");
     assert!(formatted.contains("lock = exact(recipient)"), "{formatted}");
     let reparsed = compile_2027(&formatted);
-    assert_identical_machine_code(&reparsed, &relation);
+    assert_successor_obligations(&reparsed, &relation);
+    assert_eq!(relation.artifact_bytes, reparsed.artifact_bytes);
     let explicit = compile_explicit(EXACT_LOCK_EXPLICIT);
-    assert_identical_machine_code(&reparsed, &explicit);
+    assert_successor_obligations(&reparsed, &explicit);
 }
 
 const CONDITIONAL_DISPOSAL: &str = r#"

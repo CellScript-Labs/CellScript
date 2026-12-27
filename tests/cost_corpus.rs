@@ -289,7 +289,10 @@ fn matched_cost_corpus_compiles_runs_and_stays_within_budget() {
             .expect("build lock script");
         let cell =
             packed::CellOutput::new_builder().capacity::<packed::Uint64>(100_000_000_000u64.pack()).lock(script.clone()).build();
-        let input = context.create_cell(cell.clone(), Bytes::copy_from_slice(&data_owner));
+        // create_cell chooses a random OutPoint even in a deterministic Context.
+        // Keep the exact same synthetic input across runs and both formulations.
+        let input = ckb_script_runner::deterministic_fixture_out_point(b"cellscript-nft-lock-control-v1", 0);
+        context.create_cell_with_out_point(input.clone(), cell.clone(), Bytes::copy_from_slice(&data_owner));
         let transaction = TransactionBuilder::default()
             .input(packed::CellInput::new_builder().previous_output(input).build())
             .output(cell)

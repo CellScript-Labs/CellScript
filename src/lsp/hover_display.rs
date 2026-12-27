@@ -217,6 +217,11 @@ pub(super) fn action_metadata_hover(name: &str, metadata: Option<&crate::Compile
         accesses,
         obligations
     );
+    #[cfg(not(feature = "wasm"))]
+    {
+        detail.push_str("\n\n");
+        detail.push_str(&crate::abstraction_review::source_summary(Some(action.estimated_cycles), &action.ckb_runtime_accesses));
+    }
     let typed = &metadata.typed_semantics;
     let contract = &typed.foundation.entry_contract;
     let id = format!("action:{name}");
@@ -245,9 +250,30 @@ pub(super) fn action_metadata_hover(name: &str, metadata: Option<&crate::Compile
     detail
 }
 
+pub(super) fn lock_review_hover(name: &str, metadata: Option<&crate::CompileMetadata>) -> String {
+    let mut detail = resolved_policy_hover(metadata, &format!("lock:{name}"), None);
+    #[cfg(not(feature = "wasm"))]
+    if let Some(lock) = metadata.and_then(|m| m.locks.iter().find(|l| l.name == name)) {
+        detail.push_str("\n\n");
+        detail.push_str(&crate::abstraction_review::source_summary(None, &lock.ckb_runtime_accesses));
+    }
+    detail
+}
+
 pub(super) fn function_metadata_hover(name: &str, _function: &FnDef, metadata: Option<&crate::CompileMetadata>) -> String {
     if let Some(function) = metadata.and_then(|metadata| metadata.functions.iter().find(|function| function.name == name)) {
         return format!("\n\n**Inferred effect**: `{}`\n\nEvidence: `{}`", function.effects, function.effect_evidence_tier.as_str());
     }
     "\n\n**Effect**: inference evidence unavailable".to_string()
+}
+
+#[cfg(all(test, not(feature = "wasm")))]
+#[test]
+fn scan_hover_keeps_the_estimate_and_the_missing_execution_distinct() {
+    let result =
+        crate::compile(include_str!("../../tests/fixtures/bounded_group_input.cell"), crate::CompileOptions::default()).unwrap();
+    let summary = action_metadata_hover("verify", Some(&result.metadata));
+    for item in ["132 cycles (IR heuristic)", "up to 3 Cells", "at most 4 logical data probes", "no measured VM cycles"] {
+        assert!(summary.contains(item), "{summary}");
+    }
 }

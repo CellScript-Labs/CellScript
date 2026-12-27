@@ -503,7 +503,15 @@ fn escrowed_orders_preserve_cumulative_entitlement_and_authority() {
         "same-amount-unsolicited-escrow-substitution",
     );
 
+    // Both candidates spend the same live state and escrow. The losing
+    // cancellation fails during live input resolution, before Script replay.
+    let cancellation = cancel_transaction(&programs, &mut ledger, &order, MAKER, 399);
+    assert!(cancellation.input_pts_iter().take(2).eq(tx.input_pts_iter().take(2)));
+    assert!(ledger.context.verify_tx(&cancellation, 6_000_000).is_ok());
     accept_fill(&programs, &mut ledger, &mut order, &mut first_wallet, &tx, first, "first-partial-fill-with-donation");
+    let race = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/finance-protocol-evidence/order-losing-cancellation");
+    let failure = finance_protocol_bundle::check_and_materialize(&race, &programs.all(), &ledger, &cancellation).unwrap_err();
+    assert!(failure.contains("not locally live"), "{failure}");
     let stale_directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/finance-protocol-evidence/order-stale-replay");
     let stale = finance_protocol_bundle::check_and_materialize(&stale_directory, &programs.all(), &ledger, &tx).unwrap_err();
     assert!(stale.contains("not locally live"), "{stale}");

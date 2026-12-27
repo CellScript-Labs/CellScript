@@ -398,6 +398,12 @@ impl Backend {
     }
 
     pub fn refresh(&mut self, point: &packed::OutPoint) -> Result<Cell> {
+        let cell = self.read_live(point)?;
+        self.live.insert(point.clone(), cell.clone());
+        Ok(cell)
+    }
+
+    pub(super) fn read_live(&self, point: &packed::OutPoint) -> Result<Cell> {
         let response = self.node.rpc(
             "get_live_cell",
             vec![
@@ -413,7 +419,6 @@ impl Backend {
         let data = Bytes::from(hex::decode(
             response["cell"]["data"]["content"].as_str().context("live cell data missing")?.trim_start_matches("0x"),
         )?);
-        self.live.insert(point.clone(), (output.clone(), data.clone()));
         Ok((output, data))
     }
 

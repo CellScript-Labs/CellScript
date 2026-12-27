@@ -9,6 +9,13 @@ pub struct ObservedMemory {
     pages: BTreeSet<u64>,
 }
 impl ObservedMemory {
+    /// An inspector is not a guest read. Only the instrumented VM accesses
+    /// below may affect the observed working set.
+    #[allow(dead_code)]
+    pub fn inspect_bytes(&mut self, address: u64, length: u64) -> Result<Bytes, Error> {
+        self.inner.load_bytes(address, length)
+    }
+
     fn touched(&mut self, address: u64, length: u64) {
         if length != 0 {
             let end = address.checked_add(length - 1).expect("successful memory access cannot wrap");

@@ -14,6 +14,9 @@ use cellscript_ckb_adapter::recovery::RecoverySubject;
 use ckb_types::{bytes::Bytes, core::TransactionView, packed, prelude::*};
 use serde_json::json;
 
+#[path = "order_review.rs"]
+mod review;
+
 pub(super) struct Order {
     pub(super) identity: packed::Script,
     pub(super) controller: packed::Script,
@@ -244,7 +247,9 @@ pub(super) fn fill(
 ) -> Result<()> {
     let clock = super::operations::Clock::start(node, programs, &order.points)?;
     let (unsigned, authorization, quoted) = build_fill(programs, node, order, taker, sold, paid)?;
+    let planning = std::time::Instant::now();
     let candidate = compose(node, programs, order, Operation::Fill, unsigned)?;
+    let plan_time = planning.elapsed();
     let points = candidate.execute(
         node,
         &programs.all(),
@@ -272,6 +277,10 @@ pub(super) fn fill(
         record["maker_capacity_refund_shannons"] = json!(2 * CELL_CAPACITY);
     }
     clock.record(node, programs, if quoted.complete { "order-final-fill" } else { "order-partial-fill" })?;
+    if !quoted.complete {
+        let evidence = review::review(node, &candidate, plan_time)?;
+        node.records.last_mut().context("missing reviewed partial fill")?["abstraction_review"] = evidence;
+    }
     Ok(())
 }
 

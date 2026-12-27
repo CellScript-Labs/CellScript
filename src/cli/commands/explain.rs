@@ -161,20 +161,57 @@ impl CommandExecutor {
     }
 
     pub(super) fn profile(args: ProfileArgs) -> Result<()> {
-        let result = compile_cli_input(
-            args.input.as_ref(),
-            CompileOptions {
-                source_contracts: false,
-                artifact_assurance: crate::ArtifactAssurance::Independent,
-                edition: crate::CURRENT_EDITION,
-                diagnostics: crate::CompilerDiagnostics::default(),
-                output: None,
-                debug: false,
-                target: args.target,
-                target_profile: args.target_profile,
-                primitive_assurance: None,
-            },
-        )?;
+        let options = CompileOptions {
+            artifact_assurance: args.artifact_assurance.unwrap_or(crate::ArtifactAssurance::Independent),
+            edition: crate::CURRENT_EDITION,
+            target: args.target.or_else(|| args.abstractions.then(|| "riscv64-elf".to_string())),
+            target_profile: args.target_profile,
+            ..Default::default()
+        };
+        let result = compile_cli_input(args.input.as_ref(), options.clone())?;
+        if args.abstractions {
+            // The control never becomes the selected product. Diagnostic
+            // builds bypass the persistent compilation cache.
+            let control = compile_cli_input(
+                args.input.as_ref(),
+                CompileOptions {
+                    diagnostics: crate::CompilerDiagnostics::default().without(crate::OptimizationPass::Inlining),
+                    ..options
+                },
+            );
+            let mut report = crate::abstraction_review::report(&result, control.as_ref().ok(), args.entry.as_deref())?;
+            let input = args.input.as_deref().unwrap_or_else(|| std::path::Path::new("."));
+            let input =
+                Utf8Path::from_path(input).ok_or_else(|| crate::error::CompileError::without_span("profile input requires UTF-8"))?;
+            let package = crate::find_package_root(&crate::resolve_input_path(input)?)?;
+            report["subject"]["package_lock_hash"] = serde_json::json!(package
+                .as_ref()
+                .and_then(|root| crate::package::registry::compute_lockfile_hash(root.as_std_path())));
+            if let Some(path) = args.observations {
+                let samples = crate::abstraction_review::observations::SampleSet::load(&path)?;
+                let rows = samples.matching(&result, args.entry.as_deref())?;
+                let scans = rows
+                    .iter()
+                    .filter_map(|row| {
+                        let name = row.entry.strip_prefix("action:")?;
+                        let action = result.metadata.actions.iter().find(|a| a.name == name)?;
+                        let scans = crate::abstraction_review::input_scans(&action.ckb_runtime_accesses);
+                        let [scan] = scans.as_slice() else { return None };
+                        row.scan_detail(scan.maximum_elements?)
+                    })
+                    .collect::<Vec<_>>();
+                report["observations"] = serde_json::json!({
+                    "status":"supplied","scope":"local-fixture","independently_replayed":false,
+                    "source_commit":samples.source_commit,"source_dirty":samples.source_dirty,
+                    "observations_sha256":samples.observations_sha256,"vm_configuration":samples.vm_configuration,
+                    "scan_paths":scans,"inventory_sha256":samples.inventory_sha256,"cargo_lock_sha256":samples.cargo_lock_sha256,
+                    "rust_toolchain":samples.rust_toolchain,"tracked_diff_sha256":samples.tracked_diff_sha256,
+                    "untracked_source_sha256":samples.untracked_source_sha256,"rows":rows
+                });
+            }
+            let human_lines = crate::abstraction_review::summary(&report);
+            return CommandOutcome { machine: report, human_lines }.emit(args.json);
+        }
         let report = profile_report_json(&result.metadata, args.entry.as_deref());
         print_or_text_json(args.json, &report, "Profile")?;
         Ok(())

@@ -1,61 +1,83 @@
 use super::*;
-use ckb_testtool::ckb_script::ScriptGroupType;
-use ckb_vm::{CoreMachine, Memory};
-use std::{cell::RefCell, rc::Rc};
+use cellscript::abstraction_review::observations::Sample;
+#[path = "../support/abstraction_evidence.rs"]
+mod evidence;
 
-#[allow(dead_code)]
-#[path = "../support/cost_measurement.rs"]
-mod cost_measurement;
-#[allow(dead_code)]
-#[path = "../support/cost_trace.rs"]
-mod cost_trace;
-
-fn observe_storage(result: &CompileResult, input: &Input, width: usize, expected: &[Vec<u8>], retained: bool) -> u64 {
-    let record = result.verified_lowering_record.as_ref().unwrap();
-    let calls = &record.entries.iter().find(|entry| entry.name == "verify").unwrap().fixed_result_calls;
-    let mut buffers = Vec::new();
-    for call in calls {
-        assert_eq!(call.width_bytes as usize, width);
-        buffers.push((call.receive_range.start, u64::from(call.buffer_offset)));
-    }
-    if retained || !calls.is_empty() {
-        assert_eq!(buffers.len(), expected.len());
-        if let [first, second] = buffers.as_slice() {
-            assert!(first.1.abs_diff(second.1) >= width as u64);
-        }
-    }
+fn sample(case: &str, result: &CompileResult, input: &Input, standard: bool) -> Sample {
     let bytes = result.metadata.actions[0].entry_witness_args(&input.arguments).unwrap();
     let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
     fixture.witnesses = vec![packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(bytes)).pack()).build().as_bytes()];
-    let observed = Rc::new(RefCell::new(Vec::new()));
-    let log = observed.clone();
-    let (execution, trace) = ckb_script_runner::execute_cellscript_script_with_observer(
-        &result.artifact_bytes,
-        &fixture,
-        |tx, _| tx,
-        |ctx, tx, script| {
-            cost_trace::with_root_observer(
-                Box::new(move |vm, pc| {
-                    for &(receive, offset) in &buffers {
-                        if pc == receive {
-                            let address = vm.registers()[2].checked_add(offset).unwrap();
-                            let bytes = vm.memory_mut().load_bytes(address, width as u64).unwrap();
-                            log.borrow_mut().push(bytes.to_vec());
-                        }
-                    }
-                }),
-                || cost_trace::measure(ctx, tx, script, ScriptGroupType::Type, 100_000_000),
-            )
-        },
-    );
-    assert_eq!(execution.exit_code, 0);
-    assert_eq!(trace.status, "measured", "{:?}", trace.unavailable_reason);
-    assert_eq!(trace.authoritative_cycles, trace.stepped_cycles);
-    assert_eq!(trace.vms.len(), 1);
-    if retained || !calls.is_empty() {
-        assert_eq!(observed.borrow().as_slice(), expected);
+    evidence::measure(case, result, &fixture, input.exit_code, standard)
+}
+
+#[test]
+fn unreachable_wrapper_keeps_the_same_execution_and_storage() {
+    let control = Case {
+        name: "unrelated",
+        declarations: "",
+        parameters: "witness value: u64, witness expected: u64",
+        helper: r#"enum Quote has fixed, serializable { Rejected, Accepted([u8; 16]), }
+            struct Wrapped has fixed, serializable { value: Quote, }
+            private fn unused(x: u64) -> Wrapped {
+                if x == 0 { return new Wrapped { value: Quote::Rejected, }; }
+                return new Wrapped { value: Quote::Accepted(b"0123456789abcdef"), };
+            }"#,
+        inline: "require value == expected;",
+        abstraction: "require value == expected;",
+        inputs: scalar_inputs(),
+    };
+    let plain = compile_case(&control, false, CompilerDiagnostics::default());
+    let unused = compile_case(&control, true, CompilerDiagnostics::default());
+    assert_eq!(plain.artifact_bytes, unused.artifact_bytes);
+    let layout = |result: &CompileResult| {
+        result
+            .verified_lowering_record
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .map(|e| {
+                (
+                    e.id.clone(),
+                    e.frame_size_bytes,
+                    e.outgoing_argument_bytes,
+                    e.fixed_result_calls.clone(),
+                    e.fixed_result_frame.clone(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(layout(&plain), layout(&unused));
+    for (i, input) in control.inputs.iter().enumerate() {
+        let ordinary = sample("control", &plain, input, true);
+        let alternate = sample("unused", &unused, input, true);
+        assert_eq!(ordinary.execution, alternate.execution);
+        assert_eq!(ordinary.syscall_counts, alternate.syscall_counts);
+        assert_eq!(ordinary.peak_stack_bytes, alternate.peak_stack_bytes);
+        assert_eq!(ordinary.packed_transaction, alternate.packed_transaction);
+        assert_eq!(ordinary.group_cycles, alternate.group_cycles);
+        println!(
+            "unrelated/{i} {} ELF bytes, {} group cycles, {} stack bytes, {}",
+            ordinary.elf_bytes, ordinary.group_cycles, ordinary.peak_stack_bytes, ordinary.elf_sha256
+        );
     }
-    trace.vms[0].observed_stack_bytes
+}
+
+fn check_storage(result: &CompileResult, sample: &Sample, width: usize, expected: &[Vec<u8>], retained: bool) {
+    let record = result.verified_lowering_record.as_ref().unwrap();
+    let calls = &record.entries.iter().find(|entry| entry.name == "verify").unwrap().fixed_result_calls;
+    if retained || !calls.is_empty() {
+        assert_eq!(calls.len(), expected.len());
+        assert_eq!(sample.return_copies.len(), expected.len());
+        for ((call, copy), bytes) in calls.iter().zip(&sample.return_copies).zip(expected) {
+            assert_eq!(call.width_bytes as usize, width);
+            assert_eq!(call.buffer_offset, copy.offset);
+            assert_eq!(copy.bytes, hex::encode(bytes));
+        }
+        if let [first, second] = calls.as_slice() {
+            assert!(first.buffer_offset.abs_diff(second.buffer_offset) >= width as u32);
+        }
+    }
 }
 
 fn package(root: &std::path::Path, name: &str, dependencies: &str, source: &str) {
@@ -79,7 +101,7 @@ entry = "src/main.cell"
 
 // Resolve the three representations separately so a change to the return
 // type cannot be hidden by a shared compilation or by local inlining.
-fn linked(width: usize, shape: &str) -> Vec<Measurement> {
+fn linked(width: usize, shape: &str, rows: &mut Vec<Sample>) -> Vec<Measurement> {
     let folder = tempfile::tempdir().unwrap();
     let app = folder.path().join("app");
     let size = width - 1;
@@ -165,6 +187,11 @@ fn linked(width: usize, shape: &str) -> Vec<Measurement> {
         }
         let measurement = observe(&result, &inputs, shape);
         let retained = diagnostics == CompilerDiagnostics::without_optimizations();
+        let samples = inputs
+            .iter()
+            .enumerate()
+            .map(|(i, input)| sample(&format!("result/{width}/{shape}/{diagnostics}/{i}"), &result, input, diagnostics.is_standard()))
+            .collect::<Vec<_>>();
         let stack = [0, 1].map(|i| {
             let empty = vec![0; width];
             let mut first = empty.clone();
@@ -173,8 +200,11 @@ fn linked(width: usize, shape: &str) -> Vec<Measurement> {
                 first[1..].fill(b'x');
                 first[width - 1] = b'z';
             }
-            observe_storage(&result, &inputs[i], width, &[first, empty], retained)
+            check_storage(&result, &samples[i], width, &[first, empty], retained);
+            assert_eq!(samples[i].transaction_cycles, Some(measurement.success_cycles[i]));
+            samples[i].peak_stack_bytes
         });
+        rows.extend(samples);
         println!(
             "{shape}/{width}/{diagnostics} {} ELF bytes, {:?} cycles, {stack:?} stack bytes",
             result.artifact_bytes.len(),
@@ -187,15 +217,25 @@ fn linked(width: usize, shape: &str) -> Vec<Measurement> {
 
 #[test]
 fn linked_sum_results_preserve_wide_payloads_and_caller_storage() {
+    let mut rows = Vec::new();
     for width in [17, 33, 66] {
-        let flat = linked(width, "flat");
+        let flat = linked(width, "flat", &mut rows);
         for shape in ["direct", "wrapped"] {
-            let measured = linked(width, shape);
+            let measured = linked(width, shape, &mut rows);
             for (expected, actual) in flat.iter().zip(measured) {
                 assert_eq!(expected.exit_codes, actual.exit_codes);
             }
         }
     }
+    let mut samples = evidence::publish("results", rows);
+    let row = &mut samples.rows[0];
+    let mut tx = packed::Transaction::from_slice(&hex::decode(&row.packed_transaction).unwrap()).unwrap();
+    let mut witness = tx.witnesses().get(0).unwrap().raw_data().to_vec();
+    *witness.last_mut().unwrap() ^= 1;
+    tx = tx.as_builder().witnesses(vec![Bytes::from(witness).pack()].pack()).build();
+    row.packed_transaction = hex::encode(tx.as_slice());
+    samples.observations_sha256 = samples.digest();
+    assert_eq!(samples.validate(), Err("stale transaction or witness"));
 }
 
 // Compile the same business calculations with both result representations.
@@ -254,6 +294,7 @@ fn linked_quantity_quotes_distinguish_rejection_from_zero_liquidity() {
         inputs.push(Input { arguments, exit_code: ASSERTION });
     }
     let mut flat = None;
+    let mut rows = Vec::new();
     for tagged in [false, true] {
         let folder = tempfile::tempdir().unwrap();
         let app = folder.path().join("app");
@@ -300,19 +341,21 @@ fn linked_quantity_quotes_distinguish_rejection_from_zero_liquidity() {
             .unwrap_or_else(|error| panic!("{tagged}/{diagnostics}: {error}"));
             result.validate().unwrap();
             let measured = observe(&result, &inputs, "quantity");
+            let samples = inputs
+                .iter()
+                .enumerate()
+                .map(|(i, input)| sample(&format!("quotes/{tagged}/{diagnostics}/{i}"), &result, input, diagnostics.is_standard()))
+                .collect::<Vec<_>>();
             let stack = cases
                 .iter()
-                .zip(&inputs)
-                .map(|((_, _, price, liquidity), input)| {
-                    observe_storage(
-                        &result,
-                        input,
-                        17,
-                        &[encoded(*price), encoded(*liquidity)],
-                        diagnostics == CompilerDiagnostics::without_optimizations(),
-                    )
+                .enumerate()
+                .map(|(i, (_, _, price, liquidity))| {
+                    check_storage(&result, &samples[i], 17, &[encoded(*price), encoded(*liquidity)], !diagnostics.is_standard());
+                    assert_eq!(samples[i].transaction_cycles, Some(measured.success_cycles[i]));
+                    samples[i].peak_stack_bytes
                 })
                 .collect::<Vec<_>>();
+            rows.extend(samples);
             println!(
                 "quantity tagged={tagged}/{diagnostics} {} ELF bytes, {:?} cycles, {stack:?} stack bytes",
                 result.artifact_bytes.len(),
@@ -332,6 +375,7 @@ fn linked_quantity_quotes_distinguish_rejection_from_zero_liquidity() {
             }
         }
     }
+    evidence::publish("quotes", rows);
 }
 
 #[test]
@@ -375,7 +419,9 @@ fn quantity_require_let_checks_the_entire_wide_value() {
             let caller = record.entries.iter().find(|e| e.name == "verify").unwrap();
             if diagnostics.is_standard() {
                 assert!(caller.fixed_result_calls.is_empty());
-                let peak = observe_storage(&result, &inputs[1], 17, &[], true);
+                let row = sample("inlined-binding", &result, &inputs[1], true);
+                check_storage(&result, &row, 17, &[], true);
+                let peak = row.peak_stack_bytes;
                 println!("binding tagged={tagged} observed peak {peak}");
                 if tagged {
                     let (bytes, frame, cycles): (u64, _, Vec<u64>) = flat.take().unwrap();

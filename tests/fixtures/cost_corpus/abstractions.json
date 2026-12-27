@@ -1,0 +1,155 @@
+{
+  "schema": "cellscript-abstraction-inventory-v1",
+  "baseline": "bfaddfe2a1e696ebca5a1a021dd8d658ff23d7c2",
+  "policy": "cellscript-unified-v1",
+  "vm_configuration": {
+    "ckb_script": "1.1.0",
+    "ckb_testtool": "1.1.1",
+    "ckb_vm": "0.24.14",
+    "consensus": "ConsensusBuilder::default with CKB2021/CKB2023 new_dev_default",
+    "group_cycle_limit": 10000000,
+    "group_scope": "scheduler total including spawned VMs",
+    "stack_scope": "static single-VM call chain; external EXEC/SPAWN unknown",
+    "tip_number": 0,
+    "verification_environment": "submit"
+  },
+  "subjects": [
+    {
+      "id": "erasure",
+      "control": "Explicit consume and create with matching envelope checks, exact recipient transfer and settlement arithmetic",
+      "claim": "rollover and settlement ELF parity, bound successor roles and ordered exits",
+      "evidence": [
+        "rollover",
+        "transfer"
+      ],
+      "excludes": "Transfer byte identity, deployment or business identity"
+    },
+    {
+      "id": "representation",
+      "control": "Flag and fixed bytes, validated zero and rejected quote, two retained results",
+      "claim": "Canonical return bytes, disjoint result buffers and exact exits",
+      "evidence": [
+        "results",
+        "quotes"
+      ],
+      "excludes": "Public return type substitution"
+    },
+    {
+      "id": "scale",
+      "control": "Bounded Token group input, full and fixed cardinalities, policy action count",
+      "claim": "Probe index sequence, cardinality, termination, first failure and frozen v3 ceilings",
+      "evidence": [
+        "scans",
+        "growth"
+      ],
+      "excludes": "Universal cycle upper bound"
+    },
+    {
+      "id": "composition",
+      "control": "Ordinary partial fill and explicit five-group transaction",
+      "claim": "Payout, signing, allocation and per-group evidence with actual transaction accounting",
+      "evidence": [
+        "multi-script",
+        "order"
+      ],
+      "excludes": "Node admission and future exit availability"
+    }
+  ],
+  "scans": {
+    "1/one": [
+      1,
+      0,
+      2
+    ],
+    "4/one": [
+      1,
+      0,
+      2
+    ],
+    "16/one": [
+      1,
+      0,
+      2
+    ],
+    "16/empty": [
+      0,
+      0,
+      1
+    ],
+    "16/four": [
+      4,
+      0,
+      5
+    ],
+    "16/full": [
+      16,
+      0,
+      17
+    ],
+    "16/zero-first": [
+      16,
+      5,
+      1
+    ],
+    "16/zero-last": [
+      16,
+      5,
+      16
+    ],
+    "16/short-last": [
+      16,
+      4,
+      16
+    ],
+    "16/excess": [
+      17,
+      21,
+      17
+    ]
+  },
+  "rollover": {
+    "7": 3,
+    "8": 0,
+    "9": 3
+  },
+  "transfer": {
+    "7-7-correct": 0,
+    "0-0-correct": 5,
+    "7-8-correct": 3,
+    "7-7-wrong": 3,
+    "0-8-wrong": 5,
+    "7-8-wrong": 3
+  },
+  "results": [
+    0,
+    0,
+    5,
+    5
+  ],
+  "quotes": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    5,
+    5,
+    5,
+    5
+  ],
+  "subject_sha256": {
+    "rollover": "a16273a94004783a1055344f4205c37c3a653c1d81feb66ed98b2c215be9754d",
+    "transfer": "df10d2e26eaae93c3b6cae88af58ca13496c91840a8177e37d43bfca05f7dd03",
+    "scans": "b377af833edc42811bb9e444ce34708fcfe1ebaa9f83c105ce8b95a3af922e16",
+    "results": "6ae09e6faa90ee70ef326d17af2ba2a9dd855c602f8fa64bb9e637e5e1332aff",
+    "quotes": "295c715d5de20395bab1b843a5cd2ec6de693c0960e573cdb94c1922a374afa2"
+  },
+  "budgets": {
+    "growth": "tests/fixtures/cost_corpus/growth_budgets.json",
+    "composition": "tests/fixtures/cost_corpus/multi_script_budgets.json",
+    "transfer_success_cycles": 9500,
+    "order_success_cycles": 6000000,
+    "order_packed_bytes": 4096,
+    "order_witness_bytes": 512
+  }
+}

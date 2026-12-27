@@ -17,6 +17,7 @@ mod ckb_acceptance;
 mod ckb_acceptance_live;
 mod ckb_adapter_live;
 use cellscript_tools::ckb_devnet;
+mod abstraction_evidence;
 mod cost_comparison;
 mod cost_evidence;
 mod crypto;
@@ -161,7 +162,12 @@ enum Command {
     /// Validate freshness markers in CellScript documentation headers.
     CheckDocStatus,
     /// Validate versioned cost measurements and the frozen per-fixture ceilings.
-    CheckCostEvidence { report: PathBuf, multi_script_report: PathBuf },
+    CheckCostEvidence {
+        report: PathBuf,
+        multi_script_report: PathBuf,
+        #[arg(long)]
+        abstractions: Option<PathBuf>,
+    },
     /// Qualify paired Developer and Architect Position migration node runs.
     CheckFinanceMigrationAssurance {
         developer_dir: PathBuf,
@@ -686,11 +692,15 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => failure(error),
         },
-        Command::CheckCostEvidence { report, multi_script_report } => match cost_evidence::check(&root, &report, &multi_script_report)
-        {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => failure(error),
-        },
+        Command::CheckCostEvidence { report, multi_script_report, abstractions } => {
+            match cost_evidence::check(&root, &report, &multi_script_report).and_then(|()| match abstractions {
+                Some(dir) => abstraction_evidence::check(&root, &report, &multi_script_report, &dir),
+                None => Ok(()),
+            }) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => failure(error),
+            }
+        }
         Command::CheckFinanceMigrationAssurance { developer_dir, architect_dir, cellc } => {
             match finance_assurance::check_migration(&developer_dir, &architect_dir, &cellc) {
                 Ok(()) => ExitCode::SUCCESS,
