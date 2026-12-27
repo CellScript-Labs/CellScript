@@ -8,6 +8,10 @@ what is expected to disappear. Keep an explicit control with the same
 obligations. A retained call, a shorter ELF and a smaller observed stack
 are three independent questions.
 
+See the [acceptance record](reports/0.42/ABSTRACTION_ACCEPTANCE.md)
+for the qualified revision and the [measurements](reports/0.42/ABSTRACTION_MEASUREMENTS.md)
+for exact costs on successful and rejected paths.
+
 ## Inspect one entry
 
 Run these commands from the repository root with the native compiler.
@@ -54,7 +58,9 @@ use the source projection and explicitly identify unmeasured costs.
 
 The runner owns the artificial transaction and resolves the code and input
 Cells. This example supplies its own isolated file so the closure matches
-the one used in the fixture.
+the one used in the fixture. Keep `target/review-input` free of other
+`.cell` files. An additional source can change the source closure hash
+even when the selected ELF is identical.
 
 ```sh
 mkdir -p target/review-input
@@ -65,7 +71,8 @@ cellc profile target/review-input/scan.cell --entry verify --abstractions \
   --observations target/cellscript-cost/abstractions/scans.json --json
 ```
 
-For `scan/16/full`, inspect the 16 concrete input coordinates, 17 probes
+A matching report selects eight rows for this subject. For `scan/16/full`,
+inspect the 16 concrete input coordinates, 17 probes
 and the final absent element. Probe offsets start at the first guest
 instruction. Intervals between starts include the prior syscall and the
 body up to the next probe. Setup, intervals and the final segment together

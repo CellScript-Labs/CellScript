@@ -1,10 +1,15 @@
 # RFC — CellScript abstraction strategy
 
-**Draft for discussion · 27 December 2026 · Post-0.40 proposal**
+**First implementation on 0.42 · RFC dated 27 December 2026**
 
 Tracking and discussion · [#195](https://github.com/CellScript-Labs/CellScript/issues/195)
 
-**Decision requested.** Adopt one rule for adding and evaluating an abstraction.
+The [acceptance record](reports/0.42/ABSTRACTION_ACCEPTANCE.md) links
+each requirement to a result. The [measurements](reports/0.42/ABSTRACTION_MEASUREMENTS.md)
+include the original controls, failed trials and residual costs. The
+proposal and its initial observations below retain their original scope.
+
+**Decision rule.** Use one standard for adding and evaluating an abstraction.
 The author should state each business decision once. The compiler should
 preserve the decision, show who enforces it and remove avoidable work.
 A reviewer should be able to tell which guarantees were gained, what remains
@@ -374,7 +379,7 @@ counts and cycles have their own scopes.
 The first delivery covers four examples end to end. Each step produces a
 reviewable change and its own evidence. Start with steps 1 and 2. Steps 3
 and 4 can then proceed independently. Step 5 consumes both. Step 6 qualifies
-the combined result. The checkboxes track implementation after RFC adoption.
+the combined result. The checkboxes record branch evidence for each step.
 
 ### 1. Freeze the comparison cases
 
@@ -386,13 +391,13 @@ outcomes, applicable budgets, evidence sources and exclusions. Use the
 [cost validator](../crates/cellscript-tools/src/cost_evidence.rs). Preserve the
 v3 report contract. Put new experimental measurements in a companion report.
 
-- [ ] Reproduce erasure, representation, scale and composition on a clean
+- [x] Reproduce erasure, representation, scale and composition on a clean
   pinned revision twice. Require exact repeatability for deterministic metrics
   on fixed inputs. Explain every difference from the local observations.
-- [ ] Revalidate all 3 matched, 18 growth, 41 expanded and 9 scalar rows and
+- [x] Revalidate all 3 matched, 18 growth, 41 expanded and 9 scalar rows and
   all 6 multi-Script cases. Keep the existing execution inventory and frozen
   limits. Record input and output digests for the new samples.
-- [ ] Demonstrate rejection of a missing case, a duplicate case, a stale
+- [x] Demonstrate rejection of a missing case, a duplicate case, a stale
   digest, a mismatched VM configuration and a required unavailable measurement.
   An actual rejected transaction retains its unavailable total.
 
@@ -404,19 +409,19 @@ byte checks and paired VM execution. Add explicit role and failure
 expectations independent of the compiler's reported feature names. Map
 bindings by role and typed operands across the two formulations.
 
-- [ ] Require identical ELF for the pinned rollover pair and the eligible
+- [x] Require identical ELF for the pinned rollover pair and the eligible
   [settlement helper](../tests/zero_cost_abstractions/semantics.rs). Check
   erased calls separately. Test rollover 7 → 8, 7 → 7 and 7 → 9 on both forms.
-- [ ] Run both transfer forms with the amount preserved and the requested
+- [x] Run both transfer forms with the amount preserved and the requested
   recipient, then test zero input amount, changed output amount, wrong
   recipient and combined failures. Verify the declared order
   and exit codes within each entry. Record any semantic mismatch before
   drawing a cost conclusion. Byte identity is optional for this pair.
-- [ ] Show a missing envelope treatment and a double disposition rejected at
+- [x] Show a missing envelope treatment and a double disposition rejected at
   source. Change a field binding while preserving the feature names and
   require the relevant check to fail. Cover an unchanged schema and a new
   implicit field in the upgrade review.
-- [ ] Compare flat, direct and wrapped results at 17, 33 and 66 bytes,
+- [x] Compare flat, direct and wrapped results at 17, 33 and 66 bytes,
   including empty and populated results, wrong expectations and two live
   returns. Include the real quote case distinguishing valid zero from
   rejection. Check canonical observable bytes and retained-call storage.
@@ -432,21 +437,21 @@ consumers. Coordinate the general cost model and optimization remarks with
 [#192](https://github.com/CellScript-Labs/CellScript/issues/192).
 Keep the existing hint available for current consumers.
 
-- [ ] Fix one ELF with `N = 16`. Execute `n = 1, 4, 16` successes, zero
+- [x] Fix one ELF with `N = 16`. Execute `n = 1, 4, 16` successes, zero
   amount at the first and last positions, a malformed final element and
   `n = 17`. Cover zero inputs separately with an output invoking the Type
   group. Also fix `n = 1` and vary `N = 1, 4, 16` to isolate bound changes.
-- [ ] Report setup, repeated reads, termination or excess detection, actual
+- [x] Report setup, repeated reads, termination or excess detection, actual
   count and failure position where observed. Show which values remain unknown.
   Verify that an estimate cannot satisfy a measured budget, a sample cannot
   satisfy a proven bound and shared observations contribute once.
-- [ ] For the existing 32-byte policy sweep check 1, 2, 4 and 8 actions,
+- [x] For the existing 32-byte policy sweep check 1, 2, 4 and 8 actions,
   first and last selections and late rejection. Keep the single-record
   witness at 137 B. Preserve the group-bound-16 growth limits of 1,856 ELF
   bytes, 41,100 successful transaction cycles, 5,376 maximum frame bytes
   and zero witness bytes under the [frozen fixture](../tests/fixtures/cost_corpus/growth_budgets.json).
   These limits apply only to that original row.
-- [ ] Requesting the report must leave the ELF, metadata, lowering record,
+- [x] Requesting the report must leave the ELF, metadata, lowering record,
   source map, build identity and existing machine-readable outputs unchanged.
   Test cold and warm builds, both assurance modes, absent observations and
   a stale witness. Editor-only analysis must display the limits of its evidence.
@@ -459,20 +464,20 @@ Keep the existing hint available for current consumers.
 and [role analysis](CELLSCRIPT_ROLE_ANALYSIS.md). Compare one partial fill
 with the ordinary builder. Keep the non-financial rollover as a control.
 
-- [ ] Bind order state, escrow, maker payment, purchased asset, change and
+- [x] Bind order state, escrow, maker payment, purchased asset, change and
   signing roles. Trace each required outcome to a checked group or a named
   external assumption. Count manual bindings in both builders. List any
   duplicated facts the Recipe still requires.
-- [ ] With identical funding, dependencies, signer inputs and deterministic
+- [x] With identical funding, dependencies, signer inputs and deterministic
   signing, require matching packed transaction bytes and group membership.
   Record output capacity, witness size, group and transaction cycles, and
   planner work separately. Cross-check the declared amounts against the
   independently reconstructed ledger.
-- [ ] Test a missing payout, wrong recipient, insufficient payment, overlapping
+- [x] Test a missing payout, wrong recipient, insufficient payment, overlapping
   exclusive allocations, an under-capacity output, a stale signing input and
   a competing cancellation. Name the rejecting layer for each. Shared reads
   must remain legal. Show a disjoint pair and an unresolved scheduling case.
-- [ ] Reconcile the four-artifact case and five rejection variants. For
+- [x] Reconcile the four-artifact case and five rejection variants. For
   successful execution verify the five-group total. Preserve independent
   group observations on rejection without inventing a transaction total.
   Keep local VM, signed builder and node receipts separate.
@@ -485,15 +490,15 @@ lifetimes. Compare one bounded candidate or document why the current
 lowering is required. Use [execution attribution](../tests/cost_attribution.rs)
 as a model, extending its scope explicitly before attributing new fixtures.
 
-- [ ] Publish explicit and abstract forms on both revisions, a non-user
+- [x] Publish explicit and abstract forms on both revisions, a non-user
   control and per-path deltas. Retain the original form when evidence is
   incomplete. A documented decision to keep the current form is a valid
   experimental result.
-- [ ] Exercise parity, strict improvement, mixed trade-off, regression,
+- [x] Exercise parity, strict improvement, mixed trade-off, regression,
   missing evidence and changed semantics in the comparison tests. A faster
   candidate that drops a required check must fail. A comparison with new
   proof work must show the cost of the new guarantee separately.
-- [ ] If changing lowering, preserve observable encoding, ownership, aliases,
+- [x] If changing lowering, preserve observable encoding, ownership, aliases,
   order of failures, effects and checked ABI. Add independent checker
   regressions for any changed machine contract. Compare unrelated entries
   and generated builders and account for every changed executable identity.
@@ -506,18 +511,18 @@ examples, acceptance results and remaining gaps. Link new native behavior
 from the gate policy and the relevant CLI, editor and builder tutorials.
 Keep routine reports under `target/`.
 
-- [ ] Run the applicable [project gates](CELLSCRIPT_GATE_POLICY.md) on one
+- [x] Run the applicable [project gates](CELLSCRIPT_GATE_POLICY.md) on one
   clean candidate. The ordinary `commit` gate and focused checks cover each
   change. Use `dev` for integration, `backend` for backend integration and
   `ci` before claiming merge readiness. Record actual exits and report
   identities. Production and deployment claims require their existing
   release and network evidence.
-- [ ] In CI validate fresh reports after their owning suites. Fail on missing
+- [x] In CI validate fresh reports after their owning suites. Fail on missing
   required cases, unknown schema versions, incompatible subjects or budgets,
   and silent loss of negative coverage. Keep CLI tests serial. Verify the
   report path works without a new runtime, node or solver dependency for
   ordinary compilation.
-- [ ] Publish a disposition for each promised property, including every
+- [x] Publish a disposition for each promised property, including every
   accepted trade-off, known unsupported case and follow-up owner. The first
   delivery is complete when all six steps have evidence. Accepting the RFC
   alone records the design decision.

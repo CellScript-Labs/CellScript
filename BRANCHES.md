@@ -6,6 +6,8 @@ The development branch starts at `bfaddfe2` and carries the
 [native abstraction review](docs/CELLSCRIPT_ABSTRACTION_REVIEW.md).
 The crate version, Edition 2027 authoring-v18 and the default compilation
 policy remain unchanged. The v17 research pins are separate reproductions.
+See the [acceptance record](docs/reports/0.42/ABSTRACTION_ACCEPTANCE.md)
+for the tested revision, local gate exits and remaining limitations.
 This branch has no publication or deployment approval.
 
 ## 0.40 — Beta 1

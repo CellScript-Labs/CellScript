@@ -175,11 +175,14 @@ layer.
 
 Active design and evidence records include:
 
+- [0.42 abstraction acceptance](reports/0.42/ABSTRACTION_ACCEPTANCE.md)
+  maps issues 192 and 195 to their checks, with [measurements](reports/0.42/ABSTRACTION_MEASUREMENTS.md)
+  for explicit and abstract forms.
 - [Native abstraction review](CELLSCRIPT_ABSTRACTION_REVIEW.md) explains the
   opt-in profile, companion reports and comparison rules on 0.42.
 - [CellScript abstraction strategy](CELLSCRIPT_ABSTRACTION_STRATEGY_RFC.md)
   defines the independent evaluation of authoring benefits, enforcement,
-  resource costs and transaction composition for the 0.42 work
+  resource costs and transaction composition for the 0.42 work.
 - `CELLSCRIPT_INSTANCE_POLICY.md` for the #80 constrained-instance contract,
   implementation boundaries and acceptance ledger
 - `CELLSCRIPT_OPEN_HANDLE_DESIGN.md` for the #28 compatible-open handle design
