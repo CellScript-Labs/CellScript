@@ -251,13 +251,13 @@ pub(super) fn action_metadata_hover(name: &str, metadata: Option<&crate::Compile
 }
 
 pub(super) fn lock_review_hover(name: &str, metadata: Option<&crate::CompileMetadata>) -> String {
-    let mut detail = resolved_policy_hover(metadata, &format!("lock:{name}"), None);
+    let policy = resolved_policy_hover(metadata, &format!("lock:{name}"), None);
     #[cfg(not(feature = "wasm"))]
     if let Some(lock) = metadata.and_then(|m| m.locks.iter().find(|l| l.name == name)) {
-        detail.push_str("\n\n");
-        detail.push_str(&crate::abstraction_review::source_summary(None, &lock.ckb_runtime_accesses));
+        let summary = crate::abstraction_review::source_summary(None, &lock.ckb_runtime_accesses);
+        return format!("{policy}\n\n{summary}");
     }
-    detail
+    policy
 }
 
 pub(super) fn function_metadata_hover(name: &str, _function: &FnDef, metadata: Option<&crate::CompileMetadata>) -> String {
@@ -265,6 +265,19 @@ pub(super) fn function_metadata_hover(name: &str, _function: &FnDef, metadata: O
         return format!("\n\n**Inferred effect**: `{}`\n\nEvidence: `{}`", function.effects, function.effect_evidence_tier.as_str());
     }
     "\n\n**Effect**: inference evidence unavailable".to_string()
+}
+
+#[cfg(all(test, not(feature = "wasm")))]
+#[test]
+fn lock_hover_only_reports_source_evidence_for_the_resolved_lock() {
+    let source = include_str!("../../tests/fixtures/capability_anchor_authorization.cell");
+    let result = crate::compile(source, crate::CompileOptions::default()).unwrap();
+    let metadata = Some(&result.metadata);
+    let hover = lock_review_hover("authorize", metadata);
+    assert!(hover.contains("no measured VM cycles"), "{hover}");
+    assert!(!hover.contains("Entry estimate"), "{hover}");
+    assert_eq!(lock_review_hover("missing", metadata), resolved_policy_hover(metadata, "lock:missing", None));
+    assert_eq!(lock_review_hover("authorize", None), resolved_policy_hover(None, "lock:authorize", None));
 }
 
 #[cfg(all(test, not(feature = "wasm")))]

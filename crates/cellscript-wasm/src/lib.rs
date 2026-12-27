@@ -646,6 +646,17 @@ mod tests {
         assert!(current.get("error").is_none(), "{current}");
     }
 
+    #[cfg(all(feature = "language-service", feature = "wasm"))]
+    #[test]
+    fn lock_hover_keeps_the_browser_evidence_boundary() {
+        let source = "module browser;\npub lock authorize(witness credential: u64) { credential == 42 }";
+        let result: serde_json::Value = serde_json::from_str(&language_service_json(source, 1, 10)).unwrap();
+        let hover = result["hover"]["contents"].as_str().expect("lock hover");
+        assert!(hover.contains("lock authorize"), "{hover}");
+        assert!(hover.contains("browser summary omits native Cell policy records"), "{hover}");
+        assert!(!hover.contains("Source analysis"), "{hover}");
+    }
+
     #[cfg(feature = "language-service")]
     #[test]
     fn language_service_storage_hover_reports_fixed_backing_without_native_summary_fields() {
