@@ -10,7 +10,9 @@ are three independent questions.
 
 See the [acceptance record](reports/0.42/ABSTRACTION_ACCEPTANCE.md)
 for the qualified revision and the [measurements](reports/0.42/ABSTRACTION_MEASUREMENTS.md)
-for exact costs on successful and rejected paths.
+for exact costs on successful and rejected paths. The
+[follow-up acceptance](reports/0.42/PROFILE_SELECTION_ACCEPTANCE.md) covers
+live profiling, growth analysis, automatic choices and node replay.
 
 ## Inspect one entry
 
