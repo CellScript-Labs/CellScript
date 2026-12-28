@@ -182,12 +182,24 @@
         let result = compile(CREATE_UNSUPPORTED_OUTPUT_EXPR_PROGRAM, CompileOptions::default()).unwrap();
         let asm = String::from_utf8(result.artifact_bytes.clone()).unwrap();
 
-        assert!(
-            asm.contains("# cellscript abi: verify output field Token.amount offset=0 size=8"),
-            "computed create expected expression did not emit output field verification:\n{}",
-            asm
-        );
-        assert!(asm.contains("mul t0, t0, t1"), "computed scalar field value did not lower before create verification:\n{}", asm);
+        let control = compile(
+            CREATE_UNSUPPORTED_OUTPUT_EXPR_PROGRAM,
+            CompileOptions {
+                diagnostics: crate::CompilerDiagnostics::default().without(crate::OptimizationPass::ResourceSelection),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let control_asm = String::from_utf8(control.artifact_bytes).unwrap();
+        for (program, computation) in [(&asm, "slli t0, t0, 1"), (&control_asm, "mul t0, t0, t1")] {
+            let (body, verification) = program
+                .split_once("# cellscript abi: verify output field Token.amount offset=0 size=8")
+                .expect("computed output field verifier");
+            let issue = body.split_once("\nissue:\n").expect("issue action").1;
+            assert!(issue.lines().any(|line| line.trim() == computation), "missing {computation} before verification:\n{issue}");
+            let expected = verification.split_once("# cellscript abi: expected expression u64 Mul").expect("expected amount * 2").1;
+            assert!(expected.contains("sub t2, t0, t1"), "missing comparison of actual and computed amount:\n{expected}");
+        }
         assert!(
             !result.metadata.runtime.fail_closed_runtime_features.contains(&"output-verification-incomplete".to_string()),
             "computed scalar create expression should not be marked as incomplete output verification: {:?}",
