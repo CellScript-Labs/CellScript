@@ -11,7 +11,7 @@ description = "Native client for the exact private-counter ZK application"
 
 [dependencies]
 anyhow = "1.0"
-cellscript = { path = "../.." }
+cellscript = { path = "../..", default-features = false, features = ["cli", "lsp", "vm-runner"] }
 cellscript-ckb-adapter = { path = "../cellscript-ckb-adapter" }
 cellscript-zk-private-counter = { path = "../../contracts/zk-private-counter" }
 ckb-types = "1.0.0"

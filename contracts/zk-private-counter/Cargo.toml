@@ -25,7 +25,7 @@ serde_json = "1.0"
 sha2 = "0.10"
 
 [dev-dependencies]
-cellscript = { path = "../.." }
+cellscript = { path = "../..", default-features = false, features = ["cli", "lsp", "vm-runner"] }
 ckb-testtool = "=1.1.1"
 tempfile = "3"
 ckb-jsonrpc-types = "1.0.0"

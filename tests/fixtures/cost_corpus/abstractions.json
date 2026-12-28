@@ -142,7 +142,7 @@
     "transfer": "df10d2e26eaae93c3b6cae88af58ca13496c91840a8177e37d43bfca05f7dd03",
     "scans": "b377af833edc42811bb9e444ce34708fcfe1ebaa9f83c105ce8b95a3af922e16",
     "results": "6ae09e6faa90ee70ef326d17af2ba2a9dd855c602f8fa64bb9e637e5e1332aff",
-    "quotes": "295c715d5de20395bab1b843a5cd2ec6de693c0960e573cdb94c1922a374afa2"
+    "quotes": "ba2f1b984143beeb938dbcf8a58a6708b0cdd89dce646ce14d7060b22fcabc1e"
   },
   "budgets": {
     "growth": "tests/fixtures/cost_corpus/growth_budgets.json",

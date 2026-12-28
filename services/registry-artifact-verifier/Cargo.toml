@@ -22,5 +22,5 @@ sha2 = "0.10"
 [workspace]
 
 [dev-dependencies]
-cellscript = { path = "../.." }
+cellscript = { path = "../..", default-features = false, features = ["cli", "lsp", "vm-runner"] }
 tempfile = "3.10"

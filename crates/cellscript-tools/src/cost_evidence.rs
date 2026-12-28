@@ -120,6 +120,18 @@ pub(crate) fn static_memory(value: &Value) -> Result<()> {
     Ok(())
 }
 
+fn measurement_sources(fixtures: &serde_json::Map<String, Value>) -> Result<()> {
+    let paths: Vec<&str> = serde_json::from_str(include_str!("../../../tests/fixtures/cost_corpus/measurement_sources.json"))?;
+    let expected = paths.iter().copied().collect::<BTreeSet<_>>();
+    ensure!(expected.len() == paths.len() && !expected.is_empty(), "invalid measurement source list");
+    ensure!(expected == fixtures.keys().map(String::as_str).collect(), "measurement fixture inventory mismatch");
+    for digest in fixtures.values() {
+        let digest = digest.as_str().context("fixture digest")?;
+        ensure!(digest.len() == 64 && hex::decode(digest).is_ok(), "invalid fixture digest");
+    }
+    Ok(())
+}
+
 pub fn check(root: &Path, path: &Path, multi_path: &Path) -> Result<()> {
     let report = read(path)?;
     ensure!(report["schema"] == "cellscript-cost-corpus-v3" && report["status"] == "passed", "missing passing cost-report v3");
@@ -153,11 +165,7 @@ pub fn check(root: &Path, path: &Path, multi_path: &Path) -> Result<()> {
     }
     ensure!(report["provenance"]["source_dirty"].is_boolean(), "missing dirty-state declaration");
     let fixtures = report["provenance"]["measurement_fixture_sha256"].as_object().context("missing measurement fixture hashes")?;
-    ensure!(fixtures.len() == 24, "measurement fixture inventory incomplete");
-    for digest in fixtures.values() {
-        let digest = digest.as_str().context("fixture digest")?;
-        ensure!(digest.len() == 64 && hex::decode(digest).is_ok(), "invalid fixture digest");
-    }
+    measurement_sources(fixtures)?;
     rows_with_budgets(root, &report, "expanded", "expanded_budgets.json")?;
     rows_with_budgets(root, &report, "scalar", "scalar_budgets.json")?;
     for row in array(&report, "scalar")? {
@@ -227,6 +235,17 @@ pub fn check(root: &Path, path: &Path, multi_path: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn measurement_sources_require_the_vm_implementation_even_at_equal_cardinality() {
+        let paths: Vec<String> =
+            serde_json::from_str(include_str!("../../../tests/fixtures/cost_corpus/measurement_sources.json")).unwrap();
+        let mut fixtures = paths.into_iter().map(|path| (path, json!("01".repeat(32)))).collect::<serde_json::Map<_, _>>();
+        measurement_sources(&fixtures).unwrap();
+        let digest = fixtures.remove("src/abstraction_review/vm/cost_trace.rs").unwrap();
+        fixtures.insert("unrelated.rs".into(), digest);
+        assert!(measurement_sources(&fixtures).is_err());
+    }
 
     #[test]
     fn companion_reports_require_the_same_source_but_allow_declared_profiles() {

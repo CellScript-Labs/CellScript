@@ -13,7 +13,7 @@ path = "src/main.rs"
 anyhow = "1.0"
 base64 = "0.22"
 camino = "1.1"
-cellscript = { path = "../.." }
+cellscript = { path = "../..", default-features = false, features = ["cli", "lsp", "vm-runner"] }
 cellscript-artifact-checker = { path = "../../crates/cellscript-artifact-checker" }
 hex = "0.4"
 serde = { version = "1.0", features = ["derive"] }
