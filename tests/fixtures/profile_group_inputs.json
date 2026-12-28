@@ -1,0 +1,68 @@
+{
+  "schema": "cellscript-profile-fixtures-v1",
+  "entry": "action:verify",
+  "cases": [
+    {
+      "case": "count/1",
+      "series": "count",
+      "axis": "group_inputs",
+      "inputs": [
+        {
+          "data": "00000000000000000100000000000000"
+        }
+      ],
+      "expected_exit": 0
+    },
+    {
+      "case": "count/2",
+      "series": "count",
+      "axis": "group_inputs",
+      "inputs": [
+        {
+          "data": "00000000000000000100000000000000"
+        },
+        {
+          "data": "01000000000000000100000000000000"
+        }
+      ],
+      "expected_exit": 0
+    },
+    {
+      "case": "count/3",
+      "series": "count",
+      "axis": "group_inputs",
+      "inputs": [
+        {
+          "data": "00000000000000000100000000000000"
+        },
+        {
+          "data": "01000000000000000100000000000000"
+        },
+        {
+          "data": "02000000000000000100000000000000"
+        }
+      ],
+      "expected_exit": 0
+    },
+    {
+      "case": "count/4",
+      "series": "count",
+      "axis": "group_inputs",
+      "inputs": [
+        {
+          "data": "00000000000000000100000000000000"
+        },
+        {
+          "data": "01000000000000000100000000000000"
+        },
+        {
+          "data": "02000000000000000100000000000000"
+        },
+        {
+          "data": "03000000000000000100000000000000"
+        }
+      ],
+      "expected_exit": 21
+    }
+  ]
+}

@@ -821,3 +821,7 @@ a resolved `verify` entry. Check the caller and typed block before reading
 a retained-site count. The optional diagnostic control is built separately.
 [Native review v1](../CELLSCRIPT_ABSTRACTION_REVIEW.md) describes how to
 attach an observation. Omitting the flag preserves the original profile.
+To run the local verifier directly, use `cellc profile src/main.cell
+--entry verify --measure --json`. Use `--sweep count=1,4,16` when
+`count` is an unsigned witness parameter. Use `--fixtures cases.json`
+for exact transaction inputs. Each option enables the review.

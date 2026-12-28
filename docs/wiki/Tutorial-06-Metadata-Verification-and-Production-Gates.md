@@ -1012,6 +1012,13 @@ not artifact verification or execution evidence.
 
 ## Review an abstraction
 
+Use `--measure` with an independent ELF for live CKB-VM observations.
+Inspect `growth.series` separately for each exit and failed probe. When
+the compiler selects a rewrite, `optimization.replay` pairs local runs
+against the isolated control. Verify every case and inspect remaining
+trade-offs. A constant slope across these points establishes no bound
+outside the sweep. Supplied files remain external observations.
+
 Follow a proof ID from its ordered obligation to its mapped intervals with
 `cellc profile src/main.cell --abstractions --json`. The independent
 view can expose machine ranges. Compiled assurance omits that evidence.

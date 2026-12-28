@@ -1,0 +1,25 @@
+module scalar_sweep;
+private fn step(x: u64) -> u64 { x / 4 }
+pub action run(witness x: u64) {
+    let step0 = step(x);
+    let step1 = step(step0);
+    let step2 = step(step1);
+    let step3 = step(step2);
+    let step4 = step(step3);
+    let step5 = step(step4);
+    let step6 = step(step5);
+    let step7 = step(step6);
+    let step8 = step(step7);
+    let step9 = step(step8);
+    let step10 = step(step9);
+    let step11 = step(step10);
+    let step12 = step(step11);
+    let step13 = step(step12);
+    let step14 = step(step13);
+    let step15 = step(step14);
+    let step16 = step(step15);
+    let step17 = step(step16);
+    let step18 = step(step17);
+    let step19 = step(step18);
+    require step19 == 0;
+}

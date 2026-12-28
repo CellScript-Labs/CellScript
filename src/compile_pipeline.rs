@@ -202,11 +202,11 @@ fn compile_ast_with_build_within_budget(
         }
         validate_executable_surface(&metadata, executable_surface_policy)?;
 
-        let generated = match options.artifact_assurance {
-            ArtifactAssurance::Compiled => codegen::generate(ir, &codegen_options, artifact_format)
-                .map(|bytes| codegen::GeneratedArtifact { bytes, machine_layout: None }),
-            ArtifactAssurance::Independent => codegen::generate_with_evidence(ir, &codegen_options, artifact_format),
-        };
+        let generated = codegen::CodeGenerator::new(codegen_options.clone()).generate_artifact(
+            ir,
+            artifact_format,
+            options.artifact_assurance == ArtifactAssurance::Independent,
+        );
         match generated {
             Ok(generated) => break (prepared, metadata, generated),
             Err(error)
@@ -275,6 +275,8 @@ fn compile_ast_with_build_within_budget(
         metadata.verified_artifact = VerifiedArtifactMetadata::not_requested();
     }
     Ok(CompileResult {
+        #[cfg(not(feature = "wasm"))]
+        optimization_decisions: Some(generated.decisions),
         artifact_bytes,
         artifact_format,
         artifact_hash,

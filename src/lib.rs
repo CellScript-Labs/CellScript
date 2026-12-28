@@ -525,6 +525,9 @@ impl ArtifactFormat {
 /// Compile result
 #[derive(Debug, Clone)]
 pub struct CompileResult {
+    /// Ephemeral lowering decisions, absent from artifact identity and cache.
+    #[cfg(not(feature = "wasm"))]
+    pub(crate) optimization_decisions: Option<codegen::selection::Decisions>,
     /// Generated artifact bytes
     pub artifact_bytes: Vec<u8>,
     /// Artifact format

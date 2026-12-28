@@ -25,8 +25,8 @@ cellc profile tests/fixtures/bounded_group_input.cell --abstractions --artifact-
 For this file the resolved limit is three Cells and four logical probes
 including termination or excess detection. The entry estimate of 132 cycles
 is an IR heuristic. Repeating that number for each check would double count
-one estimate. An actual VM observation and an upper bound on cycles are
-both unavailable here. An unknown entry is an error.
+one estimate. These three invocations do not execute the program. An
+unknown entry is an error. Use `--measure` to run the local verifier.
 
 ### Native review v1
 
@@ -43,7 +43,10 @@ keep their own versions.
 | `calls` and `call_changes` | Local block and operation coordinates, resolved target, contract, parameters and return type. Multiplicity changes compare the same caller in an internal run with inlining disabled. Missing, moved or duplicated sites do not establish one-to-one source equivalence. |
 | `inlining_estimates` | Per control site, the copy estimate is the reachable body in 4-byte words minus one call word. It assumes the shared definition remains. Branch sites, caller recurrence, callee depth, storage, outgoing stack and same-block live locals explain why this can overstate or understate actual cost. |
 | `comparison` | Actual change in the whole artifact's text length relative to the control. It includes downstream layout effects. Arithmetic and attribution at each site remain separate. |
-| `observations` | A missing sample has a reason. Supplied local fixture rows are untrusted observations of those transactions only. A row's `case` identifies one observation within the set. The CLI performs identity and consistency checks without executing the transaction. |
+| `static_stack` | Single-VM call-chain bound derived from independently decoded ELF control flow, or a reason it is unknown. |
+| `observations` | `unavailable`, `supplied` or `measured`. The last state requires a fresh local run with matching group replay. Supplied rows retain their external provenance. |
+| `growth` | Per-series sizes, adjacent intervals and exact rates for comparable points. |
+| `optimization` | Actual compiler decisions and, when a selected rewrite is measured, a paired run with just resource selection disabled. |
 | `deployment` | No assertion of deployment or of available live capacity. Deployment requires independent evidence of the actual network and Cells. |
 
 The analysis spends at most 65,536 traversal units on the bounded graph
@@ -53,6 +56,104 @@ bound remain unknown. The same-block proxy only counts earlier definitions
 used later in that block. It cannot predict spills across a join. A missing
 diagnostic control leaves the selected build untouched. Native LSP hovers
 use the source projection and explicitly identify unmeasured costs.
+
+### Measure one entry
+
+The default native CLI includes the `profile-vm` feature. These examples
+run locally, without a node, network access to a chain or an existing
+observations file. They imply `--abstractions` and require independent ELF
+evidence. Use a qualified `--entry action:NAME` or `--entry lock:NAME` to
+select a specific executable from a larger module.
+
+```sh
+cellc profile tests/fixtures/bounded_group_input.cell --measure --entry verify
+cellc profile tests/fixtures/bounded_group_input.cell --fixtures tests/fixtures/profile_group_inputs.json --json
+cellc profile tests/fixtures/profile_resource_selection.cell --sweep x=0,1,2,4,16,17,33,18446744073709551615 --json
+cellc profile tests/fixtures/profile_shared_leaf.cell --sweep x=0,1,18446744073709551615 --json
+cellc profile tests/fixtures/capability_anchor_authorization.cell --entry lock:authorize --sweep credential=1,42,43
+```
+
+- `--measure` derives inputs from the entry ABI. A single bounded group
+  scan exercises the empty set, powers of two, the full set, one excess
+  input, a zero first or last element and a truncated last element. A
+  funding input and a selected output activate the empty Type group.
+  Generated records use simple nonzero field values. Their suitability
+  for a business rule must be checked against the reported verdict.
+  The automatic scan limit is 255 elements and 64 KiB including excess.
+- Other entries get one selected input and a witness encoded by the
+  production ABI. Scalar defaults are one. Variable schema arguments
+  exercise lengths 1, 4, 16 and 64. With no scale to vary, a single case
+  reports insufficient samples. `--sweep` varies one named unsigned
+  witness parameter over 2 to 32 distinct values in its type's range.
+- `--fixtures` takes a [versioned input file](../tests/fixtures/profile_group_inputs.json).
+  Supply an exact entry, unique case names, series and an axis chosen
+  from `group_inputs`, `group_outputs`, `input_bytes`, `output_bytes`,
+  `script_args_bytes` and `witness_bytes`. Sizes come from the constructed
+  inputs. Each cell has hex `data`, optional `capacity` in shannons
+  (default 100,000,000,000) and optional `group` (default true). Use
+  `group: false` for funding inputs or unselected outputs. Only inputs
+  belong to Lock groups. Optional `script_args` and `witnesses` contain
+  exact hex bytes, including any Molecule envelope. An `expected_exit`
+  mismatch fails the command. A file may contain at most 1 MiB and 32
+  cases, each with 1 to 256 total cells, at least one input and at most
+  256 witnesses. Measurement fields in a fixture are rejected.
+
+The runner deploys the stripped ELF and a pinned testtool always-success
+lock into a deterministic local context. It records the normalized input
+inventory hash, packed transaction and resolved Cell digests, group
+indices, Script hash, program digest, VM version and ISA. The auxiliary
+lock differs from the compiled lock in the historical corpus. Compare
+group costs across those harnesses and keep their transaction totals
+separate. The transaction verifier runs with a 10,000,000 cycle limit.
+The ordinary group scheduler and instruction replay must agree on cycles
+and exit. Setup failures, traps, budget exhaustion, absent groups and
+multiple VM generations cannot produce a successful report. This runner
+supports one profiled Type or Lock group with local cells and code
+dependencies. Use the dedicated harnesses for headers, extra dependency
+programs, child VMs, multiple coordinated groups and node evidence.
+
+Sum the exclusive owner buckets in `execution` and the scheduler/loading
+remainder once. Guest pages include ELF, argv and VM buffers. Peak stack
+uses the post-argv entry SP. A rejection has an observed group cost and
+a null transaction total. No run supplies a static cycle upper bound.
+The profile leaves build products, locks and the incremental cache alone
+when measuring. A change in deployed program identity can change a script
+hash or transaction even when the fixture inputs are identical.
+
+### Read the growth series
+
+Group by entry, series, size axis, exit, probe outcome, failure position,
+VM version and ISA. Live rejections additionally distinguish the set of
+executed PCs. Keep independent workloads in separate series. A PC set
+does not distinguish every path ordering. Imported v1 observations have
+a comparable axis only for recognized bounded scans. Their status stays
+`supplied`. Never mix the two sources in a sweep.
+
+Each metric has its own adjacent signed differences. With at least three
+distinct sizes, equal reduced rational slopes give `linear` or `constant`.
+Otherwise the report distinguishes nonlinear nondecreasing, nonlinear
+nonincreasing and non-monotonic samples. Two samples give one interval.
+Duplicate sizes give `ambiguous-size`. Missing coordinates stay unavailable.
+Differences below the JSON signed integer range use exact decimal strings.
+For the scan fixture, group cycles are 1,381 at zero inputs and increase by
+2,276 for each additional successful input in the measured range. This
+describes those observations only.
+
+### Inspect compiler choices
+
+The [compilation policy](CELLSCRIPT_COMPILATION_POLICY.md#automatic-resource-selection)
+describes the legal alternatives and budgets. Site costs are conservative
+machine models. Inspect the recorded plan and its four deltas in the
+declared order. The detail cap is 1,024 sites. Counts include omitted sites.
+For a selected change, `optimization.replay` reports the isolated control,
+its independently verified identity, the selected identity and measured
+differences on every case. The full contract hash includes private
+operations and may change when a helper disappears. Each side must retain
+the same entry contract fields, parameter and return ABI, Cell bindings,
+effects, obligations, public interface and source. Counters are compared
+per path, including each syscall number. Unknown stack bounds prevent a
+dominance verdict. Failure transaction totals remain outside the comparison.
+Fixture results never feed back into an ordinary compilation.
 
 ### Attach a local observation
 

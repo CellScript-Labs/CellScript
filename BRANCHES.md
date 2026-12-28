@@ -4,6 +4,8 @@
 
 The development branch starts at `bfaddfe2` and carries the
 [native abstraction review](docs/CELLSCRIPT_ABSTRACTION_REVIEW.md).
+The follow-up adds local VM measurement, observed growth series and
+[automatic resource selection](docs/CELLSCRIPT_COMPILATION_POLICY.md#automatic-resource-selection).
 The crate version, Edition 2027 authoring-v18 and the default compilation
 policy remain unchanged. The v17 research pins are separate reproductions.
 See the [acceptance record](docs/reports/0.42/ABSTRACTION_ACCEPTANCE.md)

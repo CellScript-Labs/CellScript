@@ -12,8 +12,16 @@ use crate::error::{CompileError, Result};
 use crate::{CkbRuntimeAccessMetadata, CompileResult, ProofPlanMetadata, COMPILATION_POLICY};
 
 pub const REVIEW_SCHEMA: &str = "cellscript-abstraction-review-v1";
+#[cfg(feature = "cli")]
+pub(crate) mod growth;
 pub mod observations;
 mod profitability;
+#[cfg(feature = "profile-vm")]
+pub(crate) mod vm;
+mod stack {
+    use crate::{strip_vm_abi_trailer, CompileResult};
+    include!("abstraction_review/vm/cost_stack.rs");
+}
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct InputScan<'a> {
@@ -232,7 +240,11 @@ pub fn report(result: &CompileResult, control: Option<&CompileResult>, entry: Op
             "interface_hash":meta.interface_hash,"typed_semantics_hash":meta.typed_semantics_hash,
             "artifact_hash":meta.artifact_hash,"artifact_sha256":hex::encode(Sha256::digest(&result.artifact_bytes)),
             "artifact_bytes":result.artifact_bytes.len(),"assurance":meta.verified_artifact},
-        "entries":views,"machine":machine,"inlining_estimates":profitability::remarks(control,&selected),
+        "optimization":{"scope":"whole-artifact-local-sites","method":"strict-pareto","model":"rv64-ckb-vm-site-bounds",
+            "delta_order":["instruction_cycles","text_bytes","scratch_registers","branches"],
+            "budgets":"per-coordinate-original-site","site_invariants":["stack","memory-accesses","syscalls","entry-abi"],
+            "decisions":result.optimization_decisions},
+        "entries":views,"machine":machine,"static_stack":stack::measure(result),"inlining_estimates":profitability::remarks(control,&selected),
         "comparison":{"scope":"whole-artifact","control":"internal-inlining-isolation","available":control.is_some(),
             "control_artifact_hash":control.and_then(|c|c.metadata.artifact_hash.as_ref()),
             "physical_text_delta_bytes":text_delta},
@@ -264,11 +276,64 @@ pub fn summary(report: &Value) -> Vec<String> {
             ));
         }
     }
+    if let Some(d) = report["optimization"]["decisions"].as_object() {
+        text.push(format!(
+            "Compiler Pareto selection    {} selected, {} retained, {} omitted from detail",
+            d["selected"], d["retained"], d["omitted"]
+        ));
+        for site in d["sites"].as_array().into_iter().flatten() {
+            if site["candidates"].as_array().is_some_and(Vec::is_empty) {
+                text.push(format!(
+                    "  {}    {} {}    retained    no eligible rewrite",
+                    site["owner"].as_str().unwrap_or("?"),
+                    site["operator"].as_str().unwrap_or("?"),
+                    site["literal"]
+                ));
+            }
+            for trial in site["candidates"].as_array().into_iter().flatten() {
+                text.push(format!(
+                    "  {}    {} {}    {}    {}    modeled deltas {} (cycles, text bytes, registers, branches)",
+                    site["owner"].as_str().unwrap_or("?"),
+                    site["operator"].as_str().unwrap_or("?"),
+                    site["literal"],
+                    trial["plan"]["kind"].as_str().unwrap_or("?"),
+                    trial["reason"].as_str().unwrap_or("?"),
+                    trial["delta"]
+                ));
+            }
+        }
+    }
+    let replay = &report["optimization"]["replay"];
+    if let Some(outcome) = replay["outcome"].as_str() {
+        text.push(format!(
+            "Measured against the isolated compiler control    {outcome}    text {} bytes    static stack {} bytes",
+            replay["text_delta_bytes"], replay["static_stack_delta_bytes"]
+        ));
+        for case in replay["cases"].as_array().into_iter().flatten() {
+            text.push(format!(
+                "  {}    group delta {} cycles    ELF delta {} bytes    peak stack delta {} bytes",
+                case["case"].as_str().unwrap_or("?"),
+                case["delta"]["group_cycles"],
+                case["delta"]["elf_bytes"],
+                case["delta"]["peak_stack_bytes"]
+            ));
+        }
+    }
     match report["observations"]["rows"].as_array() {
         None => text.push("No matching execution observation".into()),
         Some(rows) => {
-            text.push("Supplied local observations, no independent replay by this command".into());
+            if report["observations"]["status"] == "measured" {
+                text.push("Measured locally on CKB-VM with verifier and scheduler replay".into());
+            } else {
+                text.push("Supplied local observations, no independent replay by this command".into());
+            }
             for row in rows {
+                if let (Some(axis), Some(n)) = (row["axis"].as_str(), row["size"].as_u64()) {
+                    text.push(format!(
+                        "  {axis} = {n}    observed stack {} B    guest pages {} B    transaction {} B    witnesses {} B",
+                        row["peak_stack_bytes"], row["touched_guest_page_bytes"], row["transaction_bytes"], row["witness_bytes"]
+                    ));
+                }
                 let total = row["transaction_cycles"].as_u64().map_or_else(|| "unavailable".to_string(), |n| n.to_string());
                 text.push(format!(
                     "  {}    group {} cycles    transaction {total}    exit {}",
@@ -278,6 +343,23 @@ pub fn summary(report: &Value) -> Vec<String> {
                 ));
             }
         }
+    }
+    for group in report["growth"]["series"].as_array().into_iter().flatten() {
+        let metric = &group["metrics"]["group_cycles"];
+        let rate = &metric["rate"];
+        let slope =
+            if rate.is_object() { format!("    {} cycles per {} unit(s)", rate["delta"], rate["units"]) } else { String::new() };
+        text.push(format!(
+            "  Observed {}    {} {}    exit {}    {}{slope}",
+            group["series"].as_str().unwrap_or("?"),
+            group["axis"].as_str().unwrap_or("?"),
+            group["sizes"],
+            group["exit"],
+            metric["shape"].as_str().unwrap_or("?")
+        ));
+    }
+    if let Some(stack) = report["static_stack"]["static_call_chain_stack_bound_bytes"].as_u64() {
+        text.push(format!("Static single-VM stack bound    {stack} bytes"));
     }
     text.push("Cycle upper bound and deployment evidence unavailable".into());
     text

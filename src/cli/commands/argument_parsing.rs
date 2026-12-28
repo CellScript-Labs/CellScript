@@ -347,7 +347,13 @@ impl CliParser {
                 json: json_output(m),
             }),
             Some(("profile", m)) => Command::Profile(ProfileArgs {
-                abstractions: m.get_flag("abstractions"),
+                abstractions: m.get_flag("abstractions")
+                    || m.get_flag("measure")
+                    || m.contains_id("fixtures")
+                    || m.contains_id("sweep"),
+                measure: m.get_flag("measure") || m.contains_id("fixtures") || m.contains_id("sweep"),
+                sweep: m.get_one::<String>("sweep").cloned(),
+                fixtures: m.get_one::<String>("fixtures").map(PathBuf::from),
                 observations: m.get_one::<String>("observations").map(PathBuf::from),
                 artifact_assurance: artifact_assurance(m),
                 input: m.get_one::<String>("input").map(PathBuf::from),

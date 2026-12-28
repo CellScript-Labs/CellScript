@@ -116,6 +116,9 @@ impl CodeGenerator {
             return Ok(());
         }
 
+        if self.emit_resource_choice(dest, op, left, right)? {
+            return Ok(());
+        }
         if let (IrType::U64, IrOperand::Const(IrConst::U64(value))) = (&dest.ty, right) {
             let immediate = match op {
                 BinaryOp::Add if *value <= 2047 => Some(*value as i64),

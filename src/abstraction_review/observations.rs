@@ -100,10 +100,35 @@ impl Sample {
     /// Cycle offsets are relative to the first guest instruction. The
     /// scheduler's loading charge is outside the probe intervals.
     pub fn scan_detail(&self, limit: u64) -> Option<Value> {
-        let n = u64::try_from(self.group_inputs.len()).ok()?;
-        let (&first, &last) = (self.probe_cycle_offsets.first()?, self.probe_cycle_offsets.last()?);
-        let index = *self.group_data_indices.last()?;
-        if !self.group_data_indices.iter().copied().eq(0..=index) || index > limit || index > n {
+        ProbePath {
+            case: &self.case,
+            actual_count: self.group_inputs.len(),
+            indices: &self.group_data_indices,
+            offsets: &self.probe_cycle_offsets,
+            exit: self.exit,
+            group_cycles: self.group_cycles,
+            scheduler_and_loading_cycles: self.scheduler_and_loading_cycles,
+        }
+        .detail(limit)
+    }
+}
+
+pub(super) struct ProbePath<'a> {
+    pub case: &'a str,
+    pub actual_count: usize,
+    pub indices: &'a [u64],
+    pub offsets: &'a [u64],
+    pub exit: i8,
+    pub group_cycles: u64,
+    pub scheduler_and_loading_cycles: u64,
+}
+
+impl ProbePath<'_> {
+    pub fn detail(&self, limit: u64) -> Option<Value> {
+        let n = u64::try_from(self.actual_count).ok()?;
+        let (&first, &last) = (self.offsets.first()?, self.offsets.last()?);
+        let index = *self.indices.last()?;
+        if !self.indices.iter().copied().eq(0..=index) || index > limit || index > n {
             return None;
         }
         let end = if index == n {
@@ -118,7 +143,7 @@ impl Sample {
             "last_probe":index,"last_probe_kind":end,
             "failure_position":(self.exit!=0 && end!="termination").then_some(index),
             "guest_cycles_before_first_probe":first,"cycles_between_probe_starts":
-                self.probe_cycle_offsets.windows(2).map(|w|w[1]-w[0]).collect::<Vec<_>>(),
+                self.offsets.windows(2).map(|w|w[1]-w[0]).collect::<Vec<_>>(),
             "guest_cycles_from_last_probe":remainder,"scheduler_and_loading_cycles":self.scheduler_and_loading_cycles}))
     }
 }

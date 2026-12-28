@@ -16,6 +16,7 @@ pub enum OptimizationPass {
     ExactReadHotCache,
     StackReloads,
     BranchFusion,
+    ResourceSelection,
 }
 
 /// Internal diagnostic controls, deliberately absent from CLI and wire formats.
@@ -23,12 +24,12 @@ pub enum OptimizationPass {
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct CompilerDiagnostics {
-    disabled: u8,
+    disabled: u16,
 }
 
 impl CompilerDiagnostics {
     pub const fn without_optimizations() -> Self {
-        Self { disabled: u8::MAX }
+        Self { disabled: u16::MAX }
     }
 
     pub const fn without(mut self, pass: OptimizationPass) -> Self {
@@ -44,7 +45,7 @@ impl CompilerDiagnostics {
         self.disabled == 0
     }
 
-    pub(crate) const fn cache_bits(self) -> u8 {
+    pub(crate) const fn cache_bits(self) -> u16 {
         self.disabled
     }
 }
@@ -53,6 +54,11 @@ impl std::fmt::Display for CompilerDiagnostics {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if self.is_standard() {
             formatter.write_str("standard")
+        } else if *self == Self::without_optimizations() {
+            // Preserve the existing all-passes-off corpus identity.
+            formatter.write_str("diagnostic:ff")
+        } else if self.disabled == 255 {
+            formatter.write_str("diagnostic:0ff")
         } else {
             write!(formatter, "diagnostic:{:02x}", self.disabled)
         }

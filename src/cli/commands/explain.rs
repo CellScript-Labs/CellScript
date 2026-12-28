@@ -168,17 +168,57 @@ impl CommandExecutor {
             target_profile: args.target_profile,
             ..Default::default()
         };
-        let result = compile_cli_input(args.input.as_ref(), options.clone())?;
+        let compile = |options: CompileOptions| {
+            if args.measure
+                && let Some(name) = args.entry.as_deref()
+            {
+                let input = args.input.as_deref().unwrap_or_else(|| std::path::Path::new("."));
+                let input = Utf8Path::from_path(input)
+                    .ok_or_else(|| crate::error::CompileError::without_span("profile input requires UTF-8"))?;
+                if let Some(name) = name.strip_prefix("lock:") {
+                    return crate::compile_path_with_entry_lock(input, options, name);
+                }
+                if let Some(name) = name.strip_prefix("action:") {
+                    return crate::compile_path_with_entry_action(input, options, name);
+                }
+                let ordinary = compile_cli_input(args.input.as_ref(), options.clone())?;
+                let entry = &ordinary.metadata.typed_semantics.foundation.entry_contract.exact_entry;
+                if entry.split_once(':').is_some_and(|(_, n)| n == name) {
+                    return Ok(ordinary);
+                }
+                if ordinary.metadata.locks.iter().any(|l| l.name == name) {
+                    return crate::compile_path_with_entry_lock(input, options, name);
+                }
+                return crate::compile_path_with_entry_action(input, options, name);
+            }
+            compile_cli_input(args.input.as_ref(), options)
+        };
+        let compile = |options| {
+            if args.measure {
+                crate::compile_cache::without_incremental_cache(|| compile(options))
+            } else {
+                compile(options)
+            }
+        };
+        let result = compile(options.clone())?;
         if args.abstractions {
+            let result = if result.cache_hit {
+                let fresh = crate::compile_cache::without_incremental_cache(|| compile(options.clone()))?;
+                if fresh.artifact_hash != result.artifact_hash
+                    || fresh.metadata.source_content_hash != result.metadata.source_content_hash
+                {
+                    return Err(crate::error::CompileError::without_span("profile compilation does not match cached artifact"));
+                }
+                fresh
+            } else {
+                result
+            };
             // The control never becomes the selected product. Diagnostic
             // builds bypass the persistent compilation cache.
-            let control = compile_cli_input(
-                args.input.as_ref(),
-                CompileOptions {
-                    diagnostics: crate::CompilerDiagnostics::default().without(crate::OptimizationPass::Inlining),
-                    ..options
-                },
-            );
+            let control = compile(CompileOptions {
+                diagnostics: crate::CompilerDiagnostics::default().without(crate::OptimizationPass::Inlining),
+                ..options.clone()
+            });
             let mut report = crate::abstraction_review::report(&result, control.as_ref().ok(), args.entry.as_deref())?;
             let input = args.input.as_deref().unwrap_or_else(|| std::path::Path::new("."));
             let input =
@@ -209,6 +249,34 @@ impl CommandExecutor {
                     "untracked_source_sha256":samples.untracked_source_sha256,"rows":rows
                 });
             }
+            if args.measure {
+                #[cfg(feature = "profile-vm")]
+                {
+                    report["observations"] = crate::abstraction_review::vm::collect(
+                        &result,
+                        args.fixtures.as_deref(),
+                        args.entry.as_deref(),
+                        args.sweep.as_deref(),
+                    )?;
+                    if result.optimization_decisions.as_ref().is_some_and(|d| d.selected > 0) {
+                        let baseline = compile(CompileOptions {
+                            diagnostics: crate::CompilerDiagnostics::default().without(crate::OptimizationPass::ResourceSelection),
+                            ..options
+                        })?;
+                        report["optimization"]["replay"] = crate::abstraction_review::vm::compare(
+                            &result,
+                            &report["observations"],
+                            &baseline,
+                            args.fixtures.as_deref(),
+                            args.entry.as_deref(),
+                            args.sweep.as_deref(),
+                        )?;
+                    }
+                }
+                #[cfg(not(feature = "profile-vm"))]
+                return Err(crate::error::CompileError::without_span("profile measurement requires the profile-vm feature"));
+            }
+            report["growth"] = crate::abstraction_review::growth::analyze(&report["observations"]);
             let human_lines = crate::abstraction_review::summary(&report);
             return CommandOutcome { machine: report, human_lines }.emit(args.json);
         }

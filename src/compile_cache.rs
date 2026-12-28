@@ -5,7 +5,7 @@ use super::*;
 /// emitted machine code and the ELF layout. A result cached by an earlier
 /// compiler would hand back an artifact that predates them, so the generation
 /// moves with it.
-const ARTIFACT_CACHE_VERSION: &str = "project-source-set-v402-authoring-v18";
+const ARTIFACT_CACHE_VERSION: &str = "project-source-set-v403-resource-selection";
 
 // Cache files are optional. Larger results can still be compiled directly.
 const CACHE_ARTIFACT_BYTES: usize = 64 * 1024 * 1024;
@@ -159,6 +159,8 @@ pub(super) fn incremental_cache_result(
     };
 
     let result = CompileResult {
+        #[cfg(not(feature = "wasm"))]
+        optimization_decisions: None,
         artifact_bytes,
         artifact_format: match metadata.artifact_format.as_str() {
             "RISC-V ELF" => ArtifactFormat::RiscvElf,

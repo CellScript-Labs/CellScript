@@ -1,0 +1,8 @@
+module compute;
+private fn scale(x: u64) -> u64 { x * 9 }
+pub action verify(witness x: u64) {
+    require scale(x) > x;
+    require x * 10 > 0;
+    require x / 4 < x;
+    require x % 16 == 1;
+}

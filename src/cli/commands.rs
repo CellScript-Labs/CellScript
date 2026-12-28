@@ -534,6 +534,9 @@ pub struct ProofDiffArgs {
 pub struct ProfileArgs {
     pub abstractions: bool,
     pub observations: Option<PathBuf>,
+    pub measure: bool,
+    pub sweep: Option<String>,
+    pub fixtures: Option<PathBuf>,
     pub artifact_assurance: Option<crate::ArtifactAssurance>,
     pub input: Option<PathBuf>,
     pub entry: Option<String>,

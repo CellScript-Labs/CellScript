@@ -13,6 +13,49 @@ byte equality lowering, repeated exact-read hot-cache selection, immediate stack
 reload elimination and scalar branch fusion. Required validation, overflow
 checks, failure propagation and memory boundaries remain mandatory.
 
+## Automatic resource selection
+
+On the 0.42 branch one deterministic pass compares alternative RV64
+sequences for a typed `u64` operand and literal. The evaluated left
+operand is live in `t0`. Every alternative ends in `t0` before the
+original result store. Only the baseline literal register `t1` may be
+clobbered. None of the alternatives can add memory accesses, calls,
+syscalls, frame slots or new exits. Bodies with checker-specific scalar
+instruction contracts keep their established lowering.
+
+The [planner](../src/codegen/selection.rs) validates the algebraic
+precondition of every candidate in all build modes. Low-word
+multiplication permits a shift or a shifted sum or difference with a
+common power-of-two factor. Unsigned division and remainder require a
+nonzero power-of-two divisor. Logical shifts, low-bit extraction and
+sign-extended immediate masks preserve the full 64-bit value. A dynamic
+or zero divisor keeps the existing failure checks. Signed and wide
+arithmetic remain on their existing paths.
+
+The four separate ceilings are instruction cycles, text bytes, temporary
+registers and branches. The assembler supplies literal width. To allow
+for VM fusion, the baseline credits a literal with only one cycle and
+excludes any shared cold handler. Every candidate needs a strict gain
+in at least one coordinate and no increase in any other. A tie preserves
+the incumbent. Multiplying by nine uses two instructions with lower
+modeled cycles. For ten the three-instruction alternative would add a
+word, so the original multiply stays.
+
+The same check can admit a heavily shared single-operation scalar helper
+beyond the existing duplication allowance. Every call must be a direct
+entry use of an evaluated scalar variable with an existing result slot.
+Reserve only two words, three cycles, one temporary and one transfer
+from the call. Callee work and saved frames provide no extra allowance.
+Ordinary replay legality, effect inference, reachability, frame validation
+and independent evidence requirements still apply. Rebuild using the
+new cache generation. Previous source and ABI versions remain in force.
+
+The [native profiler](CELLSCRIPT_ABSTRACTION_REVIEW.md#inspect-compiler-choices)
+can replay the selected artifact and its isolated control. Measurements
+remain separate from deterministic compilation. The measured limits in
+the cost corpus and the matched controls still apply to the entire
+artifact. A local choice gives no blanket guarantee on unmeasured paths.
+
 ## Runtime frame allocation
 
 Actions, Locks and ordinary functions keep typed locals, copied results, read

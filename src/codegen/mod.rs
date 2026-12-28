@@ -36,6 +36,7 @@ mod runtime_gather;
 mod scalar_slots;
 mod scalar_values;
 mod schema;
+pub(crate) mod selection;
 mod tuple_values;
 mod value_arena;
 mod value_returns;
@@ -715,6 +716,7 @@ impl Default for CodegenOptions {
 }
 
 pub struct CodeGenerator {
+    decisions: selection::Decisions,
     child_rejection: Option<u64>,
     options: CodegenOptions,
     storage: FunctionStoragePlan,
@@ -1004,6 +1006,7 @@ impl CodeGenerator {
 
     pub fn new(options: CodegenOptions) -> Self {
         Self {
+            decisions: selection::Decisions::default(),
             options,
             storage: FunctionStoragePlan::default(),
             assembly: Vec::new(),
@@ -1153,7 +1156,12 @@ impl CodeGenerator {
         self.generate_artifact(ir, format, true)
     }
 
-    fn generate_artifact(mut self, ir: &IrModule, format: ArtifactFormat, include_evidence: bool) -> Result<GeneratedArtifact> {
+    pub(crate) fn generate_artifact(
+        mut self,
+        ir: &IrModule,
+        format: ArtifactFormat,
+        include_evidence: bool,
+    ) -> Result<GeneratedArtifact> {
         crate::executable_surface::validate_ir_types(ir)?;
         self.child_rejection = crate::ir::spawn_rejection(ir)?.map(crate::ast::ProtocolFailure::code);
         self.nominal_identities = ir.nominal_identities.clone();
@@ -1336,20 +1344,25 @@ impl CodeGenerator {
             eliminate_immediate_stack_reloads(&mut self.assembly);
         }
 
-        let generated = match format {
-            ArtifactFormat::RiscvAssembly => GeneratedArtifact { bytes: self.assembly.join("\n").into_bytes(), machine_layout: None },
+        let (bytes, machine_layout) = match format {
+            ArtifactFormat::RiscvAssembly => (self.assembly.join("\n").into_bytes(), None),
             ArtifactFormat::RiscvElf if include_evidence => {
                 let (bytes, mut machine_layout) = assemble_generated_elf_with_evidence(&self.assembly, &self.entry_frame_sizes, ir)
                     .map_err(|error| with_codegen_code(error, crate::error::DiagnosticCode::E2201))?;
                 machine_layout.fixed_result_frames = self.fixed_result_frames.clone();
-                GeneratedArtifact { bytes, machine_layout: Some(machine_layout) }
+                (bytes, Some(machine_layout))
             }
             ArtifactFormat::RiscvElf => {
                 let bytes = assembler::assemble_generated_elf(&self.assembly)?;
-                GeneratedArtifact { bytes, machine_layout: None }
+                (bytes, None)
             }
         };
-        Ok(generated)
+        Ok(GeneratedArtifact {
+            bytes,
+            machine_layout,
+            #[cfg(not(feature = "wasm"))]
+            decisions: self.decisions,
+        })
     }
 
     fn emit_header(&mut self) {

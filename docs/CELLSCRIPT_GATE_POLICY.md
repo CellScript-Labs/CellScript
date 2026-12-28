@@ -1,5 +1,15 @@
 # CellScript Gate Policy
 
+The default native CLI includes `profile-vm`. The measured review tests
+in [the CLI suite](../tests/cli/abstraction_review.rs) exercise generated,
+explicit and numeric sweeps, real rejection costs, identity checks and
+measured control deltas. The [machine differential](../tests/abstraction_review.rs)
+checks the selected and original operations against independent host
+values, including rollover and rejection. Run the CLI suite serially.
+Keep measurement optional for native clients and outside the browser
+dependency graph. Existing measured ceilings and separate backend and
+CI checks still apply. See [local measurement](CELLSCRIPT_ABSTRACTION_REVIEW.md#measure-one-entry).
+
 For the [native abstraction review](CELLSCRIPT_ABSTRACTION_REVIEW.md),
 `backend` and `ci` invalidate the five sample files and the decision report
 under `target/cellscript-cost/abstractions-<mode>/` before the full compiler

@@ -113,3 +113,69 @@ fn reject_mutations(original: &cellscript::abstraction_review::observations::Sam
     std::fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
     assert!(SampleSet::load(&path).is_err());
 }
+
+#[test]
+fn resource_selected_machine_arithmetic_matches_external_values_and_failures() {
+    use cellscript::{compile_with_executable_surface_policy, CompilerDiagnostics, EntryWitnessArg as Arg, OptimizationPass};
+    use ckb_testtool::ckb_types::{packed, prelude::*};
+    for (operator, literal) in [
+        ("*", 2u64),
+        ("*", 7),
+        ("*", 9),
+        ("*", 10),
+        ("*", 1 << 40),
+        ("*", (1 << 40) + 1),
+        ("*", 3 << 46),
+        ("/", 4),
+        ("/", 1 << 63),
+        ("%", 1),
+        ("%", 16),
+        ("%", 1 << 63),
+        ("&", 127),
+        ("^", 2047),
+        ("^", u64::MAX),
+    ] {
+        let source=format!("module profile_numeric; pub action check_value(witness x: u64, witness expected: u64) {{ require x {operator} {literal} == expected; }}");
+        let build = |diagnostics| {
+            let result = compile_with_executable_surface_policy(
+                &source,
+                CompileOptions { target: Some("riscv64-elf".into()), diagnostics, ..Default::default() },
+                ExecutableSurfacePolicy::DenyFailClosed,
+            )
+            .unwrap_or_else(|e| panic!("{source} {e}"));
+            result.validate().unwrap();
+            result
+        };
+        let control = build(CompilerDiagnostics::default().without(OptimizationPass::ResourceSelection));
+        let chosen = build(CompilerDiagnostics::default());
+        assert_eq!(control.metadata.typed_semantics_hash, chosen.metadata.typed_semantics_hash);
+        assert_eq!(control.metadata.interface_hash, chosen.metadata.interface_hash);
+        assert!(chosen.artifact_bytes.len() <= control.artifact_bytes.len());
+        assert_eq!(control.artifact_bytes == chosen.artifact_bytes, operator == "*" && literal == 10, "{source}");
+        for x in [0u64, 1, 0x1234_5678_9abc_def0, 1 << 63, u64::MAX] {
+            let expected = match operator {
+                "*" => x.wrapping_mul(literal),
+                "/" => x / literal,
+                "%" => x % literal,
+                "&" => x & literal,
+                "^" => x ^ literal,
+                _ => unreachable!(),
+            };
+            for (answer, verdict) in [(expected, 0), (expected ^ 1, 5)] {
+                let payload = chosen.metadata.actions[0].entry_witness_args(&[Arg::U64(x), Arg::U64(answer)]).unwrap();
+                let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+                fixture.witnesses =
+                    vec![packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build().as_bytes()];
+                let run = |r: &cellscript::CompileResult| {
+                    ckb_script_runner::execute_cellscript_script(cellscript::strip_vm_abi_trailer(&r.artifact_bytes), &fixture)
+                };
+                let before = run(&control);
+                let after = run(&chosen);
+                assert_eq!((before.exit_code, after.exit_code), (verdict, verdict), "{operator} {literal} {x}");
+                if verdict == 0 {
+                    assert!(after.cycles <= before.cycles, "{source}");
+                }
+            }
+        }
+    }
+}

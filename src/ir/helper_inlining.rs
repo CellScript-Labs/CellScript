@@ -184,7 +184,12 @@ enum CallInlining {
 }
 
 impl InlineHelpers {
-    pub(super) fn collect(source: &IrModule, selected_callers: Option<HashSet<String>>, inline_owned_arenas: bool) -> Self {
+    pub(super) fn collect(
+        source: &IrModule,
+        selected_callers: Option<HashSet<String>>,
+        inline_owned_arenas: bool,
+        diagnostics: crate::CompilerDiagnostics,
+    ) -> Self {
         let single_use_limit = if selected_callers.is_some() { MAX_SCOPED_SINGLE_USE_STEPS } else { usize::MAX };
         let records = source
             .items
@@ -272,6 +277,16 @@ impl InlineHelpers {
             }
         }
         let compact_scalar_limits = control_flow::shared_scalar_limits(source, &functions, &call_counts, &planning_order);
+        // Only the native planner can prove that a previously over-quota
+        // leaf fits the original call at *all* sites. Normal replay admission,
+        // effect checks, substitution and pruning remain authoritative.
+        let resource_leaves = if diagnostics.enabled(crate::OptimizationPass::ResourceSelection)
+            && call_counts.values().any(|n| *n > MAX_DUPLICATED_STEPS)
+        {
+            crate::codegen::selection::shared_leaves(source, &call_counts, MAX_DUPLICATED_STEPS)
+        } else {
+            HashSet::new()
+        };
         let mut plans = Self { callers: selected_callers.map(Arc::new), ..Self::default() };
         for name in planning_order {
             let limit = match call_counts.get(name).copied().unwrap_or_default() {
@@ -279,6 +294,7 @@ impl InlineHelpers {
                 1 => single_use_limit,
                 sites => (MAX_DUPLICATED_STEPS / sites).max(compact_scalar_limits.get(name).copied().unwrap_or_default()),
             };
+            let limit = limit.max(usize::from(resource_leaves.contains(name)));
             if let Some(mut plan) = plans.plan(functions[name], &values, &allocated_owners, limit, inline_owned_arenas) {
                 plan.shared_wide_chain = compact_scalar_limits.contains_key(name)
                     && plan.result == IrType::U128

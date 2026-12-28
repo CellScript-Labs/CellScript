@@ -221,6 +221,8 @@ pub fn generate_with_evidence(ir: &IrModule, options: &CodegenOptions, format: A
 
 #[derive(Debug, Clone)]
 pub struct GeneratedArtifact {
+    #[cfg(not(feature = "wasm"))]
+    pub(crate) decisions: super::selection::Decisions,
     pub bytes: Vec<u8>,
     pub machine_layout: Option<MachineLayoutEvidence>,
 }

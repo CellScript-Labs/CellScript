@@ -952,6 +952,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/order_composition_recipe.rs", include_str!("finance_node/order_composition_recipe.rs")),
         ("finance_node/order_recipe.rs", include_str!("finance_node/order_recipe.rs")),
         ("finance_node/order_review.rs", include_str!("finance_node/order_review.rs")),
+        ("src/abstraction_review/vm/cost_measurement.rs", include_str!("../../../src/abstraction_review/vm/cost_measurement.rs")),
         ("tests/support/cost_measurement.rs", include_str!("../../../tests/support/cost_measurement.rs")),
         ("finance_node/operations.rs", include_str!("finance_node/operations.rs")),
         ("finance_node/operations_limits.rs", include_str!("finance_node/operations_limits.rs")),

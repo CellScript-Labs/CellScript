@@ -2810,9 +2810,9 @@ pub(crate) fn generate_optimized(
         // their specialized runtime operations when replay erases the frame.
         let mut planning = source.clone();
         optimize_runtime_operations(&mut planning, diagnostics);
-        helper_inlining::InlineHelpers::collect(&planning, callers, inline_owned_arenas)
+        helper_inlining::InlineHelpers::collect(&planning, callers, inline_owned_arenas, diagnostics)
     } else {
-        helper_inlining::InlineHelpers::collect(source, callers, inline_owned_arenas)
+        helper_inlining::InlineHelpers::collect(source, callers, inline_owned_arenas, diagnostics)
     };
     let mut ir = match resolver {
         Some((resolver, module_name)) => {

@@ -1626,7 +1626,7 @@ fn li_form(imm: i128) -> LiForm {
     }
 }
 
-fn li_sequence_size(imm: i128) -> Result<usize> {
+pub(super) fn li_sequence_size(imm: i128) -> Result<usize> {
     Ok(immediate::plan(imm)?.len() * 4)
 }
 
