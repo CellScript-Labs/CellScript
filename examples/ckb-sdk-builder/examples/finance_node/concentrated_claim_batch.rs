@@ -131,7 +131,13 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
     let mut diverted = tx.outputs().into_iter().collect::<Vec<_>>();
     let payout = candidate.layout.output_index(&actions[1].redeem, "payout")?;
     diverted[payout] = diverted[payout].clone().as_builder().lock(node.owner(first.key)).build();
-    node.reject(&tx.as_advanced_builder().set_outputs(diverted).build(), script, "range-claim-batch-rejects-redirected-payout", 47)?;
+    // Both the second vault and its swap receipt enforce this destination.
+    node.reject_one_of(
+        &tx.as_advanced_builder().set_outputs(diverted).build(),
+        &[script, &programs.swap],
+        "range-claim-batch-rejects-redirected-payout",
+        47,
+    )?;
     for input in tx.inputs() {
         node.refresh(&input.previous_output())?;
     }

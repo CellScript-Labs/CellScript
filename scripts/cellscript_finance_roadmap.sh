@@ -65,7 +65,15 @@ qualify() {
     local id="$1" lane="$2" checker
     local -a args=("$out/$1-compiled" "$out/$1-independent" --cellc "$bin/cellc")
     case "$lane" in
-        claim-swap-batch|mixed-claim-swap) checker=check-finance-claim-swap-assurance ;;
+        claim-swap-batch|mixed-claim-swap|concentrated-claim-batch) checker=check-finance-claim-swap-assurance ;;
+        temporal|inventory-liquidity|native-settlement) return 0 ;; # Checked by the node harness and paired inventory.
+        hook-lifecycle-*) return 0 ;; # Compare both delivery designs below.
+        work-order-recipe) checker=check-work-order-recipe-assurance ;;
+        native-pool-storage) checker=check-finance-native-storage-assurance ;;
+        native-pool-*retirement) checker=check-finance-native-retirement-assurance ;;
+        concentrated-*-claims) checker=check-finance-fee-assurance; args+=(--require-live-claims) ;;
+        fee-treasury|fee-extension|concentrated-governed-fees|concentrated-*-treasury|concentrated-extension-*|concentrated-claim-extension-*)
+            checker=check-finance-fee-assurance ;;
         signed-*|concentrated-ordered-batch|concentrated-delegated-payment) checker=check-finance-delegated-settlement-assurance ;;
         wallet-deadlines) checker=check-finance-wallet-deadline-assurance ;;
         inventory-*) checker=check-finance-inventory-assurance ;;
@@ -95,6 +103,17 @@ compare() {
     compare_delivery compare-finance-route-hook route-hook-child route-hook-receipt
     compare_delivery compare-finance-concentrated-extension concentrated-mixed-extension-type concentrated-mixed-extension-child
     compare_delivery compare-finance-ordered-batch-architectures concentrated-multi-position-batch concentrated-multi-position-batch-replay
+    compare_delivery compare-finance-hook-lifecycle hook-lifecycle-type hook-lifecycle-child
+    for family in treasury claims; do
+        compare_delivery compare-finance-concentrated-custody "concentrated-protocol-$family" "concentrated-independent-$family"
+    done
+    for family in extension extension-pair claim-extension; do
+        compare_delivery compare-finance-concentrated-extension "concentrated-$family-type" "concentrated-$family-child"
+    done
+    "$tools" check-finance-native-retirement-architectures \
+        --staged-developer "$out/native-pool-retirement-compiled" --staged-architect "$out/native-pool-retirement-independent" \
+        --atomic-developer "$out/native-pool-atomic-retirement-compiled" --atomic-architect "$out/native-pool-atomic-retirement-independent" \
+        --cellc "$bin/cellc"
     for seed in 8231 4410178; do
         printf -v hex '%016x' "$seed"
         "$tools" compare-finance-range-campaign "$out/range-campaign-split-$seed-solvency.json" \
@@ -120,7 +139,11 @@ lanes() {
         backed-claims native-pool inventory-{return-deltas,deferred-rebates,permission-updates,shares} \
         signed-{intent,batch-intent,claim-intent,native-claim-intent,position-intent} wallet-deadlines \
         native-claim-campaign-{8231,4410178} \
-        {range,route,migration}-campaign-{split,unified}-{8231,4410178} extension-campaign-{type,child}-{8231,4410178}
+        {range,route,migration}-campaign-{split,unified}-{8231,4410178} extension-campaign-{type,child}-{8231,4410178} \
+        temporal work-order-recipe concentrated-claim-batch native-pool-{storage,retirement,atomic-retirement} \
+        hook-lifecycle-{type,child} inventory-{settlement,liquidity} native-settlement fee-{treasury,extension} \
+        concentrated-governed-fees concentrated-{protocol,independent}-{treasury,claims} \
+        concentrated-{extension,extension-pair,claim-extension}-{type,child}
 }
 
 validate() {

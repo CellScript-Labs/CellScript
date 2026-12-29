@@ -5,9 +5,10 @@ use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env, fs,
     path::{Path, PathBuf},
+    process::Command,
 };
 
 const INVENTORY: &str = include_str!("fixtures/finance_m0_evidence_inventory.json");
@@ -148,6 +149,55 @@ fn check_budget(root: &Path, id: &str, run: &Value) -> Result<()> {
     Ok(())
 }
 
+fn paired_inventory(root: &Path, candidate: &Value) -> Result<BTreeMap<String, Value>> {
+    let output = Command::new("bash").args(["scripts/cellscript_finance_roadmap.sh", "lanes"]).output()?;
+    ensure!(output.status.success(), "cannot enumerate the candidate profiles");
+    let head = Command::new("git").args(["rev-parse", "HEAD"]).output()?;
+    ensure!(head.status.success() && candidate["source_commit"] == std::str::from_utf8(&head.stdout)?.trim());
+    let mut pairs = BTreeMap::new();
+    for id in std::str::from_utf8(&output.stdout)?.lines() {
+        let lane = match id {
+            "complete-second" => "complete",
+            _ => id.strip_suffix("-8231").or_else(|| id.strip_suffix("-4410178")).unwrap_or(id),
+        };
+        let mut reports = BTreeMap::new();
+        let mut programs = None;
+        for mode in ["compiled", "independent"] {
+            let (run, hash) = run_report(root, id, mode)?;
+            ensure!(identity(&run)? == *candidate && run["selected_lane"] == lane, "different candidate at {id}-{mode}");
+            ensure!(run["profile"] == if id == "complete-second" { "second" } else { "reference" });
+            let elfs = &run["protocol_elf_hashes"];
+            ensure!(elfs.is_object() && programs.get_or_insert_with(|| elfs.clone()) == elfs, "different deployment at {id}");
+            let cases = run["cases"].as_array().context("missing node cases")?;
+            let included = cases
+                .iter()
+                .filter(|case| case["status"] == "node-committed")
+                .map(|case| string(case, "case"))
+                .collect::<Result<BTreeSet<_>>>()?;
+            ensure!(!included.is_empty(), "empty node history for {id}");
+            if id == "temporal" {
+                for case in [
+                    "absolute-block",
+                    "relative-block",
+                    "absolute-epoch",
+                    "relative-epoch",
+                    "absolute-timestamp",
+                    "relative-timestamp",
+                    "historical-header-dep-after-local-cutoff",
+                ] {
+                    ensure!(included.contains(case), "missing temporal control {case}");
+                }
+                ensure!(cases.iter().any(|case| case["case"] == "reserved-since-flag" && case["status"] == "node-rejected"));
+            }
+            check_budget(root, id, &run)?;
+            reports.insert(mode, hash);
+        }
+        ensure!(pairs.insert(id.to_owned(), json!(reports)).is_none(), "duplicate node profile");
+    }
+    ensure!(pairs.len() == 90, "incomplete node profile inventory");
+    Ok(pairs)
+}
+
 #[test]
 #[ignore = "requires fresh VM replays, paired node runs, frozen limits and assurance checkers"]
 fn bind_roadmap_receipts_to_the_same_candidate() -> Result<()> {
@@ -155,7 +205,8 @@ fn bind_roadmap_receipts_to_the_same_candidate() -> Result<()> {
     let document: Value = serde_json::from_str(INVENTORY)?;
     check_inventory(&document)?;
     let mut receipts = vec![];
-    let mut candidate = None;
+    let candidate = identity(&run_report(&root, "operations", "compiled")?.0)?;
+    let inventory = paired_inventory(&root, &candidate)?;
     for row in document["capabilities"].as_array().unwrap() {
         let archive = string(row, "vm_archive")?;
         let dir = Path::new("target/finance-protocol-evidence").join(archive);
@@ -180,21 +231,7 @@ fn bind_roadmap_receipts_to_the_same_candidate() -> Result<()> {
             cases.push(json!({"case_id":case["case_id"], "outcome":outcome, "tx":case["transaction_hash"]}));
         }
         let id = string(row, "node")?;
-        let lane = id.strip_suffix("-8231").unwrap_or(id);
-        let lane = if lane == "complete-second" { "complete" } else { lane };
-        let mut pair = BTreeMap::new();
-        let mut deployments = None;
-        for mode in ["compiled", "independent"] {
-            let (run, hash) = run_report(&root, id, mode)?;
-            let revision = identity(&run)?;
-            ensure!(candidate.get_or_insert(revision.clone()) == &revision, "mixed candidate at {id}-{mode}");
-            ensure!(run["selected_lane"] == lane && run["profile"] == if id == "complete-second" { "second" } else { "reference" });
-            let programs = &run["protocol_elf_hashes"];
-            ensure!(programs.is_object() && deployments.get_or_insert_with(|| programs.clone()) == programs, "ELF mismatch at {id}");
-            ensure!(run["cases"].as_array().is_some_and(|a| a.iter().any(|c| c["status"] == "node-committed")));
-            check_budget(&root, id, &run)?;
-            pair.insert(mode, hash);
-        }
+        let pair = inventory.get(id).context("missing paired node anchor")?;
         receipts.push(json!({"fin":row["fin"], "issue":row["issue"],"vm_replay_sha256":digest(&replay_bytes),"cases":cases,
             "node":id, "node_report_sha256":pair,"tier":"stateful-local-node"}));
     }
@@ -203,10 +240,7 @@ fn bind_roadmap_receipts_to_the_same_candidate() -> Result<()> {
     for profile in limits["profiles"].as_array().context("missing cost profiles")? {
         for item in profile["lanes"].as_array().context("missing lane inventory")? {
             let lane = item.as_str().context("missing lane name")?;
-            for mode in ["compiled", "independent"] {
-                let (run, _) = run_report(&root, lane, mode)?;
-                ensure!(run["selected_lane"] == lane && Some(identity(&run)?) == candidate, "wrong candidate for {lane}");
-            }
+            ensure!(inventory.contains_key(lane), "missing cost profile {lane}");
             pairs.push(
                 json!({"developer":root.join(format!("{lane}-compiled")), "architect":root.join(format!("{lane}-independent"))}),
             );
@@ -218,7 +252,7 @@ fn bind_roadmap_receipts_to_the_same_candidate() -> Result<()> {
         serde_json::to_vec_pretty(&json!({"pairs":pairs,"output":root.join("node-costs.json")}))?,
     )?;
     let result = json!({"schema":"cellscript-finance-roadmap-receipts-v1","candidate":candidate,"matrix_sha256":digest(INVENTORY.as_bytes()),
-                      "rows":receipts, "scope":"identity and coverage index, used alongside dedicated economic checks and gates"});
+                      "rows":receipts, "profiles":inventory, "scope":"identity and coverage index, used alongside dedicated economic checks and gates"});
     fs::write(root.join("receipts.json"), serde_json::to_vec_pretty(&result)?)?;
     Ok(())
 }

@@ -184,10 +184,74 @@ fn check_balances(case: &Value, report: &Value) -> Result<()> {
     Ok(())
 }
 
+// Both the second Claim and its swap receipt bind the payout Lock. A change in
+// deployed code can change which of those two groups reports the failure first.
+fn payout_rejection(case: &Value, report: &Value) -> Result<()> {
+    let programs = &report["protocol_elf_hashes"];
+    let claims = programs["claims"].as_str().context("missing Claim code")?;
+    let swap = programs["concentrated-swap"].as_str().context("missing receipt code")?;
+    let reason = case["observation"]["reason"].as_str().context("missing rejection reason")?;
+    let matches = |source: &str, hash: &str| {
+        hash.strip_prefix("0x").is_some_and(|code| {
+            code.len() == 64
+                && reason.contains(&format!("source: {source},"))
+                && reason.contains(&format!("/by-data-hash/{code}.html#47"))
+        })
+    };
+    let claim = matches("Inputs[6].Type", claims);
+    let receipt = matches("Outputs[15].Type", swap);
+    let paired = case["expected_verifiers"] == json!(["claims", "concentrated-swap"])
+        && case["expected_verifier_code_hashes"] == json!([claims, swap]);
+    let original =
+        claim && case["expected_verifiers"] == json!(["claims"]) && case["expected_verifier_code_hashes"] == json!([claims]);
+    ensure!(
+        (paired || original)
+            && claim != receipt
+            && case["status"] == "node-dry-run-rejected"
+            && case["submitted"] == false
+            && case["observation"]["matched_expected"] == true
+            && case["observation"]["expected"]["error_code"] == 47,
+        "wrong Script group, deployment or exit for redirected second payout"
+    );
+    Ok(())
+}
+
+fn compare_redirect(rejected: &Value, settled: &Value) -> Result<()> {
+    let good = packed::Transaction::from_slice(&hex_field(settled, "transaction")?)?;
+    let bad = packed::Transaction::from_slice(&hex_field(rejected, "transaction")?)?;
+    let mut outputs = good.raw().outputs().into_iter().collect::<Vec<_>>();
+    ensure!(outputs.len() == 17 && outputs[2].lock() != outputs[10].lock(), "missing distinct payout owners");
+    outputs[10] = outputs[10].clone().as_builder().lock(outputs[2].lock()).build();
+    ensure!(
+        good.raw().as_builder().outputs(outputs).build().as_slice() == bad.raw().as_slice()
+            && bad.raw().calc_tx_hash().as_slice() == hex_field(rejected, "raw_transaction_hash")?
+            && bad.witnesses().len() == good.witnesses().len(),
+        "rejected transaction must redirect only the second payout"
+    );
+    for index in 0..13 {
+        ensure!(input(settled, &good, index)? == input(rejected, &bad, index)?, "changed resolved Claim batch input");
+    }
+    for (index, (a, b)) in good.witnesses().into_iter().zip(bad.witnesses()).enumerate() {
+        if matches!(index, 2 | 8 | 12) {
+            let a = packed::WitnessArgs::from_slice(&a.raw_data())?;
+            let b = packed::WitnessArgs::from_slice(&b.raw_data())?;
+            ensure!(
+                a.input_type() == b.input_type()
+                    && a.output_type() == b.output_type()
+                    && b.lock().to_opt().is_some_and(|lock| lock.raw_data().len() == 65),
+                "changed signed Claim order or missing signature"
+            );
+        } else {
+            ensure!(a == b, "changed Claim batch witness {index}");
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Value, architect: &Value, cellc: &Path) -> Result<()> {
     let mut settlement = None;
     let mut replays = Vec::new();
-    let mut rejected = false;
+    let mut rejected = None;
     let recipe_source = "finance_node/concentrated_claim_recipe.rs";
     let has_recipe = [developer, architect].iter().any(|run| run["application_compiled_source_hashes"][recipe_source].is_string());
     for (dev, arc) in paired_cases(developer, architect)? {
@@ -204,18 +268,51 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
                 }
             }
             REJECTED => {
-                ensure!(!bundled && !rejected, "unexpected bundle or duplicate range Claim rejection");
-                for case in [dev, arc] {
-                    check_rejection(case, "claims", "Inputs[6].Type", 47)?;
-                }
-                rejected = true;
+                ensure!(!bundled && rejected.replace(dev).is_none(), "unexpected bundle or duplicate range Claim rejection");
+                payout_rejection(dev, developer)?;
+                payout_rejection(arc, architect)?;
             }
             _ => {}
         }
     }
-    ensure!(rejected, "missing signed redirected payout rejection");
     let settlement = settlement.context("missing admitted Claim-funded batch")?;
     check_balances(settlement, developer)?;
     check_balances(settlement, architect)?;
+    compare_redirect(rejected.context("missing signed redirected payout rejection")?, settlement)?;
     qualify_pair(developer_dir, architect_dir, developer, architect, &replays, cellc, DeveloperReplay::Shared)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redirected_payout_binds_the_first_failing_group_to_its_deployment() -> Result<()> {
+        let claims = "ab".repeat(32);
+        let swap = "cd".repeat(32);
+        let hashes = [format!("0x{claims}"), format!("0x{swap}")];
+        let report = json!({"protocol_elf_hashes":{"claims":hashes[0],"concentrated-swap":hashes[1]}});
+        let sample = |source: &str, code: &str| {
+            json!({
+                "status":"node-dry-run-rejected","submitted":false,
+                "expected_verifiers":["claims","concentrated-swap"],
+                "expected_verifier_code_hashes":hashes,
+                "observation":{"matched_expected":true,"expected":{"error_code":47},
+                    "reason":format!("source: {source}, cause: ValidationFailure /by-data-hash/{code}.html#47")}
+            })
+        };
+        let vault = "Inputs[6].Type";
+        let receipt = "Outputs[15].Type";
+        payout_rejection(&sample(vault, &claims), &report)?;
+        payout_rejection(&sample(receipt, &swap), &report)?;
+        for bad in
+            [sample(vault, &swap), sample(receipt, &claims), sample("Outputs[7].Type", &swap), sample("Inputs[0].Type", &claims)]
+        {
+            assert!(payout_rejection(&bad, &report).is_err());
+        }
+        let mut wrong = sample(receipt, &swap);
+        wrong["observation"]["expected"]["error_code"] = json!(5);
+        assert!(payout_rejection(&wrong, &report).is_err());
+        Ok(())
+    }
 }
