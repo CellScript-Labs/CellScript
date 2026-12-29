@@ -101,7 +101,7 @@ fn verify_pool(inputs: &[Cell], outputs: &[Cell], side: usize, desired: u128, ma
     Ok(Trade { debit, reserves, shares })
 }
 
-fn verify_claim(inputs: &[Cell], outputs: &[Cell], cap: u128, close: bool) -> Result<Value> {
+fn verify_claim(inputs: &[Cell], outputs: &[Cell], cap: u128, close: bool, desired: u128) -> Result<Value> {
     let [vault, backing, ticket, _, _, _, storage, funding] = inputs else { anyhow::bail!("incorrect native Claim input roles") };
     let [next_vault, next_backing, payout, refund, _, _, _, change] = outputs else {
         anyhow::bail!("incorrect native Claim output roles")
@@ -110,12 +110,12 @@ fn verify_claim(inputs: &[Cell], outputs: &[Cell], cap: u128, close: bool) -> Re
     let owner = ticket.0.lock();
     ensure!(
         native_principal(storage, &owner)? == 0
-            && native_principal(payout, &owner)? == CLAIM_PAYOUT
+            && native_principal(payout, &owner)? == desired
             && occupied(storage)? == occupied(payout)?
             && native_principal(funding, &owner)? == native_principal(change, &owner)?,
         "native payout storage or holder change differs"
     );
-    let trade = verify_pool(&inputs[3..6], &outputs[4..7], 1, CLAIM_PAYOUT, cap, &token)?;
+    let trade = verify_pool(&inputs[3..6], &outputs[4..7], 1, desired, cap, &token)?;
     let opening = asset_amount(ticket)?;
     let residual = opening.checked_sub(trade.debit).context("Claim cannot fund exact output")?;
     let correct_refund = if close {
@@ -140,7 +140,7 @@ fn verify_claim(inputs: &[Cell], outputs: &[Cell], cap: u128, close: bool) -> Re
             && asset_amount(next_backing)? == residual,
         "Claim refund and vault backing differ from the signed sale"
     );
-    Ok(json!({"debit":trade.debit,"payout":CLAIM_PAYOUT,"remaining_claim":residual,"claim_capacity":capacity(ticket),
+    Ok(json!({"debit":trade.debit,"payout":desired,"remaining_claim":residual,"claim_capacity":capacity(ticket),
         "vault_supply":residual,"change":capacity(change),"reserves":trade.reserves,"lp_supply":trade.shares}))
 }
 
@@ -172,10 +172,10 @@ fn witness(
     [input, output]: [usize; 2],
     claim: bool,
     owner: &packed::Script,
-    claim_cap: u128,
+    [desired, claim_cap]: [u128; 2],
 ) -> Result<()> {
     let mode = if claim { 8 } else { 10 };
-    let [a, b] = if claim { [CLAIM_PAYOUT, claim_cap] } else { [WALLET_LIMIT, WALLET_PAYOUT] };
+    let [a, b] = if claim { [desired, claim_cap] } else { [WALLET_LIMIT, WALLET_PAYOUT] };
     let payload = lock.entry_witness_args(&[
         Arg::U64(mode),
         Arg::U64(input as u64),
@@ -263,7 +263,14 @@ fn verify_sweeps(
 pub(super) fn check(directory: &Path, developer: &Value, architect: &Value, rejected: &[Value]) -> Result<Value> {
     let recovery = developer["selected_lane"] == "native-mixed-sweep-recovery";
     let close = recovery || developer["selected_lane"] == "native-mixed-claim-sweep";
-    let schema = if close { "cellscript-native-mixed-sweep-v1" } else { "cellscript-native-mixed-swap-v1" };
+    let route = developer["selected_lane"] == "claim-native-route";
+    let schema = if route {
+        "cellscript-claim-native-route-v1"
+    } else if close {
+        "cellscript-native-mixed-sweep-v1"
+    } else {
+        "cellscript-native-mixed-swap-v1"
+    };
     let metadata: CompileMetadata = serde_json::from_slice(&fs::read(directory.join("artifacts/pool.elf.meta.json"))?)?;
     let lock = metadata.locks.first().context("missing pool Lock witness metadata")?;
     let recipe_source = "finance_node/native_mixed_recipe.rs";
@@ -316,19 +323,38 @@ pub(super) fn check(directory: &Path, developer: &Value, architect: &Value, reje
     ensure!((1..=CLAIM_LIMIT).contains(&claim_cap), "closing Claim exceeds the authorized cap");
     let owners = [ci[2].0.lock(), wi[3].0.lock()];
     ensure!(
-        owners[0] != owners[1]
+        (owners[0] == owners[1]) == route
             && owners.iter().all(|owner| owner != &sponsor)
             && cs == sponsor
             && ws == sponsor
             && ai[2].0.lock() == owners[0]
             && ai[11].0.lock() == owners[1]
             && ai[3].0.type_() != ai[8].0.type_(),
-        "native composition repeats an owner or pool or substitutes the fee sponsor"
+        "native composition differs in owner scope, pool identity or fee sponsor"
     );
-    witness(&claim_tx, lock, 2, [3, 4], true, &owners[0], claim_cap)?;
-    witness(&wallet_tx, lock, 3, [0, 0], false, &owners[1], claim_cap)?;
-    witness(&atomic_tx, lock, 2, [3, 4], true, &owners[0], claim_cap)?;
-    witness(&atomic_tx, lock, 11, [8, 8], false, &owners[1], claim_cap)?;
+    // Derive the required native bridge from the signed second pool using
+    // the independent integer search, before interpreting the first hop.
+    let sequential_wallet = verify_wallet(&wi[..6], &wo[..6])?;
+    let atomic_wallet = verify_wallet(&ai[8..14], &ao[8..14])?;
+    let desired = if route {
+        ensure!(ci[1].0.type_() != wi[5].0.type_() && ai[1].0.type_() != ai[13].0.type_(), "route endpoints must be distinct");
+        let debit = u128::from(atomic_wallet["debit"].as_u64().context("missing native route debit")?);
+        ensure!(sequential_wallet["debit"] == json!(debit), "route repriced the second hop");
+        ensure!(
+            native_principal(&ao[2], &owners[0])? == debit
+                && native_principal(&ao[11], &owners[0])?.checked_add(debit) == Some(native_principal(&ai[12], &owners[0])?),
+            "prefunded native principal was not restored to the holder"
+        );
+        debit
+    } else {
+        CLAIM_PAYOUT
+    };
+    let limits = [desired, claim_cap];
+    witness(&claim_tx, lock, 2, [3, 4], true, &owners[0], limits)?;
+    witness(&wallet_tx, lock, 3, [0, 0], false, &owners[1], limits)?;
+    witness(&atomic_tx, lock, 2, [3, 4], true, &owners[0], limits)?;
+    // With one owner both sets of funding inputs belong to one Lock group.
+    witness(&atomic_tx, lock, if route { 2 } else { 11 }, [8, 8], false, &owners[1], limits)?;
     ensure!(
         rejected
             .iter()
@@ -336,8 +362,8 @@ pub(super) fn check(directory: &Path, developer: &Value, architect: &Value, reje
             .eq([Some("native-mixed-rejects-wallet-cap"), Some("native-mixed-rejects-redirected-claim-refund"),]),
         "native composition lacks both signed rejection cases"
     );
-    let sequential = [verify_claim(&ci[..8], &co[..8], claim_cap, close)?, verify_wallet(&wi[..6], &wo[..6])?];
-    let atomic = [verify_claim(&ai[..8], &ao[..8], claim_cap, close)?, verify_wallet(&ai[8..14], &ao[8..14])?];
+    let sequential = [verify_claim(&ci[..8], &co[..8], claim_cap, close, desired)?, sequential_wallet];
+    let atomic = [verify_claim(&ai[..8], &ao[..8], claim_cap, close, desired)?, atomic_wallet];
     ensure!(sequential == atomic, "atomic native outcomes differ from the signed sequential outcomes");
     for (serial, combined) in [(&ci[3], &ai[3]), (&wi[0], &ai[8])] {
         ensure!(
@@ -390,6 +416,10 @@ pub(super) fn check(directory: &Path, developer: &Value, architect: &Value, reje
     }
     let mut review = json!({"sequential":sequential,"atomic":atomic,"wallet_sweeps":swept,
         "model_blake2b":hex0x(&ckb_blake2b256(include_bytes!("native_mixed.rs"))?)});
+    if route {
+        review["prefunded_route"] = json!({"intermediate_shannons":desired, "net_native_principal":0,
+            "same_owner":true, "sponsor_fee_shannons":100_000_000, "output_units":WALLET_PAYOUT});
+    }
     if recovery {
         review["recovery"] = recovery::check([developer, architect], lock, &atomic[1]["debit"])?;
     }

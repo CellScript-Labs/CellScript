@@ -2,6 +2,32 @@
   "schema": "cellscript-finance-node-script-limits-v1",
   "profiles": [
     {
+      "lanes": ["concentrated-ordered-batch"],
+      "cycles": 16000000,
+      "transaction_bytes": 14336,
+      "witness_bytes": 10240,
+      "accepted": ["ordered-batch-settle-four-owners"],
+      "rejected": [
+        "ordered-batch-rejects-unknown-command",
+        "ordered-batch-rejects-zero-operations",
+        "ordered-batch-rejects-nine-operations",
+        "ordered-batch-rejects-future-credit",
+        "ordered-batch-rejects-diverted-credit",
+        "ordered-batch-rejects-invented-opening",
+        "ordered-batch-rejects-excess-forfeiture"
+      ],
+      "delivery_rejections": {}
+    },
+    {
+      "lanes": ["claim-native-route"],
+      "cycles": 7000000,
+      "transaction_bytes": 8192,
+      "witness_bytes": 1024,
+      "accepted": ["native-mixed-sequential-claim", "native-mixed-sequential-wallet", "native-mixed-atomic"],
+      "rejected": ["native-mixed-rejects-wallet-cap", "native-mixed-rejects-redirected-claim-refund"],
+      "delivery_rejections": {}
+    },
+    {
       "lanes": ["route-hook-child", "route-hook-receipt"],
       "cycles": 12000000,
       "transaction_bytes": 8192,

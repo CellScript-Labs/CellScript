@@ -49,6 +49,7 @@ const LANES: &[&str] = &[
     "route-hook-receipt",
     "complete",
     "complete-c4",
+    "claim-native-route",
     "native-mixed-claim-swap",
     "native-mixed-claim-sweep",
     "native-mixed-sweep-recovery",
@@ -695,9 +696,10 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
     let extension = extension.then(|| super::fee_node::check_extension_campaign(&developer, &steps)).transpose()?;
     let funded_genesis =
         (lane == "concentrated-funded-genesis").then(|| check_funded_genesis(&developer, &architect, &steps)).transpose()?;
-    let native_mixed = matches!(lane, "native-mixed-claim-swap" | "native-mixed-claim-sweep" | "native-mixed-sweep-recovery")
-        .then(|| native_mixed::check(developer_dir, &developer, &architect, &rejected))
-        .transpose()?;
+    let native_mixed =
+        matches!(lane, "claim-native-route" | "native-mixed-claim-swap" | "native-mixed-claim-sweep" | "native-mixed-sweep-recovery")
+            .then(|| native_mixed::check(developer_dir, &developer, &architect, &rejected))
+            .transpose()?;
 
     let hashes = developer["protocol_elf_hashes"].as_object().context("missing program inventory")?;
     // The operations fixture compiles the complete order profile. Its standalone

@@ -199,6 +199,17 @@ fn replay_position_updates(programs: &Programs, ledger: &Ledger, position: &Posi
     subscriptions.subscribe(20, identity).unwrap();
     subscriptions.subscribe(10, identity).unwrap();
     assert_eq!(subscriptions.subscribe(10, identity), Err(SubscriptionError::DuplicateSubscriber(10)));
+    // A noisy subscriber cannot evict either existing observer or exceed
+    // the public fan-out cap. Remove the temporary subscriptions before replay.
+    let extra = (100..).take(concentrated_position_watch::MAX_POSITION_SUBSCRIBERS - 2);
+    for id in extra.clone() {
+        subscriptions.subscribe(id, identity).unwrap();
+    }
+    assert_eq!(subscriptions.subscribe(u64::MAX, identity), Err(SubscriptionError::SubscriberLimit));
+    for id in extra {
+        assert!(subscriptions.unsubscribe(id));
+    }
+    let mut corrupted = 0;
     let mut last_tx = None;
     let mut last_tip = None;
     let mut predecessor = None;
@@ -222,11 +233,22 @@ fn replay_position_updates(programs: &Programs, ledger: &Ledger, position: &Posi
         assert_eq!(batch.common_ancestor, last_tip);
         if last_tip.is_none() || update.previous != update.current {
             assert_eq!(batch.notifications.iter().map(|event| event.subscriber).collect::<Vec<_>>(), [10, 20]);
-            for event in batch.notifications {
+            for mut event in batch.notifications {
                 assert_eq!(event.position, identity);
                 assert_eq!(event.initial, last_tip.is_none());
                 assert_eq!(event.previous, update.previous);
                 assert_eq!(event.current, update.current);
+                // Subscribers own only detached snapshots. Mutate and drop
+                // the first copy before inspecting the second and the next tip.
+                if event.subscriber == 10
+                    && let Some(cell) = event.current.as_mut()
+                {
+                    cell.data = Default::default();
+                    cell.out_point = Default::default();
+                    cell.output = Default::default();
+                    assert_ne!(event.current, update.current);
+                    corrupted += 1;
+                }
             }
         } else {
             assert!(batch.notifications.is_empty());
@@ -257,6 +279,7 @@ fn replay_position_updates(programs: &Programs, ledger: &Ledger, position: &Posi
         last_tip = Some(tip);
     }
 
+    assert!(corrupted >= 2, "expected live notifications across the transfer");
     let prior = predecessor.unwrap();
     assert!(subscriptions.unsubscribe(10));
     assert!(!subscriptions.unsubscribe(10));

@@ -9,9 +9,7 @@ use cellscript::{
     protocol_bundle::ProtocolBundleVerifier,
     ArtifactAssurance, CompileMetadata, EntryWitnessArg,
 };
-use cellscript_ckb_adapter::{
-    build_action_transaction, policy_witness::place_policy_witness_bundle_before_signing, CellOutputWithData, ResolvedActionTx,
-};
+use cellscript_ckb_adapter::{policy_witness::place_policy_witness_bundle_before_signing, CellOutputWithData, ResolvedActionTx};
 use cellscript_tools::ckb_devnet::{CkbDevnet, ALWAYS_SUCCESS_CODE_HASH};
 use ckb_sdk::{
     traits::SecpCkbRawKeySigner,
@@ -96,6 +94,8 @@ pub struct Program {
     pub artifact: Option<String>,
     pub encoding_nanoseconds: Counter<u64>,
     pub encoding_calls: Counter<u64>,
+    // Empty witnesses are fixed for the lifetime of this compiled entry.
+    pub(super) empty_witness: RefCell<Option<packed::WitnessArgs>>,
 }
 
 impl Program {
@@ -168,6 +168,7 @@ impl Program {
             artifact,
             encoding_nanoseconds: Counter::new(0),
             encoding_calls: Counter::new(0),
+            empty_witness: RefCell::new(None),
         })
     }
     pub fn code(&self) -> &[u8] {
@@ -183,6 +184,12 @@ impl Program {
     pub fn witness(&self, values: &[EntryWitnessArg]) -> Result<packed::WitnessArgs> {
         ensure!(self.metadata.runtime.policy_artifact.is_none(), "tagged policy witnesses require a Type Script and action");
         let started = Instant::now();
+        if values.is_empty()
+            && let Some(witness) = self.empty_witness.borrow().clone()
+        {
+            self.record_encoding_time(started)?;
+            return Ok(witness);
+        }
         let payload = if self.action {
             self.metadata
                 .actions
@@ -194,6 +201,9 @@ impl Program {
             self.metadata.locks.iter().find(|entry| entry.name == self.entry).context("missing lock")?.entry_witness_args(values)?
         };
         let result = packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build();
+        if values.is_empty() {
+            self.empty_witness.replace(Some(result.clone()));
+        }
         self.record_encoding(started)?;
         Ok(result)
     }
@@ -216,9 +226,13 @@ impl Program {
         self.record_encoding(started)?;
         Ok(result)
     }
-    fn record_encoding(&self, started: Instant) -> Result<()> {
+    fn record_encoding_time(&self, started: Instant) -> Result<()> {
         let elapsed = u64::try_from(started.elapsed().as_nanos()).context("encoding duration exceeds u64")?;
         self.encoding_nanoseconds.set(self.encoding_nanoseconds.get().checked_add(elapsed).context("encoding time overflow")?);
+        Ok(())
+    }
+    fn record_encoding(&self, started: Instant) -> Result<()> {
+        self.record_encoding_time(started)?;
         self.encoding_calls.set(self.encoding_calls.get().checked_add(1).context("encoding count overflow")?);
         Ok(())
     }
@@ -242,6 +256,7 @@ pub struct Backend {
     pub key_labels: Vec<u8>,
     run_clock: Instant,
     pub quote_events: RefCell<Vec<super::resource_limits::QuoteEvent>>,
+    pub(super) packing: RefCell<super::packing::Packing>,
     pub packing_build_events: RefCell<Vec<super::resource_limits::BuildEvent>>,
     pub full_operation_samples: Vec<super::operations::Sample>,
     pub c4: bool,
@@ -316,6 +331,7 @@ impl Backend {
             key_labels,
             run_clock,
             quote_events: RefCell::new(vec![]),
+            packing: RefCell::default(),
             packing_build_events: RefCell::new(vec![]),
             full_operation_samples: vec![],
             c4: false,
@@ -464,12 +480,7 @@ impl Backend {
             lineage: vec![],
             fee_shannons: FEE,
         };
-        let transaction = build_action_transaction(&resolved)?.0;
-        let elapsed_ns = u64::try_from(started.elapsed().as_nanos()).context("packing duration exceeds u64 nanoseconds")?;
-        self.packing_build_events
-            .borrow_mut()
-            .push(super::resource_limits::BuildEvent { raw_transaction_hash: prefixed(transaction.hash().as_slice()), elapsed_ns });
-        Ok(transaction)
+        self.packing.borrow_mut().materialize(resolved, &mut self.packing_build_events.borrow_mut(), started)
     }
 
     pub fn sign(&self, transaction: &TransactionView) -> Result<TransactionView> {

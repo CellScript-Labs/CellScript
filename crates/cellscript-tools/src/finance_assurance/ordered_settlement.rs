@@ -9,6 +9,8 @@ use serde_json::json;
 
 const SETTLE: &str = "ordered-batch-settle-four-owners";
 const ONE: &str = "ordered-batch-admits-one-operation";
+const TWO: &str = "ordered-batch-admits-two-operations";
+const UNKNOWN: &str = "ordered-batch-rejects-unknown-command";
 const ZERO: &str = "ordered-batch-rejects-zero-operations";
 const NINE: &str = "ordered-batch-rejects-nine-operations";
 const REJECTIONS: &[&str] = &[
@@ -266,6 +268,15 @@ fn check_command_boundary(cases: &BTreeMap<&str, &Value>, settled: &Value) -> Re
         Ok(witness(tx, 13)?.output_type().to_opt().context("missing command tape")?.raw_data())
     };
     let table = 8 + 4 * 32;
+    if let Some(rejected) = cases.get(UNKNOWN) {
+        let rejected = signed(rejected)?;
+        let mut expected = tape(&full)?.to_vec();
+        expected.get_mut(table..table + 8).context("missing first operation")?.copy_from_slice(&4u64.to_le_bytes());
+        ensure!(
+            rejected.raw().as_slice() == full.raw().as_slice() && tape(&rejected)?.as_ref() == expected,
+            "unknown command case changed other postings"
+        );
+    }
     for (name, count, reference) in [(ZERO, 0, &one), (NINE, 9, &full)] {
         let tx = signed(cases.get(name).context("missing rejected command boundary")?)?;
         let raw = tx.raw();
@@ -310,19 +321,21 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
         ensure!(execution_observation(dev.clone()) == execution_observation(arc.clone()), "{name}: signed node evidence differs");
         ensure!(cases.insert(name, dev).is_none(), "duplicate ordered case {name}");
         if compare_bundle(dev, arc, name)? {
-            let status = if name == ONE { "node-tx-pool-accepted" } else { "node-committed" };
+            let status = if matches!(name, ONE | TWO) { "node-tx-pool-accepted" } else { "node-committed" };
             ensure!(dev["status"] == status, "{name}: missing node acceptance for the signed bundle");
             replay.push(dev);
         }
         if uses_recipe && name == ONE {
             super::range_wallet_recipe::check_order(dev, arc, &["swap"])?;
+        } else if uses_recipe && name == TWO {
+            super::range_wallet_recipe::check_order(dev, arc, &["swap", "pay"])?;
         } else if uses_recipe && name == SETTLE {
             super::range_wallet_recipe::check_order(dev, arc, &["swap", "pay", "swap", "pay", "swap", "pay", "forfeit", "donate"])?;
         }
     }
-    let boundaries = [ONE, ZERO, NINE].iter().any(|name| cases.contains_key(name));
+    let boundaries = [ONE, TWO, ZERO, NINE, UNKNOWN].iter().any(|name| cases.contains_key(name));
     ensure!(!uses_recipe || boundaries, "ordered Recipe requires evidence for the command boundaries");
-    for name in REJECTIONS.iter().chain([ZERO, NINE].iter().filter(|_| boundaries)) {
+    for name in REJECTIONS.iter().chain([ZERO, NINE, UNKNOWN].iter().filter(|_| boundaries)) {
         let case = cases.get(name).context("missing required batch rejection")?;
         let code = &developer["protocol_elf_hashes"]["concentrated-swap"];
         let reason = case["observation"]["reason"].as_str().context("missing node rejection")?;
@@ -346,6 +359,9 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
         let one = *cases.get(ONE).context("missing single-operation preflight")?;
         ensure!(replay.contains(&one), "single-operation preflight lacks paired admission");
         verify_batch(developer, one, predecessor, funding, 1)?;
+        let two = *cases.get(TWO).context("missing two-operation preflight")?;
+        ensure!(replay.contains(&two), "two-operation preflight lacks paired admission");
+        verify_batch(developer, two, predecessor, funding, 2)?;
         check_command_boundary(&cases, settled)?;
     }
     ensure!(developer["concentrated_pools"] == architect["concentrated_pools"], "paired ordered balances differ");

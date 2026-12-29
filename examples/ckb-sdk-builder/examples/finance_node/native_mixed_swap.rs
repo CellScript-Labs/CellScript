@@ -34,6 +34,7 @@ type Outcome = ([serde_json::Value; 2], Option<[serde_json::Value; 2]>);
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Profile {
     Swap,
+    Route,
     Sweep,
     RecoverSweep,
 }
@@ -41,6 +42,7 @@ pub(crate) enum Profile {
 impl Profile {
     pub(crate) fn lane(self) -> &'static str {
         match self {
+            Self::Route => "claim-native-route",
             Self::Swap => "native-mixed-claim-swap",
             Self::Sweep => "native-mixed-claim-sweep",
             Self::RecoverSweep => "native-mixed-sweep-recovery",
@@ -255,7 +257,7 @@ fn reject_changes(
     node: &mut Backend,
     programs: &Programs,
     tx: &TransactionView,
-    buyer: u8,
+    [buyer, other]: [u8; 2],
     wallet_quote: &WalletSwapQuote,
 ) -> Result<()> {
     let mut witnesses: Vec<_> = tx.witnesses().into_iter().collect();
@@ -264,7 +266,7 @@ fn reject_changes(
     node.reject(&low_cap, &programs.pool.pool, "native-mixed-rejects-wallet-cap", CellScriptRuntimeError::AssertionFailed as i64)?;
 
     let mut outputs: Vec<_> = tx.outputs().into_iter().collect();
-    outputs[3] = outputs[3].clone().as_builder().lock(node.owner(buyer)).build();
+    outputs[3] = outputs[3].clone().as_builder().lock(node.owner(other)).build();
     let diverted = tx.as_advanced_builder().set_outputs(outputs).build();
     node.reject(&diverted, &programs.claims, "native-mixed-rejects-redirected-claim-refund", 47)?;
     for input in tx.inputs() {
@@ -297,7 +299,18 @@ fn settle(
     let claim_input = claim.quote_input(node, programs, holder)?;
     let wallet_input = wallet.quote_input(node, programs, buyer)?;
     let native_inputs = [claim.storage.clone(), claim.funding.clone()];
-    let (claim_quote, wallet_quote) = quote_mixed_native_swaps(&claim_input, &native_inputs, &wallet_input)?;
+    let (claim_input, claim_quote, wallet_quote) = if holder == buyer {
+        crate::claim_swap_plan::quote_claim_native_route(
+            claim_input,
+            &native_inputs,
+            &wallet_input,
+            owners.map(|key| hash(&node.owner(key))),
+            hash(&wallet.pool.cells.token),
+        )?
+    } else {
+        let (first, second) = quote_mixed_native_swaps(&claim_input, &native_inputs, &wallet_input)?;
+        (claim_input, first, second)
+    };
     let claim_capacity = node.live[&claim.ticket].0.capacity().unpack();
     let wallet_outputs = [&wallet.assets[1], &wallet.funding].map(|point| node.live[point].0.clone());
     let mut builder = NativeBuilder::default();
@@ -326,7 +339,7 @@ fn settle(
             );
             node.records.push(json!({"case":"native-mixed-sweep-rejects-diverted-change-before-signing","status":"matched"}));
         }
-        reject_changes(node, programs, tx, buyer, &wallet_quote)?;
+        reject_changes(node, programs, tx, [buyer, if buyer == holder { payer.key } else { buyer }], &wallet_quote)?;
         if let Some(approval) = approval {
             approval.before_signing(node, tx)?;
         }
@@ -419,14 +432,28 @@ fn fund_sweeps(
 }
 
 pub(crate) fn run(node: &mut Backend, programs: &Programs, profile: Profile) -> Result<()> {
-    let sweep = profile != Profile::Swap;
+    let sweep = matches!(profile, Profile::Sweep | Profile::RecoverSweep);
+    let route = profile == Profile::Route;
     let keys = &node.key_labels;
-    let [mut payer, mut holder, mut buyer] = deploy_and_fund(node, &programs.all(), [(keys[0], 24), (keys[1], 12), (keys[2], 4)])?;
+    let [mut payer, mut holder, mut buyer] =
+        deploy_and_fund(node, &programs.all(), [(keys[0], 24), (keys[1], 12), (keys[2], if route { 10 } else { 4 })])?;
     let token = native_pool::fund_wallets_with_inventory(node, &programs.pool.asset, &mut payer, &mut holder, [2_000_000, 100_000])?;
     let serial_claim = open_pool(node, programs, &token, &mut payer)?;
-    let serial_wallet = open_pool(node, programs, &token, &mut payer)?;
-    let atomic_claim = open_pool(node, programs, &token, &mut payer)?;
-    let atomic_wallet = open_pool(node, programs, &token, &mut payer)?;
+    let (serial_wallet, atomic_claim, atomic_wallet, destination) = if route {
+        let atomic_claim = open_pool(node, programs, &token, &mut payer)?;
+        // A second issuer supplies a different token Type. The payer's
+        // free token Cell funds both 25-unit opening wallet balances.
+        let output = native_pool::fund_wallets_with_inventory(node, &programs.pool.asset, &mut buyer, &mut payer, [1_500_000, 50])?;
+        let serial = open_pool(node, programs, &output, &mut buyer)?;
+        let atomic = open_pool(node, programs, &output, &mut buyer)?;
+        (serial, atomic_claim, atomic, output)
+    } else {
+        let serial = open_pool(node, programs, &token, &mut payer)?;
+        let atomic_claim = open_pool(node, programs, &token, &mut payer)?;
+        let atomic = open_pool(node, programs, &token, &mut payer)?;
+        (serial, atomic_claim, atomic, token.clone())
+    };
+    let recipient = if route { holder.key } else { buyer.key };
     let claim_balance = if sweep {
         quote::swap_exact_out(serial_claim.state, Direction::BForA, CLAIM_PAYOUT, CLAIM_LIMIT)?.amount_in
     } else {
@@ -437,23 +464,28 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs, profile: Profile) -> 
     for _ in 0..2 {
         outputs.extend([
             token_cell(&programs.pool.asset, node, &token, holder.key, claim_balance)?,
-            wallet_output(node, buyer.key, 100 * CKB)?,
-            token_cell(&programs.pool.asset, node, &token, buyer.key, 25)?,
+            wallet_output(node, recipient, 100 * CKB)?,
+            token_cell(&programs.pool.asset, node, &destination, recipient, 25)?,
         ]);
     }
     outputs.extend([
-        token_cell(&programs.pool.asset, node, &token, holder.key, stock - 2 * (claim_balance + 25))?,
+        token_cell(&programs.pool.asset, node, &token, holder.key, stock - 2 * claim_balance - if route { 0 } else { 50 })?,
         cell(node.owner(payer.key), None, vec![]),
     ]);
-    let fund = node.build(&[holder.b.clone(), payer.funding()?], outputs, 7, vec![])?;
+    let mut inputs = vec![holder.b.clone(), payer.funding()?];
+    if route {
+        inputs.push(payer.b.clone());
+    }
+    let fund = node.build(&inputs, outputs, 7, vec![])?;
     let points = node.commit(&node.sign(&fund)?, "native-mixed-fund-two-equivalent-paths")?;
     let mut serial_claim = open_claim(node, programs, serial_claim, &mut holder, points[0].clone(), claim_balance)?;
     let mut atomic_claim = open_claim(node, programs, atomic_claim, &mut holder, points[3].clone(), claim_balance)?;
+    let funder = if route { &mut holder } else { &mut buyer };
     let mut serial_wallet =
-        WalletTrade { pool: serial_wallet, funding: buyer.funding()?, assets: [points[1].clone(), points[2].clone()] };
+        WalletTrade { pool: serial_wallet, funding: funder.funding()?, assets: [points[1].clone(), points[2].clone()] };
     let mut atomic_wallet =
-        WalletTrade { pool: atomic_wallet, funding: buyer.funding()?, assets: [points[4].clone(), points[5].clone()] };
-    let owners = [holder.key, buyer.key];
+        WalletTrade { pool: atomic_wallet, funding: funder.funding()?, assets: [points[4].clone(), points[5].clone()] };
+    let owners = [holder.key, recipient];
     let sweeps = sweep.then(|| fund_sweeps(node, programs, &mut payer, owners, &token, points[6].clone())).transpose()?;
     let staged = |node: &mut Backend, payer, claim: &mut ClaimTrade, wallet: &mut WalletTrade| {
         settle(node, programs, payer, owners, (claim, wallet), Settlement::Staged, sweeps.as_ref().map(|s| &s[0]))
@@ -475,7 +507,13 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs, profile: Profile) -> 
     };
     ensure!(sequential == atomic, "native Claim and wallet execution differs between the two transaction layouts");
     ensure!(staged_sweep == atomic_sweep, "staged and atomic wallet sweep outputs differ");
-    let schema = if sweep { "cellscript-native-mixed-sweep-v1" } else { "cellscript-native-mixed-swap-v1" };
+    let schema = if route {
+        "cellscript-claim-native-route-v1"
+    } else if sweep {
+        "cellscript-native-mixed-sweep-v1"
+    } else {
+        "cellscript-native-mixed-swap-v1"
+    };
     let mut comparison = json!({"case":"native-mixed-reconciled","status":"matched","schema":schema,
         "claim_limit":CLAIM_LIMIT.min(claim_balance),"wallet_limit":WALLET_LIMIT,"sequential":sequential,"atomic":atomic});
     if let Some(swept) = atomic_sweep {

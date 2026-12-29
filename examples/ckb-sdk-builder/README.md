@@ -633,6 +633,25 @@ cargo run --locked -p cellscript-tools -- check-finance-claim-swap-assurance \
   target/finance-node/claim-swap-batch-architect --cellc target/debug/cellc
 ```
 
+### Exact-output Claim route through native CKB
+
+Use the `claim-native-route` lane with both admission modes and the
+`check-finance-solvency` invocation under [native swaps](#native-claim-and-wallet-swaps).
+This fixture has two issuers, two pools and one trading owner. First price
+the desired 5,000 units of the destination token. Use the resulting gross
+CKB debit as the exact native payout of a backed source Claim. The owner
+prefunds the CKB leg with an existing live Cell. Both the new payout
+and the reduced wallet principal return to that owner. A separate storage
+input pays for the payout's occupied bytes. A sponsor pays the fee.
+
+Each signed transaction binds both swap limits, pool state, roles,
+refunds and witness arguments. The sequential control spends separate
+funding and the same economic quantities. The atomic transaction consumes
+15 real inputs. The independently reconstructed wallet debit must equal
+the native payout to the shannon. The two owner funding sets share one
+Lock group in the atomic case. Changing the second cap or redirecting
+the first Claim refund must reject the entire transaction.
+
 ### Mixed Claim and wallet swaps
 
 Use `--lane mixed-claim-swap` in the same two-mode commands and choose
@@ -1997,8 +2016,9 @@ CELLSCRIPT_FINANCE_NODE_COST_RUNS=target/finance-node-script-cost-request.json \
 ```
 
 The [frozen case inventory](../../tests/fixtures/finance_node_script_limits.json)
-covers both two-pool hook lanes, both concentrated mixed-extension lanes
-and both multi-pool Position batch lanes. The report includes signed
+covers the Claim route, the four-owner ordered batch, both two-pool
+hook lanes, both concentrated mixed-extension lanes and both multi-pool
+Position batch lanes. The report includes signed
 transaction sizes, replay intervals, the first rejecting Script group and
 its cost including child execution.
 

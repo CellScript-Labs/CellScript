@@ -103,6 +103,10 @@ pub(super) struct Clock {
 impl Clock {
     pub(super) fn start(node: &mut Backend, programs: &Programs, points: &[packed::OutPoint]) -> Result<Self> {
         let start = Instant::now();
+        node.packing.get_mut().start_sample();
+        for program in programs.all() {
+            program.empty_witness.take();
+        }
         let (encoding_ns, encoding_calls) = encoding_totals(programs);
         let quote_index = node.quote_events.borrow().len();
         let build_index = node.packing_build_events.borrow().len();

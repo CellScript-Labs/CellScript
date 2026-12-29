@@ -82,6 +82,27 @@ pub fn quote_mixed_native_swaps(
     quote_mixed_swaps(claim, wallet)
 }
 
+/// Reverse-price a two-pool Claim -> native -> token route. The same
+/// holder supplies the second leg's live CKB principal and receives exactly
+/// that much principal back from the first. Occupied capacity is separate.
+/// The first leg is a quote template. Its payout is determined here before
+/// either leg is signed.
+pub fn quote_claim_native_route(
+    mut claim: ClaimSwapLeg,
+    funding: &[OutPoint; 2],
+    wallet: &WalletSwapLeg,
+    owners: [[u8; 32]; 2],
+    destination_token: [u8; 32],
+) -> Result<(ClaimSwapLeg, ClaimSwapQuote, WalletSwapQuote)> {
+    ensure!(owners[0] == owners[1], "route principal must return to its funder");
+    ensure!(wallet.direction == Direction::AForB, "second hop must spend native CKB");
+    ensure!(destination_token != [0; 32] && destination_token != claim.collateral, "route needs distinct token Types");
+    claim.output = quote::swap_exact_out(wallet.before, wallet.direction, wallet.output, wallet.maximum_input)?.amount_in;
+    let (sale, buy) = quote_mixed_native_swaps(&claim, funding, wallet)?;
+    ensure!(sale.swap.amount_out == buy.swap.amount_in, "intermediate principal differs");
+    Ok((claim, sale, buy))
+}
+
 /// Retain the funding and limits of a mixed native order while re-quoting
 /// the wallet leg against a newly authenticated state of the same pool.
 pub struct NativeMixedIntent {
@@ -235,6 +256,42 @@ mod tests {
         wallet.inputs[3] = original;
         claim.assets[0] = [8; 32];
         assert!(quote_mixed_native_swaps(&claim, &storage, &wallet).is_err());
+    }
+
+    #[test]
+    fn native_route_reverses_the_quote_and_preserves_both_caps() -> Result<()> {
+        let mut claim = leg(3, Direction::BForA);
+        claim.assets[0] = [0; 32];
+        let other = leg(5, Direction::AForB);
+        let mut wallet = WalletSwapLeg {
+            inputs: other.inputs,
+            pool: other.pool,
+            balances: [600, 25],
+            before: other.before,
+            direction: Direction::AForB,
+            output: 200,
+            maximum_input: 550,
+        };
+        let funding = [OutPoint::new([7; 32].into(), 0), OutPoint::new([7; 32].into(), 1)];
+        let owners = [[8; 32]; 2];
+        let destination = [9; 32];
+        let (plan, sale, buy) = quote_claim_native_route(claim.clone(), &funding, &wallet, owners, destination)?;
+        assert_eq!(sale.swap.amount_out, buy.swap.amount_in);
+        assert_eq!(plan.output, buy.swap.amount_in);
+        assert_eq!(wallet.balances[0], buy.balances[0] + sale.swap.amount_out);
+        assert_eq!(buy.swap.amount_out, 200);
+        assert!(quote_claim_native_route(claim.clone(), &funding, &wallet, [[8; 32], [9; 32]], destination).is_err());
+        assert!(quote_claim_native_route(claim.clone(), &funding, &wallet, owners, claim.collateral).is_err());
+        wallet.maximum_input = buy.swap.amount_in - 1;
+        assert!(quote_claim_native_route(claim.clone(), &funding, &wallet, owners, destination).is_err());
+        wallet.maximum_input += 1;
+        claim.maximum_input = sale.swap.amount_in - 1;
+        assert!(quote_claim_native_route(claim.clone(), &funding, &wallet, owners, destination).is_err());
+        claim.maximum_input += 1;
+        quote_claim_native_route(claim.clone(), &funding, &wallet, owners, destination)?;
+        wallet.inputs[3] = funding[0].clone();
+        assert!(quote_claim_native_route(claim, &funding, &wallet, owners, destination).is_err());
+        Ok(())
     }
 
     #[test]

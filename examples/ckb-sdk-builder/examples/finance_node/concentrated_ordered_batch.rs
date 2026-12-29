@@ -125,30 +125,47 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         Action::Donate(_) => "donate",
     });
     let single = prepare(&operations[..1])?.context("cannot quote a single pool operation")?;
-    let one = construct(node, &outputs(node, &single, 1)?, &single.tape)?;
-    let one =
-        wallet_recipe::settle(node, programs, &operation_names[..1], wallet_recipe::WalletFunding::Sponsored(opening.len()), one)?;
-    let programs_for_bundle = programs.all();
-    let prepared = one.prepare(node, &programs_for_bundle)?;
-    let (signed, signing) = one.sign(node, &programs_for_bundle, &prepared)?;
-    let acceptance = CkbSdkAcceptance::new(&node.rpc);
-    let dry = acceptance.dry_run_signed_protocol_bundle(&signed, &prepared.materialization, &signing)?;
-    let admitted = acceptance.test_signed_protocol_bundle(&signed, &prepared.materialization, &signing, &dry)?;
-    BUDGET.check(&signed, dry.aggregate_cycles.max(admitted.tx_pool_cycles))?;
-    let observations = inputs
-        .iter()
-        .map(|point| {
-            let (output, data) = &node.live[point];
-            json!({"out_point":prefixed(point.as_slice()),"output":prefixed(output.as_slice()),"data":prefixed(data)})
-        })
-        .collect::<Vec<_>>();
-    let signed_hash = json!(prefixed(&ckb_hash::blake2b_256(signed.data().as_slice())));
-    let recipe = one.recipe.evidence(&prepared.report["offline_report"]["bundle_hash"], &signed_hash);
-    node.records.push(json!({"case":"ordered-batch-admits-one-operation","status":"node-tx-pool-accepted",
+    let double = prepare(&operations[..2])?.context("cannot quote a two-operation prefix")?;
+    for (count, label, prefix) in
+        [(1, "ordered-batch-admits-one-operation", &single), (2, "ordered-batch-admits-two-operations", &double)]
+    {
+        let candidate = construct(node, &outputs(node, prefix, count)?, &prefix.tape)?;
+        let candidate = wallet_recipe::settle(
+            node,
+            programs,
+            &operation_names[..count],
+            wallet_recipe::WalletFunding::Sponsored(opening.len()),
+            candidate,
+        )?;
+        let programs_for_bundle = programs.all();
+        let prepared = candidate.prepare(node, &programs_for_bundle)?;
+        let (signed, signing) = candidate.sign(node, &programs_for_bundle, &prepared)?;
+        let acceptance = CkbSdkAcceptance::new(&node.rpc);
+        let dry = acceptance.dry_run_signed_protocol_bundle(&signed, &prepared.materialization, &signing)?;
+        let admitted = acceptance.test_signed_protocol_bundle(&signed, &prepared.materialization, &signing, &dry)?;
+        BUDGET.check(&signed, dry.aggregate_cycles.max(admitted.tx_pool_cycles))?;
+        let observations = inputs
+            .iter()
+            .map(|point| {
+                let (output, data) = &node.live[point];
+                json!({"out_point":prefixed(point.as_slice()),"output":prefixed(output.as_slice()),"data":prefixed(data)})
+            })
+            .collect::<Vec<_>>();
+        let signed_hash = json!(prefixed(&ckb_hash::blake2b_256(signed.data().as_slice())));
+        let recipe = candidate.recipe.evidence(&prepared.report["offline_report"]["bundle_hash"], &signed_hash);
+        node.records.push(json!({"case":label,"status":"node-tx-pool-accepted",
         "transaction":prefixed(signed.data().as_slice()),"raw_transaction_hash":prefixed(signed.hash().as_slice()),
         "serialized_transaction_hash":signed_hash,"inputs":observations,"recipe":recipe,
         "node_admission":{"formal_bundle":prepared.report,"signing":signing,"signed_node_execution":dry,"tx_pool":admitted}}));
-
+    }
+    let mut unknown = plan.tape.clone();
+    unknown[table..table + 8].copy_from_slice(&4u64.to_le_bytes());
+    ensure!(
+        batch::replay(pool_hash, observed.balances, opening_index()?, pool.key.fee, opening.len(), operations.len(), &unknown)
+            .is_none(),
+        "SDK accepted an unknown ordered command"
+    );
+    node.reject(&construct(node, &expected, &unknown)?, &programs.swap, "ordered-batch-rejects-unknown-command", 5)?;
     let mut over_limit = operations.to_vec();
     let half = Operation { owner: 0, action: Action::Pay { recipient: 1, asset: AssetSide::A, amount: 6 } };
     over_limit[1] = half;

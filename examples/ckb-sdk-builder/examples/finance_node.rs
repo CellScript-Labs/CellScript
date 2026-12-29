@@ -129,6 +129,8 @@ mod order;
 mod order_composition_recipe;
 #[path = "finance_node/order_recipe.rs"]
 mod order_recipe;
+#[path = "finance_node/packing.rs"]
+mod packing;
 #[path = "finance_node/pool_discovery.rs"]
 mod pool_discovery;
 #[path = "../../finance_client/pool_history.rs"]
@@ -584,6 +586,7 @@ impl Options {
                     value.claim_swap_batch = match next.as_str() {
                         "claim-swap-batch" => Some(ClaimSwapBatch::ClaimsOnly),
                         "mixed-claim-swap" => Some(ClaimSwapBatch::Mixed),
+                        "claim-native-route" => Some(ClaimSwapBatch::NativeMixed(backed_claims::NativeMixedProfile::Route)),
                         "native-mixed-claim-swap" => Some(ClaimSwapBatch::NativeMixed(backed_claims::NativeMixedProfile::Swap)),
                         "native-mixed-claim-sweep" => Some(ClaimSwapBatch::NativeMixed(backed_claims::NativeMixedProfile::Sweep)),
                         "native-mixed-sweep-recovery" => {
@@ -609,7 +612,7 @@ impl Options {
                         "concentrated-funded-genesis" | "fiber-rfq-rebalance" | "work-order-recipe" => false,
                         "pool-route" | "concentrated-pool" | "concentrated-unified" | "concentrated-position-migration" | "concentrated-position-migration-split" | "concentrated-position-migration-unified" | "split-route" | "route-hook-child" | "route-hook-receipt" | "fee-tiers" | "fee-treasury" | "fee-extension" | "hook-lifecycle-child" | "hook-lifecycle-type" | "inventory-settlement" | "inventory-liquidity" | "inventory-return-deltas" | "inventory-deferred-rebates" | "inventory-permission-updates" | "inventory-shares" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "authorized-pool-migration" | "temporal" | "lp-portfolio" | "signed-intent" | "signed-batch-intent" | "signed-claim-intent" | "signed-native-claim-intent" | "signed-position-intent" => false,
                         _ if value.concentrated_migration.is_some() || value.mixed_pool_route.is_some() || value.price_observation || value.native_claim_campaign || value.range_campaign || value.native_pool_storage || value.native_pool_retirement.is_some() || value.concentrated_wallet_settlement.is_some() || value.claim_swap_batch.is_some() => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-funded-genesis, concentrated-unified, concentrated-delegated-payment, concentrated-credit-forfeiture, concentrated-observation-split, concentrated-observation-unified, range-campaign-split, range-campaign-unified, extension-campaign-child, extension-campaign-type, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, route-hook-child, route-hook-receipt, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, hook-lifecycle-child, hook-lifecycle-type, inventory-settlement, inventory-liquidity, inventory-return-deltas, inventory-deferred-rebates, inventory-permission-updates, inventory-shares, native-settlement, native-pool, fiber-rfq-rebalance, native-claim-campaign, native-pool-retirement, native-pool-atomic-retirement, native-pool-storage, backed-claims, claim-swap-batch, mixed-claim-swap, native-mixed-claim-swap, native-mixed-claim-sweep, native-mixed-sweep-recovery, concentrated-claim-batch, concentrated-governed-fees, concentrated-protocol-treasury, concentrated-independent-treasury, concentrated-protocol-claims, concentrated-independent-claims, liquidity-migration, authorized-pool-migration, temporal, wallet-deadlines, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent, signed-position-intent or work-order-recipe"),
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-funded-genesis, concentrated-unified, concentrated-delegated-payment, concentrated-credit-forfeiture, concentrated-observation-split, concentrated-observation-unified, range-campaign-split, range-campaign-unified, extension-campaign-child, extension-campaign-type, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, route-hook-child, route-hook-receipt, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, hook-lifecycle-child, hook-lifecycle-type, inventory-settlement, inventory-liquidity, inventory-return-deltas, inventory-deferred-rebates, inventory-permission-updates, inventory-shares, native-settlement, native-pool, fiber-rfq-rebalance, native-claim-campaign, native-pool-retirement, native-pool-atomic-retirement, native-pool-storage, backed-claims, claim-swap-batch, mixed-claim-swap, claim-native-route, native-mixed-claim-swap, native-mixed-claim-sweep, native-mixed-sweep-recovery, concentrated-claim-batch, concentrated-governed-fees, concentrated-protocol-treasury, concentrated-independent-treasury, concentrated-protocol-claims, concentrated-independent-claims, liquidity-migration, authorized-pool-migration, temporal, wallet-deadlines, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent, signed-position-intent or work-order-recipe"),
                     }
                 }
                 "--profile" => {
@@ -861,6 +864,7 @@ fn application_source_hashes() -> Value {
     // Compile-time inputs identify the actual application used by this binary,
     // including its reused quote/recovery modules, even in a dirty checkout.
     let sources = [
+        ("finance_node/packing.rs", include_str!("finance_node/packing.rs")),
         ("finance_node/backed_claims.rs", include_str!("finance_node/backed_claims.rs")),
         ("finance_node/wallet_deadlines.rs", include_str!("finance_node/wallet_deadlines.rs")),
         ("finance_node/work_order_recipe.rs", include_str!("finance_node/work_order_recipe.rs")),
@@ -1881,9 +1885,10 @@ fn execute(options: &Options) -> Result<()> {
         "selected_lane":options.lane(),
         "migration_position_dispatch":options.concentrated_migration.map(|_| options.migration_position_dispatch.unwrap_or_default().name()),
         "profile_parameters":profile,"protocol_elf_hashes":protocol_elf_hashes,"resource_checker_source_hash":resource_limits::checker_source_hash(),
+        "packing_reuses":node.packing.borrow().reuses,
         "quote_events":node.quote_events.borrow().as_slice(),"packing_build_events":node.packing_build_events.borrow().as_slice(),
         "timing_scopes":{"quote":"wall-clock nanoseconds around each pure public quote closure; includes its validation/math; excludes preparing arguments and external data/witness encoding",
-            "packing_build":"successful Backend::build calls: capacity balance, ResolvedActionTx assembly and existing packed materializer; excludes caller pre-encoding, post-build mutation and signing",
+            "packing_build":"successful SDK materializations including balancing, resolution and exact reuse checks charged to the original event. Excludes caller pre-encoding, post-build mutation and signing",
             "live_dependencies":"measured in aggregate artifact-check/materialization/live-resolution; the example selects code dependencies by their deployed OutPoints",
             "whole_operation":"named Clock samples begin before known-predecessor live RPCs, quote/funding/argument construction and canonical data/witness encoding, and end after actual inclusion or the intended late rejection; named funded composite samples include their explicit funding/unwrap transactions; nested phase times overlap",
             "canonical_encoding":"sum of actual compiler-owned Program.data and Program.witness calls, including calls before Backend::build; quote/encoding call counts identify legitimately unused phases",
