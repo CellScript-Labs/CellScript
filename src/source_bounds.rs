@@ -81,6 +81,73 @@ pub(crate) fn bip340_dep_index(
     Ok(index as u64)
 }
 
+/// The bytes of a hash the compiler can see: `Hash::zero()`,
+/// `Hash::from_bytes(<32-byte literal>)`, or a module constant of either.
+/// A hash the transaction supplies never qualifies: the spender writes the
+/// transaction, so a check against it would name whatever verifier the
+/// spender prefers.
+pub(crate) fn compile_time_hash(
+    expr: &Expr,
+    label: &str,
+    module: &str,
+    resolver: Option<&ModuleResolver>,
+    local_constants: &HashMap<String, ConstDef>,
+    is_local_binding: impl Fn(&str) -> bool,
+) -> Result<[u8; 32]> {
+    let mut active = Vec::new();
+    compile_time_hash_in(expr, label, module, resolver, local_constants, &is_local_binding, &mut active)
+}
+
+fn compile_time_hash_in(
+    expr: &Expr,
+    label: &str,
+    owner: &str,
+    resolver: Option<&ModuleResolver>,
+    local_constants: &HashMap<String, ConstDef>,
+    is_local_binding: &impl Fn(&str) -> bool,
+    active: &mut Vec<(String, String)>,
+) -> Result<[u8; 32]> {
+    let unsupported = || {
+        error(
+            format!(
+                "{label} must be a compile-time hash: Hash::zero(), Hash::from_bytes(<32-byte literal>) or a Hash module constant; \
+                 a hash read from the transaction would let the spender name what is checked"
+            ),
+            expr.span(),
+        )
+    };
+    match expr {
+        Expr::Call(call) => match call.func.as_ref() {
+            Expr::Identifier(name) if name == "Hash::zero" && call.args.is_empty() => Ok([0; 32]),
+            Expr::Identifier(name) if name == "Hash::from_bytes" && call.args.len() == 1 => {
+                let Expr::ByteString(bytes) = &call.args[0] else { return Err(unsupported()) };
+                bytes.as_slice().try_into().map_err(|_| error(format!("{label} must be a 32-byte hash literal"), call.span))
+            }
+            _ => Err(unsupported()),
+        },
+        Expr::Identifier(path) => {
+            if is_local_binding(path) {
+                return Err(unsupported());
+            }
+            let identity = (owner.to_string(), path.clone());
+            if active.contains(&identity) || active.len() >= MAX_BOUND_REFERENCE_DEPTH {
+                return Err(error(format!("cyclic hash constant reference to '{path}'"), expr.span()));
+            }
+            let (defining_module, constant) =
+                constant_definition(owner, resolver, local_constants, owner, path).ok_or_else(unsupported)?;
+            if constant.ty != Type::Hash {
+                return Err(error(format!("{label} constant '{path}' must have type Hash"), expr.span()));
+            }
+            active.push(identity);
+            let bytes =
+                compile_time_hash_in(&constant.value, label, &defining_module, resolver, local_constants, is_local_binding, active);
+            active.pop();
+            bytes
+        }
+        _ => Err(unsupported()),
+    }
+}
+
 /// Resolve local declarations before following imports in their defining scope.
 /// The type checker and IR must see the same aliases as bound evaluation.
 pub(crate) fn constant_definition(

@@ -2,8 +2,7 @@
   <img src="assets/readme-logo.png" alt="CellScript" width="560">
 </p>
 
-[![Development: 0.40](https://img.shields.io/badge/development-0.40-5865f2.svg)](BRANCHES.md)
-[![Prerelease: v0.40.0-alpha.1](https://img.shields.io/badge/prerelease-v0.40.0--alpha.1-d99b27.svg)](https://github.com/CellScript-Labs/CellScript/releases/tag/v0.40.0-alpha.1)
+[![Release v0.40.0](https://img.shields.io/badge/release-v0.40.0-247546.svg)](https://github.com/CellScript-Labs/CellScript/releases/tag/v0.40.0)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE-MIT)
 [![Rust 1.97.1](https://img.shields.io/badge/rust-1.97.1-orange.svg)](rust-toolchain.toml)
 
@@ -22,13 +21,14 @@ contracts to concrete transaction bytes, signing and execution evidence.
 
 ## Current status
 
-**[Try 0.40 Alpha 1](docs/releases/CELLSCRIPT_0_40_ALPHA_1_RELEASE_NOTES.md)**
-with a [token transfer](https://cellscript.dev/playground/?example=token) or
-[follow a payment through two channels](https://cellscript.dev/fiber/).
-Use test assets while this version is in preview.
+[Download CellScript 0.40.0](https://github.com/CellScript-Labs/CellScript/releases/tag/v0.40.0) · [Upgrade and verify](docs/releases/CELLSCRIPT_0_40_RELEASE_NOTES.md)
 
-The `0.40` branch includes Part 2’s
-basic pools, orders and settlement as ordinary protocol packages and implements
+Try a [token transfer](https://cellscript.dev/playground/?example=token) or
+[follow a payment through two channels](https://cellscript.dev/fiber/).
+Use test assets. The [production checks](docs/CELLSCRIPT_0_40_CAPABILITY_LEDGER.md) remain open.
+
+The `0.40` branch includes pools, orders and settlement as ordinary protocol
+packages. It implements
 [the layout and lowering contract](docs/CELLSCRIPT_LAYOUT_LOWERING_CONTRACT.md)
 under the closed [issue #104](https://github.com/CellScript-Labs/CellScript/issues/104).
 Source and public wire contracts have explicit versions separate from internal
@@ -42,7 +42,7 @@ checked `u128` arithmetic produces the same ELF bytes and takes the same cycles
 as the hand-written form. See the [compilation policy](docs/CELLSCRIPT_COMPILATION_POLICY.md#zero-cost-abstractions).
 
 Edition 2027 is the sole source contract. Its current source semantics are
-`cellscript-source-semantics-2027-0.33-authoring-v17`. The explicit authoring
+`cellscript-source-semantics-2027-0.33-authoring-v18`. The explicit authoring
 rules were introduced in [issue #106](https://github.com/CellScript-Labs/CellScript/issues/106).
 Semicolons distinguish discarded values from final tail values; constructors,
 generic calls, comma-separated lists and operator binding have one current
@@ -78,24 +78,13 @@ measurements that describe the delivered work.
 
 | Identity | Current value | Meaning |
 | --- | --- | --- |
-| Development branch | `0.40`, formerly `0.36` | Ongoing development |
-| Native workspace version | `0.40.0-alpha.1` | The version in the current Cargo manifests |
+| Native workspace version | `0.40.0` | [GitHub release](https://github.com/CellScript-Labs/CellScript/releases/tag/v0.40.0) with the matching VS Code extension |
 | Source edition | `2027` | The sole current source contract across native and browser analysis |
-| Prerelease | [`v0.40.0-alpha.1`](https://github.com/CellScript-Labs/CellScript/releases/tag/v0.40.0-alpha.1) | First 0.40 preview |
-| Latest stable-tagged release | [`v0.33.0`](https://github.com/CellScript-Labs/CellScript/releases/tag/v0.33.0) | A separately versioned release with its own source and evidence |
 | Rust toolchain | `1.97.1` | Pinned by [rust-toolchain.toml](rust-toolchain.toml) |
 
-The language and public APIs remain evolving alpha contracts. The
-[source contract](docs/CELLSCRIPT_SOURCE_CONTRACT.md),
-[branch context](BRANCHES.md) and [changelog](CHANGELOG.md) distinguish current
-development, published artifacts and historical evidence. Browser, editor and
-service distributions retain their own build and publication identities.
-
-Part 2 has focused implementation, model, VM replay and disposable-node
-evidence. Gates and CI were not run for this work at the maintainer's
-instruction. Historical gate results apply to their recorded snapshots;
-they do not establish this branch's integration or release readiness.
-Application security review and public deployment require their own evidence.
+The [source contract](docs/CELLSCRIPT_SOURCE_CONTRACT.md) describes the compiler and editor pairing.
+The [Roadmap I report](docs/reports/0.40/DEFI_ROADMAP_ACCEPTANCE.md) records the earlier
+private-node results and identifies the exact revision tested.
 
 ## What CellScript expresses
 
@@ -125,12 +114,12 @@ a declaration in metadata alone does not establish executable support.
 
 ### Build this source checkout
 
-The commands below select the first 0.40 preview. Run the clone commands from a
+The commands below select the 0.40.0 release. Run the clone commands from a
 parent directory where the two repositories can be siblings. An existing
 `../ckb-sdk-rust` checkout must match the documented `v5.1.0` pin.
 
 ~~~bash
-git clone --branch v0.40.0-alpha.1 --single-branch https://github.com/CellScript-Labs/CellScript.git
+git clone --branch v0.40.0 --single-branch https://github.com/CellScript-Labs/CellScript.git
 git clone --branch v5.1.0 --depth 1 https://github.com/nervosnetwork/ckb-sdk-rust.git
 cd CellScript
 
@@ -189,10 +178,8 @@ Use `cellc --help` and `cellc <command> --help` for command-specific arguments.
 
 ### Use a published binary
 
-Download the compiler and standalone checker from the [0.40 Alpha 1 release](https://github.com/CellScript-Labs/CellScript/releases/tag/v0.40.0-alpha.1).
+Download the compiler and standalone checker from the [0.40.0 release](https://github.com/CellScript-Labs/CellScript/releases/tag/v0.40.0).
 Verify the archive against the attached `SHA256SUMS` before unpacking it.
-For the stable version, use the [0.33.0 release](https://github.com/CellScript-Labs/CellScript/releases/tag/v0.33.0)
-with its own source and instructions.
 
 ## Language example
 
@@ -417,7 +404,7 @@ A package version and its compiler requirement are separate:
 name = "my_contract"
 version = "0.1.0"
 edition = "2027"
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 entry = "src/main.cell"
 source_roots = ["src"]
 
@@ -427,7 +414,7 @@ target_profile = "ckb"
 ~~~
 
 Prerelease matching follows the documented SemVer rules. A broad stable-only
-range such as `>=0.31.0` does not automatically admit an alpha compiler.
+range such as `>=0.31.0` does not automatically admit a prerelease compiler.
 Edition, compiler release, lock schema, artifact/checker versions, target
 profile and exact reproducible build identity remain independent.
 

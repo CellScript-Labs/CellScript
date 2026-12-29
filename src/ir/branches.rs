@@ -5,7 +5,14 @@ use super::{
 use crate::ast::{BinaryOp, Expr, IfExpr, MatchExpr, MatchPattern};
 use crate::error::Span;
 use crate::runtime_errors::CellScriptRuntimeError;
+use std::cell::Cell;
 use std::collections::HashMap;
+
+/// A pattern test: `operand` holds at the end of `current`.
+pub(super) struct PatternTest {
+    pub(super) operand: IrOperand,
+    pub(super) current: BlockId,
+}
 
 impl IrGenerator<'_> {
     pub(super) fn lower_condition_targets(
@@ -200,31 +207,55 @@ impl IrGenerator<'_> {
 
         for (index, arm) in match_expr.arms.iter().enumerate() {
             let arm_entry = arm_entries[index];
-            let condition =
-                self.lower_match_pattern_condition(&arm.pattern, lowered_scrutinee.operand.clone(), check_block, blocks, arm.span);
-            let Some(condition) = condition else {
-                return LoweredExpr { operand: IrOperand::Const(IrConst::U64(0)), current: Some(check_block) };
-            };
-            if matches!(condition, IrOperand::Const(IrConst::Bool(true))) {
-                if check_block != arm_entry {
-                    self.block_mut(blocks, check_block).terminator = IrTerminator::Jump(arm_entry);
+            // An arm that does not match continues with the next arm's test,
+            // or fails when no arm is left. One pattern can leave there from
+            // more than one place, so all of them continue in one block.
+            let next_arm = Cell::new(None);
+            let unmatched = |this: &mut Self, blocks: &mut Vec<IrBlock>| -> BlockId {
+                if let Some(block) = next_arm.get() {
+                    return block;
                 }
-            } else {
-                let else_block = if numeric && index + 1 < arms.len() {
+                let block = if numeric && index + 1 < arms.len() {
                     // A final wildcard needs no test or jump of its own.
                     next_tests.get(index).copied().unwrap_or(arm_entries[index + 1])
                 } else if index + 1 < arms.len() {
-                    self.push_block(blocks)
+                    this.push_block(blocks)
                 } else {
-                    let fail_block = self.push_block(blocks);
-                    let fail = self.block_mut(blocks, fail_block);
+                    let fail_block = this.push_block(blocks);
+                    let fail = this.block_mut(blocks, fail_block);
                     fail.terminator =
                         IrTerminator::Return(Some(IrOperand::Const(IrConst::U64(CellScriptRuntimeError::FlowNewStateInvalid.code()))));
                     fail.failure = Some(CellScriptRuntimeError::FlowNewStateInvalid.into());
                     fail_block
                 };
-                self.block_mut(blocks, check_block).terminator =
-                    IrTerminator::Branch { cond: condition, then_block: arm_entry, else_block };
+                next_arm.set(Some(block));
+                block
+            };
+            let test = self.lower_match_pattern_condition(
+                &arm.pattern,
+                lowered_scrutinee.operand.clone(),
+                check_block,
+                &unmatched,
+                blocks,
+                arm.span,
+            );
+            let Some(test) = test else {
+                return LoweredExpr { operand: IrOperand::Const(IrConst::U64(0)), current: Some(check_block) };
+            };
+            if matches!(test.operand, IrOperand::Const(IrConst::Bool(true))) {
+                if test.current != arm_entry {
+                    self.block_mut(blocks, test.current).terminator = IrTerminator::Jump(arm_entry);
+                }
+                // An `or` pattern can match as a whole while one of its
+                // alternatives failed: that failure already left for this
+                // block, so the next arm is tested there.
+                if let Some(else_block) = next_arm.get() {
+                    check_block = else_block;
+                }
+            } else {
+                let else_block = unmatched(self, blocks);
+                self.block_mut(blocks, test.current).terminator =
+                    IrTerminator::Branch { cond: test.operand, then_block: arm_entry, else_block };
                 check_block = else_block;
             }
 
@@ -256,14 +287,41 @@ impl IrGenerator<'_> {
         LoweredExpr { operand: IrOperand::Var(dest), current: Some(join) }
     }
 
-    pub(super) fn lower_match_pattern_condition(
+    /// The tag test of a variant pattern. No payload is read before the tag
+    /// has matched.
+    pub(super) fn lower_match_variant_tag_condition(
         &mut self,
-        pattern: &MatchPattern,
+        path: &str,
         operand: IrOperand,
         current: BlockId,
         blocks: &mut Vec<IrBlock>,
         span: Span,
     ) -> Option<IrOperand> {
+        let tag = MatchPattern::Variant { path: path.to_string(), fields: Vec::new() };
+        let unused = |this: &mut Self, blocks: &mut Vec<IrBlock>| this.push_block(blocks);
+        let test = self.lower_match_pattern_condition(&tag, operand, current, &unused, blocks, span)?;
+        debug_assert_eq!(test.current, current, "a tag test branches nowhere on its own");
+        Some(test.operand)
+    }
+
+    /// Lowers the test of `pattern` against `operand`, which is live at the
+    /// end of `current`. The result is settled at the end of the returned
+    /// block.
+    ///
+    /// A variant pattern with field tests branches on the tag first and
+    /// projects its payload only in the block the tag admits: an arm must not
+    /// read the payload of a variant the runtime value does not have. A tag
+    /// that does not match, and an `or` alternative that does not match,
+    /// leave for `unmatched`.
+    pub(super) fn lower_match_pattern_condition(
+        &mut self,
+        pattern: &MatchPattern,
+        operand: IrOperand,
+        current: BlockId,
+        unmatched: &dyn Fn(&mut Self, &mut Vec<IrBlock>) -> BlockId,
+        blocks: &mut Vec<IrBlock>,
+        span: Span,
+    ) -> Option<PatternTest> {
         match pattern {
             MatchPattern::NegatedInteger(magnitude) => {
                 if self.operand_type(&operand) != IrType::I32 {
@@ -274,7 +332,7 @@ impl IrGenerator<'_> {
                     self.record_error("negative integer pattern does not fit i32", span);
                     return None;
                 };
-                Some(self.lower_match_equality(operand, literal, current, blocks))
+                Some(PatternTest { operand: self.lower_match_equality(operand, literal, current, blocks), current })
             }
             MatchPattern::Integer(value) => {
                 let ty = self.operand_type(&operand);
@@ -282,30 +340,27 @@ impl IrGenerator<'_> {
                     self.record_error("invalid integer pattern type or range", span);
                     return None;
                 };
-                Some(self.lower_match_equality(operand, literal, current, blocks))
+                Some(PatternTest { operand: self.lower_match_equality(operand, literal, current, blocks), current })
             }
-            MatchPattern::Wildcard | MatchPattern::Binding(_) => Some(IrOperand::Const(IrConst::Bool(true))),
-            MatchPattern::Tuple(items) => {
-                let conditions = items
-                    .iter()
-                    .enumerate()
-                    .map(|(index, pattern)| {
-                        let field = self.lower_match_field(&operand, &index.to_string(), current, blocks, span)?;
-                        self.lower_match_pattern_condition(pattern, field, current, blocks, span)
-                    })
-                    .collect::<Option<Vec<_>>>()?;
-                self.combine_match_conditions(conditions, BinaryOp::And, current, blocks)
+            MatchPattern::Wildcard | MatchPattern::Binding(_) => {
+                Some(PatternTest { operand: IrOperand::Const(IrConst::Bool(true)), current })
             }
-            MatchPattern::Struct { fields, .. } => {
-                let conditions = fields
-                    .iter()
-                    .map(|(field, pattern)| {
-                        let field = self.lower_match_field(&operand, field, current, blocks, span)?;
-                        self.lower_match_pattern_condition(pattern, field, current, blocks, span)
-                    })
-                    .collect::<Option<Vec<_>>>()?;
-                self.combine_match_conditions(conditions, BinaryOp::And, current, blocks)
-            }
+            MatchPattern::Tuple(items) => self.lower_match_all(
+                items.iter().enumerate().map(|(index, pattern)| (index.to_string(), pattern)),
+                &operand,
+                current,
+                unmatched,
+                blocks,
+                span,
+            ),
+            MatchPattern::Struct { fields, .. } => self.lower_match_all(
+                fields.iter().map(|(field, pattern)| (field.clone(), pattern)),
+                &operand,
+                current,
+                unmatched,
+                blocks,
+                span,
+            ),
             MatchPattern::Variant { path, fields } => {
                 let IrType::Named(enum_name) = self.operand_type(&operand) else {
                     self.record_error(format!("enum pattern '{}' reached IR with a non-enum operand", path), span);
@@ -334,8 +389,9 @@ impl IrGenerator<'_> {
                     let pattern_operand = self.lower_match_pattern_operand(path, span, self.block_mut(blocks, current))?;
                     self.lower_match_equality(operand.clone(), pattern_operand, current, blocks)
                 };
-                let mut conditions = vec![tag_condition];
-                if !fields.is_empty() {
+                let tests: Vec<(&MatchPattern, usize, IrType)> = if fields.is_empty() {
+                    Vec::new()
+                } else {
                     let Some(layout) = layout.filter(|layout| layout.has_payload()) else {
                         self.record_error(format!("enum pattern '{}' has payload fields but no payload layout", path), span);
                         return None;
@@ -344,37 +400,103 @@ impl IrGenerator<'_> {
                         self.record_error(format!("unknown match variant '{}'", path), span);
                         return None;
                     };
-                    for (pattern, field) in fields.iter().zip(&variant.fields) {
-                        // A binding imposes no condition on an owned wide
-                        // result. Project it only in the selected arm. A
-                        // nested or literal pattern still needs its test.
-                        if layout.encoded_size > 16
-                            && !layout.contains_linear_payload
-                            && matches!(pattern, MatchPattern::Wildcard | MatchPattern::Binding(_))
-                        {
-                            continue;
-                        }
-                        let dest = self.new_var(format!("match_{}_field_{}", variant_name, field.index), field.ty.clone());
-                        self.block_mut(blocks, current).instructions.push(IrInstruction::EnumPayload {
-                            dest: dest.clone(),
-                            operand: operand.clone(),
-                            enum_name: enum_name.clone(),
-                            variant: variant_name.to_string(),
-                            field_index: field.index,
-                        });
-                        conditions.push(self.lower_match_pattern_condition(pattern, IrOperand::Var(dest), current, blocks, span)?);
-                    }
+                    fields
+                        .iter()
+                        .zip(&variant.fields)
+                        .filter(|(pattern, _)| {
+                            // A binding or wildcard never tests the payload.
+                            // Project bindings only in the selected arm.
+                            !matches!(pattern, MatchPattern::Wildcard | MatchPattern::Binding(_))
+                        })
+                        .map(|(pattern, field)| (pattern, field.index, field.ty.clone()))
+                        .collect()
+                };
+                if tests.is_empty() {
+                    return Some(PatternTest { operand: tag_condition, current });
                 }
-                self.combine_match_conditions(conditions, BinaryOp::And, current, blocks)
+                // Only a value of this variant reaches the projections below.
+                let payload_block = self.push_block(blocks);
+                let else_block = unmatched(self, blocks);
+                self.block_mut(blocks, current).terminator =
+                    IrTerminator::Branch { cond: tag_condition, then_block: payload_block, else_block };
+                let mut cursor = payload_block;
+                let mut conditions = Vec::with_capacity(tests.len());
+                for (pattern, index, ty) in tests {
+                    let dest = self.new_var(format!("match_{variant_name}_field_{index}"), ty);
+                    self.block_mut(blocks, cursor).instructions.push(IrInstruction::EnumPayload {
+                        dest: dest.clone(),
+                        operand: operand.clone(),
+                        enum_name: enum_name.clone(),
+                        variant: variant_name.to_string(),
+                        field_index: index,
+                    });
+                    let test = self.lower_match_pattern_condition(pattern, IrOperand::Var(dest), cursor, unmatched, blocks, span)?;
+                    cursor = test.current;
+                    conditions.push(test.operand);
+                }
+                let operand = self.combine_match_conditions(conditions, BinaryOp::And, cursor, blocks)?;
+                Some(PatternTest { operand, current: cursor })
             }
             MatchPattern::Or(patterns) => {
-                let conditions = patterns
-                    .iter()
-                    .map(|pattern| self.lower_match_pattern_condition(pattern, operand.clone(), current, blocks, span))
-                    .collect::<Option<Vec<_>>>()?;
-                self.combine_match_conditions(conditions, BinaryOp::Or, current, blocks)
+                let matched = self.push_block(blocks);
+                let mut cursor = current;
+                for (index, pattern) in patterns.iter().enumerate() {
+                    // An alternative that does not match continues with the
+                    // next one. The last one leaves for `unmatched`.
+                    let next = Cell::new(None);
+                    let skip = |this: &mut Self, blocks: &mut Vec<IrBlock>| -> BlockId {
+                        if let Some(block) = next.get() {
+                            return block;
+                        }
+                        let block = if index + 1 < patterns.len() { this.push_block(blocks) } else { unmatched(this, blocks) };
+                        next.set(Some(block));
+                        block
+                    };
+                    let test = self.lower_match_pattern_condition(pattern, operand.clone(), cursor, &skip, blocks, span)?;
+                    match test.operand {
+                        IrOperand::Const(IrConst::Bool(true)) => {
+                            // A successful nested alternative can still have
+                            // a tag mismatch leading to the next alternative.
+                            if test.current != matched {
+                                self.block_mut(blocks, test.current).terminator = IrTerminator::Jump(matched);
+                            }
+                        }
+                        condition => {
+                            let else_block = skip(self, blocks);
+                            self.block_mut(blocks, test.current).terminator =
+                                IrTerminator::Branch { cond: condition, then_block: matched, else_block };
+                        }
+                    }
+                    let Some(block) = next.get() else {
+                        break;
+                    };
+                    cursor = block;
+                }
+                Some(PatternTest { operand: IrOperand::Const(IrConst::Bool(true)), current: matched })
             }
         }
+    }
+
+    /// Tests every field pattern in turn against its field of `operand`.
+    fn lower_match_all<'a>(
+        &mut self,
+        fields: impl Iterator<Item = (String, &'a MatchPattern)>,
+        operand: &IrOperand,
+        current: BlockId,
+        unmatched: &dyn Fn(&mut Self, &mut Vec<IrBlock>) -> BlockId,
+        blocks: &mut Vec<IrBlock>,
+        span: Span,
+    ) -> Option<PatternTest> {
+        let mut cursor = current;
+        let mut conditions = Vec::new();
+        for (field, pattern) in fields {
+            let value = self.lower_match_field(operand, &field, cursor, blocks, span)?;
+            let test = self.lower_match_pattern_condition(pattern, value, cursor, unmatched, blocks, span)?;
+            cursor = test.current;
+            conditions.push(test.operand);
+        }
+        let operand = self.combine_match_conditions(conditions, BinaryOp::And, cursor, blocks)?;
+        Some(PatternTest { operand, current: cursor })
     }
 
     fn lower_match_equality(&mut self, left: IrOperand, right: IrOperand, current: BlockId, blocks: &mut [IrBlock]) -> IrOperand {

@@ -208,6 +208,22 @@ impl TypeChecker<'_> {
         self.type_contains_cell_backed_value_with_seen(ty, &mut HashSet::new())
     }
 
+    /// A local Vec is an ordinary value with no ownership to discharge, so it
+    /// can only hold owned values that are not Cell-backed or linear.
+    pub(super) fn reject_cell_backed_vec_item(&self, operation: &str, ty: &Type, span: Span) -> Result<()> {
+        let reason = if self.type_contains_cell_backed_value(ty) {
+            "a Cell-backed value"
+        } else if self.is_linear_type(ty) {
+            "a linear value"
+        } else {
+            return Ok(());
+        };
+        Err(CompileError::new(
+            format!("{operation} cannot store {reason} of type {}; Vec<T> items must be owned non-linear values", type_repr(ty)),
+            span,
+        ))
+    }
+
     fn type_contains_cell_backed_value_with_seen(&self, ty: &Type, visiting: &mut HashSet<String>) -> bool {
         match ty {
             Type::Applied(application) => application

@@ -1,10 +1,10 @@
 use super::{
-    check_replace_assigned_field, expr_span, nested, note_replace_field, type_repr, LinearState, TypeChecker, TypeEnv,
-    CKB_SCRIPT_HASH_TYPE,
+    check_replace_assigned_field, expr_span, nested, note_replace_field, type_repr, ActionDisposition, LinearState, TypeChecker,
+    TypeEnv, CKB_SCRIPT_HASH_TYPE,
 };
 use crate::ast::{
-    expression_fails_closed, statements_fail_closed, BinaryExpr, BinaryOp, BindingPattern, CapabilityOperation, Expr, LetStmt,
-    ReplaceDataTreatment, ReplaceFieldTreatment, ReplaceLockTreatment, Stmt, Type, UnaryOp,
+    expression_fails_closed, statements_fail_closed, BinaryExpr, BinaryOp, BindingPattern, CapabilityOperation, DestructionPolicy,
+    Expr, LetStmt, ReplaceDataTreatment, ReplaceFieldTreatment, ReplaceLockTreatment, Stmt, Type, UnaryOp,
 };
 use crate::error::{CompileError, Result, Span};
 use std::collections::HashSet;
@@ -358,6 +358,11 @@ impl TypeChecker<'_> {
             if !self.is_bool_type(&left_ty) || !self.is_bool_type(&right_ty) {
                 return Err(CompileError::new("logical operations require boolean types", bin.span));
             }
+            // The right operand only runs when the left one does not decide,
+            // so its own scope ends before the result is known.
+            if !expression_fails_closed(&bin.right) {
+                right_env.check_linear_complete()?;
+            }
             let skipped = env.child();
             env.merge_branch_linear_states(&right_env, expression_fails_closed(&bin.right), Some(&skipped), false, bin.span)?;
             return Ok(Type::Bool);
@@ -671,13 +676,21 @@ impl TypeChecker<'_> {
                 Ok(Type::Named(create.ty.clone()))
             }
             Expr::Consume(consume) => {
-                let (_consume_ty, name) = self.require_named_linear_cell_operand(env, &consume.expr, "consume", consume.span)?;
+                let (consume_ty, name) = self.require_named_linear_cell_operand(env, &consume.expr, "consume", consume.span)?;
+                self.require_consume_capability(&consume_ty, "consume", consume.span)?;
+                self.note_action_consume(&consume_ty, consume.span)?;
                 env.consume(&name)?;
                 Ok(Type::Unit)
             }
             Expr::Destroy(destroy) => {
                 let (destroy_ty, name) = self.require_named_linear_cell_operand(env, &destroy.expr, "destroy", destroy.span)?;
                 self.require_capability_operation(&destroy_ty, CapabilityOperation::Destroy, None, destroy.span)?;
+                self.validate_destruction_policy(&destroy_ty, &destroy.policy, destroy.span)?;
+                if destroy.policy == DestructionPolicy::SingletonType
+                    && let Some(type_name) = Self::base_type_name(&destroy_ty)
+                {
+                    self.note_action_disposition(destroy.span, ActionDisposition::Absent(type_name.to_string()));
+                }
                 env.destroy(&name)?;
                 Ok(Type::U64)
             }
@@ -825,6 +838,15 @@ impl TypeChecker<'_> {
                 let else_ty = self.infer_expr(&mut else_env, &if_expr.else_branch)?;
                 let then_fails = expression_fails_closed(&if_expr.then_branch);
                 let else_fails = expression_fails_closed(&if_expr.else_branch);
+                // A linear branch value is moved by the consumer of the whole
+                // expression, after inference; `mark_expr_as_moved` then
+                // checks the rest of that branch.
+                if !else_fails && !self.is_linear_type(&else_ty) {
+                    else_env.check_linear_complete()?;
+                }
+                if !then_fails && !self.is_linear_type(&then_ty) {
+                    then_env.check_linear_complete()?;
+                }
                 if then_fails {
                     if !else_fails {
                         env.merge_existing_linear_states_from(&else_env);
@@ -847,11 +869,30 @@ impl TypeChecker<'_> {
                 self.reject_direct_borrow_escape(expr, cast.span)?;
                 let source_ty = self.infer_value_expr(env, &cast.expr)?;
                 self.validate_checked_cast(&cast.expr, &source_ty, &cast.ty, cast.span)?;
+                // A cast can introduce a type no declaration wrote down, so the
+                // target must stand on its own (notably it cannot be `isize`).
+                self.validate_type(&cast.ty).map_err(|mut error| {
+                    if error.span == Span::default() {
+                        error.span = cast.span;
+                    }
+                    error
+                })?;
                 Ok(cast.ty.clone())
             }
             Expr::Range(range) => {
-                self.infer_value_expr(env, &range.start)?;
-                self.infer_value_expr(env, &range.end)?;
+                // A loop reads each bound as a `u64` limit without a cast.
+                // Only an unsigned integer of at most 64 bits may stand there:
+                // anything else would place a pointer, a sign bit or half of a
+                // `u128` in the limit.
+                for bound in [&range.start, &range.end] {
+                    let ty = self.infer_value_expr(env, bound)?;
+                    if !Self::is_unsigned_shift_count_type(&ty) {
+                        return Err(CompileError::new(
+                            format!("range bounds must be unsigned integers of at most 64 bits, got {}", type_repr(&ty)),
+                            bound.span(),
+                        ));
+                    }
+                }
                 Ok(Type::Named("Range".to_string()))
             }
             Expr::StructInit(init) => {
@@ -926,6 +967,7 @@ impl TypeChecker<'_> {
                         relation.span,
                     ));
                 }
+                self.note_action_disposition(relation.span, ActionDisposition::Continued(before_name.as_str().to_string()));
                 let schema_fields = self
                     .resolve_named_type_fields(before_name.as_str())
                     .map(|fields| fields.keys().cloned().collect::<Vec<_>>())

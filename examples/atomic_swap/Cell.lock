@@ -6,23 +6,23 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "atomic_swap"
 version = "0.1.0"
-source_hash = "95c6c454a3f7549b4ae0e0c61c17678accffb8fab726cb87f465a56f6b03dbf7"
-compiler_requirement = ">=0.40.0-alpha.1"
-resolver_compiler_version = "0.40.0-alpha.1"
+source_hash = "8488adabc373eca291c06e1ead20ae26e4f5a9ceaa9ddbc1a8187ebd7630df34"
+compiler_requirement = ">=0.40.0"
+resolver_compiler_version = "0.40.0"
 
 [root]
-manifest_digest = "sha256:d4734ba50f4e70f2b4874d19c9e525ca7fadffa6b182cb157192d7f56d0b055d"
+manifest_digest = "sha256:81a5bde6a6a8ed77a00c041f17ce107cec56709091b952064428973c5111e43a"
 
 [root.dependencies]
-token = "token@0.1.0|path:../token|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default"
+token = "token@0.1.0|path:../token|compiler=3e3d302e34302e30|env=default|features=default"
 
-[dependencies."token@0.1.0|path:../token|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default"]
+[dependencies."token@0.1.0|path:../token|compiler=3e3d302e34302e30|env=default|features=default"]
 name = "token"
 version = "0.1.0"
-source_hash = "1220060c4262826c50e2eb4a9d99850cde62adcfb8b9113af1ef55315b4288c2"
-manifest_digest = "sha256:c54be0977fb582d6218757db967c6fadfe4c71e8d3d1c8c8672ac6cc680660a9"
-compiler_requirement = ">=0.40.0-alpha.1"
-resolver_compiler_version = "0.40.0-alpha.1"
+source_hash = "c36210b7d11047e47c89bc6c167b554eefab04c61e33dfa15a88caa3fefc1f75"
+manifest_digest = "sha256:8b56842b40f20e10f6dc3c3db4ee935d7343171fdfccbce25ca1e14b58defd5c"
+compiler_requirement = ">=0.40.0"
+resolver_compiler_version = "0.40.0"
 
-[dependencies."token@0.1.0|path:../token|compiler=3e3d302e34302e302d616c7068612e31|env=default|features=default".source.Path]
+[dependencies."token@0.1.0|path:../token|compiler=3e3d302e34302e30|env=default|features=default".source.Path]
 path = "../token"

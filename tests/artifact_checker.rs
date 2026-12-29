@@ -16,6 +16,12 @@ fn compile(source: &str, options: CompileOptions) -> cellscript::error::Result<C
     }
     result
 }
+/// A verifier identity fixed in the program: the transaction cannot name
+/// what is checked.
+fn verifier_hash() -> String {
+    "Hash::from_bytes(b\"\\x11\\x11\\x11\\x11\\x11\\x11\\x11\\x11\\x11\\x11\\x11\\x11\\x11\\x11\\x11\\x11\\x11\\x11\\x11\\x11\\x11\\x11\\x11\\x11\\x11\\x11\\x11\\x11\\x11\\x11\\x11\\x11\")".to_string()
+}
+
 use cellscript_artifact_checker::{
     canonical_bytes, canonical_hash, check_bundle, check_bundle_values, parse_elf, CheckerBudgets, CheckerRejectionCode, EdgeKind,
     SourceArtifactMap, TypedSemanticConstant, TypedSemanticOperation, TypedSemanticOperationDetail, VerifiedLoweringRecord,
@@ -119,6 +125,12 @@ mod pipe;
 
 #[path = "artifact_checker/spawn.rs"]
 mod spawn;
+
+#[path = "artifact_checker/return_address_integrity.rs"]
+mod return_address_integrity;
+
+#[path = "artifact_checker/header_dep_machine.rs"]
+mod header_dep_machine;
 
 fn assert_bounded_admitted(fixture: &Fixture) {
     let features = fixture.metadata["runtime"]["fail_closed_runtime_features"].as_array().unwrap();

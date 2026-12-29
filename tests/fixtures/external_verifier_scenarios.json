@@ -1,46 +1,46 @@
 {
   "artifact_identities": {
     "exact_handle": {
-      "artifact_hash": "0xdc6593061e52bbfbe50b6e192dfbe4ee726b58c06213e40861f6a477ad10aebf",
-      "lowering_record_hash": "0xca3eddb554ec8b708d0740d6e5331054fde440bfc0d9a1b3fb2dac78f38f3f64",
-      "source_map_hash": "0xc6e551fd0cdeb06964a664befd727a677b8d094e369ed377edc697522d63678e",
-      "verified_bundle_id": "0x027272e4db401815ccf2d189550d6dde14fd2dfe9df87625cc759e82c1513b92"
+      "artifact_hash": "0x765823d4b22110233186afc60cc289a15e78e58140d2ac9d49e2ceaf11364b4c",
+      "lowering_record_hash": "0xacb19324537e265aa34cce4daecf65c063be181dc58f0843f16f4e7f9424e7e5",
+      "source_map_hash": "0x60e3a7ab5d86959f5e455e7b0f52f415be4dce5d0e1db5b0eb7456a15a733efa",
+      "verified_bundle_id": "0x5f12fae80f195b0af5de5b48bb3216abff44d7da895a9e64348c32dedb605be7"
     },
     "exec": {
-      "artifact_hash": "0x4dc862d2224a8afec5274f658eb521d934b8ed733b36f2d6f182be749c980286",
-      "lowering_record_hash": "0x06529d7f4731f504803cfdd8dc00b274554a2e1631d2e20490416b7f44c08867",
-      "source_map_hash": "0xefd151604c2dd60829bd069757bbd131231c26f8adb9bb17f268b7032c9dd3b9",
-      "verified_bundle_id": "0x0acee80dec65688ee714b963e1208ee134400f6435c3eee298c919d4f1e1a5bc"
+      "artifact_hash": "0xdb2d996c6bb24d3c5067a21352e8af873145f8ce7c3b3e2b77ed283f8474631a",
+      "lowering_record_hash": "0xf434fb4ede06859ac8ca956e84e75fdcaef7c928b627a14e6585ca9fed991574",
+      "source_map_hash": "0xa8c69a5dcf66122cc85da94b0e2488086d7fbab08813910e92986dd94843e528",
+      "verified_bundle_id": "0xea7771cbe289443f60a4c2af3bad56c28fe11eeabc945ea51a241852cb3a5a2a"
     },
     "spawn": {
-      "artifact_hash": "0xce17627e1031c89f2969c0d1dd5efa68fc8bf43b75c82f44a1e16c50ec656f03",
-      "lowering_record_hash": "0x6d9b10aa3221f7e884248af6d60bd381af81920da683c0c918129f0dcc3095b4",
-      "source_map_hash": "0xa0ae6520553330f53eb1d880fe9b678a73eac9b66fbad04246973431fea74634",
-      "verified_bundle_id": "0x7792ad2c837b450b769c2fcd2d4c54cd89797398cfbe32bd660917da0d7e8e00"
+      "artifact_hash": "0x5416568b0000a3503f469cb7d6959cad219dae27e7c89244ae5ba86876ad9f5e",
+      "lowering_record_hash": "0x66b558683cd846f85e594002504ebcc627e6f342183f107297679cba3d2ac4ac",
+      "source_map_hash": "0x01b9936276587a9a20e4f227932587f9ef06a32ed079164374c5834610a8860c",
+      "verified_bundle_id": "0xe4a50a1018f43d89ae78c956ff1a8c20d494b3086b0707da0b13e477c6a1c11b"
     },
     "spawn_failure": {
-      "artifact_hash": "0xe3c8387b2e5bdc822cef22ca13d48043e87d65d4ea82109c421eeafc525035e4",
-      "lowering_record_hash": "0xcceae39c347c58464f716ed6499ce7f482c4f600ee17e3abdb40bfe7373f9bc7",
-      "source_map_hash": "0x33bd4fcadb5b1ea7820c13b9cd1003a89bf1f11452479c8b613bc97b13ed8605",
-      "verified_bundle_id": "0xfbd6d63bf269c6f51302d11a195739c51486b48f5253ec3cf3ab1023dd9f2b08"
+      "artifact_hash": "0xf8be202dd99a49171f4a7df8d82eb7c46ac5199be41ddab16a9d8b0fc258ef60",
+      "lowering_record_hash": "0x33bc6d0724177a2d4c046365779d20680a96136af6de1dbeb32edc0fdb7ee84c",
+      "source_map_hash": "0x9a4145a255d24d57413fbe443d47c890d3e9bab60e536d71952f6b63a5e65c2b",
+      "verified_bundle_id": "0xf8d91fa91a27b28acb155c18f771be49c34b6116222b5cf640e97551a16914e1"
     },
     "wrong_adapter": {
-      "artifact_hash": "0xc3f6281ff1433ef744d91bdd583864e2d732f91833902db7ba5edc3eb573b215",
-      "lowering_record_hash": "0x809de5d485a647c9285406520292f48cb3074a217343f942220efe46e8c7a39a",
-      "source_map_hash": "0xb2f7ca89d9fb0f28b727cf908d56c18ae951d22fcaae0ae026b0bfe0a665ad1b",
-      "verified_bundle_id": "0x293688c2ada8a2a9b780f51c248db83f8bb29ce752fc5c01f1998940336b1aed"
+      "artifact_hash": "0x052c5d63a26b8e8734c50b83d66ff3057ab71f2d0251642cd27a42a2b7ceac38",
+      "lowering_record_hash": "0xeb8e36eb5a558d80c54ecac5eba5fa16753f806e73b8a9e7eb134e76a22c27af",
+      "source_map_hash": "0xe5df4cb3d5137f072bfffc6d26532c42d9a765255a294cf16c0a5afcfc0367b9",
+      "verified_bundle_id": "0x30806379219bd287ea77da9d0fbea4bf69c81d77f48c71f0840344c9a63a7086"
     },
     "wrong_argument": {
-      "artifact_hash": "0x1a9eba76ef07ad88a5b3619a425bd48e5055e770bf2899111a3c6e9a5be01f5d",
-      "lowering_record_hash": "0xef0c34a7847c9c8c26f2bfb2411817ea4287eca3ef647cacb62e8ced83cba774",
-      "source_map_hash": "0x65649a21de2352791adacb8f6910a96c995cd4c3a68f87a8bbf7c68824d48363",
-      "verified_bundle_id": "0x6c0671d1fe36c95eac05fac08af9949a7da376b396fbef9155e4aa814152d94a"
+      "artifact_hash": "0xbfc043b90613190d06d0492ff4fdcf7d45da2cf0597914c212bd5eb69c6d65d6",
+      "lowering_record_hash": "0xb6acf999bc5034b8a8ad1eae82b308a237b3e7e9d53f76e0cd9fbebdc31b9ed8",
+      "source_map_hash": "0x63e2cf0ac4dec17b1d1bbd15fdf28db845505ad7fd4c7ad4fdfd2fd3e7296505",
+      "verified_bundle_id": "0xaa6a67d23be5bf039d875a0a0782f16432b0ebf33a9b4bfdcf8224121dd1da7b"
     },
     "wrong_hash": {
-      "artifact_hash": "0x397a70e9f66a2b64719ee9ccb11f0935b1ee4ce1df66c19817354b6cc3c1b1ae",
-      "lowering_record_hash": "0x74fb0363e244dfbe318a5fe40cc5bfad1f18ea0172fac47bd371753db0bdc5ef",
-      "source_map_hash": "0x12611ab0f8f0df3b9072cda8d8124e9424eff18fea9df57db44f7ae4ee6ce917",
-      "verified_bundle_id": "0xda4842070a8de1f40557a141e68c03ec9f9fef3bc1a4f7e3637db5c4b4d04448"
+      "artifact_hash": "0x6c164bd7a5a03b6ce3a706aca412f64a3feb6575dc804002bb8e30ca5ab03d74",
+      "lowering_record_hash": "0xe314522be5614a8ef9694670fe2d7fb8dc420c7e6ea3ff469b660d3e17e0ebd6",
+      "source_map_hash": "0xdcb024d809f32294a3536382d10d3757a41f98a068c99470f9c5c3cd0005a5a6",
+      "verified_bundle_id": "0x40b8cddde7b283d04ea06b6e921bdc8bc1f19b8f93d96f5a157ef5279b1e3c90"
     }
   },
   "cases": [
@@ -48,91 +48,91 @@
       "artifact": "spawn_failure",
       "expected_exit_code": 1,
       "outcome": "adversarial",
-      "raw_transaction_hash": "0xd38daa821502b341e8204551c415cf7fd45fdfed1d61a18190175b730ac70fc7",
+      "raw_transaction_hash": "0x9e613eef0fcef6726705dca62b642f0dbdceefef4abe5f8e2290bc4e5389b0f7",
       "rejection_stage": "ckb-vm",
       "scenario": "child_failure",
-      "serialized_transaction_hash": "0x4590eceb317e92ebb619119e7a52c0e0615ddce50aab3c48183695f27db4326f"
+      "serialized_transaction_hash": "0xb60fbb2c733d989fc6ea25cebaac3e7bb8c273a988eb306abdba30107f2ccd57"
     },
     {
       "artifact": "exec",
       "expected_exit_code": 0,
       "outcome": "positive",
-      "raw_transaction_hash": "0xd8748849756ce384287c56b5351ab6030b0bc79967e89d970e048b17986c54b4",
+      "raw_transaction_hash": "0x4a5dccd874516f34d35ba7061b91b0fcd003c868cd14314e10d70bcc8a25cbab",
       "rejection_stage": "ckb-vm",
       "scenario": "exact_identity_exec",
-      "serialized_transaction_hash": "0xedb1a98ef823a0be982e02313a404812cae8f519bce69e1c23e712b591edd2e3"
+      "serialized_transaction_hash": "0xbb2822ffbdb8aa82013ade393da1f02edcd6b1992d03ebc2e6e7ba3e99f5e7b2"
     },
     {
       "artifact": "spawn",
       "expected_exit_code": 0,
       "outcome": "positive",
-      "raw_transaction_hash": "0x41389f8458de7e8a2082d948322a4fb1ebd0edb71b305a3e0f91479149b1f4a9",
+      "raw_transaction_hash": "0x982e3cb031c03b0fb0d23797b0770e93b992a4e0e58197874624371ac90e6df8",
       "rejection_stage": "ckb-vm",
       "scenario": "exact_identity_spawn_wait",
-      "serialized_transaction_hash": "0xe557fabd2b96493e4595e21b0b0ed48050770879ff85dd45c036e8bc74ef4307"
+      "serialized_transaction_hash": "0x67f8aebaaead9da134ff19b105732b5e27e05799d49827f5dae78a5fd96f135f"
     },
     {
       "artifact": "exact_handle",
       "expected_exit_code": 70,
       "outcome": "adversarial",
-      "raw_transaction_hash": "0xb1293d7f78783006f49607002c8fe44e361ecfe0182e65e75e6025a37ee73a9c",
+      "raw_transaction_hash": "0x720de07bc679d648a82beda18b04df7b03e2b4f9af7b22512c6e72ffa08c8f2e",
       "rejection_stage": "ckb-vm",
       "scenario": "post_build_substitution",
-      "serialized_transaction_hash": "0x7e129e0d6360c40e8458e89ab51f0634064b82b86828f5847b0fa41fa28cc999"
+      "serialized_transaction_hash": "0xec738bc387020a6c325e514f669d21e1404584fd78ad8f2b9777f8d92146150b"
     },
     {
       "artifact": "wrong_adapter",
       "expected_exit_code": 1,
       "outcome": "adversarial",
-      "raw_transaction_hash": "0xff497c7af5c352ed593c8692d2720ed92416667d1b2116ee4aa5484a6962e672",
+      "raw_transaction_hash": "0x3fe0143fe09ded3ae4fd80da0592e020726c95f5a22d90573a99c913abf80e3e",
       "rejection_stage": "ckb-vm",
       "scenario": "wrong_adapter",
-      "serialized_transaction_hash": "0x4f4673f38b2ae380a2d22c2118da6f66cb37ccd09c38ac52d1413caea645cc8d"
+      "serialized_transaction_hash": "0xc29bf26473fba15d4e71bfc9f80a76e303593a1011122308f8002320a144ecce"
     },
     {
       "artifact": "wrong_argument",
       "expected_exit_code": 4,
       "outcome": "adversarial",
-      "raw_transaction_hash": "0x906274aac21e06956b4585f929dfcfb15201c2fc4178b7bcf1191d4de2b722b3",
+      "raw_transaction_hash": "0x7c35f1f77c06faff95a168f9db1da26884875564b40b4523508bf08c6a4fbf1f",
       "rejection_stage": "ckb-vm",
       "scenario": "wrong_argument",
-      "serialized_transaction_hash": "0x44d67ab760b96be42cbb60044f6dcb3d62a95a3fa6a70100078bf16ca8751a8c"
+      "serialized_transaction_hash": "0x643437d519a112654c4000d5133e99840ab852912c61cc8b7f597bbc59f92025"
     },
     {
       "artifact": "exec",
       "expected_exit_code": 41,
       "outcome": "adversarial",
-      "raw_transaction_hash": "0xe1c7e5411a1bef1c2f89082a13bc8f4ddf148ff7c615b32789c4b10a9fdec6fe",
+      "raw_transaction_hash": "0x2161b3337dbf171645af2d8ebeff2f79c5d373d7dcd07b82e6af61b86947aefc",
       "rejection_stage": "ckb-vm",
       "scenario": "wrong_dependency",
-      "serialized_transaction_hash": "0xafaaccaba95a55f48f0893ce7586ac3af8d9de6b1c7b95acf793f272a30d7c54"
+      "serialized_transaction_hash": "0xbd08dd96cfcdb74a4002db780fe38e4ea3a0fe6596ee163e9efa863debf473fc"
     },
     {
       "artifact": "wrong_hash",
       "expected_exit_code": 41,
       "outcome": "adversarial",
-      "raw_transaction_hash": "0xf9b8ed7216fe93379bd75b1489f5350c480f4d6993d01e9a41fd26f772a946e3",
+      "raw_transaction_hash": "0x672bc2af60781a998ee60a238569465a7e4fa0b52f47d6c84138e81ae360f724",
       "rejection_stage": "ckb-vm",
       "scenario": "wrong_hash",
-      "serialized_transaction_hash": "0x24c8445d2db8dc2e7aa991ee0a0345d7b1ad74da98c706cb399de2ee79c9effa"
+      "serialized_transaction_hash": "0xf89d4db8c9ed4c3836e6d67a2f7b87cb12cf1444cd08467b7ba3304a5e9deb00"
     },
     {
       "artifact": "exact_handle",
       "expected_exit_code": 70,
       "outcome": "adversarial",
-      "raw_transaction_hash": "0xb1293d7f78783006f49607002c8fe44e361ecfe0182e65e75e6025a37ee73a9c",
+      "raw_transaction_hash": "0x720de07bc679d648a82beda18b04df7b03e2b4f9af7b22512c6e72ffa08c8f2e",
       "rejection_stage": "ckb-vm",
       "scenario": "wrong_scope",
-      "serialized_transaction_hash": "0xf70e5728d94d8d234efe4cb9ae62d4e91286d6ef999f918f2a4a15ee47849821"
+      "serialized_transaction_hash": "0xe30e867fced7cc409767bb63cbe68f7caede04ca0fd595079aa742458b30041e"
     },
     {
       "artifact": "exact_handle",
       "expected_exit_code": 70,
       "outcome": "adversarial",
-      "raw_transaction_hash": "0xb1293d7f78783006f49607002c8fe44e361ecfe0182e65e75e6025a37ee73a9c",
+      "raw_transaction_hash": "0x720de07bc679d648a82beda18b04df7b03e2b4f9af7b22512c6e72ffa08c8f2e",
       "rejection_stage": "ckb-vm",
       "scenario": "wrong_statement",
-      "serialized_transaction_hash": "0x9e1f2562dbe94670762c5df7eebb0a561e2418dc8aa547f0115ad2cde030f696"
+      "serialized_transaction_hash": "0x3240d77c48d4fb68ac01abd5dbc6d78e8dda494f22c0033f8445d39d958ec3ee"
     }
   ],
   "dependency_identities": {

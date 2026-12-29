@@ -232,10 +232,13 @@ fn verify_retirement(atomic: bool) -> RetirementPayout {
         }
     };
     let early = ledger.build(&drain_inputs(&pool), outputs(&pool, &ledger), refund_index, vec![drain_entry.clone()]);
+    // The verifier runs Lock groups in Script-hash order and reports the first
+    // that fails: the pool Lock and the minimum-position Lock both refuse an
+    // early drain, whichever of them is reached first.
     let retirement_groups = if atomic {
         &["Inputs[0].Lock", "Inputs[1].Lock", "Inputs[2].Lock", "Inputs[3].Lock", "Inputs[3].Type"][..]
     } else {
-        &["Inputs[0].Lock"][..]
+        &["Inputs[0].Lock", "Inputs[3].Lock"][..]
     };
     ledger.reject(&early, retirement_groups, "retirement-requires-all-public-lp-to-be-redeemed");
 

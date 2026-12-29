@@ -86,6 +86,7 @@ impl RuntimeHelper {
             | H::CellscriptAddU256
             | H::CellscriptRequireExactSize
             | H::CellscriptRequireMinSize
+            | H::CellscriptRequireTableLayout
             | H::CkbRequireSha256dMerkleRoot
             | H::CellscriptMemcpyFixed
             | H::CellscriptSha256Compress

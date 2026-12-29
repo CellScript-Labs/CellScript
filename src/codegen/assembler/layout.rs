@@ -107,8 +107,10 @@ impl ParsedAssembly {
             .max(8);
         let layout = SectionLayout::for_text_user_size(text_size, rodata_alignment)?;
         let (rodata_size, rodata_layouts) = place_ops(&self.rodata_ops, SectionKind::Rodata, mode, &mut self.symbols)?;
-        // Both sections share one load segment. Bound their combined extent
-        // before branch/symbol address calculations, not only before allocation.
+        // Data symbols are placed from the virtual base, which does not depend
+        // on where the file puts the image, so an empty image drops its padding.
+        let layout = if rodata_size == 0 { layout.without_rodata(text_size)? } else { layout };
+        // Bound the combined file extent before allocation, not only afterwards.
         checked_layout_add(layout.rodata_offset()?, rodata_size)?;
         self.text_size = text_size;
         self.rodata_size = rodata_size;

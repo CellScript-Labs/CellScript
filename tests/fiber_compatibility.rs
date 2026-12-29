@@ -14,7 +14,7 @@ pub invariant quantity_conservation {
     assert_sum(group_outputs<ChannelAsset>.quantity) == assert_sum(group_inputs<ChannelAsset>.quantity);
 }
 
-pub resource ChannelAsset {
+pub resource ChannelAsset has consume {
     quantity: u128,
 }
 

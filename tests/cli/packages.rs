@@ -185,7 +185,7 @@ fn cellc_check_multiple_diagnostics_prints_each_source_context() {
     std::fs::write(
         temp.path().join("Cell.toml"),
         r#"[package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "bad"
 version = "0.1.0"
@@ -629,7 +629,7 @@ fn cellc_compiles_package_with_local_path_dependency() {
         dep_root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "dep_pkg"
 version = "0.1.0"
@@ -652,7 +652,7 @@ pub resource Token has store, replace, relock, consume, burn {
         app_root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "app_pkg"
 version = "0.1.0"
@@ -701,7 +701,7 @@ fn cellc_rejects_registry_dependency_without_namespace() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -763,7 +763,7 @@ fn cellc_infers_creation_effects_from_path_dependency_calls() {
         dep_root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "dep_pkg"
 version = "0.1.0"
@@ -794,7 +794,7 @@ pub action issue(witness amount: u64) -> Token {
         app_root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "app_pkg"
 version = "0.1.0"
@@ -960,7 +960,7 @@ fn cellc_compiles_external_dependency_function_calls() {
         dep_root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "dep_pkg"
 version = "0.1.0"
@@ -983,7 +983,7 @@ pub fn add_one(x: u64) -> u64 {
         app_root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "app_pkg"
 version = "0.1.0"
@@ -1021,7 +1021,7 @@ fn cellc_enforces_package_visibility_across_path_dependencies() {
         dep_root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "dep_pkg"
 version = "0.1.0"
@@ -1047,7 +1047,7 @@ pub fn exported(x: u64) -> u64 {
         app_root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "app_pkg"
 version = "0.1.0"
@@ -1140,7 +1140,7 @@ fn cellc_compiles_aliased_external_dependency_function_calls() {
         dep_root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "dep_pkg"
 version = "0.1.0"
@@ -1163,7 +1163,7 @@ pub fn add_one(x: u64) -> u64 {
         app_root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "app_pkg"
 version = "0.1.0"
@@ -1211,7 +1211,7 @@ fn cellc_compiles_same_basename_external_dependency_function_calls_without_colli
             format!(
                 r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "{package}"
 version = "0.1.0"
@@ -1238,7 +1238,7 @@ pub fn add_one(x: u64) -> u64 {{
         app_root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "app_pkg"
 version = "0.1.0"
@@ -1284,7 +1284,7 @@ fn cellc_compiles_transitive_external_dependency_function_calls() {
         dep_root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "dep_pkg"
 version = "0.1.0"
@@ -1311,7 +1311,7 @@ pub fn add_two(x: u64) -> u64 {
         app_root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "app_pkg"
 version = "0.1.0"
@@ -1353,7 +1353,7 @@ fn cellc_uses_manifest_build_out_dir_for_package_input() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -1396,7 +1396,7 @@ fn cellc_cli_target_overrides_manifest_build_target() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -1440,7 +1440,7 @@ fn cellc_uses_manifest_build_target_by_default() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -1484,7 +1484,7 @@ fn cellc_build_and_check_subcommands_use_package_flow() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -1595,7 +1595,7 @@ cellscript_version = ">=999.0.0"
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "app"
 version = "1.0.0"
@@ -1638,7 +1638,7 @@ fn cellc_json_reports_package_instance_conflicts_before_writing_a_lock() {
             package_root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "shared"
 version = "1.0.0"
@@ -1652,7 +1652,7 @@ namespace = "cellscript"
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "app"
 version = "1.0.0"
@@ -1694,7 +1694,7 @@ fn cellc_check_json_reports_multiple_compile_diagnostics() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -1741,7 +1741,7 @@ fn cellc_check_json_reports_multiple_parse_diagnostics() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -1787,7 +1787,7 @@ fn cellc_check_json_reports_diagnostics_on_stdout() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -1857,7 +1857,7 @@ fn cellc_check_json_reports_multiple_ir_diagnostics() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -1912,7 +1912,7 @@ fn cellc_check_accepts_pure_ckb_target_profile() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -1961,7 +1961,7 @@ fn cellc_check_accepts_ckb_profile_timepoint() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -1998,7 +1998,7 @@ fn cellc_check_production_rejects_fail_closed_runtime_paths() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -2050,7 +2050,7 @@ fn cellc_production_rejects_bounded_collection_consensus_gaps_before_codegen() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "bounded-gap"
 version = "0.1.0"
@@ -2116,7 +2116,7 @@ fn cellc_errors_include_compiler_ecode_when_surface_is_rejected_before_codegen()
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -2159,7 +2159,7 @@ fn cellc_check_can_reject_runtime_required_obligations() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -2232,7 +2232,7 @@ fn cellc_check_reports_transaction_invariant_checked_subconditions() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -2249,7 +2249,7 @@ pub resource Token has store {
     owner: Address,
 }
 
-pub resource VestingGrant has store {
+pub resource VestingGrant has store, consume {
     state: u8,
     beneficiary: Address,
     total_amount: u64,
@@ -2411,7 +2411,7 @@ fn cellc_check_reports_resource_conservation_blocker_class() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -2423,7 +2423,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-pub resource Token has store {
+pub resource Token has store, consume {
     amount: u64,
 }
 
@@ -2483,7 +2483,7 @@ fn cellc_check_reports_explicit_output_binding_without_mutable_state_blockers() 
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -2542,7 +2542,7 @@ fn cellc_check_reports_dynamic_output_blocker_class() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -2615,7 +2615,7 @@ fn cellc_check_rejects_cell_backed_vec_with_source_aware_guidance() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -2650,16 +2650,22 @@ pub action batch_mint(witness owner: Address) -> Vec<NFT> {
     assert!(!json_output.status.success(), "unexpected success: {}", String::from_utf8_lossy(&json_output.stdout));
     let stdout: serde_json::Value = serde_json::from_slice(&json_output.stdout).unwrap();
     assert_eq!(stdout["status"], "failed");
-    assert_eq!(stdout["diagnostic_count"], 1);
+    // The return type, the `push` of the Cell-backed value, and the `return`
+    // of the unusable `Vec` each report.
+    assert_eq!(stdout["diagnostic_count"], 3);
     let diagnostics = stdout["diagnostics"].as_array().expect("diagnostics array");
+    let message = |diagnostic: &serde_json::Value| diagnostic["message"].as_str().unwrap_or_default().to_string();
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic["message"].as_str().is_some_and(|message| {
-                message.contains("type 'Vec<NFT>' cannot store a cell-backed resource")
-                    && message.contains("use a source-aware BoundedCellSet<T, N> with explicit ownership")
-            })
+            message(diagnostic).contains("type 'Vec<NFT>' cannot store a cell-backed resource")
+                && message(diagnostic).contains("use a source-aware BoundedCellSet<T, N> with explicit ownership")
         }),
         "unexpected diagnostics: {}",
+        stdout
+    );
+    assert!(
+        diagnostics.iter().any(|diagnostic| message(diagnostic).contains("Vec.push cannot store a Cell-backed value of type NFT")),
+        "the push must be rejected as well: {}",
         stdout
     );
 }
@@ -2674,7 +2680,7 @@ fn cellc_check_accepts_u128_mutable_state_transition_with_u64_delta() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -2728,7 +2734,7 @@ fn cellc_check_rejects_undeclared_flow_edge() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -2782,7 +2788,7 @@ fn cellc_check_accepts_declared_cyclic_flow_edge() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -2835,7 +2841,7 @@ fn cellc_check_accepts_declared_linear_flow_edge() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -2883,7 +2889,7 @@ fn cellc_check_rejects_flow_create_missing_state_field() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -2928,7 +2934,7 @@ fn cellc_check_rejects_initial_flow_create_non_static_state() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -2978,7 +2984,7 @@ fn cellc_check_rejects_flow_state_index_out_of_range() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -3025,7 +3031,7 @@ fn cellc_check_rejects_duplicate_flow_edge() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -3075,7 +3081,7 @@ fn cellc_check_rejects_transition_on_type_without_flow_block() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -3120,7 +3126,7 @@ fn cellc_check_rejects_aggregate_invariant_scope_mismatch() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -3179,7 +3185,7 @@ fn cellc_check_reports_claim_source_predicate_blocker_class() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -3195,7 +3201,7 @@ pub resource Token has store {
     amount: u64,
 }
 
-pub resource VestingReceipt has store {
+pub resource VestingReceipt has store, consume, burn {
     amount: u64,
     beneficiary: Address,
     cliff_timepoint: u64,
@@ -3260,7 +3266,7 @@ fn cellc_check_reports_pool_invariant_policy_families() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -3272,7 +3278,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-pub resource Token has store {
+pub resource Token has store, consume, burn {
     symbol: [u8; 8],
     amount: u64,
 }
@@ -3350,14 +3356,20 @@ fn cellc_check_reports_amm_pool_without_runtime_blockers() {
     let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let amm_source = std::fs::read_to_string(manifest_dir.join("examples").join("amm_pool.cell"))
         .unwrap()
-        .replace("use cellscript::fungible_token::Token;", "resource Token has store {\n    symbol: [u8; 8],\n    amount: u64,\n}");
+        .replace(
+            "use cellscript::fungible_token::Token;",
+            // The pool consumes the tokens it pools and seeds its reserves
+            // without a Token successor, so the local stand-in for the library
+            // resource carries the capabilities those actions need.
+            "resource Token has store, consume, burn {\n    symbol: [u8; 8],\n    amount: u64,\n}",
+        );
 
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -3416,7 +3428,7 @@ fn cellc_check_uses_manifest_policy_defaults() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -3470,7 +3482,7 @@ fn cellc_build_production_accepts_closed_u128_modulo_lowering() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -3514,7 +3526,7 @@ fn cellc_doc_subcommand_generates_markdown_docs() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -3695,7 +3707,7 @@ fn cellc_info_subcommand_supports_json_summary() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -3736,7 +3748,7 @@ fn cellc_add_and_remove_subcommands_honor_dev_path_and_json() {
     std::fs::write(root.join("src/main.cell"), "module demo;\n").unwrap();
     std::fs::write(
         root.join("math/Cell.toml"),
-        "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"math\"\nversion = \"0.1.0\"\nentry = \"src/lib.cell\"\n",
+        "[package]\ncellscript_version = \">=0.40.0\"\nedition = \"2027\"\nname = \"math\"\nversion = \"0.1.0\"\nentry = \"src/lib.cell\"\n",
     )
     .unwrap();
     std::fs::write(root.join("math/src/lib.cell"), "module math;\n").unwrap();
@@ -3745,7 +3757,7 @@ fn cellc_add_and_remove_subcommands_honor_dev_path_and_json() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -3825,7 +3837,7 @@ fn cellc_build_uses_authoritative_lock_and_frozen_is_offline_and_read_only() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -3852,7 +3864,7 @@ pub action ping(witness value: u64) -> u64 {
         root.join("math/Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "math"
 version = "1.2.3"
@@ -3924,7 +3936,7 @@ fn cellc_explicit_lock_migrates_v3_compiler_requirement_evidence() {
 edition = "2027"
 name = "legacy-lock"
 version = "1.0.0"
-cellscript_version = ">=0.20, >=0.40.0-alpha.1"
+cellscript_version = ">=0.20, >=0.40.0"
 "#,
     )
     .unwrap();
@@ -3936,7 +3948,7 @@ schema = "cellscript-lock-v0.24-graph-v1"
 resolver_model = "legacy"
 
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "legacy-lock"
 version = "1.0.0"
@@ -3958,7 +3970,7 @@ manifest_digest = "legacy"
     let lockfile: cellscript::package::Lockfile = toml::from_str(&std::fs::read_to_string(root.join("Cell.lock")).unwrap()).unwrap();
     assert_eq!(lockfile.version, cellscript::package::Lockfile::CURRENT_VERSION);
     assert_eq!(lockfile.schema, cellscript::package::Lockfile::CURRENT_SCHEMA);
-    assert_eq!(lockfile.package.compiler_requirement, ">=0.20, >=0.40.0-alpha.1");
+    assert_eq!(lockfile.package.compiler_requirement, ">=0.20, >=0.40.0");
     assert_eq!(lockfile.package.resolver_compiler_version, cellscript::VERSION);
 
     let frozen = cellc_command().current_dir(root).args(["check", "--frozen", "--offline"]).output().unwrap();
@@ -3977,7 +3989,7 @@ fn cellc_explicit_lock_migrates_v4_to_the_declared_resolver_model() {
 edition = "2027"
 name = "v4-lock"
 version = "1.0.0"
-cellscript_version = ">=0.20, >=0.40.0-alpha.1"
+cellscript_version = ">=0.20, >=0.40.0"
 "#,
     )
     .unwrap();
@@ -3989,11 +4001,11 @@ cellscript_version = ">=0.20, >=0.40.0-alpha.1"
 schema = "cellscript-lock-v0.30-compiler-requirement-v1"
 
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "v4-lock"
 version = "1.0.0"
-compiler_requirement = ">=0.20, >=0.40.0-alpha.1"
+compiler_requirement = ">=0.20, >=0.40.0"
 resolver_compiler_version = "{}"
 
 [root]
@@ -4032,7 +4044,7 @@ fn cellc_expand_uses_the_manifest_edition_and_emits_the_semantic_foundation() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "semantic-preview"
 version = "0.1.0"
@@ -4104,7 +4116,7 @@ fn cellc_expand_compiles_native_edition_2027_type_script_surface() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "native-semantic-preview"
 version = "0.1.0"
@@ -4225,7 +4237,7 @@ fn cellc_expand_selects_an_explicit_edition_2027_lock_artifact() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "native-lock-preview"
 version = "0.1.0"
@@ -4297,7 +4309,7 @@ fn cellc_multi_phase_dao_rejects_undeclared_state_transition() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -4405,7 +4417,7 @@ fn cellc_scheduler_plan_requires_concrete_resolution() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -4511,13 +4523,13 @@ fn cellc_scheduler_plan_checks_resolved_transaction_instances() {
         &file,
         r#"
 module schedule;
-pub resource Pool has store, read_ref, consume, create { amount: u64, }
-pub resource Token has store, consume { amount: u64, }
-pub action spend(input pool: Pool) { consume pool; }
+pub resource Pool has create, store, read_ref, consume, burn { amount: u64, }
+pub resource Token has store, consume, burn { amount: u64, }
+pub action spend(input pool: Pool) { destroy_singleton_type(pool); }
 pub action read_pool(read pool: Pool) { require pool.amount > 0; }
-pub action pay(input token: Token) { consume token; }
+pub action pay(input token: Token) { destroy_singleton_type(token); }
 #[scheduler_hint(parallel)]
-pub action hinted(input pool: Pool) { consume pool; }
+pub action hinted(input pool: Pool) { destroy_singleton_type(pool); }
 #[scheduler_hint(sequential)]
 pub action barrier() { require true; }
 "#,
@@ -4710,7 +4722,7 @@ fn cellc_fmt_subcommand_formats_sources() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -4962,7 +4974,7 @@ fn cellc_add_rejects_self_name_dependency() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -5008,7 +5020,7 @@ fn snapshot_upgrade_source_fixture(source: &std::path::Path, destination: &std::
 fn cellc_fmt_prepares_all_sources_before_writing_and_preserves_comments() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    std::fs::write(root.join("Cell.toml"), "[package]\nname = \"format_snapshot\"\nversion = \"0.1.0\"\nedition = \"2027\"\ncellscript_version = \">=0.40.0-alpha.1\"\nentry = \"a.cell\"\n").unwrap();
+    std::fs::write(root.join("Cell.toml"), "[package]\nname = \"format_snapshot\"\nversion = \"0.1.0\"\nedition = \"2027\"\ncellscript_version = \">=0.40.0\"\nentry = \"a.cell\"\n").unwrap();
     let first = "// audit: keep this exact comment\nmodule format_a;pub action main()->u64{let p=(7,);return p.0;}\n";
     let invalid = "module format_b; pub action helper() { let missing = ; }\n";
     std::fs::write(root.join("a.cell"), first).unwrap();

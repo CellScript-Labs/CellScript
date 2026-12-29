@@ -938,26 +938,41 @@ impl TypeChecker<'_> {
                         }
                         ("verifier::btc::bip340", "require_signature" | "require_signature_from_cell_dep") => {
                             let explicit_dep = suffix == "require_signature_from_cell_dep";
-                            self.validate_builtin_arity(name, if explicit_dep { 4 } else { 3 }, arg_types, call.span)?;
-                            let value_offset = usize::from(explicit_dep);
+                            self.validate_builtin_arity(name, if explicit_dep { 5 } else { 4 }, arg_types, call.span)?;
+                            // The transaction's CellDeps are spender-controlled, so the
+                            // verifier is always named by the data hash it must match.
+                            let hash_offset = usize::from(explicit_dep);
+                            let value_offset = hash_offset + 1;
                             let pubkey_ty = Type::Array(Box::new(Type::U8), 32);
                             let signature_ty = Type::Array(Box::new(Type::U8), 64);
                             let message_type_ok = arg_types[value_offset] == Type::Hash
                                 || arg_types[value_offset] == Type::Named(CKB_SIGHASH_ALL_DIGEST_TYPE.to_string());
                             if (explicit_dep && arg_types[0] != Type::U64)
+                                || arg_types[hash_offset] != Type::Hash
                                 || !message_type_ok
                                 || arg_types[value_offset + 1] != pubkey_ty
                                 || arg_types[value_offset + 2] != signature_ty
                             {
                                 return Err(CompileError::new(
                                     if explicit_dep {
-                                        "verifier::btc::bip340::require_signature_from_cell_dep expects (dep_index: u64, message_hash: Hash, pubkey: [u8; 32], signature: [u8; 64])"
+                                        "verifier::btc::bip340::require_signature_from_cell_dep expects (dep_index: u64, verifier_data_hash: Hash, message_hash: Hash, pubkey: [u8; 32], signature: [u8; 64])"
                                     } else {
-                                        "verifier::btc::bip340::require_signature expects (message_hash: Hash, pubkey: [u8; 32], signature: [u8; 64])"
+                                        "verifier::btc::bip340::require_signature expects (verifier_data_hash: Hash, message_hash: Hash, pubkey: [u8; 32], signature: [u8; 64])"
                                     },
                                     call.span,
                                 ));
                             }
+                            // The expected hash belongs to the program, never to the
+                            // transaction: read from a witness it would accept whichever
+                            // verifier CellDep the spender adds.
+                            crate::source_bounds::compile_time_hash(
+                                &call.args[hash_offset],
+                                &format!("{name} verifier_data_hash"),
+                                self.current_module.as_deref().unwrap_or_default(),
+                                self.resolver,
+                                &self.constants,
+                                |path| env.has_callable_binding(path),
+                            )?;
                             if explicit_dep {
                                 crate::source_bounds::bip340_dep_index(
                                     call,
@@ -1477,6 +1492,7 @@ impl TypeChecker<'_> {
                                 call.span,
                             ));
                         }
+                        self.reject_cell_backed_vec_item("Vec.push", arg_ty, call.span)?;
                         if matches!(&receiver_ty, Type::Named(name) if name == "Vec") {
                             if let Expr::Identifier(receiver_name) = field.expr.as_ref() {
                                 env.update_type(receiver_name, Type::vector(arg_ty.clone()));
@@ -1484,6 +1500,7 @@ impl TypeChecker<'_> {
                             return Ok(Type::Unit);
                         }
                         if let Some(item_ty) = receiver_ty.vector_element() {
+                            self.reject_cell_backed_vec_item("Vec.push", item_ty, call.span)?;
                             if !self.expr_type_compatible_with_expected(&call.args[0], arg_ty, item_ty, call.span)? {
                                 return Err(CompileError::new(
                                     format!("Vec.push type mismatch: expected {:?}, found {:?}", item_ty, arg_ty),
@@ -1601,6 +1618,7 @@ impl TypeChecker<'_> {
                                 call.span,
                             ));
                         }
+                        self.reject_cell_backed_vec_item("Vec.insert", arg_ty, call.span)?;
                         match &receiver_ty {
                             Type::Named(name) if name == "Vec" => {
                                 if let Expr::Identifier(receiver_name) = field.expr.as_ref() {
@@ -1612,6 +1630,7 @@ impl TypeChecker<'_> {
                                 let Some(item_ty) = ty.vector_element().cloned() else {
                                     return Err(CompileError::new("insert is only supported on Vec values", call.span));
                                 };
+                                self.reject_cell_backed_vec_item("Vec.insert", &item_ty, call.span)?;
                                 if !self.expr_type_compatible_with_expected(&call.args[1], arg_ty, &item_ty, call.span)? {
                                     return Err(CompileError::new(
                                         format!("Vec.insert type mismatch: expected {:?}, found {:?}", item_ty, arg_ty),
@@ -1638,6 +1657,7 @@ impl TypeChecker<'_> {
                                 call.span,
                             ));
                         }
+                        self.reject_cell_backed_vec_item("Vec.set", arg_ty, call.span)?;
                         match &receiver_ty {
                             Type::Named(name) if name == "Vec" => {
                                 if let Expr::Identifier(receiver_name) = field.expr.as_ref() {
@@ -1649,6 +1669,7 @@ impl TypeChecker<'_> {
                                 let Some(item_ty) = ty.vector_element().cloned() else {
                                     return Err(CompileError::new("set is only supported on Vec values", call.span));
                                 };
+                                self.reject_cell_backed_vec_item("Vec.set", &item_ty, call.span)?;
                                 if !self.expr_type_compatible_with_expected(&call.args[1], arg_ty, &item_ty, call.span)? {
                                     return Err(CompileError::new(
                                         format!("Vec.set type mismatch: expected {:?}, found {:?}", item_ty, arg_ty),
@@ -1674,6 +1695,7 @@ impl TypeChecker<'_> {
                                 call.span,
                             ));
                         }
+                        self.reject_cell_backed_vec_item("Vec.extend_from_slice", &slice_item_ty, call.span)?;
                         match &receiver_ty {
                             Type::Named(name) if name == "Vec" => {
                                 if let Expr::Identifier(receiver_name) = field.expr.as_ref() {
@@ -1699,6 +1721,7 @@ impl TypeChecker<'_> {
                                 } else {
                                     slice_item_ty.clone()
                                 };
+                                self.reject_cell_backed_vec_item("Vec.extend_from_slice", &source_item_ty, call.span)?;
                                 if !self.types_equal(&item_ty, &source_item_ty) {
                                     return Err(CompileError::new(
                                         format!(

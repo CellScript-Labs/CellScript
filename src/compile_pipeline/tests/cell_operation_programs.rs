@@ -155,7 +155,7 @@ pub action bad(token: Token) -> u64 {
 const IF_BOTH_BRANCHES_CONSUME_PROGRAM: &str = r#"
 module test;
 
-pub resource Token {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
@@ -166,13 +166,14 @@ pub action burn(input token: Token, witness flag: bool) {
         } else {
             consume token;
         }
+        create Token { amount: token.amount }
 }
 "#;
 
 const IF_PARTIAL_BRANCH_CONSUME_PROGRAM: &str = r#"
 module test;
 
-pub resource Token {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
@@ -188,7 +189,7 @@ pub action burn(input token: Token, witness flag: bool) {
 const IF_MISMATCHED_BRANCH_CONSUME_PROGRAM: &str = r#"
 module test;
 
-pub resource Token {
+pub resource Token has consume, burn {
     amount: u64,
 }
 
@@ -233,15 +234,15 @@ pub action inspect(witness snapshot: Snapshot) -> u64 {
 const FIXED_BYTE_FIELD_COMPARISON_PROGRAM: &str = r#"
 module test;
 
-pub resource Token {
+pub resource Token has consume, burn {
     symbol: [u8; 8],
 }
 
 pub action same_symbol(input left: Token, input right: Token) -> bool {
 
         let same = left.symbol == right.symbol;
-        consume left;
-        consume right;
+        destroy_singleton_type(left);
+        destroy_singleton_type(right);
         return same;
 }
 "#;
@@ -284,7 +285,7 @@ pub action issue(witness nonce: u32) -> Flags {
 const CONSUME_CREATE_SCALAR_ALIAS_PROGRAM: &str = r#"
 module test;
 
-pub resource Flags {
+pub resource Flags has consume {
     enabled: bool,
     nonce: u32,
 }

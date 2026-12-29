@@ -53,7 +53,7 @@ fn publish_snapshot_carries_exactly_the_authoritative_source_files() {
     std::fs::create_dir_all(root.path().join("src")).unwrap();
     std::fs::write(
             root.path().join("Cell.toml"),
-            b"[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"demo\"\nnamespace = \"cellscript\"\nversion = \"1.2.3\"\nentry = \"src/main.cell\"\n",
+            b"[package]\ncellscript_version = \">=0.40.0\"\nedition = \"2027\"\nname = \"demo\"\nnamespace = \"cellscript\"\nversion = \"1.2.3\"\nentry = \"src/main.cell\"\n",
         )
         .unwrap();
     std::fs::write(root.path().join("src/main.cell"), b"module demo;\n").unwrap();
@@ -164,8 +164,8 @@ fn generated_builder_witness_requirement_matches_the_entry_payload_contract() {
     let cases = [
         ("action main() -> u64 {  return 0; }", false),
         (
-            "resource Token has consume { amount: u64 }\n\
-                 action main(input token: Token) -> u64 {  consume token; return 0; }",
+            "resource Token has consume, burn { amount: u64 }\n\
+                 action main(input token: Token) -> u64 {  destroy_singleton_type(token); return 0; }",
             false,
         ),
         (
@@ -174,8 +174,8 @@ fn generated_builder_witness_requirement_matches_the_entry_payload_contract() {
             false,
         ),
         (
-            "resource Token has consume { amount: u64 }\n\
-                 action main(input token: Token) -> u64 {  consume token; return 0; }",
+            "resource Token has consume, burn { amount: u64 }\n\
+                 action main(input token: Token) -> u64 {  destroy_singleton_type(token); return 0; }",
             false,
         ),
         (

@@ -400,8 +400,8 @@ fn universal_abilities_reject_weakened_parameter_minima_without_any_concrete_ins
 fn imported_nominal_layouts_reject_same_width_owner_and_alias_substitution() {
     use cellscript::{artifact::compile_sources_artifact, InMemorySource};
     let source = SOURCE.replace(
-        "action burn(input token: Token) {  consume token; }",
-        "action burn(input token: Token, witness values: Envelope) {  consume token; }",
+        "action burn(input token: Token) {  destroy_singleton_type(token); }",
+        "action burn(input token: Token, witness values: Envelope) {  destroy_singleton_type(token); }",
     );
     let source = format!("{source}\nuse left_owner::Value as Left;\nuse right_owner::Value as Right;\npub struct Envelope {{ left: Left, right: Right }}");
     let sources = [

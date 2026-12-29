@@ -142,8 +142,9 @@ impl FiberCompatibilityReportV1 {
             || config.script.code_hash != asset.script.code_hash
             || config.script.hash_type != asset.script.hash_type
             || config.script.args != matcher.matcher
+            || config.cell_deps != vec![self.live_cell_deps[0].dependency.clone()]
         {
-            anyhow::bail!("Fiber configuration is not exactly bound to the resolved asset Script");
+            anyhow::bail!("Fiber configuration is not exactly bound to the resolved asset Script and its live-verified code Cell");
         }
         let config_bytes = serde_json::to_vec(&config)?;
         self.binding.configuration_hash = Some(format!("0x{}", hex::encode(cellscript::ckb_blake2b256(&config_bytes))));
@@ -254,13 +255,19 @@ impl FiberCompatibilityReportV1 {
             config.validate()?;
             matcher.validate()?;
             let config_hash = format!("0x{}", hex::encode(cellscript::ckb_blake2b256(&serde_json::to_vec(config)?)));
+            // The report hashes are recomputable: the node must be pointed at
+            // the one Cell the deployment evidence verified, whatever else a
+            // report claims.
             if config.script.code_hash != asset.script.code_hash
                 || config.script.hash_type != asset.script.hash_type
                 || config.script.args != matcher.matcher
                 || matcher.intended_args != asset.script.args
                 || self.binding.configuration_hash.as_deref() != Some(config_hash.as_str())
+                || config.cell_deps != vec![self.live_cell_deps[0].dependency.clone()]
             {
-                anyhow::bail!("generated Fiber configuration is not exactly bound to the resolved asset Script");
+                anyhow::bail!(
+                    "generated Fiber configuration is not exactly bound to the resolved asset Script and its live-verified code Cell"
+                );
             }
         } else if self.generated_config.is_some() || self.matcher.is_some() || self.binding.configuration_hash.is_some() {
             anyhow::bail!("pre-configuration report contains premature Fiber configuration evidence");

@@ -183,8 +183,11 @@ pub fn check_fixed_cell_scalar_fields(
     let storage = crate::fixed_cell_storage::check_fixed_cell_parameter_storage(artifact, metadata, lowering, source_map, budgets)?;
     let record: VerifiedLoweringRecord = serde_json::from_slice(lowering).map_err(|error| invalid(error.to_string()))?;
     let elf = crate::parse_elf(artifact, budgets.instructions).map_err(|error| invalid(error.to_string()))?;
+    let flow = crate::checker::FrameFlow::analyze(&record, &elf);
     let mut fields = Vec::new();
     let flows = elf.control_flow.iter().map(|flow| (flow.address, flow.target)).collect::<BTreeMap<_, _>>();
+    let comparison = entry_start(&record, "runtime:__cellscript_memcmp_fixed").ok();
+    let mut comparison_checked = false;
     for cell in storage.cells() {
         let entry =
             record.typed_semantics.entries.iter().find(|entry| entry.id == cell.entry).ok_or_else(|| invalid("missing owner"))?;
@@ -208,7 +211,7 @@ pub fn check_fixed_cell_scalar_fields(
             if instruction == 0x00000073
                 && !storage.reads().reads().iter().any(|read| read.entry == cell.entry && read.syscall_address == address)
             {
-                helpers::check_owner_fixed_observation(&record, &elf, &instructions, &storage, &cell.entry, address, frame)?;
+                helpers::check_owner_fixed_observation(&record, &elf, &flow, &instructions, &storage, &cell.entry, address, frame)?;
             }
             let opcode = instruction & 0x7f;
             let rd = (instruction >> 7) & 31;
@@ -245,8 +248,15 @@ pub fn check_fixed_cell_scalar_fields(
                     crate::fixed_results::validate_memcpy(&record, &elf)?;
                     helpers::check_memcpy_frame(&record, &elf, target)?;
                     certify_frame_copy(&instructions, address, frame, cell.buffer_offset, cell.pointer_offset, &elf)?;
+                } else if Some(target) == comparison {
+                    // Explicit retirement compares Type Script hashes. Only the
+                    // complete, read-only leaf preserves the checked Cell storage.
+                    if !comparison_checked {
+                        crate::instance_machine::validate_fixed_comparison(&record, &elf)?;
+                        comparison_checked = true;
+                    }
                 } else {
-                    helpers::check_membership_frame(&record, &elf, target)?;
+                    helpers::check_membership_frame(&record, &elf, &flow, target)?;
                 }
                 returning_calls.insert(address);
             }

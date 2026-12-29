@@ -847,15 +847,18 @@ fn retired_and_ambiguous_syntax_is_rejected_at_the_source_boundary() {
 }
 
 #[test]
-fn consume_is_statement_only_and_uses_declared_input_slots() {
-    let prefix = "module disposal; pub resource Token has store, consume { amount: u64, }";
+fn consume_is_statement_only_and_destruction_uses_declared_input_slots() {
+    let prefix = "module disposal; pub resource Token has store, consume, burn { amount: u64, }";
     for body in ["let result = consume a; return result;", "return consume a;"] {
         let source = format!("{prefix} action inspect(input a: Token) -> u64 {{ {body} }}");
         let error = cellscript::frontend::parse(&source, CURRENT_EDITION).unwrap_err();
         assert!(error.message.contains("`consume` is a statement"), "{error}");
     }
     let mut previous = None;
-    for statements in ["consume a; consume b;", "consume b; consume\n/* input */ a;"] {
+    for statements in [
+        "destroy_singleton_type(a); destroy_singleton_type(b);",
+        "destroy_singleton_type(b); destroy_singleton_type(\n/* input */ a);",
+    ] {
         let source = format!(
             "{prefix} action inspect(input a: Token, witness limit: u64, input b: Token) {{\
                 require a.amount == limit; require b.amount == 20; {statements} }}"
@@ -882,11 +885,13 @@ fn consume_is_statement_only_and_uses_declared_input_slots() {
                 ckb_script_runner::execute_cellscript_script(cellscript::strip_vm_abi_trailer(&compiled.artifact_bytes), &fixture);
             assert_eq!(result.exit_code, expected, "{statements}: {result:?}");
         }
-        if let Some((elf, witness)) = previous {
-            assert_eq!(compiled.artifact_bytes, elf);
+        if let Some(witness) = previous {
+            // Both orders read the same declared input slots. The absence
+            // scans are emitted in statement order, so the machine code is
+            // not required to match.
             assert_eq!(payload, witness);
         }
-        previous = Some((compiled.artifact_bytes, payload));
+        previous = Some(payload);
     }
 }
 
@@ -912,7 +917,7 @@ fn qualified_and_aliased_generic_constructors_reach_checked_package_elf() {
     let package = tempfile::tempdir().unwrap();
     let directory = package.path();
     std::fs::create_dir(directory.join("src")).unwrap();
-    std::fs::write(directory.join("Cell.toml"), "[package]\nname = \"constructor_aliases\"\nversion = \"0.1.0\"\nedition = \"2027\"\ncellscript_version = \">=0.40.0-alpha.1\"\nentry = \"src/main.cell\"\n").unwrap();
+    std::fs::write(directory.join("Cell.toml"), "[package]\nname = \"constructor_aliases\"\nversion = \"0.1.0\"\nedition = \"2027\"\ncellscript_version = \">=0.40.0\"\nentry = \"src/main.cell\"\n").unwrap();
     let library = "module shapes; pub struct lower_pair<T: fixed_value> { left: T, right: T, } pub fn identity<T: fixed_value>(value: T) -> T { value }";
     let source = "module constructors; use shapes::{lower_pair as Alias, identity as ident}; pub action main() -> u64 { let a = new Alias<u64> { left: 7, right: 8, }; let b = new shapes::lower_pair<u64> { left: 7, right: 9, }; require shapes::identity::<u64>(a.left) == ident::<u64>(b.left); return 0; }";
     for (main, shapes) in [(source.to_owned(), library.to_owned()), (formatted(source), formatted(library))] {

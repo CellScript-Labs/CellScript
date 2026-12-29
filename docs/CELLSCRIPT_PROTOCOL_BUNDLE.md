@@ -408,6 +408,11 @@ On success, `status` is `ok`, `conflicts` is empty,
 command exits unsuccessfully after writing the requested report so tooling can
 inspect the complete conflict set. No signing or network operation occurs.
 
+Only a passed report carries the `bundle_hash` that admits its bundle. A
+failed report's `bundle_hash` is a digest of the bundle and its conflicts under
+the domain `<bundle schema>#failed`. It identifies what failed and is never
+the hash of the same bundle with its conflicts removed.
+
 ## Runtime adapter materialization
 
 `cellscript_ckb_adapter::materialize_protocol_bundle_report` consumes the exact
@@ -416,6 +421,10 @@ JSON report emitted by `cellc protocol bundle check`. It independently:
 - checks the report state, per-artifact standalone admission, and metadata
   transaction-validation coverage;
 - recomputes the canonical resolved-bundle hash;
+- parses the bundle with the compiler's own complete schema, so no role,
+  recipient, network or policy constraint is dropped, and re-runs the
+  deterministic `PB200`-`PB211` and `PB213` composition checks: a report that
+  states `ok` above a conflicting bundle is refused;
 - requires an `out_point` for every input and exact `data` bytes for every
   output;
 - verifies committed witness bytes and preserves ordered inputs, outputs,

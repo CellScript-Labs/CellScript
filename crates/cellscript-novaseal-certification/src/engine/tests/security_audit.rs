@@ -263,3 +263,93 @@ fn a_symlinked_cell_source_is_refused_instead_of_followed() {
     let err = read_cell_sources(&src).unwrap_err().to_string();
     assert!(err.contains("refusing to read CellScript source") && err.contains("symlink"), "{err}");
 }
+
+#[test]
+fn a_guard_inside_a_nested_block_comment_is_not_code_and_subdirectories_are_read() {
+    let temp = tempfile::tempdir().unwrap();
+    let src = temp.path().join(CORE_ROOT).join("src");
+    std::fs::create_dir_all(src.join("nested/deeper")).unwrap();
+    // The compiler's lexer nests block comments: the first `*/` closes the
+    // inner comment, and the guard stays commented out until the second.
+    std::fs::write(
+        src.join("outer.cell"),
+        "/* /* */ require sig.pubkey == old_cell.btc_authority_hash.0; */\naction main() {}\n/* require ckb::cell_data_u64_le(source::input(0), 130) < U64_MAX; /* x */ still a comment */\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("nested/deeper/inner.cell"),
+        "action helper() { require ckb::cell_data_u64_le(source::input(0), 130) < U64_MAX; }\n",
+    )
+    .unwrap();
+
+    let source = read_cell_sources(&src).unwrap();
+    assert!(!source.contains("require sig.pubkey == old_cell.btc_authority_hash.0"), "{source}");
+    assert!(source.contains("action main() {}"), "code after the outer comment is code:\n{source}");
+    assert_eq!(source.lines().filter(|line| line.contains("require")).count(), 1, "{source}");
+    assert!(source.contains("cell_data_u64_le(source::input(0), 130)"), "a source in a subdirectory is compiled and read:\n{source}");
+}
+
+#[test]
+fn the_certified_file_set_is_the_compiled_one() {
+    let temp = tempfile::tempdir().unwrap();
+    let package = temp.path().join(CORE_ROOT);
+    std::fs::create_dir_all(package.join("contracts/sub")).unwrap();
+    std::fs::create_dir_all(package.join("contracts/nested_pkg/src")).unwrap();
+    std::fs::create_dir_all(package.join("contracts/.cell")).unwrap();
+    std::fs::create_dir_all(package.join("src")).unwrap();
+    std::fs::write(package.join("Cell.toml"), "[package]\nsource_roots = [\"contracts\"]\nentry = \"root.cell\"\n").unwrap();
+    std::fs::write(package.join("contracts/nested_pkg/Cell.toml"), "[package]\n").unwrap();
+    std::fs::write(package.join("root.cell"), "action entry() { require ckb::cell_data_u64_le(source::input(0), 130) < U64_MAX; }\n")
+        .unwrap();
+    std::fs::write(
+        package.join("contracts/sub/inner.cell"),
+        "fn helper() -> u64 { return ckb::cell_data_u64_le(source::input(0), 130); }\n",
+    )
+    .unwrap();
+    // Not compiled: outside the source roots, or in build state or a nested package.
+    std::fs::write(package.join("src/unused.cell"), "require sig.pubkey == old_cell.btc_authority_hash.0;\n").unwrap();
+    std::fs::write(package.join("contracts/.cell/state.cell"), "require pubkey == old_cell.btc_authority_hash.0;\n").unwrap();
+    std::fs::write(package.join("contracts/nested_pkg/src/other.cell"), "require old_cell.nonce < U64_MAX;\n").unwrap();
+
+    let source = read_package_sources(&package).unwrap();
+    assert!(source.contains("action entry()") && source.contains("fn helper()"), "the entry and the source roots are read:\n{source}");
+    assert_eq!(source.lines().filter(|line| line.contains("require")).count(), 1, "{source}");
+
+    // A selection that does not exist, or leaves the package, is an error.
+    for selection in ["source_roots = [\"missing\"]", "source_roots = [\"../sibling\"]", "entry = \"../outside.cell\""] {
+        std::fs::write(package.join("Cell.toml"), format!("[package]\n{selection}\n")).unwrap();
+        assert!(read_package_sources(&package).is_err(), "{selection} was accepted");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_source_root_or_directory_is_refused_instead_of_read_as_empty() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let package = temp.path().join(CORE_ROOT);
+    std::fs::create_dir_all(&package).unwrap();
+    let elsewhere = temp.path().join("elsewhere");
+    std::fs::create_dir_all(elsewhere.join("inner")).unwrap();
+    std::fs::write(elsewhere.join("inner/hidden.cell"), "require sig.pubkey == old_cell.btc_authority_hash.0;\n").unwrap();
+
+    // A symlinked `src` passes an `is_dir()` test and used to read as no source at all.
+    symlink(&elsewhere, package.join("src")).unwrap();
+    assert!(package.join("src").is_dir());
+    let err = read_package_sources(&package).unwrap_err().to_string();
+    assert!(err.contains("refusing to read CellScript source") && err.contains("symlink"), "{err}");
+
+    std::fs::remove_file(package.join("src")).unwrap();
+    std::fs::create_dir_all(package.join("src")).unwrap();
+    symlink(elsewhere.join("inner"), package.join("src/linked")).unwrap();
+    std::fs::write(package.join("src/real.cell"), "action real() {}\n").unwrap();
+    let err = read_package_sources(&package).unwrap_err().to_string();
+    assert!(err.contains("linked") && err.contains("symlink"), "{err}");
+
+    // Without the link the same package reads, and a missing `src` is no source.
+    std::fs::remove_file(package.join("src/linked")).unwrap();
+    assert!(read_package_sources(&package).unwrap().contains("action real()"));
+    std::fs::remove_dir_all(package.join("src")).unwrap();
+    assert_eq!(read_package_sources(&package).unwrap(), "");
+}

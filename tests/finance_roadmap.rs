@@ -22,7 +22,7 @@ fn string<'a>(object: &'a Value, key: &str) -> Result<&'a str> {
     object[key].as_str().filter(|s| !s.is_empty()).with_context(|| format!("missing {key}"))
 }
 fn check_inventory(document: &Value) -> Result<()> {
-    ensure!(document["schema"] == "cellscript-finance-roadmap-i-v1" && document["version"] == "0.40.0-alpha.1");
+    ensure!(document["schema"] == "cellscript-finance-roadmap-i-v1" && document["version"] == env!("CARGO_PKG_VERSION"));
     ensure!(document["seeds"] == json!([8231, 4410178]) && document["unsupported"].as_array().is_some_and(|a| !a.is_empty()));
     let rows = document["capabilities"].as_array().context("missing capability inventory")?;
     ensure!(rows.len() == 29);

@@ -152,7 +152,7 @@ fn udt_semantically_equal(observed: &Value, expected: &FiberUdtArgInfo) -> bool 
         || script.get("hash_type").and_then(Value::as_str).map(str::to_ascii_lowercase)
             != Some(expected.script.hash_type.to_ascii_lowercase())
         || script.get("args").and_then(Value::as_str) != Some(expected.script.args.as_str())
-        || parse_u128(observed.get("auto_accept_amount")) != expected.auto_accept_amount
+        || observed_amount(observed.get("auto_accept_amount")).ok() != Some(expected.auto_accept_amount)
     {
         return false;
     }
@@ -231,15 +231,31 @@ fn normalize_hex_value(value: Option<&Value>) -> Option<String> {
 }
 
 fn normalize_hex_number(value: Option<&Value>) -> Option<u128> {
-    parse_u128(value)
-}
-
-fn parse_u128(value: Option<&Value>) -> Option<u128> {
     match value? {
-        Value::Null => None,
         Value::String(value) => value.strip_prefix("0x").and_then(|value| u128::from_str_radix(value, 16).ok()),
         Value::Number(value) => value.as_u64().map(u128::from),
         _ => None,
+    }
+}
+
+/// The amount a node reports: `Ok(None)` when it reports none. A value that is
+/// not one unsigned 128-bit number is an error. It is never read as "none":
+/// the node describes another configuration than the one expected.
+fn observed_amount(value: Option<&Value>) -> anyhow::Result<Option<u128>> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) => {
+            let digits = value.strip_prefix("0x").ok_or_else(|| anyhow::anyhow!("auto_accept_amount '{value}' is not a 0x number"))?;
+            let amount = u128::from_str_radix(digits, 16)
+                .map_err(|_| anyhow::anyhow!("auto_accept_amount '{value}' is not a 128-bit number"))?;
+            Ok(Some(amount))
+        }
+        Some(Value::Number(value)) => value
+            .as_u64()
+            .map(u128::from)
+            .map(Some)
+            .ok_or_else(|| anyhow::anyhow!("auto_accept_amount '{value}' is not an unsigned 64-bit number")),
+        Some(other) => anyhow::bail!("auto_accept_amount '{other}' is not a number"),
     }
 }
 
@@ -287,6 +303,49 @@ mod tests {
             "args": format!("0x{}", "55".repeat(32)),
         });
         assert!(!udt_semantically_equal(&observed, &expected));
+    }
+
+    /// [MED-17] An amount the node reports malformed or out of range is not
+    /// the absence of an amount, whatever the expected configuration says.
+    #[test]
+    fn a_malformed_reported_amount_is_not_read_as_no_amount() {
+        let mut expected = FiberUdtArgInfo {
+            name: "asset".to_string(),
+            script: crate::FiberScriptConfig { code_hash: "0x11".to_string(), hash_type: "data2".to_string(), args: "0x".to_string() },
+            auto_accept_amount: None,
+            cell_deps: Vec::new(),
+        };
+        let observed = |amount: Value| {
+            json!({
+                "name": "asset",
+                "script": {"code_hash": "0x11", "hash_type": "data2", "args": "0x"},
+                "auto_accept_amount": amount,
+                "cell_deps": []
+            })
+        };
+        assert!(udt_semantically_equal(&observed(Value::Null), &expected));
+        assert!(udt_semantically_equal(&observed(json!("0x0")), &FiberUdtArgInfo { auto_accept_amount: Some(0), ..expected.clone() }));
+        assert!(udt_semantically_equal(
+            &observed(json!(format!("0x1{}", "0".repeat(31)))),
+            &FiberUdtArgInfo { auto_accept_amount: Some(1_u128 << 124), ..expected.clone() }
+        ));
+        for (label, amount) in [
+            ("not hex", json!("zz")),
+            ("no 0x prefix", json!("2a")),
+            ("empty", json!("0x")),
+            ("past 128 bits", json!(format!("0x1{}", "0".repeat(32)))),
+            ("decimal text past 64 bits", json!("18446744073709551618")),
+            ("fraction as text", json!("1.5")),
+            ("negative", json!(-1)),
+            ("fraction", json!(1.5)),
+            ("boolean", json!(false)),
+            ("a list", json!([])),
+        ] {
+            for expected_amount in [None, Some(42)] {
+                expected.auto_accept_amount = expected_amount;
+                assert!(!udt_semantically_equal(&observed(amount.clone()), &expected), "{label}: accepted as {expected_amount:?}");
+            }
+        }
     }
 
     #[test]

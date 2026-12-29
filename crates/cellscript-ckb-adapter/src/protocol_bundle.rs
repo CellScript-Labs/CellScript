@@ -46,6 +46,18 @@ const DEPLOYMENT_LINE_HANDLE_BYTES: usize = 386;
 const DEPLOYMENT_LINE_HANDLE_MAGIC: &[u8; 8] = b"CSLINv1\0";
 const DEPLOYMENT_LINE_HANDLE_STATUS_OFFSET: usize = 10;
 const DEPLOYMENT_LINE_HANDLE_STATUS_ACTIVE: u8 = 0;
+const DEPLOYMENT_LINE_HANDLE_CLASS_OFFSET: usize = 8;
+const DEPLOYMENT_LINE_HANDLE_ROLE_OFFSET: usize = 9;
+const DEPLOYMENT_LINE_HANDLE_RESERVED_OFFSET: usize = 11;
+const DEPLOYMENT_LINE_HANDLE_RESERVED_BYTES: usize = 5;
+const DEPLOYMENT_LINE_HANDLE_SEQUENCE_OFFSET: usize = 16;
+/// A line ends with the exact Script handle of the version it admits. The
+/// runtime commits to those 202 bytes as much as to the header before them.
+const DEPLOYMENT_LINE_HANDLE_EXACT_HANDLE_OFFSET: usize =
+    DEPLOYMENT_LINE_HANDLE_BYTES - cellscript::script_handle::EXACT_SCRIPT_HANDLE_BYTES;
+/// `CSHDLv1\0`, then the class byte and the role byte of the exact handle.
+const EXACT_HANDLE_CLASS_OFFSET: usize = 8;
+const EXACT_HANDLE_ROLE_OFFSET: usize = 9;
 const DEPLOYMENT_LINE_HANDLE_ADMISSION_TYPE_HASH_OFFSET: usize = 152;
 const DEPLOYMENT_LINE_COMMITMENT_MAGIC: &[u8; 7] = b"CSREGv1";
 const CKB_TYPE_ID_CODE_HASH: [u8; 32] =
@@ -430,8 +442,11 @@ struct DeploymentLineReceiptWire {
     schema: String,
     version: u32,
     status: String,
+    sequence: u64,
     admission_cell_type_hash: String,
     stable_script: ScriptWire,
+    /// The exact version the line admits, as the compiler issued it.
+    current_exact_receipt: cellscript::script_handle::ExactScriptHandleReceipt,
 }
 
 #[derive(Debug, Deserialize)]
@@ -648,7 +663,7 @@ fn materialize_bundle_report(
         }
     }
 
-    let bundle: BundleWire = serde_json::from_value(report.bundle).context("failed to parse resolved ProtocolBundle")?;
+    let bundle: BundleWire = serde_json::from_value(report.bundle.clone()).context("failed to parse resolved ProtocolBundle")?;
     if bundle.schema != bundle_schema {
         bail!("unsupported resolved ProtocolBundle schema {}", bundle.schema);
     }
@@ -671,6 +686,23 @@ fn materialize_bundle_report(
         bail!("ProtocolBundle network chain_id must not be empty");
     }
     require_hash32("ProtocolBundle network genesis_hash", &bundle.network.genesis_hash)?;
+    // The digest covers the bundle alone, so a report can state `ok` above a
+    // bundle that conflicts. The compiler's own composition checks are re-run
+    // on the complete bundle: a constraint this adapter does not read itself,
+    // or a field it does not know, refuses the report.
+    // Deployment lines take no part in the composition checks; the adapter
+    // binds each of them to its artifact, Cell and CellDep below.
+    let mut composition = report.bundle.clone();
+    if let Some(object) = composition.as_object_mut() {
+        object.remove("deployment_lines");
+    }
+    let resolved = serde_json::from_value::<cellscript::protocol_bundle::ResolvedProtocolBundle>(composition)
+        .context("resolved ProtocolBundle is not one the compiler defines")?;
+    let conflicts = cellscript::protocol_bundle::protocol_bundle_conflicts(&resolved)
+        .map_err(|error| anyhow::anyhow!("ProtocolBundle composition conflicts could not be re-checked: {error}"))?;
+    if let Some(conflict) = conflicts.first() {
+        bail!("ProtocolBundle report omits composition conflict {} ({}): {}", conflict.code, conflict.class, conflict.detail);
+    }
     let frozen_witness_indexes = witness::frozen_slots(&bundle)?;
     let (tx, capacities) = materialize_transaction(&bundle.transaction)?;
     let exact_role_selections = selection::verify(&bundle, &report.evidence, &tx)?;
@@ -2179,6 +2211,31 @@ fn resolve_deployment_line_admission_expectations(
         {
             bail!("deployment-line artifact '{}' fixed handle header disagrees with its active admission receipt", line.artifact);
         }
+        let exact_bytes = &handle[DEPLOYMENT_LINE_HANDLE_EXACT_HANDLE_OFFSET..];
+        if handle[DEPLOYMENT_LINE_HANDLE_CLASS_OFFSET] != exact_bytes[EXACT_HANDLE_CLASS_OFFSET]
+            || handle[DEPLOYMENT_LINE_HANDLE_ROLE_OFFSET] != exact_bytes[EXACT_HANDLE_ROLE_OFFSET]
+            || handle[DEPLOYMENT_LINE_HANDLE_RESERVED_OFFSET
+                ..DEPLOYMENT_LINE_HANDLE_RESERVED_OFFSET + DEPLOYMENT_LINE_HANDLE_RESERVED_BYTES]
+                .iter()
+                .any(|byte| *byte != 0)
+            || handle[DEPLOYMENT_LINE_HANDLE_SEQUENCE_OFFSET..DEPLOYMENT_LINE_HANDLE_SEQUENCE_OFFSET + 8]
+                != line.receipt.sequence.to_le_bytes()
+        {
+            bail!(
+                "deployment-line artifact '{}' line class, role, reserved bytes or sequence disagree with its receipt and exact version",
+                line.artifact
+            );
+        }
+        // The embedded exact version is rebuilt from the receipt the line
+        // carries: its class, role and reserved bytes, and the Script,
+        // interface, artifact, target-profile and runtime-ABI hashes it names.
+        let expected_exact = cellscript::script_handle::exact_script_handle_value_from_receipt(&line.receipt.current_exact_receipt)
+            .map_err(|error| {
+                anyhow::anyhow!("deployment-line artifact '{}' carries no exact version the compiler defines: {error}", line.artifact)
+            })?;
+        if expected_exact.encoded.trim_start_matches("0x") != hex::encode(exact_bytes) {
+            bail!("deployment-line artifact '{}' line embeds another exact version than its receipt states", line.artifact);
+        }
         let admission_data =
             parse_hex(&format!("deployment-line artifact '{}'.admission_cell_data", line.artifact), &line.admission_cell_data)?;
         let mut expected_admission_data = Vec::with_capacity(DEPLOYMENT_LINE_COMMITMENT_MAGIC.len() + 32);
@@ -2195,6 +2252,23 @@ fn resolve_deployment_line_admission_expectations(
             .ok_or_else(|| anyhow::anyhow!("deployment-line admission references unknown artifact '{}'", line.artifact))?;
         if artifact.deployment.script != line.receipt.stable_script {
             bail!("deployment-line artifact '{}' stable Script differs from the admitted deployment", line.artifact);
+        }
+        // The exact version the line admits is this bundle's artifact: an
+        // active admission Cell of another revision selects none of this ELF.
+        let exact = &line.receipt.current_exact_receipt;
+        if exact.artifact_hash.trim_start_matches("0x") != artifact.artifact_hash.trim_start_matches("0x") {
+            bail!("deployment-line artifact '{}' admits the exact version of another artifact", line.artifact);
+        }
+        // The exact version's deployment, read as this report spells one.
+        let exact_script: ScriptWire = serde_json::from_value(serde_json::to_value(&exact.deployment.script)?).map_err(|error| {
+            anyhow::anyhow!("deployment-line artifact '{}' exact version has no Script identity: {error}", line.artifact)
+        })?;
+        let exact_code_out_point: OutPointWire =
+            serde_json::from_value(serde_json::to_value(&exact.deployment.code_cell_dep.out_point)?).map_err(|error| {
+                anyhow::anyhow!("deployment-line artifact '{}' exact version has no code Cell out point: {error}", line.artifact)
+            })?;
+        if exact_script != artifact.deployment.script || exact_code_out_point != artifact.deployment.code_cell_dep.out_point {
+            bail!("deployment-line artifact '{}' exact version names another deployment", line.artifact);
         }
         let code_expectation = code_expectations
             .iter()
@@ -2404,13 +2478,14 @@ fn parse_witness(index: usize, witness: &WitnessArgsWire) -> Result<WitnessArgs>
     ] {
         let materialized = match (commitment, bytes) {
             (Some(_), None) => bail!("witnesses[{index}].{field} is committed but has no materialized bytes"),
-            (_, Some(bytes)) => {
+            // Bytes are packed as they are: nothing here states what bytes
+            // without a commitment are, so none are packed.
+            (None, Some(_)) => bail!("witnesses[{index}].{field}_bytes has no {field} commitment"),
+            (Some(commitment), Some(bytes)) => {
                 let raw = parse_hex(&format!("witnesses[{index}].{field}_bytes"), bytes)?;
-                if let Some(commitment) = commitment {
-                    require_hash32(&format!("witnesses[{index}].{field}"), commitment)?;
-                    if hash_hex(&raw) != commitment {
-                        bail!("witnesses[{index}].{field}_bytes does not match its commitment");
-                    }
+                require_hash32(&format!("witnesses[{index}].{field}"), commitment)?;
+                if hash_hex(&raw) != commitment {
+                    bail!("witnesses[{index}].{field}_bytes does not match its commitment");
                 }
                 Some(Bytes::from(raw))
             }
@@ -2556,6 +2631,7 @@ mod tests {
                     "interface_hash": "6".repeat(64),
                     "target_profile": "ckb",
                     "target_profile_hash": "7".repeat(64),
+                    "runtime_abi_hash": "9".repeat(64),
                     "verified_bundle_id": "8".repeat(64),
                 },
                 {
@@ -2581,6 +2657,7 @@ mod tests {
                     "interface_hash": "e".repeat(64),
                     "target_profile": "ckb",
                     "target_profile_hash": "7".repeat(64),
+                    "runtime_abi_hash": "9".repeat(64),
                     "builder_manifest_hash": "f".repeat(64),
                     "verified_bundle_id": "0".repeat(64),
                 },
@@ -2654,6 +2731,21 @@ mod tests {
                 "note": "offline",
             },
         })
+    }
+
+    /// The digest the compiler gives a target profile, as a checked artifact
+    /// identity carries it.
+    fn target_profile_hash(profile: &str) -> String {
+        let compiled = cellscript::compile(
+            "module profile; pub action run() -> u64 { return 0; }",
+            cellscript::CompileOptions {
+                target: Some("riscv64-elf".to_string()),
+                target_profile: Some(profile.to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        canonical_hash("cellscript-target-profile", &compiled.metadata.target_profile).unwrap()
     }
 
     fn rebind_bundle_hash(report: &mut Value) {
@@ -2800,6 +2892,75 @@ mod tests {
     }
 
     #[test]
+    fn a_report_cannot_state_ok_above_a_bundle_that_conflicts() {
+        // Each digest below is recomputed, so the digest alone admits them.
+        for (pointer, value, code) in [
+            // Two artifacts own one exclusive input role.
+            ("/bundle/roles/0/ownership", serde_json::json!("exclusive"), "PB200"),
+            // A role constraint this adapter does not read itself.
+            ("/bundle/roles/0/expected_lock", script("9"), "PB204"),
+            // A deployment on another network than the bundle declares.
+            ("/bundle/artifacts/1/deployment/network/chain_id", serde_json::json!("ckb-mainnet"), "PB208"),
+            // A role outside the transaction skeleton.
+            ("/bundle/roles/1/index", serde_json::json!(3), "PB211"),
+        ] {
+            let mut forged = report();
+            let (parent, field) = pointer.rsplit_once('/').unwrap();
+            forged.pointer_mut(parent).unwrap()[field] = value;
+            rebind_bundle_hash(&mut forged);
+            let error = materialize_protocol_bundle_report(&serde_json::to_vec(&forged).unwrap()).unwrap_err().to_string();
+            assert!(error.contains(&format!("omits composition conflict {code}")), "{pointer}: {error}");
+        }
+
+        // A field the compiler does not define is refused, not dropped.
+        let mut unknown = report();
+        unknown["bundle"]["roles"][0]["recipient"] = script("9");
+        rebind_bundle_hash(&mut unknown);
+        let error = materialize_protocol_bundle_report(&serde_json::to_vec(&unknown).unwrap()).unwrap_err();
+        assert!(format!("{error:#}").contains("unknown field `recipient`"), "{error:#}");
+    }
+
+    /// The fixture as the compiler's source admission reports it: no
+    /// independent evidence, every artifact bound to a frozen source context.
+    fn compiled_report() -> Value {
+        let mut compiled = report();
+        compiled["schema"] = Value::String(PROTOCOL_COMPILED_BUNDLE_REPORT_SCHEMA.into());
+        compiled["bundle"]["schema"] = Value::String(PROTOCOL_COMPILED_BUNDLE_SCHEMA.into());
+        compiled["evidence"]["structural_verification"] = Value::String("not-provided".into());
+        compiled["evidence"]["artifact_admission"] = serde_json::json!({});
+        let contexts = serde_json::json!({ "auth": "a".repeat(64), "token": "b".repeat(64) });
+        compiled["evidence"]["compiled_source_admission"] = contexts.clone();
+        for (index, context) in ["a", "b"].iter().enumerate() {
+            let artifact = &mut compiled["bundle"]["artifacts"][index];
+            for key in ["verified_bundle_id", "lowering_record_hash", "source_map_hash"] {
+                artifact.as_object_mut().unwrap().remove(key);
+            }
+            artifact["compiled_source_context"] = Value::String(context.repeat(64));
+        }
+        compiled["bundle_hash"] = Value::String(canonical_hash(PROTOCOL_COMPILED_BUNDLE_SCHEMA, &compiled["bundle"]).unwrap());
+        compiled
+    }
+
+    #[test]
+    fn a_compiled_report_cannot_state_ok_above_a_bundle_that_conflicts() {
+        let valid = compiled_report();
+        let trusted = valid["bundle_hash"].as_str().unwrap().to_string();
+        materialize_compiled_protocol_bundle_report(&serde_json::to_vec(&valid).unwrap(), &trusted).unwrap();
+
+        let mut forged = valid.clone();
+        forged["bundle"]["roles"][0]["ownership"] = serde_json::json!("exclusive");
+        forged["bundle_hash"] = Value::String(canonical_hash(PROTOCOL_COMPILED_BUNDLE_SCHEMA, &forged["bundle"]).unwrap());
+        // Even a caller that trusts this bundle's own digest is refused.
+        let error = materialize_compiled_protocol_bundle_report(
+            &serde_json::to_vec(&forged).unwrap(),
+            forged["bundle_hash"].as_str().unwrap(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("omits composition conflict PB200"), "{error}");
+    }
+
+    #[test]
     fn rejects_report_and_witness_mutations_at_separate_boundaries() {
         let mut report = report();
         report["bundle"]["transaction"]["outputs"][0]["data"] = Value::String("0x03".to_string());
@@ -2811,6 +2972,14 @@ mod tests {
         rebind_bundle_hash(&mut report);
         let error = materialize_protocol_bundle_report(&serde_json::to_vec(&report).unwrap()).unwrap_err().to_string();
         assert!(error.contains("does not match its commitment"), "{error}");
+
+        // [MED-16] The commitment removed, the same bytes have nothing that
+        // states what they are: they are not packed.
+        let mut uncommitted = report.clone();
+        uncommitted["bundle"]["transaction"]["witnesses"][0].as_object_mut().unwrap().remove("lock");
+        rebind_bundle_hash(&mut uncommitted);
+        let error = materialize_protocol_bundle_report(&serde_json::to_vec(&uncommitted).unwrap()).unwrap_err().to_string();
+        assert!(error.contains("lock_bytes has no lock commitment"), "{error}");
     }
 
     #[test]
@@ -3073,6 +3242,61 @@ mod tests {
         assert!(error.contains("admitted ELF is absent"), "{error}");
     }
 
+    /// The compiler's exact version of `deployment`: its receipt and the 202
+    /// bytes a deployment line ends with.
+    fn exact_version(deployment: &Value) -> (cellscript::script_handle::ExactScriptHandleReceipt, Vec<u8>) {
+        use cellscript::protocol_bundle::{ProtocolDeploymentIdentity, ProtocolEntryIdentity, ProtocolEntryKind, ProtocolScriptRole};
+        use cellscript::script_handle::{build_exact_script_handle, ExactScriptHandleReceiptInput};
+        let deployment: ProtocolDeploymentIdentity = serde_json::from_value(deployment.clone()).unwrap();
+        let (receipt, value) = build_exact_script_handle(ExactScriptHandleReceiptInput {
+            package_coordinate: "adapter-test",
+            lock_node_id: "test.lock",
+            entry: &ProtocolEntryIdentity { kind: ProtocolEntryKind::Action, name: "run".to_string() },
+            script_role: ProtocolScriptRole::Type,
+            interface_hash: &"1".repeat(64),
+            typed_semantics_hash: &"2".repeat(64),
+            artifact_hash: &deployment.artifact_hash,
+            target_profile_hash: &"4".repeat(64),
+            runtime_abi_hash: &"5".repeat(64),
+            verified_bundle_id: &"6".repeat(64),
+            deployment: &deployment,
+        })
+        .unwrap();
+        (receipt, hex::decode(value.encoded.trim_start_matches("0x")).unwrap())
+    }
+
+    /// An active line for `exact_bytes`: header, zero reserved bytes and
+    /// sequence, the admission Type Script hash, then the exact version.
+    fn line_handle(admission_type_hash: &[u8], exact_bytes: &[u8]) -> Vec<u8> {
+        let mut handle = vec![0u8; DEPLOYMENT_LINE_HANDLE_BYTES];
+        handle[..DEPLOYMENT_LINE_HANDLE_MAGIC.len()].copy_from_slice(DEPLOYMENT_LINE_HANDLE_MAGIC);
+        handle[DEPLOYMENT_LINE_HANDLE_CLASS_OFFSET] = exact_bytes[EXACT_HANDLE_CLASS_OFFSET];
+        handle[DEPLOYMENT_LINE_HANDLE_ROLE_OFFSET] = exact_bytes[EXACT_HANDLE_ROLE_OFFSET];
+        handle[DEPLOYMENT_LINE_HANDLE_STATUS_OFFSET] = DEPLOYMENT_LINE_HANDLE_STATUS_ACTIVE;
+        handle[DEPLOYMENT_LINE_HANDLE_ADMISSION_TYPE_HASH_OFFSET..DEPLOYMENT_LINE_HANDLE_ADMISSION_TYPE_HASH_OFFSET + 32]
+            .copy_from_slice(admission_type_hash);
+        handle[DEPLOYMENT_LINE_HANDLE_EXACT_HANDLE_OFFSET..].copy_from_slice(exact_bytes);
+        handle
+    }
+
+    fn decode_handle(encoded: &Value) -> Vec<u8> {
+        hex::decode(encoded.as_str().unwrap().trim_start_matches("0x")).unwrap()
+    }
+
+    fn line_admission_data(handle: &[u8]) -> Vec<u8> {
+        let mut admission_data = Vec::from(DEPLOYMENT_LINE_COMMITMENT_MAGIC);
+        admission_data.extend_from_slice(&blake2b_256(handle));
+        admission_data
+    }
+
+    /// State `handle` in a line and commit exactly it from the admission Cell.
+    fn commit_line_handle(line: &mut Value, handle: &[u8]) {
+        let admission_data = line_admission_data(handle);
+        line["handle"]["encoded"] = Value::String(format!("0x{}", hex::encode(handle)));
+        line["admission_cell_data"] = Value::String(format!("0x{}", hex::encode(&admission_data)));
+        line["admission_cell"]["data_hash"] = Value::String(hex::encode(blake2b_256(&admission_data)));
+    }
+
     #[test]
     fn live_dependency_resolution_binds_type_id_admission_and_code_cells_before_signing() {
         let auth_code = Bytes::from_static(b"auth-elf");
@@ -3096,6 +3320,10 @@ mod tests {
         report["bundle"]["artifacts"][1]["deployment"]["script"]["code_hash"] = Value::String(code_type_hash.clone());
         report["bundle"]["artifacts"][1]["deployment"]["script"]["hash_type"] = Value::String("type".to_string());
         report["bundle"]["artifacts"][1]["target_profile"] = Value::String("ckb-type-hash".to_string());
+        for index in 0..2 {
+            let profile = report["bundle"]["artifacts"][index]["target_profile"].as_str().unwrap().to_string();
+            report["bundle"]["artifacts"][index]["target_profile_hash"] = Value::String(target_profile_hash(&profile));
+        }
         for location in ["inputs", "outputs"] {
             report["bundle"]["transaction"][location][0]["type"]["code_hash"] = Value::String(code_type_hash.clone());
             report["bundle"]["transaction"][location][0]["type"]["hash_type"] = Value::String("type".to_string());
@@ -3106,13 +3334,9 @@ mod tests {
             "dep_type": "code",
         });
         report["bundle"]["transaction"]["cell_deps"].as_array_mut().unwrap().push(admission_dep.clone());
-        let mut handle = vec![0u8; DEPLOYMENT_LINE_HANDLE_BYTES];
-        handle[..DEPLOYMENT_LINE_HANDLE_MAGIC.len()].copy_from_slice(DEPLOYMENT_LINE_HANDLE_MAGIC);
-        handle[DEPLOYMENT_LINE_HANDLE_STATUS_OFFSET] = DEPLOYMENT_LINE_HANDLE_STATUS_ACTIVE;
-        handle[DEPLOYMENT_LINE_HANDLE_ADMISSION_TYPE_HASH_OFFSET..DEPLOYMENT_LINE_HANDLE_ADMISSION_TYPE_HASH_OFFSET + 32]
-            .copy_from_slice(admission_type_script.calc_script_hash().as_slice());
-        let mut admission_data = Vec::from(DEPLOYMENT_LINE_COMMITMENT_MAGIC);
-        admission_data.extend_from_slice(&blake2b_256(&handle));
+        let (exact_receipt, exact_bytes) = exact_version(&report["bundle"]["artifacts"][1]["deployment"]);
+        let handle = line_handle(admission_type_script.calc_script_hash().as_slice(), &exact_bytes);
+        let admission_data = line_admission_data(&handle);
         let code_lock = script("a");
         let admission_lock = script("b");
         let token_dep = report["bundle"]["artifacts"][1]["deployment"]["code_cell_dep"].clone();
@@ -3124,8 +3348,10 @@ mod tests {
                 "schema": DEPLOYMENT_LINE_RECEIPT_SCHEMA,
                 "version": DEPLOYMENT_LINE_RECEIPT_VERSION,
                 "status": "active",
+                "sequence": 0,
                 "admission_cell_type_hash": admission_type_hash,
                 "stable_script": report["bundle"]["artifacts"][1]["deployment"]["script"].clone(),
+                "current_exact_receipt": serde_json::to_value(&exact_receipt).unwrap(),
             },
             "handle": {
                 "schema": DEPLOYMENT_LINE_VALUE_SCHEMA,
@@ -3154,6 +3380,47 @@ mod tests {
 
         let (transaction, materialization) = materialize_protocol_bundle_report(&serde_json::to_vec(&report).unwrap()).unwrap();
         assert_eq!(materialization.deployment_line_cell_expectations.len(), 2);
+
+        // [MED-15] The line ends with the exact version it admits. One edited
+        // byte there, with the admission commitment recomputed over it, is
+        // another exact version than the receipt states or another class or
+        // role than the line's own header says.
+        let embedded = DEPLOYMENT_LINE_HANDLE_EXACT_HANDLE_OFFSET;
+        for (offset, expected) in [
+            (embedded + 42, "embeds another exact version"),
+            (embedded + 74, "embeds another exact version"),
+            (embedded + 106, "embeds another exact version"),
+            (embedded + EXACT_HANDLE_CLASS_OFFSET, "class, role, reserved bytes or sequence"),
+            (DEPLOYMENT_LINE_HANDLE_CLASS_OFFSET, "class, role, reserved bytes or sequence"),
+            (DEPLOYMENT_LINE_HANDLE_ROLE_OFFSET, "class, role, reserved bytes or sequence"),
+            (DEPLOYMENT_LINE_HANDLE_RESERVED_OFFSET, "class, role, reserved bytes or sequence"),
+            (DEPLOYMENT_LINE_HANDLE_SEQUENCE_OFFSET, "class, role, reserved bytes or sequence"),
+        ] {
+            let mut edited = report.clone();
+            let line = &mut edited["bundle"]["deployment_lines"][0];
+            let mut handle = decode_handle(&line["handle"]["encoded"]);
+            handle[offset] ^= 1;
+            commit_line_handle(line, &handle);
+            rebind_bundle_hash(&mut edited);
+            let error = materialize_protocol_bundle_report(&serde_json::to_vec(&edited).unwrap()).unwrap_err().to_string();
+            assert!(error.contains(expected), "{offset}: {error:#}");
+        }
+
+        // A well-formed exact version of another artifact, receipt, handle
+        // and commitment all consistent, selects none of this bundle's ELF.
+        let mut other_artifact = report.clone();
+        {
+            let mut other_deployment = report["bundle"]["artifacts"][1]["deployment"].clone();
+            other_deployment["artifact_hash"] = Value::String("f".repeat(64));
+            let (other_receipt, other_exact) = exact_version(&other_deployment);
+            let line = &mut other_artifact["bundle"]["deployment_lines"][0];
+            line["receipt"]["current_exact_receipt"] = serde_json::to_value(&other_receipt).unwrap();
+            let handle = line_handle(admission_type_script.calc_script_hash().as_slice(), &other_exact);
+            commit_line_handle(line, &handle);
+        }
+        rebind_bundle_hash(&mut other_artifact);
+        let error = materialize_protocol_bundle_report(&serde_json::to_vec(&other_artifact).unwrap()).unwrap_err().to_string();
+        assert!(error.contains("admits the exact version of another artifact"), "{error:#}");
         for version in [1, 2, 4] {
             let mut unsupported = report.clone();
             unsupported["bundle"]["deployment_lines"][0]["receipt"]["version"] = serde_json::json!(version);

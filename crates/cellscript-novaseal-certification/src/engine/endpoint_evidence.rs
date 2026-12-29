@@ -96,7 +96,11 @@ pub(super) fn live_planned_profile_summary(
     }))
 }
 
-pub(super) fn fiber_node_execution_summary(repo_root: &Path, report: Option<&Value>) -> Value {
+/// What the Fiber node experiments report is worth, checked against the files
+/// and the checkout it names. A workflow that claims a passed execution counts
+/// only with a receipt the operator signed for it; `receipt_trust_root` is the
+/// operator's key, and `None` verifies nothing.
+pub(super) fn fiber_node_execution_summary(repo_root: &Path, receipt_trust_root: Option<&[u8]>, report: Option<&Value>) -> Value {
     let Some(report) = report else {
         return json!({
             "present": false,
@@ -175,10 +179,16 @@ pub(super) fn fiber_node_execution_summary(repo_root: &Path, report: Option<&Val
             json_pointer_str(workflow, "/execution/bruno_cwd"),
             workflow.pointer("/execution/bruno_compatibility_patches"),
         );
+        // A claimed pass is the operator's word or it is nothing: the receipt
+        // is verified here, never read from the report as a result.
+        let execution_receipt_signature_valid = json_pointer_str(workflow, "/execution/status") != Some("passed")
+            || receipt_trust_root
+                .is_some_and(|root| super::fiber_receipts::receipt_signature_valid(root, suite, &workflow["execution"]));
         let checks = json!({
             "present": json_pointer_bool(workflow, "/present"),
             "status_passed": json_pointer_str(workflow, "/status") == Some("passed"),
             "execution_passed": json_pointer_str(workflow, "/execution/status") == Some("passed"),
+            "execution_receipt_signature_valid": execution_receipt_signature_valid,
             "execution_started_node": execution_started_node,
             "execution_command_exact": execution_command_exact,
             "execution_returncode_zero": execution_returncode_zero,
@@ -210,7 +220,10 @@ pub(super) fn fiber_node_execution_summary(repo_root: &Path, report: Option<&Val
         && json_pointer_str(report, "/fiber_repo/branch").is_some_and(|branch| !branch.is_empty())
         && json_pointer_str(report, "/fiber_repo/commit").is_some_and(is_git_commit_hash)
         && !json_pointer_bool(report, "/fiber_repo/dirty");
-    let clean_expected_repo = fiber_repo_exists && recorded_fiber_repo_provenance_verified;
+    // The report describes the checkout it ran on. That checkout is still the
+    // one on disk, or the report describes a run nothing here can reproduce.
+    let clean_expected_repo =
+        fiber_repo_exists && recorded_fiber_repo_provenance_verified && fiber_repo_current_checkout_matches_report;
     let required_count = json_pointer_i64(report, "/workflow_coverage/required_count");
     let present_count = json_pointer_i64(report, "/workflow_coverage/present_count");
     let executed_count = json_pointer_i64(report, "/workflow_coverage/executed_count");
@@ -245,6 +258,7 @@ pub(super) fn fiber_node_execution_summary(repo_root: &Path, report: Option<&Val
         "fiber_repo_exists": fiber_repo_exists,
         "fiber_repo_git_provenance_verified": recorded_fiber_repo_provenance_verified,
         "fiber_repo_current_checkout_matches_report": fiber_repo_current_checkout_matches_report,
+        "receipt_trust_root_configured": receipt_trust_root.is_some(),
         "runnable_devnet_contract_present": runnable_devnet_contract_present,
         "coverage_counts_exact": count_contract_exact,
         "reported_partial_execution_semantics": reported_partial_execution_semantics,
@@ -279,7 +293,7 @@ pub(super) fn fiber_node_execution_summary(repo_root: &Path, report: Option<&Val
         "discovery_ready": discovery_ready,
         "partial_execution_passed": partial_execution_passed_reported && partial_execution_contract_exact && !all_executed_passed,
         "all_required_workflows_executed_passed": all_executed_passed,
-        "execution_boundary": "discovery_ready is not live Fiber devnet evidence; all_required_workflows_executed_passed requires exact suite/profile coverage, clean Nervos Fiber provenance, runnable devnet tooling, and per-workflow started-node execution with the exact Bruno command, returncode 0, positive duration, and persisted logs",
+        "execution_boundary": "discovery_ready is not live Fiber devnet evidence; all_required_workflows_executed_passed requires exact suite/profile coverage, clean Nervos Fiber provenance of the checkout still on disk, runnable devnet tooling, and per-workflow started-node execution with the exact Bruno command, returncode 0, positive duration, and persisted logs",
         "required_report": FIBER_NODE_EXPERIMENTS,
     })
 }
@@ -300,7 +314,10 @@ pub(super) fn external_endpoint_coverage_summary(
     let public_btc_spv_external_required = public_btc_spv_status == "external_required";
     let public_btc_spv_mainnet = json_pointer_str(btc_spv_evidence, "/verification_scope/network_class") == Some("mainnet");
     let fiber_ckb_lifecycle_passed = json_pointer_bool(live_fiber_candidate, "/required_live_checks_passed");
-    let fiber_git_provenance_verified = json_pointer_bool(fiber_node_experiments, "/checks/fiber_repo_git_provenance_verified");
+    // Provenance is the checkout on disk agreeing with the report, not only
+    // the report describing a clean repository.
+    let fiber_git_provenance_verified = json_pointer_bool(fiber_node_experiments, "/checks/fiber_repo_git_provenance_verified")
+        && json_pointer_bool(fiber_node_experiments, "/checks/fiber_repo_current_checkout_matches_report");
     let fiber_node_workflows_passed =
         json_pointer_bool(fiber_node_experiments, "/all_required_workflows_executed_passed") && fiber_git_provenance_verified;
 

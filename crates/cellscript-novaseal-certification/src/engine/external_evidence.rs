@@ -288,10 +288,14 @@ pub(super) fn validate_btc_spv_evidence(repo_root: &Path, rel_path: &str, extern
     }))
 }
 
+/// `verifier_data_hash` is the on-chain identity of the verifier ELF the
+/// local review verified: the data hash the pinned manifests record beside
+/// its artifact hash. The attestation is about that ELF or about another one.
 pub(super) fn validate_public_attestation(
     repo_root: &Path,
     rel_path: &str,
     artifact_hash: Option<&str>,
+    verifier_data_hash: Option<&str>,
     tcb_repo_commit: Option<&str>,
     external_evidence_handoff: &Value,
 ) -> Result<Value> {
@@ -356,6 +360,10 @@ pub(super) fn validate_public_attestation(
         "hash_type_matches_handoff": json_pointer_str(&verifier, "/hash_type")
             == json_pointer_str(handoff_expected_values, "/runtime_verifier.hash_type"),
         "data_hash_valid": normalize_hex(json_pointer_str(&verifier, "/data_hash")).as_deref().is_some_and(is_hex32),
+        // A well-formed data hash is still the hash of some other Cell unless
+        // it is the one recorded for the verified verifier ELF.
+        "data_hash_bound_to_verified_verifier": verifier_data_hash.is_some()
+            && normalize_hex(json_pointer_str(&verifier, "/data_hash")).as_deref() == verifier_data_hash,
         "verifier_id": json_pointer_str(&verifier, "/verifier_id") == Some("btc.bip340.v0"),
         "verifier_id_matches_handoff": json_pointer_str(&verifier, "/verifier_id")
             == json_pointer_str(handoff_expected_values, "/runtime_verifier.verifier_id"),

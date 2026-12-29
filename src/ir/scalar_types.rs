@@ -54,9 +54,8 @@ impl IrGenerator<'_> {
             IrType::U64 => u64::try_from(value).ok().map(IrConst::U64),
             IrType::U128 => Some(IrConst::U128(value)),
             IrType::Named(name) if name == "usize" => u64::try_from(value).ok().map(IrConst::U64),
-            IrType::Named(name) if name == "isize" => {
-                i64::try_from(value).ok().and_then(|_| u64::try_from(value).ok()).map(IrConst::U64)
-            }
+            // `isize` is reserved: it has no signed lowering and must never be
+            // lowered as an unsigned value.
             _ => None,
         }
     }

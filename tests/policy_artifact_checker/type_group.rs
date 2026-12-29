@@ -642,7 +642,7 @@ fn direct_type_group_rejects_actual_receipt_bundle_byte_substitution() {
 fn certified_frame_copies_pin_the_bounded_copy_helper_store_sequence() {
     const NESTED_SOURCE: &str = r#"
 module nested_codec_copy_lifetime;
-pub resource Token has store, consume { amount: u64 }
+pub resource Token has store, consume, burn { amount: u64 }
 pub struct Inner { first: u32, second: u32 }
 pub struct Outer { meta: Inner, count: u64 }
 pub action burn(input token: Token, witness value: u64) {
@@ -650,7 +650,7 @@ pub action burn(input token: Token, witness value: u64) {
     require token.amount > 0;
     require outer.count > 0;
     require value > 0;
-    consume token;
+    destroy_singleton_type(token);
 }
 "#;
     // Keep a real frame copy in this fixture so its certified writes can be checked.
@@ -679,7 +679,7 @@ pub action burn(input token: Token, witness value: u64) {
 fn nested_public_layouts_admit_end_to_end_with_certified_frame_copies() {
     const NESTED_SOURCE: &str = r#"
 module nested_codec;
-pub resource Token has store, consume { amount: u64, }
+pub resource Token has store, consume, burn { amount: u64, }
 pub struct Inner { first: u32, second: u32, }
 pub struct Outer { meta: Inner, count: u64, }
 pub action burn(input token: Token, witness value: u64) {
@@ -688,7 +688,7 @@ pub action burn(input token: Token, witness value: u64) {
     require token.amount > 0;
     require outer.count > 0;
     require value > 0;
-    consume token;
+    destroy_singleton_type(token);
 }
 "#;
     let standard = cellscript::CompilerDiagnostics::default();

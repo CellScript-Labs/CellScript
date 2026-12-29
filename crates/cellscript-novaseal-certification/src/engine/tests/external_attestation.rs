@@ -6,6 +6,8 @@ fn external_attestations_require_exact_report_fields() {
     let artifact_hash = format!("0x{}", "aa".repeat(32));
     let source_tree_hash = format!("0x{}", "bb".repeat(32));
     let tcb_repo_commit = "0123456789abcdef0123456789abcdef01234567";
+    // The data hash the pinned manifests record for the verified verifier ELF.
+    let data_hash = format!("0x{}", "22".repeat(32));
     let handoff = json!({
         "schema": "novaseal-external-evidence-handoff-bundle-v0.1",
         "status": "passed",
@@ -60,18 +62,42 @@ fn external_attestations_require_exact_report_fields() {
             "ipc_abi": "cellscript-btc-bip340-ipc-v0",
             "artifact_hash": artifact_hash,
             "out_point": format!("0x{}:0", "11".repeat(32)),
-            "data_hash": format!("0x{}", "22".repeat(32)),
+            "data_hash": data_hash,
             "dep_type": "code",
             "hash_type": "data1",
         },
     });
     std::fs::write(proofs.join("public_shared_cell_dep_attestation.json"), serde_json::to_vec_pretty(&public_attestation).unwrap())
         .unwrap();
-    let public_passed =
-        validate_public_attestation(temp.path(), PUBLIC_CELLDEP_ATTESTATION, Some(&artifact_hash), Some(tcb_repo_commit), &handoff)
-            .unwrap();
+    let public_passed = validate_public_attestation(
+        temp.path(),
+        PUBLIC_CELLDEP_ATTESTATION,
+        Some(&artifact_hash),
+        Some(&data_hash),
+        Some(tcb_repo_commit),
+        &handoff,
+    )
+    .unwrap();
     assert_eq!(json_pointer_str(&public_passed, "/status"), Some("passed"));
     assert!(json_pointer_bool(&public_passed, "/checks/top_level_fields_exact"));
+    assert!(json_pointer_bool(&public_passed, "/checks/data_hash_bound_to_verified_verifier"));
+
+    // [MED-20] A well-formed data hash of another Cell, or no locally bound
+    // verifier to compare with, is not an attestation of the verified ELF.
+    for (bound, label) in [(Some(format!("0x{}", "33".repeat(32))), "another Cell"), (None, "no bound verifier")] {
+        let other = validate_public_attestation(
+            temp.path(),
+            PUBLIC_CELLDEP_ATTESTATION,
+            Some(&artifact_hash),
+            bound.as_deref(),
+            Some(tcb_repo_commit),
+            &handoff,
+        )
+        .unwrap();
+        assert_eq!(json_pointer_str(&other, "/status"), Some("failed"), "{label}");
+        assert!(json_pointer_bool(&other, "/checks/data_hash_valid"), "{label}");
+        assert!(!json_pointer_bool(&other, "/checks/data_hash_bound_to_verified_verifier"), "{label}");
+    }
     assert!(json_pointer_bool(&public_passed, "/checks/release_fields_exact"));
     assert!(json_pointer_bool(&public_passed, "/checks/release_version_matches_expected"));
     assert!(json_pointer_bool(&public_passed, "/checks/release_manifest_commit_present"));
@@ -111,6 +137,7 @@ fn external_attestations_require_exact_report_fields() {
         temp.path(),
         PUBLIC_CELLDEP_ATTESTATION,
         Some(&artifact_hash),
+        Some(&data_hash),
         Some(tcb_repo_commit),
         &stale_public_handoff,
     )
@@ -126,9 +153,15 @@ fn external_attestations_require_exact_report_fields() {
         serde_json::to_vec_pretty(&public_placeholder_attested_at).unwrap(),
     )
     .unwrap();
-    let public_attested_at_failed =
-        validate_public_attestation(temp.path(), PUBLIC_CELLDEP_ATTESTATION, Some(&artifact_hash), Some(tcb_repo_commit), &handoff)
-            .unwrap();
+    let public_attested_at_failed = validate_public_attestation(
+        temp.path(),
+        PUBLIC_CELLDEP_ATTESTATION,
+        Some(&artifact_hash),
+        Some(&data_hash),
+        Some(tcb_repo_commit),
+        &handoff,
+    )
+    .unwrap();
     assert_eq!(json_pointer_str(&public_attested_at_failed, "/status"), Some("failed"));
     assert!(!json_pointer_bool(&public_attested_at_failed, "/checks/attested_at_utc_timestamp"));
 
@@ -139,9 +172,15 @@ fn external_attestations_require_exact_report_fields() {
         serde_json::to_vec_pretty(&public_future_attested_at).unwrap(),
     )
     .unwrap();
-    let public_future_attested_at_failed =
-        validate_public_attestation(temp.path(), PUBLIC_CELLDEP_ATTESTATION, Some(&artifact_hash), Some(tcb_repo_commit), &handoff)
-            .unwrap();
+    let public_future_attested_at_failed = validate_public_attestation(
+        temp.path(),
+        PUBLIC_CELLDEP_ATTESTATION,
+        Some(&artifact_hash),
+        Some(&data_hash),
+        Some(tcb_repo_commit),
+        &handoff,
+    )
+    .unwrap();
     assert_eq!(json_pointer_str(&public_future_attested_at_failed, "/status"), Some("failed"));
     assert!(!json_pointer_bool(&public_future_attested_at_failed, "/checks/attested_at_not_future"));
 
@@ -152,9 +191,15 @@ fn external_attestations_require_exact_report_fields() {
         serde_json::to_vec_pretty(&public_placeholder_network).unwrap(),
     )
     .unwrap();
-    let public_network_failed =
-        validate_public_attestation(temp.path(), PUBLIC_CELLDEP_ATTESTATION, Some(&artifact_hash), Some(tcb_repo_commit), &handoff)
-            .unwrap();
+    let public_network_failed = validate_public_attestation(
+        temp.path(),
+        PUBLIC_CELLDEP_ATTESTATION,
+        Some(&artifact_hash),
+        Some(&data_hash),
+        Some(tcb_repo_commit),
+        &handoff,
+    )
+    .unwrap();
     assert_eq!(json_pointer_str(&public_network_failed, "/status"), Some("failed"));
     assert!(!json_pointer_bool(&public_network_failed, "/checks/network_public"));
 
@@ -165,9 +210,15 @@ fn external_attestations_require_exact_report_fields() {
         serde_json::to_vec_pretty(&public_private_network).unwrap(),
     )
     .unwrap();
-    let public_private_network_failed =
-        validate_public_attestation(temp.path(), PUBLIC_CELLDEP_ATTESTATION, Some(&artifact_hash), Some(tcb_repo_commit), &handoff)
-            .unwrap();
+    let public_private_network_failed = validate_public_attestation(
+        temp.path(),
+        PUBLIC_CELLDEP_ATTESTATION,
+        Some(&artifact_hash),
+        Some(&data_hash),
+        Some(tcb_repo_commit),
+        &handoff,
+    )
+    .unwrap();
     assert_eq!(json_pointer_str(&public_private_network_failed, "/status"), Some("failed"));
     assert!(!json_pointer_bool(&public_private_network_failed, "/checks/network_public"));
 
@@ -178,9 +229,15 @@ fn external_attestations_require_exact_report_fields() {
         serde_json::to_vec_pretty(&public_invalid_out_point).unwrap(),
     )
     .unwrap();
-    let public_out_point_failed =
-        validate_public_attestation(temp.path(), PUBLIC_CELLDEP_ATTESTATION, Some(&artifact_hash), Some(tcb_repo_commit), &handoff)
-            .unwrap();
+    let public_out_point_failed = validate_public_attestation(
+        temp.path(),
+        PUBLIC_CELLDEP_ATTESTATION,
+        Some(&artifact_hash),
+        Some(&data_hash),
+        Some(tcb_repo_commit),
+        &handoff,
+    )
+    .unwrap();
     assert_eq!(json_pointer_str(&public_out_point_failed, "/status"), Some("failed"));
     assert!(!json_pointer_bool(&public_out_point_failed, "/checks/out_point_valid"));
 
@@ -191,9 +248,15 @@ fn external_attestations_require_exact_report_fields() {
         serde_json::to_vec_pretty(&public_invalid_dep_type).unwrap(),
     )
     .unwrap();
-    let public_dep_type_failed =
-        validate_public_attestation(temp.path(), PUBLIC_CELLDEP_ATTESTATION, Some(&artifact_hash), Some(tcb_repo_commit), &handoff)
-            .unwrap();
+    let public_dep_type_failed = validate_public_attestation(
+        temp.path(),
+        PUBLIC_CELLDEP_ATTESTATION,
+        Some(&artifact_hash),
+        Some(&data_hash),
+        Some(tcb_repo_commit),
+        &handoff,
+    )
+    .unwrap();
     assert_eq!(json_pointer_str(&public_dep_type_failed, "/status"), Some("failed"));
     assert!(!json_pointer_bool(&public_dep_type_failed, "/checks/dep_type"));
 
@@ -204,9 +267,15 @@ fn external_attestations_require_exact_report_fields() {
         serde_json::to_vec_pretty(&public_invalid_hash_type).unwrap(),
     )
     .unwrap();
-    let public_hash_type_failed =
-        validate_public_attestation(temp.path(), PUBLIC_CELLDEP_ATTESTATION, Some(&artifact_hash), Some(tcb_repo_commit), &handoff)
-            .unwrap();
+    let public_hash_type_failed = validate_public_attestation(
+        temp.path(),
+        PUBLIC_CELLDEP_ATTESTATION,
+        Some(&artifact_hash),
+        Some(&data_hash),
+        Some(tcb_repo_commit),
+        &handoff,
+    )
+    .unwrap();
     assert_eq!(json_pointer_str(&public_hash_type_failed, "/status"), Some("failed"));
     assert!(!json_pointer_bool(&public_hash_type_failed, "/checks/hash_type"));
 
@@ -217,9 +286,15 @@ fn external_attestations_require_exact_report_fields() {
         serde_json::to_vec_pretty(&public_stale_hash_type).unwrap(),
     )
     .unwrap();
-    let public_stale_hash_type_failed =
-        validate_public_attestation(temp.path(), PUBLIC_CELLDEP_ATTESTATION, Some(&artifact_hash), Some(tcb_repo_commit), &handoff)
-            .unwrap();
+    let public_stale_hash_type_failed = validate_public_attestation(
+        temp.path(),
+        PUBLIC_CELLDEP_ATTESTATION,
+        Some(&artifact_hash),
+        Some(&data_hash),
+        Some(tcb_repo_commit),
+        &handoff,
+    )
+    .unwrap();
     assert_eq!(json_pointer_str(&public_stale_hash_type_failed, "/status"), Some("failed"));
     assert!(json_pointer_bool(&public_stale_hash_type_failed, "/checks/hash_type"));
     assert!(!json_pointer_bool(&public_stale_hash_type_failed, "/checks/hash_type_matches_expected"));
@@ -231,9 +306,15 @@ fn external_attestations_require_exact_report_fields() {
         serde_json::to_vec_pretty(&public_invalid_data_hash).unwrap(),
     )
     .unwrap();
-    let public_data_hash_failed =
-        validate_public_attestation(temp.path(), PUBLIC_CELLDEP_ATTESTATION, Some(&artifact_hash), Some(tcb_repo_commit), &handoff)
-            .unwrap();
+    let public_data_hash_failed = validate_public_attestation(
+        temp.path(),
+        PUBLIC_CELLDEP_ATTESTATION,
+        Some(&artifact_hash),
+        Some(&data_hash),
+        Some(tcb_repo_commit),
+        &handoff,
+    )
+    .unwrap();
     assert_eq!(json_pointer_str(&public_data_hash_failed, "/status"), Some("failed"));
     assert!(!json_pointer_bool(&public_data_hash_failed, "/checks/data_hash_valid"));
 
@@ -244,9 +325,15 @@ fn external_attestations_require_exact_report_fields() {
         serde_json::to_vec_pretty(&public_invalid_artifact_hash).unwrap(),
     )
     .unwrap();
-    let public_artifact_hash_failed =
-        validate_public_attestation(temp.path(), PUBLIC_CELLDEP_ATTESTATION, Some(&artifact_hash), Some(tcb_repo_commit), &handoff)
-            .unwrap();
+    let public_artifact_hash_failed = validate_public_attestation(
+        temp.path(),
+        PUBLIC_CELLDEP_ATTESTATION,
+        Some(&artifact_hash),
+        Some(&data_hash),
+        Some(tcb_repo_commit),
+        &handoff,
+    )
+    .unwrap();
     assert_eq!(json_pointer_str(&public_artifact_hash_failed, "/status"), Some("failed"));
     assert!(!json_pointer_bool(&public_artifact_hash_failed, "/checks/artifact_hash_valid"));
 
@@ -257,9 +344,15 @@ fn external_attestations_require_exact_report_fields() {
         serde_json::to_vec_pretty(&public_zero_artifact_hash).unwrap(),
     )
     .unwrap();
-    let public_zero_artifact_hash_failed =
-        validate_public_attestation(temp.path(), PUBLIC_CELLDEP_ATTESTATION, Some(&artifact_hash), Some(tcb_repo_commit), &handoff)
-            .unwrap();
+    let public_zero_artifact_hash_failed = validate_public_attestation(
+        temp.path(),
+        PUBLIC_CELLDEP_ATTESTATION,
+        Some(&artifact_hash),
+        Some(&data_hash),
+        Some(tcb_repo_commit),
+        &handoff,
+    )
+    .unwrap();
     assert_eq!(json_pointer_str(&public_zero_artifact_hash_failed, "/status"), Some("failed"));
     assert!(!json_pointer_bool(&public_zero_artifact_hash_failed, "/checks/artifact_hash_non_placeholder"));
 
@@ -270,9 +363,15 @@ fn external_attestations_require_exact_report_fields() {
         serde_json::to_vec_pretty(&public_stale_manifest_commit).unwrap(),
     )
     .unwrap();
-    let public_manifest_commit_failed =
-        validate_public_attestation(temp.path(), PUBLIC_CELLDEP_ATTESTATION, Some(&artifact_hash), Some(tcb_repo_commit), &handoff)
-            .unwrap();
+    let public_manifest_commit_failed = validate_public_attestation(
+        temp.path(),
+        PUBLIC_CELLDEP_ATTESTATION,
+        Some(&artifact_hash),
+        Some(&data_hash),
+        Some(tcb_repo_commit),
+        &handoff,
+    )
+    .unwrap();
     assert_eq!(json_pointer_str(&public_manifest_commit_failed, "/status"), Some("failed"));
     assert!(!json_pointer_bool(&public_manifest_commit_failed, "/checks/release_manifest_commit_matches_tcb"));
 
@@ -283,9 +382,15 @@ fn external_attestations_require_exact_report_fields() {
         serde_json::to_vec_pretty(&public_stale_release_version).unwrap(),
     )
     .unwrap();
-    let public_release_version_failed =
-        validate_public_attestation(temp.path(), PUBLIC_CELLDEP_ATTESTATION, Some(&artifact_hash), Some(tcb_repo_commit), &handoff)
-            .unwrap();
+    let public_release_version_failed = validate_public_attestation(
+        temp.path(),
+        PUBLIC_CELLDEP_ATTESTATION,
+        Some(&artifact_hash),
+        Some(&data_hash),
+        Some(tcb_repo_commit),
+        &handoff,
+    )
+    .unwrap();
     assert_eq!(json_pointer_str(&public_release_version_failed, "/status"), Some("failed"));
     assert!(!json_pointer_bool(&public_release_version_failed, "/checks/release_version_matches_expected"));
 
@@ -296,9 +401,15 @@ fn external_attestations_require_exact_report_fields() {
         serde_json::to_vec_pretty(&public_placeholder_attestor).unwrap(),
     )
     .unwrap();
-    let public_attestor_failed =
-        validate_public_attestation(temp.path(), PUBLIC_CELLDEP_ATTESTATION, Some(&artifact_hash), Some(tcb_repo_commit), &handoff)
-            .unwrap();
+    let public_attestor_failed = validate_public_attestation(
+        temp.path(),
+        PUBLIC_CELLDEP_ATTESTATION,
+        Some(&artifact_hash),
+        Some(&data_hash),
+        Some(tcb_repo_commit),
+        &handoff,
+    )
+    .unwrap();
     assert_eq!(json_pointer_str(&public_attestor_failed, "/status"), Some("failed"));
     assert!(!json_pointer_bool(&public_attestor_failed, "/checks/attestor_identity"));
 
@@ -306,9 +417,15 @@ fn external_attestations_require_exact_report_fields() {
     public_local_attestor["attestor"] = json!("local-devnet-deployer");
     std::fs::write(proofs.join("public_shared_cell_dep_attestation.json"), serde_json::to_vec_pretty(&public_local_attestor).unwrap())
         .unwrap();
-    let public_local_attestor_failed =
-        validate_public_attestation(temp.path(), PUBLIC_CELLDEP_ATTESTATION, Some(&artifact_hash), Some(tcb_repo_commit), &handoff)
-            .unwrap();
+    let public_local_attestor_failed = validate_public_attestation(
+        temp.path(),
+        PUBLIC_CELLDEP_ATTESTATION,
+        Some(&artifact_hash),
+        Some(&data_hash),
+        Some(tcb_repo_commit),
+        &handoff,
+    )
+    .unwrap();
     assert_eq!(json_pointer_str(&public_local_attestor_failed, "/status"), Some("failed"));
     assert!(!json_pointer_bool(&public_local_attestor_failed, "/checks/attestor_identity"));
 
@@ -319,18 +436,30 @@ fn external_attestations_require_exact_report_fields() {
         serde_json::to_vec_pretty(&public_first_party_attestor).unwrap(),
     )
     .unwrap();
-    let public_first_party_attestor_failed =
-        validate_public_attestation(temp.path(), PUBLIC_CELLDEP_ATTESTATION, Some(&artifact_hash), Some(tcb_repo_commit), &handoff)
-            .unwrap();
+    let public_first_party_attestor_failed = validate_public_attestation(
+        temp.path(),
+        PUBLIC_CELLDEP_ATTESTATION,
+        Some(&artifact_hash),
+        Some(&data_hash),
+        Some(tcb_repo_commit),
+        &handoff,
+    )
+    .unwrap();
     assert_eq!(json_pointer_str(&public_first_party_attestor_failed, "/status"), Some("failed"));
     assert!(!json_pointer_bool(&public_first_party_attestor_failed, "/checks/attestor_identity"));
 
     let mut public_extra = public_attestation.clone();
     public_extra["unexpected_provider_field"] = Value::String("must-fail".to_string());
     std::fs::write(proofs.join("public_shared_cell_dep_attestation.json"), serde_json::to_vec_pretty(&public_extra).unwrap()).unwrap();
-    let public_failed =
-        validate_public_attestation(temp.path(), PUBLIC_CELLDEP_ATTESTATION, Some(&artifact_hash), Some(tcb_repo_commit), &handoff)
-            .unwrap();
+    let public_failed = validate_public_attestation(
+        temp.path(),
+        PUBLIC_CELLDEP_ATTESTATION,
+        Some(&artifact_hash),
+        Some(&data_hash),
+        Some(tcb_repo_commit),
+        &handoff,
+    )
+    .unwrap();
     assert_eq!(json_pointer_str(&public_failed, "/status"), Some("failed"));
     assert!(!json_pointer_bool(&public_failed, "/checks/top_level_fields_exact"));
 
@@ -338,9 +467,15 @@ fn external_attestations_require_exact_report_fields() {
     public_nested_extra["runtime_verifier"]["unexpected_runtime_field"] = Value::String("must-fail".to_string());
     std::fs::write(proofs.join("public_shared_cell_dep_attestation.json"), serde_json::to_vec_pretty(&public_nested_extra).unwrap())
         .unwrap();
-    let public_nested_failed =
-        validate_public_attestation(temp.path(), PUBLIC_CELLDEP_ATTESTATION, Some(&artifact_hash), Some(tcb_repo_commit), &handoff)
-            .unwrap();
+    let public_nested_failed = validate_public_attestation(
+        temp.path(),
+        PUBLIC_CELLDEP_ATTESTATION,
+        Some(&artifact_hash),
+        Some(&data_hash),
+        Some(tcb_repo_commit),
+        &handoff,
+    )
+    .unwrap();
     assert_eq!(json_pointer_str(&public_nested_failed, "/status"), Some("failed"));
     assert!(!json_pointer_bool(&public_nested_failed, "/checks/runtime_verifier_fields_exact"));
 
@@ -348,9 +483,15 @@ fn external_attestations_require_exact_report_fields() {
     public_release_string["release"] = Value::String("novaseal-btc-bip340-v0".to_string());
     std::fs::write(proofs.join("public_shared_cell_dep_attestation.json"), serde_json::to_vec_pretty(&public_release_string).unwrap())
         .unwrap();
-    let public_release_failed =
-        validate_public_attestation(temp.path(), PUBLIC_CELLDEP_ATTESTATION, Some(&artifact_hash), Some(tcb_repo_commit), &handoff)
-            .unwrap();
+    let public_release_failed = validate_public_attestation(
+        temp.path(),
+        PUBLIC_CELLDEP_ATTESTATION,
+        Some(&artifact_hash),
+        Some(&data_hash),
+        Some(tcb_repo_commit),
+        &handoff,
+    )
+    .unwrap();
     assert_eq!(json_pointer_str(&public_release_failed, "/status"), Some("failed"));
     assert!(!json_pointer_bool(&public_release_failed, "/checks/release_fields_exact"));
 
@@ -358,9 +499,15 @@ fn external_attestations_require_exact_report_fields() {
     public_handoff_extra["request_handoff"]["unexpected_handoff_field"] = Value::String("must-fail".to_string());
     std::fs::write(proofs.join("public_shared_cell_dep_attestation.json"), serde_json::to_vec_pretty(&public_handoff_extra).unwrap())
         .unwrap();
-    let public_handoff_failed =
-        validate_public_attestation(temp.path(), PUBLIC_CELLDEP_ATTESTATION, Some(&artifact_hash), Some(tcb_repo_commit), &handoff)
-            .unwrap();
+    let public_handoff_failed = validate_public_attestation(
+        temp.path(),
+        PUBLIC_CELLDEP_ATTESTATION,
+        Some(&artifact_hash),
+        Some(&data_hash),
+        Some(tcb_repo_commit),
+        &handoff,
+    )
+    .unwrap();
     assert_eq!(json_pointer_str(&public_handoff_failed, "/status"), Some("failed"));
     assert!(!json_pointer_bool(&public_handoff_failed, "/checks/request_handoff_fields_exact"));
 
@@ -371,9 +518,15 @@ fn external_attestations_require_exact_report_fields() {
         serde_json::to_vec_pretty(&public_handoff_wrong_algorithm).unwrap(),
     )
     .unwrap();
-    let public_handoff_algorithm_failed =
-        validate_public_attestation(temp.path(), PUBLIC_CELLDEP_ATTESTATION, Some(&artifact_hash), Some(tcb_repo_commit), &handoff)
-            .unwrap();
+    let public_handoff_algorithm_failed = validate_public_attestation(
+        temp.path(),
+        PUBLIC_CELLDEP_ATTESTATION,
+        Some(&artifact_hash),
+        Some(&data_hash),
+        Some(tcb_repo_commit),
+        &handoff,
+    )
+    .unwrap();
     assert_eq!(json_pointer_str(&public_handoff_algorithm_failed, "/status"), Some("failed"));
     assert!(!json_pointer_bool(&public_handoff_algorithm_failed, "/checks/request_handoff_bundle_hash_algorithm"));
 

@@ -24,9 +24,9 @@ fn signing_code() -> Hash {
     return Hash::zero(); // INTENT_SIGNER
 }
 
-fn bip340_code() -> Hash {
-    return Hash::zero(); // INTENT_BIP340
-}
+// The BIP340 verifier is spawned from a transaction CellDep, so only a
+// compile-time hash may name it. The deployment generator sets the pair.
+const INTENT_BIP340: Hash = Hash::zero(); // INTENT_BIP340
 
 fn claim_code() -> Hash {
     return Hash::zero(); // INTENT_CLAIMS
@@ -248,8 +248,7 @@ pub lock verify(witness operation: u64, witness signature: [u8; 64]) {
         if operation == EXECUTE_REGISTERED {
             require state.registered == message;
         } else {
-            ckb::require_cell_data_hash(source::cell_dep(7), bip340_code());
-            verifier::btc::bip340::require_signature_from_cell_dep(7, message, state.owner_key.0, signature);
+            verifier::btc::bip340::require_signature_from_cell_dep(7, INTENT_BIP340, message, state.owner_key.0, signature);
         }
         return true;
     }
@@ -304,8 +303,7 @@ pub lock verify_native(witness operation: u64, witness signature: [u8; 64]) {
         if operation == EXECUTE_REGISTERED {
             require state.registered == message;
         } else {
-            ckb::require_cell_data_hash(source::cell_dep(7), bip340_code());
-            verifier::btc::bip340::require_signature_from_cell_dep(7, message, state.owner_key.0, signature);
+            verifier::btc::bip340::require_signature_from_cell_dep(7, INTENT_BIP340, message, state.owner_key.0, signature);
         }
         return true;
     }

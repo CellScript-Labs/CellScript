@@ -1,7 +1,7 @@
 # Myelin Handoff Contract
 
 `integrations/myelin/cellscript-handoff-contract.json` records the current
-compiler, Edition 2027 authoring-v17 profile, metadata 82, lowering v16 and typed semantics v19
+compiler, Edition 2027 authoring-v18 profile, metadata 82, lowering v16 and typed semantics v19
 and source-map v4 boundary. The external adoption state is pending an exact
 release pin. Source, binary, artifact and checker digests must be supplied by
 an actual build; this file is a contract, not an adoption attestation.

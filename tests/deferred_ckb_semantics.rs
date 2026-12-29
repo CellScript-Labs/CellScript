@@ -158,6 +158,44 @@ fn pipe_read_prepares_the_full_vm2_read_abi() {
 }
 
 #[test]
+fn pipe_write_requires_the_full_delivery() {
+    // SYS_WRITE reports a short write as SUCCESS with a smaller count. The
+    // helper must read the count back and refuse anything but all 8 bytes.
+    let source =
+        "module ipc;\npub action verify() -> u64 { \nlet fd = pipe();\npipe_write(fd.1, 7);\nclose(fd.0);\nclose(fd.1);\nreturn 0; }";
+    let assembly = asm_of(source);
+    let body = body_of(&assembly, "__ckb_pipe_write");
+    assert!(body.contains("li a7, 2605"), "write syscall number:\n{body}");
+    assert!(body.contains("addi a2, sp, 16"), "a2 must point at the length slot:\n{body}");
+    let written = body.find("ld t0, 16(sp)").expect("the written count is read back");
+    let compared = body.find("bne t0, t1").expect("the written count is compared");
+    assert!(written < compared, "{body}");
+    let failed = body.find("li a0, 1").expect("the failure exit");
+    assert!(compared < failed, "{body}");
+}
+
+#[test]
+fn dao_classifiers_report_a_failed_load_as_an_error_and_not_as_false() {
+    let source = "module dao_types;\npub action verify() -> u64 { \nrequire !dao::has_dao_type(source::input(0));\nrequire !dao::is_deposit_data(source::input(0));\nrequire !dao::is_withdrawal_request_data(source::input(0));\nreturn 0; }";
+    let assembly = asm_of(source);
+    let failed = cellscript::runtime_errors::CellScriptRuntimeError::SyscallFailed.code();
+    for symbol in ["__dao_has_dao_type", "__dao_is_deposit_data", "__dao_is_withdrawal_request_data"] {
+        let body = body_of(&assembly, symbol);
+        assert!(body.contains(&format!("li a1, {failed}")), "{symbol}: a failed load must carry the syscall failure status:\n{body}");
+        let invalid = cellscript::runtime_errors::CellScriptRuntimeError::CkbSourceViewInvalid.code();
+        let (_, after_invalid) = body.split_once(&format!("li a1, {invalid}\n")).expect("missing invalid source status");
+        assert!(after_invalid.trim_start().starts_with("j "), "{symbol}: invalid source status must reach the epilogue:\n{body}");
+    }
+    // Only a Cell without a Type Script answers `false` to the type classifier.
+    let types = body_of(&assembly, "__dao_has_dao_type");
+    assert!(
+        types.contains(&format!("li t1, {}", cellscript::ckb_abi::syscall_error::ITEM_MISSING)) && types.contains("beq a0, t1"),
+        "{types}"
+    );
+    assert!(!body_of(&assembly, "__dao_is_deposit_data").contains("beq a0, t1"));
+}
+
+#[test]
 fn inherited_fd_prepares_buffer_and_selects_the_requested_index() {
     let source = "module ipc;\npub action verify() -> u64 { \nlet mut resolved: u64 = 0;\nresolved = inherited_fd(0);\nrequire resolved != 999;\nreturn 0; }";
     let assembly = asm_of(source);

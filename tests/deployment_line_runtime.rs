@@ -286,8 +286,12 @@ fn transaction_validation_binds_line_handle_witness_and_both_direct_cell_dep_pos
             "witness": { "index": 0, "field": "input_type" },
         },
     });
+    // The entry executes as the Type Script of a group whose first input is
+    // input 0: that is the witness it reads.
+    let current = format!("0x{}", "0b".repeat(32));
     let mut tx = serde_json::json!({
-        "inputs": [{}],
+        "current_script_hash": current.clone(),
+        "inputs": [{ "type_hash": current }],
         "outputs": [{}],
         "cell_deps": [
             {
@@ -319,6 +323,19 @@ fn transaction_validation_binds_line_handle_witness_and_both_direct_cell_dep_pos
     tx = valid.clone();
     tx["cell_deps"][1]["data_hash"] = serde_json::json!(format!("0x{}", "00".repeat(32)));
     assert_eq!(validate_transaction_against_metadata(&result.metadata, &tx).status, "failed");
+
+    // A copy of the payload at a witness the entry never reads stands for nothing.
+    tx = valid.clone();
+    let decoy_witness = tx["witnesses"][0].clone();
+    tx["witnesses"].as_array_mut().unwrap().push(decoy_witness);
+    tx["builder_assumption_evidence"][&assumption.assumption_id]["evidence"]["witness"]["index"] = serde_json::json!(1);
+    let report = validate_transaction_against_metadata(&result.metadata, &tx);
+    assert_eq!(report.status, "failed", "{:?}", report.violations);
+    assert!(
+        report.violations.iter().any(|violation| violation.message.contains("executing Script Group reads witness 0")),
+        "{:?}",
+        report.violations
+    );
 
     tx = valid;
     let mut wrong_position = payload;

@@ -1,16 +1,16 @@
 {
   "artifact_identities": {
     "amm_swap": {
-      "artifact_hash": "0x3e5b0968df33f8c62611b75821d1e1c3c0abda8d5020d6cd1208c48abacd4a27",
-      "lowering_record_hash": "0xdae6957ed987ae4334f330bce4da4bb38da4253b44e59067485ab024d737543a",
-      "source_map_hash": "0x45443a4c5d9b70e56b47a0efc346cc8e4ec1bb261da3ffcb294ff2408ae68619",
-      "verified_bundle_id": "0x260ac1bf6a13c4895c6207c6ad73e5b6fa4ae672fb20cfca6d74205eadc207bd"
+      "artifact_hash": "0x25e232c8edd9900f0c2cfc685217b93dc6348528f0ad7a992c62c7327e6097cd",
+      "lowering_record_hash": "0xc9c3d74aa8372584b1c0c19cd99ca2b8822f2182b95008a4a3d57559732cfdad",
+      "source_map_hash": "0x819f886807a434c6b296a09458066bdd1404d24280e8c027181c48f6c527a99a",
+      "verified_bundle_id": "0x1cfcbfaf82edb1e081f2ec0762ee2421910aa7d53f6f7d8ac0573dba9c496107"
     },
     "pool_merge": {
-      "artifact_hash": "0x7ffdfdaea7c50c621099e6edfd9207130c1ca972665cf7dcb300cf1575a04079",
-      "lowering_record_hash": "0x8b8b8aa24334f9b74bf78c8db2b688410a88c172e832841f12d89c62b7a642c8",
-      "source_map_hash": "0x0035a5de5cd2e21a33ef8f77be27ac306e27a49cefda2dff5384c6a4acbd8c49",
-      "verified_bundle_id": "0x5de9a8d00e9c3810f2ac38703db3d6ecb425e48054a661731dd7d53e804befa1"
+      "artifact_hash": "0xec90456a9f9f95df50bbb76e254f9d2b6c3a9230369a0beba426e077ed672f72",
+      "lowering_record_hash": "0x395fb763839db87e355ee64e4c9fd4811ac7a31585faf2af6232f70b68c52939",
+      "source_map_hash": "0x36de5b04c61cf69f5a0febc6ba1409615d77f08a73c118e7c0dc9aa9d66db919",
+      "verified_bundle_id": "0x182aa36f8353712c0acf755855d7297d1b28bc96f232b70d2fe2c9a569412279"
     }
   },
   "cases": [
@@ -18,37 +18,37 @@
       "artifact": "amm_swap",
       "expected_exit_code": 5,
       "outcome": "adversarial",
-      "raw_transaction_hash": "0xf16723c73ccd569eb800aef211e93c1fabc32a3e2fdbd7bdbc198f776f491121",
+      "raw_transaction_hash": "0x74471d8557a03bf691a9b51827d6a4939419e29cc45e2840c10cc8eeb91a5110",
       "rejection_stage": "ckb-vm",
       "scenario": "output_reordering",
-      "serialized_transaction_hash": "0xd3e50ebe9204ce4291cfb53100fa5d9553026352a9c24e8e6f0cc38314ba1619"
+      "serialized_transaction_hash": "0x4b2822551c14789c63f33dc2b3f8efe2c6fb37fd5b4476e49ba69d252ce0a188"
     },
     {
       "artifact": "pool_merge",
       "expected_exit_code": 0,
       "outcome": "positive",
-      "raw_transaction_hash": "0xaf188996a64a3e0737f430a3bd05b738dcfc7e88f1565c188989a60faf341313",
+      "raw_transaction_hash": "0x731a22dce64056f9d476b09b1f2d8ce2a3168ae18eb8ae119a925ac252f12e2a",
       "rejection_stage": "ckb-vm",
       "scenario": "pool_merge",
-      "serialized_transaction_hash": "0xe3f693f9e43568ac27b97e3838c811c73aa22bb30950b010750f64550ac27f07"
+      "serialized_transaction_hash": "0x733c1898717f0eb814e993f618c40270dcfacb6d4e0353d7e6e1e4fa8071d113"
     },
     {
       "artifact": "pool_merge",
       "expected_exit_code": null,
       "outcome": "adversarial",
-      "raw_transaction_hash": "0xaf188996a64a3e0737f430a3bd05b738dcfc7e88f1565c188989a60faf341313",
+      "raw_transaction_hash": "0x731a22dce64056f9d476b09b1f2d8ce2a3168ae18eb8ae119a925ac252f12e2a",
       "rejection_stage": "local-live-set",
       "scenario": "replay",
-      "serialized_transaction_hash": "0xe3f693f9e43568ac27b97e3838c811c73aa22bb30950b010750f64550ac27f07"
+      "serialized_transaction_hash": "0x733c1898717f0eb814e993f618c40270dcfacb6d4e0353d7e6e1e4fa8071d113"
     },
     {
       "artifact": "amm_swap",
       "expected_exit_code": 5,
       "outcome": "adversarial",
-      "raw_transaction_hash": "0x709583d652380083051ef2de8945b4ab6799d146f4f83ea8e79e80ead4a1f0f8",
+      "raw_transaction_hash": "0xa8c84082555e91f01266b01a6b28128e0dcdfccae9404cd6b372e8db2009b49b",
       "rejection_stage": "ckb-vm",
       "scenario": "wrong_price",
-      "serialized_transaction_hash": "0xf89ffe617dcd519fdef3d9a9021ea703c2814626b3b5553b5e30e4553d66a841"
+      "serialized_transaction_hash": "0x28b95c653f6afc64b927240054f8c523128e36d071ebe220732f5d654347758f"
     }
   ],
   "schema": "cellscript-order-amm-scenarios-v1",

@@ -1,4 +1,5 @@
 use serde_json::{json, Value};
+use std::fs::File;
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -6,6 +7,10 @@ use std::time::{Duration, Instant};
 
 const MCP_PROTOCOL_VERSION: &str = "2025-11-25";
 const MAX_DOC_BYTES_PER_FILE: usize = 12_000;
+const MCP_ROOT_VARIABLE: &str = "CELLSCRIPT_MCP_ROOT";
+/// One request line is read under this cap before anything is parsed: a
+/// client cannot make the server hold a line of any size.
+const MAX_REQUEST_LINE_BYTES: usize = 1024 * 1024;
 
 fn main() {
     if let Err(error) = run_stdio_server() {
@@ -16,9 +21,25 @@ fn main() {
 
 fn run_stdio_server() -> anyhow::Result<()> {
     let stdin = io::stdin();
+    let mut stdin = stdin.lock();
     let mut stdout = io::stdout();
-    for line in stdin.lock().lines() {
-        let line = line?;
+    loop {
+        let line = match read_request_line(&mut stdin)? {
+            RequestLine::End => break,
+            RequestLine::Oversized => {
+                // The rest of that line is behind us: the next request is
+                // read from its first byte.
+                let response = json_rpc_error(
+                    Value::Null,
+                    -32700,
+                    format!("parse error: a request line exceeds the {MAX_REQUEST_LINE_BYTES} byte limit"),
+                );
+                writeln!(stdout, "{}", serde_json::to_string(&response)?)?;
+                stdout.flush()?;
+                continue;
+            }
+            RequestLine::Line(line) => line,
+        };
         if line.trim().is_empty() {
             continue;
         }
@@ -32,6 +53,57 @@ fn run_stdio_server() -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+enum RequestLine {
+    End,
+    Line(String),
+    Oversized,
+}
+
+/// Reads one line, holding at most the limit plus its newline. The rest of
+/// a longer line is discarded a buffer at a time, never kept.
+fn read_request_line<R: BufRead>(reader: &mut R) -> io::Result<RequestLine> {
+    // A line's content, then at most `\r\n`: nothing longer is held.
+    let mut bytes = Vec::new();
+    if (&mut *reader).take(MAX_REQUEST_LINE_BYTES as u64 + 2).read_until(b'\n', &mut bytes)? == 0 {
+        return Ok(RequestLine::End);
+    }
+    let terminated = bytes.last() == Some(&b'\n');
+    let mut content = bytes.len();
+    if terminated {
+        content -= 1;
+        if bytes[content - 1] == b'\r' {
+            content -= 1;
+        }
+    }
+    if content > MAX_REQUEST_LINE_BYTES {
+        if !terminated {
+            discard_rest_of_line(reader)?;
+        }
+        return Ok(RequestLine::Oversized);
+    }
+    bytes.truncate(content);
+    let text =
+        String::from_utf8(bytes).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "stream did not contain valid UTF-8"))?;
+    Ok(RequestLine::Line(text))
+}
+
+fn discard_rest_of_line<R: BufRead>(reader: &mut R) -> io::Result<()> {
+    loop {
+        let available = reader.fill_buf()?;
+        match available.iter().position(|byte| *byte == b'\n') {
+            Some(index) => {
+                reader.consume(index + 1);
+                return Ok(());
+            }
+            None if available.is_empty() => return Ok(()),
+            None => {
+                let length = available.len();
+                reader.consume(length);
+            }
+        }
+    }
 }
 
 fn handle_json_rpc(request: Value) -> Option<Value> {
@@ -196,7 +268,7 @@ fn explain_tool(arguments: Value) -> anyhow::Result<Value> {
 }
 
 fn gate_policy_tool(_arguments: Value) -> anyhow::Result<Value> {
-    let path = PathBuf::from("docs/CELLSCRIPT_GATE_POLICY.md");
+    let path = project_path("docs/CELLSCRIPT_GATE_POLICY.md")?;
     Ok(json!({
         "status": "ok",
         "evidence_level": "project-doc",
@@ -218,10 +290,11 @@ fn docs_topic_tool(arguments: Value) -> anyhow::Result<Value> {
     let paths = docs_for_topic(&topic)?;
     let docs = paths
         .iter()
-        .map(|path| {
+        .map(|relative| {
+            let path = project_path(relative)?;
             Ok(json!({
                 "path": path,
-                "content": read_bounded_file(path)?
+                "content": read_bounded_file(&path)?
             }))
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
@@ -451,6 +524,12 @@ fn run_cellc_vec(args: Vec<String>, cwd: Option<PathBuf>, evidence_level: &str) 
     // dependencies over the network or mutate the persistent incremental
     // cache while answering.
     command.env("CELLSCRIPT_OFFLINE", "1");
+    // Under the operator's root the child refuses on its own what would
+    // read outside it: a path dependency, a package or workspace root above
+    // it, a repository on this machine.
+    if let Some(root) = mcp_root()? {
+        command.env(cellscript::package::SOURCE_ROOT_VARIABLE, &root);
+    }
     command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
@@ -505,44 +584,65 @@ fn cellc_path() -> PathBuf {
     PathBuf::from("cellc")
 }
 
+/// The operator's `CELLSCRIPT_MCP_ROOT`, once symlinks are followed. Set,
+/// it is all this server reaches: the default working directory, the
+/// project documents, and every package a child compiler reads.
+fn mcp_root() -> anyhow::Result<Option<PathBuf>> {
+    let Some(root) = std::env::var_os(MCP_ROOT_VARIABLE) else {
+        return Ok(None);
+    };
+    let root = PathBuf::from(root);
+    let root = root
+        .canonicalize()
+        .map_err(|error| anyhow::anyhow!("{MCP_ROOT_VARIABLE} '{}' is not a directory: {error}", root.display()))?;
+    Ok(Some(root))
+}
+
+/// The directory a child compiler runs in. Unconfined, the server's own
+/// unless stated; under a root, the root itself unless `cwd` names a
+/// directory inside it, stated from the root or in full.
 fn cwd_from_arguments(arguments: &Value) -> anyhow::Result<Option<PathBuf>> {
     let cwd = optional_string(arguments, "cwd")?;
-    confined(cwd.as_deref(), None)?;
-    Ok(cwd.map(PathBuf::from))
+    let Some(root) = mcp_root()? else {
+        return Ok(cwd.map(PathBuf::from));
+    };
+    let directory = cwd.map(|cwd| root.join(cwd)).unwrap_or_else(|| root.clone());
+    Ok(Some(confined_path(&directory, &root, "cwd")?))
 }
 
 fn input_arg(arguments: &Value) -> anyhow::Result<String> {
     let input = optional_string(arguments, "input")?.unwrap_or_else(|| ".".to_string());
-    confined(Some(&input), optional_string(arguments, "cwd")?.as_deref())?;
-    Ok(input)
+    let Some(root) = mcp_root()? else {
+        return Ok(input);
+    };
+    // The child receives the input as the path it resolved to inside the root.
+    let directory = cwd_from_arguments(arguments)?.unwrap_or_else(|| root.clone());
+    let resolved = confined_path(&directory.join(&input), &root, "input")?;
+    Ok(resolved.to_string_lossy().into_owned())
 }
 
-/// An operator who sets `CELLSCRIPT_MCP_ROOT` confines the server: `cwd` and
-/// `input` must resolve inside that directory after following symlinks.
-/// Unset, the server reaches whatever its own user already can.
-fn confined(value: Option<&str>, cwd: Option<&str>) -> anyhow::Result<()> {
-    let Some(value) = value else { return Ok(()) };
-    let Ok(root) = std::env::var("CELLSCRIPT_MCP_ROOT") else { return Ok(()) };
-    let root = PathBuf::from(root);
-    let root = root
-        .canonicalize()
-        .map_err(|error| anyhow::anyhow!("CELLSCRIPT_MCP_ROOT '{}' is not a directory: {error}", root.display()))?;
-    let base = match cwd {
-        Some(cwd) => std::env::current_dir()?.join(cwd),
-        None => std::env::current_dir()?,
-    };
-    let candidate = base.join(value);
-    let resolved = candidate
-        .canonicalize()
-        .map_err(|_| anyhow::anyhow!("'{}' does not exist inside the MCP root '{}'", candidate.display(), root.display()))?;
-    if !resolved.starts_with(&root) {
+/// `stated` as it resolves, which is `root` or inside it once symlinks
+/// are followed. Unconfined, the server reaches whatever its own user
+/// already can.
+fn confined_path(stated: &Path, root: &Path, name: &str) -> anyhow::Result<PathBuf> {
+    let resolved =
+        stated.canonicalize().map_err(|_| anyhow::anyhow!("'{name}' does not exist inside the MCP root '{}'", root.display()))?;
+    if !resolved.starts_with(root) {
         return Err(anyhow::anyhow!(
-            "'{}' is outside the MCP root '{}'; start the server with CELLSCRIPT_MCP_ROOT set to a directory that holds it",
-            candidate.display(),
+            "'{name}' is outside the MCP root '{}'; start the server with {MCP_ROOT_VARIABLE} set to a directory that holds it",
             root.display()
         ));
     }
-    Ok(())
+    Ok(resolved)
+}
+
+/// A document of the project this server documents. Under the operator's
+/// root it is read there and nowhere else; unset, where the server runs.
+fn project_path(relative: &str) -> anyhow::Result<PathBuf> {
+    let Some(root) = mcp_root()? else {
+        return Ok(PathBuf::from(relative));
+    };
+    confined_path(&root.join(relative), &root, relative)
 }
 
 /// Positional inputs cross from MCP JSON into the cellc argv. Terminating
@@ -580,7 +680,7 @@ fn optional_string(arguments: &Value, key: &str) -> anyhow::Result<Option<String
     }
 }
 
-fn docs_for_topic(topic: &str) -> anyhow::Result<Vec<PathBuf>> {
+fn docs_for_topic(topic: &str) -> anyhow::Result<Vec<&'static str>> {
     let paths = match topic {
         "language-basics" => vec![
             "docs/wiki/Tutorial-02-Language-Basics.md",
@@ -618,20 +718,30 @@ fn docs_for_topic(topic: &str) -> anyhow::Result<Vec<PathBuf>> {
         "release-0.22" => vec!["docs/releases/CELLSCRIPT_0_22_RELEASE_NOTES.md", "examples/fiber/README.md"],
         _ => return Err(anyhow::anyhow!("unknown docs topic '{topic}'")),
     };
-    Ok(paths.into_iter().map(PathBuf::from).collect())
+    Ok(paths)
 }
 
 fn read_bounded_file(path: &Path) -> anyhow::Result<String> {
-    let content = std::fs::read_to_string(path)?;
-    if content.len() <= MAX_DOC_BYTES_PER_FILE {
-        Ok(content)
-    } else {
-        let mut end = MAX_DOC_BYTES_PER_FILE;
-        while end > 0 && !content.is_char_boundary(end) {
-            end -= 1;
+    bounded_text(File::open(path)?)
+}
+
+/// The first `MAX_DOC_BYTES_PER_FILE` bytes of a document. One byte past
+/// the limit is read to tell a longer document; none past that is kept.
+fn bounded_text(reader: impl Read) -> anyhow::Result<String> {
+    let mut content = Vec::new();
+    reader.take(MAX_DOC_BYTES_PER_FILE as u64 + 1).read_to_end(&mut content)?;
+    let truncated = content.len() > MAX_DOC_BYTES_PER_FILE;
+    let mut end = content.len().min(MAX_DOC_BYTES_PER_FILE);
+    // A cut can only split one character: at most three bytes are given back.
+    // Anything still unreadable past that is not UTF-8, and is an error.
+    for _ in 0..3 {
+        if std::str::from_utf8(&content[..end]).is_ok() {
+            break;
         }
-        Ok(format!("{}\n\n[truncated by cellscript-mcp at the {} byte limit]", &content[..end], MAX_DOC_BYTES_PER_FILE))
+        end -= 1;
     }
+    let text = String::from_utf8(content[..end].to_vec())?;
+    Ok(if truncated { format!("{text}\n\n[truncated by cellscript-mcp at the {MAX_DOC_BYTES_PER_FILE} byte limit]") } else { text })
 }
 
 #[cfg(test)]
@@ -649,6 +759,52 @@ mod tests {
         assert!(bounded.starts_with(&"a".repeat(MAX_DOC_BYTES_PER_FILE - 1)));
         assert!(!bounded.contains('界'));
         assert!(bounded.contains("truncated by cellscript-mcp"));
+    }
+
+    /// [MED-22] A document is read no further than one byte past its limit,
+    /// whatever its size.
+    #[test]
+    fn a_document_is_read_only_up_to_its_limit() {
+        struct Endless {
+            position: usize,
+        }
+        impl Read for Endless {
+            fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+                buffer.fill(b'a');
+                self.position += buffer.len();
+                Ok(buffer.len())
+            }
+        }
+
+        let mut endless = Endless { position: 0 };
+        let bounded = bounded_text(&mut endless).unwrap();
+        assert_eq!(endless.position, MAX_DOC_BYTES_PER_FILE + 1);
+        assert_eq!(bounded.lines().next().unwrap().len(), MAX_DOC_BYTES_PER_FILE);
+        assert!(bounded.contains("truncated by cellscript-mcp"));
+
+        // A document at the limit is read whole and is not cut.
+        let whole = "b".repeat(MAX_DOC_BYTES_PER_FILE);
+        assert_eq!(bounded_text(io::Cursor::new(whole.clone())).unwrap(), whole);
+    }
+
+    /// [MED-22] A request line past the limit is refused without being
+    /// held, and the request after it is read from its first byte.
+    #[test]
+    fn an_oversized_request_line_is_refused_and_the_next_is_read_whole() {
+        let input = format!("{}\n{{\"id\":1}}\n", " ".repeat(MAX_REQUEST_LINE_BYTES + 8));
+        let mut reader = io::Cursor::new(input.into_bytes());
+        assert!(matches!(read_request_line(&mut reader).unwrap(), RequestLine::Oversized));
+        assert!(matches!(read_request_line(&mut reader).unwrap(), RequestLine::Line(line) if line == "{\"id\":1}"));
+        assert!(matches!(read_request_line(&mut reader).unwrap(), RequestLine::End));
+    }
+
+    #[test]
+    fn a_request_line_at_the_limit_is_read_whole() {
+        let input = format!("{}\r\nlast", "a".repeat(MAX_REQUEST_LINE_BYTES));
+        let mut reader = io::Cursor::new(input.into_bytes());
+        assert!(matches!(read_request_line(&mut reader).unwrap(), RequestLine::Line(line) if line.len() == MAX_REQUEST_LINE_BYTES));
+        assert!(matches!(read_request_line(&mut reader).unwrap(), RequestLine::Line(line) if line == "last"));
+        assert!(matches!(read_request_line(&mut reader).unwrap(), RequestLine::End));
     }
 
     #[test]

@@ -58,6 +58,56 @@ impl CodeGenerator {
         self.dominant_schema_exact_sizes.remove(&size_offset);
         self.block_schema_exact_sizes.remove(&size_offset);
         self.block_schema_min_sizes.remove(&size_offset);
+        self.block_schema_max_sizes.remove(&size_offset);
+        self.block_schema_offset_layouts.remove(&size_offset);
+    }
+
+    /// `SYS_LOAD_CELL_DATA` reports the complete Cell data length but copies
+    /// at most the offered capacity. Decoding a longer dynamic table would
+    /// address stack memory past the copied bytes and leave the uncopied tail
+    /// unverified, so a table read must first prove the loaded length fits.
+    pub(super) fn emit_loaded_schema_capacity_check(&mut self, size_offset: usize, capacity: usize, context: &str) {
+        let known_exact =
+            self.dominant_schema_exact_sizes.get(&size_offset).or_else(|| self.block_schema_exact_sizes.get(&size_offset)).copied();
+        if known_exact.is_some_and(|size| size <= capacity)
+            || self.block_schema_max_sizes.get(&size_offset).is_some_and(|known| *known <= capacity)
+        {
+            self.emit(format!("# cellscript abi: capacity check {} max={} elided by proven size", context, capacity));
+            return;
+        }
+        self.emit(format!("# cellscript abi: capacity check {} max={}", context, capacity));
+        let ok_label = self.fresh_label("schema_capacity_ok");
+        self.emit_stack_load("a0", size_offset);
+        self.emit(format!("li a1, {}", capacity));
+        self.emit("sltu a0, a1, a0");
+        self.emit(format!("beqz a0, {}", ok_label));
+        self.emit_fail(CellScriptRuntimeError::DynamicFieldBoundsInvalid);
+        self.emit_label(&ok_label);
+        self.block_schema_max_sizes.insert(size_offset, capacity);
+    }
+
+    /// The complete offset layout of a table, checked once per load: the
+    /// first field starts where the header ends, and every offset is ordered
+    /// and inside the table, including those of fields this program never
+    /// reads. One shared guard does the work; a field access then checks
+    /// only its own span. `a0` holds the total size on entry and on exit.
+    pub(super) fn emit_molecule_table_offsets_layout_check(&mut self, base_reg: &str, size_offset: usize, field_count: usize) {
+        if self.block_schema_offset_layouts.get(&size_offset) == Some(&field_count) {
+            return;
+        }
+        self.emit(format!(
+            "# cellscript abi: molecule table offset layout field_count={field_count} starts at the header and is ordered"
+        ));
+        self.emit(format!("mv a1, {base_reg}"));
+        self.emit(format!("li a2, {field_count}"));
+        self.emit("call __cellscript_require_table_layout");
+        self.table_layout_guard_used = true;
+        let ok = self.fresh_label("molecule_table_layout_ok");
+        // The guard answers in a1 and leaves the total size in a0.
+        self.emit(format!("beqz a1, {ok}"));
+        self.emit_fail(CellScriptRuntimeError::BoundsCheckFailed);
+        self.emit_label(&ok);
+        self.block_schema_offset_layouts.insert(size_offset, field_count);
     }
 
     pub(super) fn emit_molecule_table_field_bounds_to_t5(
@@ -72,6 +122,9 @@ impl CodeGenerator {
         self.emit(format!("# cellscript abi: molecule table field {} index={} min_width={}", context, field_index, field_width));
         let header_size = 4 + 4 * field_count;
         self.emit_loaded_schema_bounds_check(size_offset, header_size, context);
+        if let Some(capacity) = self.cell_load_capacities.get(&size_offset).copied() {
+            self.emit_loaded_schema_capacity_check(size_offset, capacity, context);
+        }
 
         self.emit_stack_load("a0", size_offset);
         let total_ok = self.fresh_label("molecule_table_total_ok");
@@ -80,15 +133,10 @@ impl CodeGenerator {
         self.emit(format!("beqz t2, {}", total_ok));
         self.emit_fail(CellScriptRuntimeError::BoundsCheckFailed);
         self.emit_label(&total_ok);
+        self.emit_molecule_table_offsets_layout_check(base_reg, size_offset, field_count);
 
         self.emit_unaligned_scalar_load(base_reg, "t5", "t2", 4 + 4 * field_index, 4);
-        self.emit(format!("li t1, {}", header_size));
-        self.emit("sltu t2, t5, t1");
-        let start_ok = self.fresh_label("molecule_table_start_ok");
-        self.emit(format!("beqz t2, {}", start_ok));
-        self.emit_fail(CellScriptRuntimeError::BoundsCheckFailed);
-        self.emit_label(&start_ok);
-
+        // The layout proof already placed this offset at or past the header.
         if field_width > 0 {
             self.emit(format!("li t1, {}", field_width));
             self.emit("add t3, t5, t1");
@@ -135,6 +183,9 @@ impl CodeGenerator {
         ));
         let header_size = 4 + 4 * field_count;
         self.emit_loaded_schema_bounds_check(size_offset, header_size, context);
+        if let Some(capacity) = self.cell_load_capacities.get(&size_offset).copied() {
+            self.emit_loaded_schema_capacity_check(size_offset, capacity, context);
+        }
 
         self.emit_stack_load("a0", size_offset);
         let total_ok = self.fresh_label("molecule_table_total_ok");
@@ -143,6 +194,7 @@ impl CodeGenerator {
         self.emit(format!("beqz t2, {}", total_ok));
         self.emit_fail(CellScriptRuntimeError::BoundsCheckFailed);
         self.emit_label(&total_ok);
+        self.emit_molecule_table_offsets_layout_check(base_reg, size_offset, field_count);
 
         self.emit_unaligned_scalar_load(base_reg, "t5", "t2", 4 + 4 * field_index, 4);
         if field_index + 1 < field_count {
@@ -151,24 +203,8 @@ impl CodeGenerator {
             self.emit("add t6, a0, zero");
         }
 
-        self.emit(format!("li t1, {}", header_size));
-        self.emit("sltu t2, t5, t1");
-        let start_ok = self.fresh_label("molecule_table_start_ok");
-        self.emit(format!("beqz t2, {}", start_ok));
-        self.emit_fail(CellScriptRuntimeError::BoundsCheckFailed);
-        self.emit_label(&start_ok);
-
-        self.emit("sltu t2, t6, t5");
-        let order_ok = self.fresh_label("molecule_table_order_ok");
-        self.emit(format!("beqz t2, {}", order_ok));
-        self.emit_fail(CellScriptRuntimeError::BoundsCheckFailed);
-        self.emit_label(&order_ok);
-
-        self.emit("sltu t2, a0, t6");
-        let end_ok = self.fresh_label("molecule_table_end_ok");
-        self.emit(format!("beqz t2, {}", end_ok));
-        self.emit_fail(CellScriptRuntimeError::BoundsCheckFailed);
-        self.emit_label(&end_ok);
+        // The layout proof already placed the start at or past the header,
+        // the end at or past the start, and the end inside the table.
     }
 
     pub(super) fn emit_loaded_field_equals_expected(
@@ -185,7 +221,7 @@ impl CodeGenerator {
         self.emit_loaded_schema_bounds_check(size_offset, layout.offset + width, context);
         self.emit(format!("# cellscript abi: verify output field {} offset={} size={}", context, layout.offset, width));
         self.emit_sp_addi("t4", buffer_offset);
-        self.emit_unaligned_scalar_load("t4", "t0", "t2", layout.offset, width);
+        self.emit_typed_scalar_load("t4", "t0", "t2", layout.offset, width, &layout.ty);
         let actual_value_offset = self.runtime_expr_temp_offset(RUNTIME_EXPR_TEMP_SLOTS - 1);
         self.emit("# cellscript abi: preserve output scalar before expected expression");
         self.emit_stack_store("t0", actual_value_offset);
@@ -425,7 +461,25 @@ impl CodeGenerator {
     ) {
         match source {
             ExpectedFixedByteSource::SchemaField(source) => {
-                if self.emit_schema_field_source_pointer_to(base_reg, source, byte_index + 1) {
+                // The bounds check must see the whole field, not the part read so
+                // far, and it owns t5 and t6: a caller that asked for either as
+                // its base reaches the field through t4 instead.
+                let Some(width) = layout_fixed_byte_width(&source.layout).or_else(|| self.fixed_named_type_width(&source.layout.ty))
+                else {
+                    self.emit("# cellscript abi: fail closed because schema field byte source has no fixed width");
+                    self.emit_fail(CellScriptRuntimeError::DynamicFieldBoundsInvalid);
+                    return;
+                };
+                let dynamic = self.schema_pointer_size_offsets.contains_key(&source.obj_var_id)
+                    && !self.type_fixed_sizes.contains_key(&source.type_name);
+                let (field_base, relocate) = match base_reg {
+                    "t5" | "t6" if dynamic => ("t4", true),
+                    _ => (base_reg, false),
+                };
+                if self.emit_schema_field_source_pointer_to(field_base, source, width) {
+                    if relocate {
+                        self.emit_add_immediate(base_reg, field_base, 0);
+                    }
                     self.emit_load(LoadOp::ByteUnsigned, dest_reg, base_reg, byte_index);
                 } else {
                     self.emit("# cellscript abi: fail closed because schema field byte source is not addressable");
@@ -519,9 +573,16 @@ impl CodeGenerator {
         }
         let mismatch_label = self.fresh_label("fixed_byte_mismatch");
         let done_label = self.fresh_label("fixed_byte_done");
+        // Reading the right byte may run a dynamic table bounds check that
+        // replaces every scratch register; the left byte waits in a frame slot.
+        let Some(left_byte_offset) = self.checked_runtime_expr_temp_offset(0) else {
+            return false;
+        };
         for byte_index in 0..width {
             self.emit_fixed_byte_source_byte_to("t0", "t4", &left_source, byte_index);
+            self.emit_stack_store("t0", left_byte_offset);
             self.emit_fixed_byte_source_byte_to("t1", "t5", &right_source, byte_index);
+            self.emit_stack_load_with_avoid("t0", left_byte_offset, &["t1"]);
             self.emit("sub t2, t0, t1");
             self.emit(format!("bnez t2, {}", mismatch_label));
         }
@@ -882,7 +943,9 @@ impl CodeGenerator {
                 self.emit_stack_store("t1", temp_offset);
                 self.emit_prelude_u64_operand_source_to_t1_at_depth(right, _depth + 1);
                 self.emit_stack_load("t3", temp_offset);
-                self.emit("slt t2, t3, t1");
+                // The operands are u64: a value at or above 2^63 is larger,
+                // not negative.
+                self.emit("sltu t2, t3, t1");
                 let right_ok_label = self.fresh_label("prelude_min_right_ok");
                 self.emit(format!("beqz t2, {}", right_ok_label));
                 self.emit("add t1, t3, zero");
@@ -914,7 +977,7 @@ impl CodeGenerator {
         if !self.type_fixed_sizes.contains_key(&source.type_name) {
             if self.emit_schema_field_source_pointer_to("t4", source, width) {
                 self.emit(format!("# cellscript abi: expected table field {} index={} size={}", context, source.layout.index, width));
-                self.emit_unaligned_scalar_load("t4", "t1", "t2", 0, width);
+                self.emit_typed_scalar_load("t4", "t1", "t2", 0, width, &source.layout.ty);
             } else {
                 self.emit("li t1, 0");
             }
@@ -928,7 +991,7 @@ impl CodeGenerator {
         }
         self.emit(format!("# cellscript abi: expected field {} offset={} size={}", context, source.layout.offset, width));
         self.emit_stack_load("t4", self.scalar_slot_offset(source.obj_var_id));
-        self.emit_schema_scalar_load(source.obj_var_id, "t4", "t1", "t2", source.layout.offset, width);
+        self.emit_typed_schema_scalar_load(source.obj_var_id, "t4", "t1", "t2", source.layout.offset, width, &source.layout.ty);
     }
 
     pub(super) fn emit_prepare_schema_field_source(&mut self, source: &SchemaFieldValueSource, width: usize) {

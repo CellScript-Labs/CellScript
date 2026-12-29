@@ -45,7 +45,7 @@
       "issue": 53,
       "capability": "Integer pricing",
       "model": "tests/finance_math.rs",
-      "sha256": "95e52a1807015f2ff917d902d75315b5f10da4814777dc29809f105fe749ebd2",
+      "sha256": "2aa0aa103dbc4f1b462e8f05705dbda2422b678ba781928cb4a3d7406d5d6552",
       "boundary": "Bounded checked integers with wide reference arithmetic and explicit rounding.",
       "vm_archive": "pool-math-relation",
       "positive": "whole-signed-swap-mathematical-output-agrees",
@@ -162,7 +162,7 @@
       "issue": 62,
       "capability": "Tick price",
       "model": "tests/finance_concentrated_math.rs",
-      "sha256": "3cb315ffee16e0e6b9e5deb6802caf4753ffa8d8fc937fc6eb94d3909308de58",
+      "sha256": "afbbfe51fb8e3b45b57af27b565211e86a2507b2f3f9f59659cb2966b66365f8",
       "boundary": "Exact boundary, both directions and integer fee growth.",
       "vm_archive": "concentrated-swap-settlement",
       "positive": "swap-stops-at-the-right-side-of-its-exact-limit",
@@ -175,7 +175,7 @@
       "issue": 63,
       "capability": "Tick completeness",
       "model": "tests/finance_concentrated_tick_index.rs",
-      "sha256": "b6f0361c6fe521ed42da2887737aa98ff7a16841a3bb78723b3965c00ac971e8",
+      "sha256": "9256af762939d022a5c8d4a7d7d39e85bbf09921d6ff4df82c901bd102353ab3",
       "boundary": "Authenticated sparse index checked against a complete ordered index.",
       "vm_archive": "concentrated-swap-settlement",
       "positive": "swap-starts-downward-at-the-prior-exact-limit",
@@ -392,5 +392,5 @@
       "tier": "local-vm"
     }
   ],
-  "version": "0.40.0-alpha.1"
+  "version": "0.40.0"
 }

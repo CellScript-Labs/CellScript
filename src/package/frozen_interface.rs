@@ -370,14 +370,19 @@ fn capture(root: &Utf8Path, environment: &str, resolution: &ResolutionOptions) -
     {
         return Err(invalid("frozen interface chain identity is missing or disagrees with its pinned environment"));
     }
+    if lock.package.source_hash.as_deref() != Some(&super::registry::compute_source_hash(root.as_std_path())?) {
+        if super::registry::lock_records_unframed_source_hash(lock.package.source_hash.as_deref(), root.as_std_path()) {
+            return Err(invalid(super::registry::unframed_lock_refusal("root package").into_message()));
+        }
+        return Err(invalid("frozen root package source hash differs from Cell.lock; repin explicitly"));
+    }
     if lock.root.manifest_digest != super::compute_manifest_digest(root.as_std_path())?
         || lock.package.name != manifest.package.name
         || lock.package.namespace != manifest.package.namespace
         || lock.package.version != manifest.package.version
         || lock.package.edition != manifest.package.edition
-        || lock.package.source_hash.as_deref() != Some(&super::registry::compute_source_hash(root.as_std_path())?)
     {
-        return Err(invalid("frozen root package identity, manifest or source hash differs from Cell.lock; repin explicitly"));
+        return Err(invalid("frozen root package identity or manifest differs from Cell.lock; repin explicitly"));
     }
     manager.resolve_locked_dependencies(resolution)?;
     let mut packages = BTreeMap::new();

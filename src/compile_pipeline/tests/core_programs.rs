@@ -105,7 +105,7 @@ pub action ok(witness n: u64) {
             let out = create Token {
                 amount: i,
             };
-            destroy_singleton_type(out);
+            consume out;
         }
 }
 "#;

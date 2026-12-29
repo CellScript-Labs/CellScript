@@ -1,19 +1,15 @@
 # Branch Context
 
-## 0.40 — first preview
+## 0.40 — CellScript 0.40.0
 
-Current source uses authoring-v17. See the [one-way migration](tools/authoring-migration/README.md)
-for v14 packages. Regenerate interfaces, builders and artifacts together.
+The signed `v0.40.0` tag combines [Roadmap I](https://github.com/CellScript-Labs/CellScript/commit/ff3781673e37c9dbf5a6b6a18fac2fee77c71339)
+with [the beta compiler and tooling](https://github.com/CellScript-Labs/CellScript/commit/4bb91a0ce308759975779ea7c1ee920510047d21). The compiler uses Edition 2027,
+authoring-v18. See the [release notes](docs/releases/CELLSCRIPT_0_40_RELEASE_NOTES.md)
+for migration, validation and the publication exception.
 
-On 2026-12-12, the maintainer renamed `0.36` to `0.40` after integrating the
-[DeFi and Recipe work](docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md),
-compiler and Registry hardening, and the matching browser compiler.
-The previous branch tip was `1f4652965`. Records under `docs/reports/0.36/`
-retain their original scope and revisions.
-
-The [0.40.0-alpha.1 preview](docs/releases/CELLSCRIPT_0_40_ALPHA_1_RELEASE_NOTES.md)
-packages this work for testing. The [acceptance record](docs/CELLSCRIPT_0_40_CAPABILITY_LEDGER.md)
-tracks the remaining checks separately.
+The maintainer renamed `0.36` to `0.40` on 2026-12-12 after integrating DeFi,
+Recipe, compiler and Registry work. The previous tip was `1f4652965`.
+Reports under `docs/reports/0.36/` retain their original scope and revision.
 
 ## 0.36 — compiler consistency, explicit source and machine lowering
 
@@ -284,3 +280,16 @@ The branch still keeps `equivalence_status = NOT_PROVEN` and
 `production_equivalence_claim = false`. Do not describe it as production
 equivalent until the gate has complete evidence-manifest closure and the
 non-executable assumptions registry is empty.
+
+## Archived reading for earlier versions
+
+The [0.40.0 guide](docs/releases/CELLSCRIPT_0_40_RELEASE_NOTES.md) replaces
+the preview instructions. The following immutable copies preserve their
+original scope. The review packet covers 0.17 only. No current evidence
+manifest needs these files restored.
+
+| Original document | SHA-256 of the stored bytes |
+| --- | --- |
+| [0.40 Alpha 1](https://github.com/CellScript-Labs/CellScript/blob/a046550b72f6009be4ea23f8f5379f44b8504ab2/docs/releases/CELLSCRIPT_0_40_ALPHA_1_RELEASE_NOTES.md) | `8a8aefc46f217f2d84d751c1bab448939aeefb8868add26b064f023c5bda66b8` |
+| [0.40 Beta 1](https://github.com/CellScript-Labs/CellScript/blob/4bb91a0ce308759975779ea7c1ee920510047d21/docs/releases/CELLSCRIPT_0_40_BETA_1_RELEASE_NOTES.md) | `edb8aac76f1ef0328da8e2ce3448c6a121bb0307ca24ca955f0f6cd171fea60e` |
+| [0.17 iCKB review packet](https://github.com/CellScript-Labs/CellScript/blob/4bb91a0ce308759975779ea7c1ee920510047d21/README_REVIEW.md) | `d7384817ee9d1683b375130b9b1ff8c0bea4575d8eca643921c85608bc26bed1` |

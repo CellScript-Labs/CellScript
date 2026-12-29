@@ -329,7 +329,7 @@ dependencies = [
 
 [[package]]
 name = "cellscript"
-version = "0.40.0-alpha.1"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -373,7 +373,7 @@ dependencies = [
 
 [[package]]
 name = "cellscript-artifact-checker"
-version = "0.40.0-alpha.1"
+version = "0.40.0"
 dependencies = [
  "base64 0.22.1",
  "blake2b_simd",
@@ -385,7 +385,7 @@ dependencies = [
 
 [[package]]
 name = "cellscript-canonical-json"
-version = "0.40.0-alpha.1"
+version = "0.40.0"
 dependencies = [
  "cellscript-artifact-checker",
  "serde_json",
@@ -393,9 +393,10 @@ dependencies = [
 
 [[package]]
 name = "cellscript-ckb-adapter"
-version = "0.40.0-alpha.1"
+version = "0.40.0"
 dependencies = [
  "anyhow",
+ "cellscript",
  "cellscript-artifact-checker",
  "ckb-hash",
  "ckb-jsonrpc-types",
@@ -435,7 +436,7 @@ dependencies = [
 
 [[package]]
 name = "cellscript-fiber-adapter"
-version = "0.40.0-alpha.1"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "camino",
@@ -456,11 +457,12 @@ dependencies = [
 
 [[package]]
 name = "cellscript-novaseal-certification"
-version = "0.40.0-alpha.1"
+version = "0.40.0"
 dependencies = [
  "blake2b_simd",
  "cellscript-canonical-json",
  "hex",
+ "ring",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
@@ -470,7 +472,7 @@ dependencies = [
 
 [[package]]
 name = "cellscript-tools"
-version = "0.40.0-alpha.1"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "blake2b-ref",
@@ -495,7 +497,7 @@ dependencies = [
 
 [[package]]
 name = "cellscript-wasm"
-version = "0.40.0-alpha.1"
+version = "0.40.0"
 dependencies = [
  "cellscript",
  "serde",

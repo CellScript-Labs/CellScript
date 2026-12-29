@@ -175,7 +175,7 @@ fn fixed_external_codec_does_not_grant_pruned_helpers_outputs_or_unsupported_lay
         }
         for source in [
             "module output_external;\npub resource Token has store, consume { amount: u64, }\npub action burn(witness recipient: Address) {  create Token { amount: 7, } with_lock(recipient) }",
-            "module multiple_external;\npub resource Token has store, consume { amount: u64, }\npub action burn(input left: Token, input right: Token) {  require left.amount > 0; require right.amount > 0; consume left; consume right; }",
+            "module multiple_external;\npub resource Token has store, consume, burn { amount: u64, }\npub action burn(input left: Token, input right: Token) {  require left.amount > 0; require right.amount > 0; destroy_singleton_type(left); destroy_singleton_type(right); }",
         ] {
             let fixture = external_fixture(source, opt);
             assert_eq!(fixed_external_codec(&fixture).unwrap_err().code, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
@@ -360,7 +360,7 @@ fn fixed_policy_receipts_compare_directionally_without_predicate_or_deployment_e
             let narrowed = fixed_policy_receipt(&external_fixture(&source, opt), vec![1]).unwrap();
             assert!(required.check_required_contracts(&narrowed).is_err());
         }
-        let source = format!("{EXTERNAL_SOURCE}\npub action audit(input token: Token, witness value: u64) {{ require token.amount > 0; require value > 0; consume token; }}");
+        let source = format!("{EXTERNAL_SOURCE}\npub action audit(input token: Token, witness value: u64) {{ require token.amount > 0; require value > 0; destroy_singleton_type(token); }}");
         let mut declaration = declaration();
         declaration.actions.retain(|action| action.action == "burn");
         declaration.actions.push(ArtifactAction { tag: 55, action: "audit".into() });

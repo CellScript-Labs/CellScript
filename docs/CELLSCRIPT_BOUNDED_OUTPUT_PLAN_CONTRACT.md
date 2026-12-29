@@ -6,6 +6,37 @@ This document fixes the executable meaning of a witness
 `BoundedList<Plan, N>` consumed by `create_each`. It closes the bounded output
 plan and one-to-one GroupOutput correspondence part of issue #8.
 
+## Rust adapter migration
+
+Rust callers constructing `ActionPlan` directly must initialize
+`entry_witness_abi` and `bounded_output_context`. A plan without bounded
+outputs can leave both as `None`. For bounded outputs, use the compiled
+action's ABI, the deployed Type Script and the Type Script of each resolved
+previous output in transaction order. Preserve untyped inputs as `None`.
+
+For example, a transaction with two inputs and only the second in the
+deployed Type group can populate an existing plan as follows. Here
+`abi` is an `EntryWitnessAbiDraft` and `deployed` is a `ScriptDraft`.
+
+```rust
+use cellscript_ckb_adapter::BoundedOutputContext;
+
+plan.entry_witness_abi = Some(abi);
+plan.bounded_output_context = Some(BoundedOutputContext {
+    type_script: deployed.clone(),
+    input_types: vec![None, Some(deployed)],
+});
+for evidence in &mut plan.transaction_draft.bounded_output_plan_evidence {
+    evidence.group_input_indexes = vec![1];
+    evidence.witness_index = 1;
+}
+```
+
+Include `group_input_indexes` in each `BoundedOutputPlanEvidenceDraft`
+literal. An output-only group uses an empty vector and the first group
+output's transaction index for the witness. The adapter derives both group
+lists and the executing witness position again before accepting evidence.
+
 ## Accepted source shape
 
 ```cellscript
@@ -116,7 +147,22 @@ output data, Lock hashes, capacity floors, and ordinals. The CKB adapter and
 - the exact Plan payload;
 - the current Script hash;
 - strictly increasing transaction output indexes that exactly enumerate its
-  Type Script group.
+  Type Script group, and the transaction input indexes of that group
+  (`group_input_indexes`, empty for a group made of outputs only).
+
+For a bounded output action, the adapter requires `bounded_output_context`
+on the resolved action plan. Set `type_script` to the deployed action Script
+and `input_types` to the Type Script of each resolved input in transaction
+order. Use `null` for a Cell without a Type Script. Resolve these from the
+deployment and previous outputs independently of the evidence. The adapter
+compares the claimed hash and group membership to that context.
+
+The witness index is the transaction index of the first input of the Script
+Group or, when the group has none, its first output. Output indexes start at
+zero even when the transaction spends funding inputs.
+Both validators read the Plan at the parameter position the compiled entry ABI
+(`entry_witness_abi`) gives it, and refuse bytes outside that ABI. A Plan
+placed anywhere else in the witness stands for no plan.
 
 Both validators re-decode the Plan and compare every concrete output data byte,
 Lock hash, Type hash, capacity, count, and order. Evidence that is missing,

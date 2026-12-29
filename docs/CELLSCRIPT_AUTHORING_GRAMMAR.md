@@ -36,10 +36,10 @@ deployment ABIs have separate identities. A spelling change does not implicitly
 change an entry payload or its `WitnessArgs.input_type` placement. See the
 [current source contract](CELLSCRIPT_SOURCE_CONTRACT.md).
 
-## Explicit source syntax: authoring-v17
+## Explicit source syntax: authoring-v18
 
 The current source-semantics identity is
-`cellscript-source-semantics-2027-0.33-authoring-v17`. There is one current
+`cellscript-source-semantics-2027-0.33-authoring-v18`. There is one current
 parser, with no legacy syntax switch. A source epoch is independent of the
 Cargo release version and of deployed wire/hash domains.
 
@@ -926,7 +926,14 @@ reload the window to select among multiple artifacts in one package.
 contributes Unit to the enclosing block and is admitted only as a statement.
 Use `replace` for a checked successor, `pool` for pooled accounting,
 `fresh` for a new output, and `retire` for an explicit absence policy. A plain
-`consume` records linear disposal with an unspecified business disposition.
+`consume` spends an input. Every successful path must continue its type
+into an output or use the input to construct or constrain an output field
+of another type. This conversion requires `burn`. For retirement without
+a successor, use an explicit absence proof (`destroy_singleton_type` or
+`retire`) in place of `consume`.
+`burn` alone does not answer for a consumed value, and an absence proof
+contradicts a path that declares, returns or creates an output of the same
+type. See [linear ownership](CELLSCRIPT_LINEAR_OWNERSHIP.md).
 See the [action tutorial](wiki/Tutorial-09-Action-Model-and-Canonical-Syntax.md)
 for worked examples.
 

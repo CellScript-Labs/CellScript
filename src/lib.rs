@@ -1065,7 +1065,7 @@ pub struct CkbCapacityEvidenceContractMetadata {
     pub status: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceUnitMetadata {
     pub path: String,
     pub role: String,
@@ -2550,20 +2550,11 @@ impl CompileResult {
 
     fn write_executable(&self, output_path: &Utf8Path) -> Result<()> {
         if let Some(parent) = output_path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| {
-                CompileError::new(format!("failed to create output directory '{}': {}", parent, e), error::Span::default())
-                    .with_category(error::CompileErrorCategory::Io)
-                    .with_file(output_path.to_owned())
-                    .with_source(e)
-            })?;
+            package::prepare_output_directory(parent, output_path)?;
         }
+        package::refuse_symlinked_output(output_path)?;
 
-        std::fs::write(output_path, &self.artifact_bytes).map_err(|e| {
-            CompileError::new(format!("failed to write output '{}': {}", output_path, e), error::Span::default())
-                .with_category(error::CompileErrorCategory::Io)
-                .with_file(output_path.to_owned())
-                .with_source(e)
-        })
+        package::write_output(output_path, &self.artifact_bytes)
     }
 
     pub fn default_metadata_path(&self, artifact_path: &Utf8Path) -> Utf8PathBuf {
@@ -2599,31 +2590,16 @@ impl CompileResult {
         let record_path = self.default_lowering_record_path(artifact_path);
         let source_map_path = self.default_source_map_path(artifact_path);
         if let Some(parent) = record_path.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| {
-                CompileError::new(
-                    format!("failed to create verified artifact sidecar directory '{}': {}", parent, error),
-                    error::Span::default(),
-                )
-                .with_category(error::CompileErrorCategory::Io)
-                .with_source(error)
-            })?;
+            package::prepare_output_directory(parent, &record_path)?;
         }
+        package::refuse_symlinked_output(&record_path)?;
+        package::refuse_symlinked_output(&source_map_path)?;
         let record_bytes = cellscript_artifact_checker::canonical_bytes(record)
             .map_err(|error| CompileError::without_span(error.to_string()).with_code(crate::error::DiagnosticCode::E2400))?;
         let source_map_bytes = cellscript_artifact_checker::canonical_bytes(source_map)
             .map_err(|error| CompileError::without_span(error.to_string()).with_code(crate::error::DiagnosticCode::E2400))?;
-        std::fs::write(&record_path, record_bytes).map_err(|error| {
-            CompileError::new(format!("failed to write lowering record '{}': {}", record_path, error), error::Span::default())
-                .with_category(error::CompileErrorCategory::Io)
-                .with_file(record_path.clone())
-                .with_source(error)
-        })?;
-        std::fs::write(&source_map_path, source_map_bytes).map_err(|error| {
-            CompileError::new(format!("failed to write source map '{}': {}", source_map_path, error), error::Span::default())
-                .with_category(error::CompileErrorCategory::Io)
-                .with_file(source_map_path.clone())
-                .with_source(error)
-        })?;
+        package::write_output(&record_path, &record_bytes)?;
+        package::write_output(&source_map_path, &source_map_bytes)?;
         Ok(Some((record_path, source_map_path)))
     }
 
@@ -2634,13 +2610,9 @@ impl CompileResult {
 
     fn write_metadata(&self, output_path: &Utf8Path) -> Result<()> {
         if let Some(parent) = output_path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| {
-                CompileError::new(format!("failed to create metadata directory '{}': {}", parent, e), error::Span::default())
-                    .with_category(error::CompileErrorCategory::Io)
-                    .with_file(output_path.to_owned())
-                    .with_source(e)
-            })?;
+            package::prepare_output_directory(parent, output_path)?;
         }
+        package::refuse_symlinked_output(output_path)?;
 
         let serialize = || {
             let pretty = serde_json::to_vec_pretty(&self.metadata)?;
@@ -2657,12 +2629,7 @@ impl CompileResult {
                 .with_category(error::CompileErrorCategory::Internal)
                 .with_source(e)
         })?;
-        std::fs::write(output_path, json).map_err(|e| {
-            CompileError::new(format!("failed to write metadata '{}': {}", output_path, e), error::Span::default())
-                .with_category(error::CompileErrorCategory::Io)
-                .with_file(output_path.to_owned())
-                .with_source(e)
-        })
+        package::write_output(output_path, &json)
     }
 }
 
@@ -3419,7 +3386,9 @@ fn compile_file_with_entry_scope_inner<P: AsRef<Utf8Path>>(
     // Incremental compilation: skip recompilation if cache hit and source unchanged.
     // Default selection is bound by the cached manifest, including an implicit
     // single-entry declaration. Explicit entry selections use a separate build.
-    if use_default_cache && let Some(cached) = incremental_cache_hit(&path, &cache_units, &options) {
+    if use_default_cache
+        && let Some(cached) = incremental_cache_hit(&path, &cache_units, &options, manifest.as_ref().map(|manifest| &manifest.build))
+    {
         validate_executable_surface(&cached.metadata, executable_surface_policy)?;
         return Ok(cached);
     }
@@ -3469,9 +3438,55 @@ fn source_unit_from_bytes(path: impl Into<String>, role: impl Into<String>, byte
 }
 
 fn source_unit_from_file(path: &Utf8Path, role: &str) -> Result<SourceUnitMetadata> {
-    let bytes = std::fs::read(path)
-        .map_err(|e| CompileError::new(format!("failed to read source unit '{}': {}", path, e), error::Span::default()))?;
+    let limit = if role == "lockfile" { package::registry::MAX_LOCKFILE_INPUT_BYTES } else { MAX_SOURCE_BYTES };
+    let bytes = read_capped(path, limit, "source unit")?;
     Ok(source_unit_from_bytes(path.to_string(), role.to_string(), &bytes))
+}
+
+/// Reads a package-controlled file under a cap. At most `limit + 1` bytes are
+/// ever buffered, so a file of any size costs at most that much memory.
+pub(crate) fn read_capped(path: &Utf8Path, limit: usize, label: &str) -> Result<Vec<u8>> {
+    let file = std::fs::File::open(path).map_err(|error| {
+        CompileError::new(format!("failed to read {label} '{path}': {error}"), error::Span::default())
+            .with_category(error::CompileErrorCategory::Io)
+            .with_file(path.to_owned())
+            .with_source(error)
+    })?;
+    let mut bytes = Vec::new();
+    let mut limited = std::io::Read::take(file, limit as u64 + 1);
+    std::io::Read::read_to_end(&mut limited, &mut bytes).map_err(|error| {
+        CompileError::new(format!("failed to read {label} '{path}': {error}"), error::Span::default())
+            .with_category(error::CompileErrorCategory::Io)
+            .with_file(path.to_owned())
+            .with_source(error)
+    })?;
+    if bytes.len() > limit {
+        return Err(CompileError::new(format!("{label} '{path}' exceeds {limit} bytes"), error::Span::default())
+            .with_category(error::CompileErrorCategory::Io)
+            .with_file(path.to_owned()));
+    }
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod capped_read_tests {
+    use super::*;
+
+    /// [MED-23] A source unit is read under a cap: the file is never buffered
+    /// without bound.
+    #[test]
+    fn a_source_unit_is_read_under_a_cap() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = Utf8Path::from_path(temp.path()).unwrap().join("unit.cell");
+        std::fs::write(&path, vec![b' '; MAX_SOURCE_BYTES]).unwrap();
+        source_unit_from_file(&path, "src").unwrap();
+        std::fs::write(&path, vec![b' '; MAX_SOURCE_BYTES + 1]).unwrap();
+        let error = source_unit_from_file(&path, "src").unwrap_err().to_string();
+        assert!(error.contains("source unit") && error.contains("exceeds"), "{error}");
+        let error = read_capped(&path, 8, "capped input").unwrap_err().to_string();
+        assert!(error.contains("capped input") && error.contains("exceeds 8 bytes"), "{error}");
+        assert_eq!(read_capped(&path, MAX_SOURCE_BYTES + 1, "capped input").unwrap().len(), MAX_SOURCE_BYTES + 1);
+    }
 }
 
 fn collect_source_paths_for_compile_file(entry_path: &Utf8Path) -> Result<BTreeSet<Utf8PathBuf>> {
@@ -3599,10 +3614,12 @@ fn collect_package_source_paths_recursive(
 }
 
 fn find_package_root(path: &Utf8Path) -> Result<Option<Utf8PathBuf>> {
+    package::confine_to_source_root(path.as_std_path(), "input")?;
     let mut current = path.parent();
     while let Some(dir) = current {
         let manifest = dir.join("Cell.toml");
         if manifest.exists() && manifest_has_table(&manifest, "package")? {
+            package::confine_to_source_root(root_as_stated(dir).as_std_path(), "package root")?;
             return Ok(Some(dir.to_path_buf()));
         }
         current = dir.parent();
@@ -3610,14 +3627,26 @@ fn find_package_root(path: &Utf8Path) -> Result<Option<Utf8PathBuf>> {
     Ok(None)
 }
 
+/// A root the upward walk names as `""` is the compiler's own working
+/// directory, stated so that it resolves.
+fn root_as_stated(dir: &Utf8Path) -> &Utf8Path {
+    if dir.as_str().is_empty() {
+        Utf8Path::new(".")
+    } else {
+        dir
+    }
+}
+
 /// Find the workspace root by walking upward from `path`.
 /// A workspace root is a directory whose `Cell.toml` contains a `[workspace]` section
 /// and optionally no `[package]` section (virtual manifest).
 pub fn find_workspace_root(path: &Utf8Path) -> Result<Option<Utf8PathBuf>> {
+    package::confine_to_source_root(path.as_std_path(), "input")?;
     let mut current = path.parent();
     while let Some(dir) = current {
         let manifest_path = dir.join("Cell.toml");
         if manifest_path.exists() && manifest_has_table(&manifest_path, "workspace")? {
+            package::confine_to_source_root(root_as_stated(dir).as_std_path(), "workspace root")?;
             return Ok(Some(dir.to_path_buf()));
         }
         current = dir.parent();

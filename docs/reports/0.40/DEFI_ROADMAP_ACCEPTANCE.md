@@ -2,7 +2,7 @@
 
 ## Candidate and scope
 
-The first-party run uses local revision `a98cbce7132fff2ea9a385cfb372a2e4c765961a`
+The first-party run uses [revision `a98cbce7`](https://github.com/CellScript-Labs/CellScript/commit/a98cbce7132fff2ea9a385cfb372a2e4c765961a)
 on the 0.40 branch, with workspace version `0.40.0-alpha.1` and source
 contract v17. Start from that revision when reproducing the measurements.
 The [programme](https://github.com/CellScript-Labs/CellScript/issues/43)
@@ -10,7 +10,7 @@ accepts first-party executable evidence under its 14 December decision.
 The evidence covers the finite application profiles below. Beta 1, Finance II,
 an external audit, a public network deployment and release approval are out of scope.
 
-The [capability inventory](../../../tests/fixtures/finance_m0_evidence_inventory.json)
+The [capability inventory](https://github.com/CellScript-Labs/CellScript/blob/a98cbce7132fff2ea9a385cfb372a2e4c765961a/tests/fixtures/finance_m0_evidence_inventory.json)
 links FIN-01 through FIN-29 to an owner, a hashed model or checker, a domain
 boundary, an accepted and a rejected VM case and an integrated node run.
 It replaces the missing inventory for this candidate. The objects
@@ -24,7 +24,7 @@ The [machine-readable results](DEFI_ROADMAP_EVIDENCE.json) include the
 model inventory digest, candidate hashes, per-mode node report digests, VM
 archives, measured ceilings, prior attempts and gate log digests.
 
-The [binder](../../../tests/finance_roadmap.rs) checks the VM cases against
+The [binder](https://github.com/CellScript-Labs/CellScript/blob/a98cbce7132fff2ea9a385cfb372a2e4c765961a/tests/finance_roadmap.rs) checks the VM cases against
 their original archives, pins the node and SDK revisions, requires a clean
 candidate and a shared deployment in each pair, then produces
 `receipts.json`. A node anchor demonstrates an integration for the row.

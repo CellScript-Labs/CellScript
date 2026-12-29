@@ -13,9 +13,13 @@ sends one fixed request over an inherited VM2 pipe.
 Use the explicit form for new code:
 
 ```cellscript
-ckb::require_cell_data_hash(source::cell_dep(VERIFIER_DEP), pinned_verifier_data_hash);
+private const VERIFIER_DEP: u64 = 3;
+// Example only. Replace these 32 bytes with the reviewed verifier data hash.
+private const VERIFIER_DATA_HASH: Hash = Hash::from_bytes(b"0123456789abcdef0123456789abcdef");
+
 verifier::btc::bip340::require_signature_from_cell_dep(
     VERIFIER_DEP,
+    VERIFIER_DATA_HASH,
     message_hash,
     xonly_pubkey,
     signature,
@@ -24,15 +28,27 @@ verifier::btc::bip340::require_signature_from_cell_dep(
 
 Declare `private const VERIFIER_DEP: u64 = 3;` at module scope. The dependency
 index accepts an integer literal or a resolved `u64` module constant in
-`0..=63`. The
-`require_cell_data_hash` preflight binds the selected resolved CellDep's data
-hash before it is spawned. `require_signature(message_hash, xonly_pubkey,
-signature)` remains a compatibility spelling that selects CellDep index `0`;
-new packages should make the index explicit.
+`0..=63`. Both spellings take the verifier data hash as the argument after
+the dependency index; `require_signature(VERIFIER_DATA_HASH, message_hash,
+xonly_pubkey, signature)` selects CellDep index `0`.
 
-The expected verifier data hash must come from a reviewed manifest or other
-trusted package configuration. Accepting it from witness data does not create
-an identity guarantee. A builder must also pin the dependency out point and
+The verifier data hash must be a compile-time hash: `Hash::from_bytes` over a
+32-byte literal, `Hash::zero()`, or a `Hash` module constant resolving to one
+of them. A witness value, a `lock_args` value, a cell field or a local binding
+is rejected with `E2111`. The transaction's `cell_deps` are chosen by the
+spender, so a hash read from the transaction would let the spender name what
+is checked; the identity has to be fixed in the program.
+
+The compiler lowers every call as three recorded steps: source the resolved
+CellDep, require its data hash, then spawn. The data-hash read is an ordinary
+`CellDep` / `cell-data` effect fact and a `cell-data-hash-require` runtime
+access record of the action, and the independent artifact checker rejects any
+verifier call that is not directly preceded by a literal data-hash requirement
+on the dependency it spawns. A separate `ckb::require_cell_data_hash`
+preflight is no longer needed.
+
+Take the hash literal from a reviewed manifest or other trusted package
+configuration. A builder must also pin the dependency out point and
 `dep_type`; CKB syscalls expose the resolved CellDep sequence, not the original
 DepGroup container identity.
 
@@ -90,11 +106,15 @@ The 0.30 development surface provides one explicitly named message contract:
 let digest = env::sighash_all_zero_lock(4, 8, 4, 4096);
 verifier::btc::bip340::require_signature_from_cell_dep(
     3,
+    VERIFIER_DATA_HASH,
     digest,
     xonly_pubkey,
     signature,
 )
 ```
+
+`VERIFIER_DATA_HASH` is the compile-time `Hash` module constant from the
+source API above.
 
 The arguments are compile-time bounds for current-group inputs, transaction
 inputs, witnesses after the input count, and bytes in each included witness.

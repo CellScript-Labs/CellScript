@@ -361,6 +361,7 @@ impl TypeChecker<'_> {
             root_ty: owner,
         });
         self.loop_labels.push(stmt.label.clone());
+        self.loop_base_depths.push(env.depth());
         let result = (|| {
             for statement in &stmt.body {
                 self.check_stmt(&mut body_env, statement)?;
@@ -369,6 +370,7 @@ impl TypeChecker<'_> {
             env.reject_loop_linear_state_changes(&body_env, stmt.span)
         })();
         self.loop_labels.pop();
+        self.loop_base_depths.pop();
         self.active_borrows.pop();
         result?;
         env.merge_existing_type_refinements_from(&body_env);

@@ -557,6 +557,22 @@ pub lock authorize(witness approved: bool) {
     assert_eq!(conflict_report["status"], "failed");
     assert!(conflict_report["conflicts"].as_array().unwrap().iter().any(|conflict| conflict["code"] == "PB200"));
     assert_eq!(conflict_report["evidence"]["structural_verification"], "not-provided");
+
+    // A failed report admits nothing. It carries no digest that admits its
+    // bundle, and an envelope rewritten to `ok` above the same bundle is
+    // refused: the adapter re-runs the composition checks itself.
+    let admitting =
+        cellscript_artifact_checker::canonical_hash(conflict_report["bundle"]["schema"].as_str().unwrap(), &conflict_report["bundle"])
+            .unwrap();
+    assert_ne!(conflict_report["bundle_hash"], admitting);
+    let mut forged = conflict_report.clone();
+    forged["status"] = serde_json::json!("ok");
+    forged["conflicts"] = serde_json::json!([]);
+    forged["bundle_hash"] = serde_json::json!(admitting);
+    forged["evidence"]["structural_verification"] = serde_json::json!("verified");
+    let error =
+        cellscript_ckb_adapter::materialize_protocol_bundle_report(&serde_json::to_vec(&forged).unwrap()).unwrap_err().to_string();
+    assert!(error.contains("omits composition conflict PB200"), "{error}");
 }
 
 #[test]
@@ -675,7 +691,7 @@ fn cellc_action_build_emits_builder_plan_json() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -806,7 +822,7 @@ fn cellc_action_build_emits_runtime_required_scan_selectors() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -821,7 +837,7 @@ target_profile = "ckb"
         r#"
 module demo::main;
 
-pub resource Token has store {
+pub resource Token has store, consume {
     amount: u64,
 }
 
@@ -878,7 +894,7 @@ fn cellc_action_build_emits_cellfabric_intent_envelope() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -1003,7 +1019,7 @@ fn cellc_gen_builder_typescript_emits_package_scaffold() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -1211,7 +1227,7 @@ fn cellc_gen_builder_preserves_typed_temporal_scalar_domains() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "temporal-builder"
 version = "0.1.0"
@@ -1312,7 +1328,7 @@ fn cellc_gen_builder_preserves_dynamic_runtime_index_bounds() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "dynamic-index-builder"
 version = "0.1.0"
@@ -1401,7 +1417,7 @@ fn cellc_gen_builder_emits_executable_bounded_output_plan_contract() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "bounded-output-builder"
 version = "0.1.0"
@@ -1468,7 +1484,7 @@ fn cellc_gen_builder_preserves_bounded_witness_owner_contract() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "bounded-witness-builder"
 version = "0.1.0"
@@ -1564,7 +1580,7 @@ fn cellc_gen_builder_preserves_zero_lock_signing_message_domain() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "sighash-zero-lock-builder"
 version = "0.1.0"
@@ -1641,7 +1657,7 @@ fn cellc_gen_builder_typescript_declares_raw_cell_data_codec_manifest() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "raw-codec-demo"
 version = "0.1.0"
@@ -1848,7 +1864,7 @@ fn cellc_gen_builder_lockfile_identity_fails_closed() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "0.1.0"
@@ -2170,7 +2186,7 @@ fn cellc_gen_builder_matches_an_explicit_frozen_action_build() {
         root.join("Cell.toml"),
         r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "scoped-builder"
 version = "0.1.0"
@@ -2960,7 +2976,12 @@ fn check_witness_assignment(root: &std::path::Path, manifest: &serde_json::Value
     omitted["transaction"]["witnesses"][0] = json!({});
     check(&omitted, &absent, &mut verifier).unwrap().require_compatible().unwrap();
     assert_eq!(check(&omitted, &empty, &mut verifier).unwrap().verdict, Verdict::Conflict);
+    // Concrete bytes are what materialization packs, so the skeleton must
+    // also state their commitment: bytes alone are refused.
     omitted["transaction"]["witnesses"][0] = json!({"input_type_bytes":"0x"});
+    let uncommitted = check(&omitted, &empty, &mut verifier).unwrap_err();
+    assert!(uncommitted.message.contains("witness[0].input_type_bytes has no input_type commitment"), "{uncommitted}");
+    omitted["transaction"]["witnesses"][0] = json!({"input_type":hash(b""),"input_type_bytes":"0x"});
     check(&omitted, &empty, &mut verifier).unwrap().require_compatible().unwrap();
     assert_eq!(check(&omitted, &absent, &mut verifier).unwrap().verdict, Verdict::Conflict);
     let schema = hash(b"one frozen slot");

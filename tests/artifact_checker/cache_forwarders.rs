@@ -162,9 +162,10 @@ fn cache_forwarders_reject_rebound_parameter_result_frame_and_call_mutations() {
         let incoming = elf.control_flow.iter().find(|edge| edge.target == start && !owned(edge.address)).unwrap();
         let body =
             valid.record.blocks.iter().find(|block| block.owner_entry == entry.id && block.lowering_block_id.is_some()).unwrap();
-        // The global stack contract rejects this prologue bypass before the
-        // forwarding body's independent partial-entry check is reached.
-        assert_code(&redirect(&valid, incoming.address, body), CheckerRejectionCode::V2407AbiOrStackInvalid);
+        // A function is entered only at its first block: the structural rule
+        // rejects this prologue bypass before the forwarding body's own
+        // partial-entry check is reached.
+        assert_code(&redirect(&valid, incoming.address, body), CheckerRejectionCode::V2414ControlFlowInvalid);
         let adjustments = elf.stack_adjustments.iter().filter(|adjustment| owned(adjustment.address)).collect::<Vec<_>>();
         assert_eq!(adjustments.len(), 2);
         let mut replacements = Vec::new();

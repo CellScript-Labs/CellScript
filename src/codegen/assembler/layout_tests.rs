@@ -104,7 +104,7 @@ fn text_alignment_includes_the_entry_prefix_and_preserves_label_positions() {
         let (bytes, evidence) = assemble_generated_elf_with_evidence(&source, &BTreeMap::new(), &empty_ir()).unwrap();
         let elf = decode(&bytes);
         assert_eq!(elf.text.size, 32);
-        assert_eq!(elf.rodata.address, ELF_BASE_ADDR + 32);
+        assert_eq!(elf.rodata.address, ELF_PAGE_SIZE as u64 + ELF_BASE_ADDR);
         assert_eq!(evidence.text_end, elf.text.range().end);
         assert_eq!(evidence.symbols["entry"], ELF_BASE_ADDR + if before_alignment { 20 } else { 24 });
         assert_eq!(elf.instructions.iter().find(|word| word.address == ELF_BASE_ADDR + 20).unwrap().word, 0x0000_0013);
@@ -199,10 +199,13 @@ fn frozen_layout_mismatches_and_size_overflows_return_errors() {
     assert!(checked_align_up(0, 3).is_err());
     assert!(SectionLayout::for_text_user_size(isize::MAX as usize, 8).is_err());
     assert!(op_size(&AsmOp::Align(8), usize::MAX, SectionKind::Text, 0, BranchSizeMode::Conservative).is_err());
-    let invalid_layout = SectionLayout { text_base: 16, text_user_base: 20, rodata_base: 8 };
-    assert!(invalid_layout.rodata_offset().is_err());
+    let layout = SectionLayout::for_text_user_size(12, 8).unwrap();
+    assert_eq!(layout.rodata_base, ELF_BASE_ADDR + ELF_PAGE_SIZE as u64, "data starts on the page after the text");
+    assert!(layout.rodata_offset().unwrap() >= 32);
+    let wide = SectionLayout::for_text_user_size(12, 1 << 16).unwrap();
+    assert_eq!(wide.rodata_base % (1 << 16), 0, "data keeps the alignment its directives ask for");
     plan.parsed.symbols.insert("overflow".to_string(), SymbolDef { section: SectionKind::Rodata, offset: 16, line: 1 });
-    let invalid_layout = SectionLayout { text_base: 0, text_user_base: 20, rodata_base: u64::MAX - 8 };
+    let invalid_layout = SectionLayout { text_base: 0, text_user_base: 20, rodata_base: u64::MAX - 8, rodata_offset: 0 };
     assert!(plan.parsed.symbol_address("overflow", &invalid_layout).is_err());
 }
 
@@ -230,7 +233,7 @@ fn combined_generation_keeps_unchanged_small_elf_bytes_and_evidence() {
     assert_eq!(evidence.text_start, ELF_BASE_ADDR + 20);
     assert_eq!(evidence.text_end, elf.text.range().end);
     assert_eq!(evidence.symbols["entry"], ELF_BASE_ADDR + 20);
-    assert_eq!(elf.rodata.address, ELF_BASE_ADDR + 32);
+    assert_eq!(elf.rodata.address, ELF_PAGE_SIZE as u64 + ELF_BASE_ADDR);
     assert_eq!(bytes, assemble_generated_elf(&source).unwrap());
     assert_eq!(evidence.blocks.len(), evidence.edges.len() + 1);
     #[cfg(feature = "vm-runner")]

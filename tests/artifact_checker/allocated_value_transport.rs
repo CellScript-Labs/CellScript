@@ -730,10 +730,11 @@ fn allocated_coordinate_calls_bind_guard_spills_bounds_and_restoration() {
                             );
                         }
                         // Coherently rebound control flow cannot jump into the
-                        // middle of a spill/restore sequence.
+                        // middle of a spill/restore sequence: only a block's
+                        // terminator may leave it.
                         let mut changed = valid.clone();
                         changed.replace_machine_word(start + 4, encode_jal((guard - start - 4) as i32));
-                        assert_code(&changed, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
+                        assert_code(&changed, CheckerRejectionCode::V2414ControlFlowInvalid);
                     }
                 }
                 let typed = valid.record.typed_semantics.entries.iter().find(|entry| entry.name == "inspect").unwrap();

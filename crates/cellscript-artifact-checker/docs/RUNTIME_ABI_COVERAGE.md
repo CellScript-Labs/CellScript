@@ -4,7 +4,7 @@ Status: current coverage inventory, 2026-12-14. This inventories assurance;
 it does not claim complete runtime-body verification or source equivalence.
 
 The [closed registry](../src/runtime_contract.rs)
-contains 233 helper contracts across 13 return conventions, including eight
+contains 234 helper contracts across 13 return conventions, including eight
 inline contracts. Counts below include inline and deferred/failing contracts.
 They count descriptions, not independent proofs. The checker test
 `runtime_abi_coverage_inventory_matches_documented_counts` binds these counts to
@@ -16,7 +16,7 @@ the actual registry and requires an explicit row for every convention.
 | `ScalarOrAbort` | 20 | Result in a0; failures terminate internally | Bounded header, witness and profile recognizers cover their admitted paths. The exact child result has a machine-body and call-site proof. Raw IPC read and inherited-fd have focused VM controls. |
 | `ScalarZeroStatusOrAbort` | 16 | Value in a0 and zero in a1; failure aborts | Typed Cell property recognizers validate capacity/data-size bodies and caller transport; the compiler inventory requires decoded normal returns to establish zero in a1. This regression is separate from production body admission and memory-content proof. |
 | `OptionU64OrAbort` | 1 | Packed one-byte tag and LE u64 in a0/a1 | The input DAO rate decoder checks source, offset, status, exact suffix length, both limbs of the present value and both zero limbs on absence. |
-| `ScalarStatusA1` | 53 | a0 valid only after checking a1 | Four legacy getters have complete helper and incoming-guard decoding; typed property recognizers cover additional named shapes. No generic decoder covers all 53. |
+| `ScalarStatusA1` | 54 | a0 valid only after checking a1 | Four legacy getters have complete helper and incoming-guard decoding; typed property recognizers cover additional named shapes. No generic decoder covers all 54. The table layout guard has VM fixtures for every rejected offset layout. |
 | `StatusA0` | 59 | Caller interprets a0; EXEC may return only on failure | Selected membership/instance/handle/profile paths are checked separately. No single class-wide proof establishes successful status semantics. |
 | `ReturnedStatusA0` | 7 | Explicit returned status/predicate in a0 | The fixed-byte pipe writer has independent body and caller checks. WAIT, word write and close have VM fixtures. |
 | `BufferStatusA0` | 47 | Caller-owned output buffer plus a0 status | Named hash, witness and exact child byte result decoders bind finite buffer extents, calls and guards. The Type policy payload reader binds the witness and Type hash to the same Cell coordinate and checks the selected tag before hashing. |
@@ -140,6 +140,7 @@ above to each row. No unlisted helper can acquire an implicit ABI contract.
 | `__cellscript_require_exact_size` | `ReturnedStatusA0` | standalone |
 | `__cellscript_require_fungible_type_group_v1` | `StatusA0` | standalone |
 | `__cellscript_require_min_size` | `ReturnedStatusA0` | standalone |
+| `__cellscript_require_table_layout` | `ScalarStatusA1` | standalone |
 | `__cellscript_sha256_compress` | `BufferStatusA0` | standalone |
 | `__cellscript_sha256_fixed` | `BufferStatusA0` | standalone |
 | `__cellscript_u128_div_rem` | `StatusA0ValuesA1A2` | standalone |

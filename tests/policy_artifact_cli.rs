@@ -9,13 +9,13 @@ use std::path::Path;
 
 const SOURCE: &str = r#"
 module policy_cli;
-pub resource Token has store, consume { amount: u64, }
+pub resource Token has store, consume, burn { amount: u64, }
 pub action common() { require true; }
 pub action mint(witness amount: u64, witness recipient: Address) {
     require amount > 0;
     create Token { amount: amount, } with_lock(recipient)
 }
-pub action burn(input token: Token) { consume token; }
+pub action burn(input token: Token) { destroy_singleton_type(token); }
 "#;
 
 fn fixture() -> tempfile::TempDir {
@@ -370,14 +370,17 @@ pub action burn() { require true; }
         let mint =
             cellscript::artifact::encode_policy_action_record(&metadata, &hash(&left), "mint", &[EntryWitnessArg::U64(7)]).unwrap();
         let burn = cellscript::artifact::encode_policy_action_record(&metadata, &hash(&right), "burn", &[]).unwrap();
-        let witness = |record: &PolicyWitnessRecord| {
-            let encoded = encode_policy_witness_bundle(std::slice::from_ref(record)).unwrap();
-            json!({"input_type_bytes":format!("0x{}",hex::encode(encoded))})
+        // Materialized witness bytes are checked against the commitment the
+        // transaction skeleton carries for them.
+        let witness = |encoded: &[u8]| {
+            json!({"input_type":format!("0x{}",hex::encode(cellscript::ckb_blake2b256(encoded))),
+                "input_type_bytes":format!("0x{}",hex::encode(encoded))})
         };
+        let record = |record: &PolicyWitnessRecord| witness(&encode_policy_witness_bundle(std::slice::from_ref(record)).unwrap());
         let candidate = json!({"schema":"cellscript-protocol-bundle-input-v1","network":network,
             "artifacts":[group("left","mint",&left),group("right","burn",&right)],
             "transaction":{"version":0,"inputs":[cell(&right,"44"),cell(&left,"55")],"outputs":[cell(&left,"66"),cell(&right,"77")],
-                "witnesses":[witness(&burn),witness(&mint)],"cell_deps":[dep],"header_deps":[],
+                "witnesses":[record(&burn),record(&mint)],"cell_deps":[dep],"header_deps":[],
                 "fee_policy_hash":format!("0x{}","88".repeat(32)),"change_policy_hash":format!("0x{}","99".repeat(32))}});
         let check = |candidate: &Value| {
             std::fs::write(&file, serde_json::to_vec(candidate).unwrap()).unwrap();
@@ -392,19 +395,23 @@ pub action burn() { require true; }
         let mut created = candidate.clone();
         created["transaction"]["inputs"][1]["type"] = Value::Null;
         let shared = encode_policy_witness_bundle(&[mint.clone(), burn.clone()]).unwrap();
-        created["transaction"]["witnesses"] = json!([{"input_type_bytes":format!("0x{}",hex::encode(shared))}]);
+        created["transaction"]["witnesses"] = json!([witness(&shared)]);
         assert_eq!(check(&created).unwrap().status, "ok");
         let mut bad = candidate.clone();
         bad["artifacts"][0]["entry"]["name"] = json!("burn");
         assert!(check(&bad).unwrap_err().message.contains("action differs from the tag"));
         let mut bad = candidate.clone();
-        bad["transaction"]["witnesses"][1] = witness(&burn);
+        bad["transaction"]["witnesses"][1] = record(&burn);
         assert!(check(&bad).unwrap_err().message.contains("no record for the complete Type Script hash"));
         let mut bad = candidate.clone();
-        bad["transaction"]["witnesses"][1] = witness(&PolicyWitnessRecord { role: PolicyScriptRole::Lock, ..mint.clone() });
+        bad["transaction"]["witnesses"][1] = record(&PolicyWitnessRecord { role: PolicyScriptRole::Lock, ..mint.clone() });
         assert!(check(&bad).unwrap_err().message.contains("no record for the complete Type Script hash"));
         let mut bad = candidate.clone();
+        bad["transaction"]["witnesses"][1]["output_type"] = json!(format!("0x{}", "00".repeat(32)));
         bad["transaction"]["witnesses"][1]["output_type_bytes"] = json!(format!("0x{}", "aa".repeat(4096)));
+        assert!(check(&bad).unwrap_err().message.contains("commitment"));
+        bad["transaction"]["witnesses"][1]["output_type"] =
+            json!(format!("0x{}", hex::encode(cellscript::ckb_blake2b256(&[0xaa; 4096]))));
         assert!(check(&bad).unwrap_err().message.contains("exceeds the policy byte limit"));
 
         let builder_path = root.join("sdk/cellscript-builder-manifest.json");

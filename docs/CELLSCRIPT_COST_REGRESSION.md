@@ -13,7 +13,7 @@ a strip executable that fails its version check stop the test. A system
 `llvm-strip` on PATH is not used. These components are declared in
 `rust-toolchain.toml` and installed by CI.
 
-The 0.31 measurement contract is `cellscript-cost-corpus-v2`. Gates reset
+The measurement contract is `cellscript-cost-corpus-v3`. Gates reset
 `CELLSCRIPT_COST_CORPUS_REPORT` and `CELLSCRIPT_MULTI_SCRIPT_COST_REPORT` before
 testing. After compiler tests, `cellscript-tools check-cost-evidence` validates
 both reports, their measurement availability, fixture coverage, and frozen
@@ -25,7 +25,7 @@ growth rows, including rejection cases and budgets, writes `status: passed`.
 CI and release workflows retain the JSON report as an artifact. The report
 names the strip tool, compilation profile, measurements and enforced budgets.
 
-The companion `cellscript-multi-script-cost-v2` report executes the canonical
+The companion `cellscript-multi-script-cost-v3` report executes the canonical
 four-artifact, five-Script-group transaction and its five rejection mutations.
 Its default gate path is `target/cellscript-cost/multi-script-cost-report-<mode>.json`.
 Each group is replayed independently, including groups the ordinary verifier
@@ -103,7 +103,7 @@ Edition 2027, opt-level 3 fixtures cover 18 rows:
 - Three single-action controls with fixed-byte witness widths 8, 32 and 128.
 - Twelve persistent Type policy combinations: 1, 2, 4 or 8 actions at each
   width. Every action checks the selected Cell's amount and compares the full
-  witness against its stored fixed-byte value before consumption. Every
+  witness against its stored fixed-byte value before explicit retirement. Every
   action runs with a valid value and a rejected last-byte mutation.
 - Three bounded input groups with bounds 1, 4 and 16. Each runs at its bound,
   rejects one extra Cell, and rejects a zero amount in the last Cell.
@@ -117,20 +117,24 @@ Initial ELF/cycle ceilings allow 5% over the measured baseline, rounded up to
 Budgets are static: tests never regenerate them. Changing a budget requires
 review of the source and measured behavior.
 
+The [retirement cost comparison](reports/0.40/RETIREMENT_COSTS.md) separates
+the added absence proof from compiler changes for the 69 revised cycle
+limits. Each revised ceiling fits the cost of the same proof on 0.40.
+
 For the 32-byte witness sample:
 
 | Form | ELF bytes | Maximum positive cycles | WitnessArgs bytes |
 |---|---:|---:|---:|
-| Single action | 1,848 | 4,489 | 60 |
-| Policy, 1 action | 3,984 | 11,163 | 137 |
-| Policy, 2 actions | 5,080 | 11,441 | 137 |
-| Policy, 4 actions | 7,280 | 11,999 | 137 |
-| Policy, 8 actions | 11,680 | 13,115 | 137 |
+| Single action | 1,896 | 5,477 | 60 |
+| Policy, 1 action | 3,808 | 12,042 | 137 |
+| Policy, 2 actions | 4,704 | 12,278 | 137 |
+| Policy, 4 actions | 6,456 | 12,724 | 137 |
+| Policy, 8 actions | 9,960 | 13,616 | 137 |
 
 The single-record policy witness adds exactly 77 bytes at all three widths,
 independent of action count. Dispatch cycles report the maximum across all
 declared actions, including the last action. The bounded-group ELF remains
-1,712 bytes at all three bounds; measured cycles are 4,398, 11,337 and 39,093.
+1,528 bytes at all three bounds. Measured cycles are 4,239, 11,067 and 38,379.
 These cases expose dispatch and fixed-buffer costs without changing protocol
 framing or removing validation checks. Multirecord policies, arbitrary
 composition, and dynamic call-stack peaks need their own evidence.

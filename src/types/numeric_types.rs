@@ -36,7 +36,7 @@ impl TypeChecker<'_> {
     fn is_integer_literal_target_type(ty: &Type) -> bool {
         match ty {
             Type::U8 | Type::U16 | Type::U32 | Type::I32 | Type::U64 | Type::U128 => true,
-            Type::Named(name) => name == "usize" || name == "isize",
+            Type::Named(name) => name == "usize",
             _ => false,
         }
     }
@@ -50,7 +50,6 @@ impl TypeChecker<'_> {
             Type::U64 => value <= u64::MAX as u128,
             Type::U128 => true,
             Type::Named(name) if name == "usize" => value <= u64::MAX as u128,
-            Type::Named(name) if name == "isize" => value <= i64::MAX as u128,
             _ => false,
         }
     }
@@ -155,7 +154,7 @@ impl TypeChecker<'_> {
 
     pub(super) fn is_numeric_type(&self, ty: &Type) -> bool {
         matches!(ty, Type::U8 | Type::U16 | Type::U32 | Type::I32 | Type::U64 | Type::U128)
-            || matches!(ty, Type::Named(name) if name == "usize" || name == "isize")
+            || matches!(ty, Type::Named(name) if name == "usize")
     }
 
     pub(super) fn is_ordered_ckb_temporal_type(ty: &Type) -> bool {
@@ -212,6 +211,19 @@ impl TypeChecker<'_> {
     }
 
     pub(super) fn validate_checked_cast(&self, expr: &Expr, source: &Type, target: &Type, span: Span) -> Result<()> {
+        // `isize` has no signed lowering; a literal must not slip past this
+        // check through the literal fast path below and be lowered unsigned.
+        if [source, target].iter().any(|ty| matches!(ty, Type::Named(name) if name == "isize")) {
+            return Err(CompileError::new(
+                format!(
+                    "unsupported numeric cast from {} to {}; variable-width signed casts are not supported",
+                    type_repr(source),
+                    type_repr(target)
+                ),
+                span,
+            ));
+        }
+
         if self.types_equal(source, target) {
             return Ok(());
         }
@@ -226,16 +238,6 @@ impl TypeChecker<'_> {
         }
 
         if self.is_numeric_type(source) && self.is_numeric_type(target) {
-            if [source, target].iter().any(|ty| matches!(ty, Type::Named(name) if name == "isize")) {
-                return Err(CompileError::new(
-                    format!(
-                        "unsupported numeric cast from {} to {}; variable-width signed casts are not supported",
-                        type_repr(source),
-                        type_repr(target)
-                    ),
-                    span,
-                ));
-            }
             return Ok(());
         }
 

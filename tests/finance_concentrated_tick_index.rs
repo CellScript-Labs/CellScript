@@ -616,7 +616,7 @@ fn locked_probe(name: &str, source: &str, dependencies: &[(&str, &str)]) -> temp
     fs::create_dir(package.join("src")).unwrap();
     fs::write(package.join("src/main.cell"), source).unwrap();
     let mut manifest = format!(
-        "[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"{name}\"\nversion = \"0.1.0\"\n[dependencies]\n"
+        "[package]\ncellscript_version = \">=0.40.0\"\nedition = \"2027\"\nname = \"{name}\"\nversion = \"0.1.0\"\n[dependencies]\n"
     );
     for (name, path) in dependencies {
         writeln!(manifest, "{name} = {{ path = \"{}\" }}", finance.join(path).display()).unwrap();
@@ -701,11 +701,11 @@ fn tagged_policy_and_fixed_single_entries_verify_the_same_tick_proofs() {
 
     let variants = [(7, "update"), (11, "nearest"), (19, "none"), (23, "range")];
     let mut source = include_str!("support/finance_concentrated_tick_index.cell").to_string();
-    source.push_str("\nresource ProofMarker has store, consume { marker: u64, }\n");
+    source.push_str("\nresource ProofMarker has store, consume, burn { marker: u64, }\n");
     for (_, entry) in variants {
         source = source.replace(&format!("pub action {entry}("), &format!("pub action {entry}(input marker: ProofMarker, "));
     }
-    source = source.replace(");\n}", ");\n    consume marker;\n}");
+    source = source.replace(");\n}", ");\n    destroy_singleton_type(marker);\n}");
     let dir = locked_probe("finance_tick_index_policy", &source, &[("finance_concentrated_tick_index", "concentrated-tick-index")]);
     let root = camino::Utf8Path::from_path(dir.path()).unwrap();
     let pinned = fs::read(root.join("Cell.lock")).unwrap();

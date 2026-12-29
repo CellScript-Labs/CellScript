@@ -39,6 +39,9 @@ impl IrCallTarget {
                 &[RuntimeHelper::CkbSpawnWithFd1]
             }
             Self::Runtime(RuntimeHelper::CkbCellDataEqual) => &[RuntimeHelper::CkbCellDataSize, RuntimeHelper::CellscriptMemcmpFixed],
+            // The CellDep data-hash binding is not a hidden dependency of the
+            // verifier call: the IR lowers it as explicit source and
+            // requirement instructions ahead of every verifier call.
             Self::Runtime(RuntimeHelper::Bip340RequireSignature | RuntimeHelper::Bip340RequireSignatureFromCellDep) => &[
                 RuntimeHelper::CkbPipe,
                 RuntimeHelper::CkbPipeWrite,

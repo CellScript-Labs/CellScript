@@ -10,6 +10,7 @@ use crate::checker::{block_for_address, is_sd, last_register_definition_before, 
 pub(super) fn check_owner_fixed_observation(
     record: &VerifiedLoweringRecord,
     elf: &ParsedElf,
+    flow: &crate::checker::FrameFlow<'_>,
     instructions: &BTreeMap<u64, u32>,
     storage: &CheckedFixedCellParameterStorage,
     owner: &str,
@@ -17,9 +18,9 @@ pub(super) fn check_owner_fixed_observation(
     frame: u32,
 ) -> Result<(), CheckerError> {
     let block = block_for_address(record, address).ok_or_else(|| invalid("unowned observation syscall"))?;
-    let capacity_bytes = match register_constant_before(elf, block, address, 17) {
+    let capacity_bytes = match register_constant_before(flow, block, address, 17) {
         Some(2062) => 32,
-        Some(2081) => match register_constant_before(elf, block, address, 15) {
+        Some(2081) => match register_constant_before(flow, block, address, 15) {
             Some(0) => 8,
             // Pinned CKB CellField: LockHash=3 and TypeHash=5.
             Some(3 | 5) => 32,
@@ -93,7 +94,12 @@ pub(super) fn check_owner_fixed_observation(
     Ok(())
 }
 
-pub(super) fn check_membership_frame(record: &VerifiedLoweringRecord, elf: &ParsedElf, target: u64) -> Result<(), CheckerError> {
+pub(super) fn check_membership_frame(
+    record: &VerifiedLoweringRecord,
+    elf: &ParsedElf,
+    flow: &crate::checker::FrameFlow<'_>,
+    target: u64,
+) -> Result<(), CheckerError> {
     let owner = "runtime:__cellscript_require_cell_membership";
     if target != entry_start(record, owner)? || !is_addi(word(elf, target)?, 2, 2, -96) {
         return Err(invalid("membership call lacks its actual private frame"));
@@ -152,7 +158,7 @@ pub(super) fn check_membership_frame(record: &VerifiedLoweringRecord, elf: &Pars
         if instruction == 0x00000073 {
             syscalls += 1;
             let block = block_for_address(record, address).ok_or_else(|| invalid("unowned membership syscall"))?;
-            if !matches!(register_constant_before(elf, block, address, 17), Some(2062 | 2081)) {
+            if !matches!(register_constant_before(flow, block, address, 17), Some(2062 | 2081)) {
                 return Err(invalid("membership helper uses an unproved syscall"));
             }
             let definition = |register| {

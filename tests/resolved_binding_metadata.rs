@@ -268,7 +268,7 @@ pub action split(input seed: Token, witness recipient: Address,  output named: T
 
 const MIXED_INPUTS: &str = r#"
 module resolved_bindings::mixed_inputs;
-pub resource Token has store, consume { amount: u64, }
+pub resource Token has store, consume, burn { amount: u64, }
 pub resource Config { value: u64, }
 
 pub action inspect(
@@ -285,8 +285,8 @@ pub action inspect(
         require ((second.amount <= ceiling));
         require ((first_config.value == 11));
         require ((second_config.value == 22));
-        consume first;
-        consume second;
+        destroy_singleton_type(first);
+        destroy_singleton_type(second);
         return 0;
 }
 "#;

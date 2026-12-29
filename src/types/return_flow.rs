@@ -1,5 +1,5 @@
 use super::{expr_span, stmt_span, TypeChecker, TypeEnv};
-use crate::ast::{BindingPattern, Expr, MatchPattern, ReturnStmt, Stmt, Type};
+use crate::ast::{statements_fail_closed, BindingPattern, Expr, MatchPattern, ReturnStmt, Stmt, Type};
 use crate::error::{CompileError, Result, Span};
 
 impl TypeChecker<'_> {
@@ -81,9 +81,20 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Only a callable that yields a value has a tail value: in a void
+    /// callable the last expression is an ordinary statement, and treating it
+    /// as returned would silently discharge whatever it names. A trailing
+    /// `if`/`else` yields the value of the branch taken.
+    pub(super) fn tail_stmt_is_value(&self, stmt: &Stmt) -> bool {
+        matches!(stmt, Stmt::Expr(_) | Stmt::If(_)) && matches!(self.current_return_type, Some(Some(_)))
+    }
+
     pub(super) fn mark_stmt_as_returned(&mut self, env: &mut TypeEnv, tail_base: &TypeEnv, stmt: &Stmt) -> Result<()> {
         match stmt {
-            Stmt::Expr(expr) | Stmt::Discard(expr) => self.mark_expr_as_moved(env, expr),
+            // A void callable has no tail value: its last expression is an
+            // ordinary statement, and moving it here would silently discharge
+            // whatever it names.
+            Stmt::Expr(expr) if self.tail_stmt_is_value(stmt) => self.mark_expr_as_moved(env, expr),
             Stmt::Return(ReturnStmt { value: Some(_), .. }) => Ok(()),
             Stmt::If(if_stmt) if matches!(self.current_return_type, Some(Some(_))) => {
                 let Some(else_branch) = &if_stmt.else_branch else {
@@ -109,8 +120,13 @@ impl TypeChecker<'_> {
             self.check_stmt(&mut branch_env, stmt)?;
         }
         let tail_base = branch_env.clone();
-        self.check_stmt(&mut branch_env, last)?;
+        self.check_stmt_at(&mut branch_env, last, true)?;
         self.mark_stmt_as_returned(&mut branch_env, &tail_base, last)?;
+        // The yielded value has just left the branch; anything else the branch
+        // introduced must already have been discharged.
+        if !statements_fail_closed(branch) {
+            branch_env.check_linear_complete()?;
+        }
         Ok(branch_env)
     }
 

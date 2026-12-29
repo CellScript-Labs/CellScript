@@ -397,7 +397,7 @@ pub action mint(witness amount: u64) -> Receipt {
             root.join("Cell.toml"),
             r#"
 [package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "type_hash_deploy_manifest"
 version = "1.0.0"
@@ -931,7 +931,7 @@ pub invariant xudt_group_mint_delta {
     assert_delta(group_outputs<Token>.amount, minted);
 }
 
-pub resource Token {
+pub resource Token has consume {
     amount: u128,
 }
 
@@ -1036,7 +1036,7 @@ pub invariant xudt_group_transfer_conservation {
     assert_sum(group_outputs<Token>.amount) == assert_sum(group_inputs<Token>.amount);
 }
 
-pub resource Token {
+pub resource Token has consume {
     amount: u128,
 }
 

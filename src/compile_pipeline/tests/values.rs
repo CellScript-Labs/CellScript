@@ -335,7 +335,7 @@ pub action bad(input token: Token) -> u64 {
         let source = r#"
 module test;
 pub resource Token has create, consume, burn { amount: u64, }
-pub action change() {  let value = create Token { amount: 1, }; destroy_singleton_type(value); }
+pub action change() {  let value = create Token { amount: 1, }; consume value; }
 
 pub fn incompatible(token: &Token) -> bool {
     change();
@@ -2807,14 +2807,14 @@ pub enum State {
     Closed,
 }
 
-pub resource Item has store, consume {
+pub resource Item has store, consume, burn {
     state: State,
 }
 
 pub action close(input item: Item) {
 
         require item.state != State::Closed;
-        consume item;
+        destroy_singleton_type(item);
 }
 "#;
         let result = compile(source, CompileOptions::default()).unwrap();

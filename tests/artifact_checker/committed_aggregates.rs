@@ -225,6 +225,37 @@ fn packed_hash_case_is_independently_bound_after_all_sidecar_hashes_are_rebound(
 }
 
 #[test]
+fn authenticated_i32_openings_require_both_sign_extension_instructions() {
+    let valid = Fixture::from_source(
+        r#"module signed_opening;
+pub action verify(witness expected: Commitment<i32>, witness opening: Opening<i32>) -> u64 {
+    let value = commitment::open(expected, opening);
+    require value < 0;
+    return 0;
+}"#,
+    );
+    valid.check().unwrap();
+    let elf = parse_elf(&valid.artifact, CheckerBudgets::default().instructions).unwrap();
+    let verified = valid
+        .record
+        .blocks
+        .iter()
+        .find(|block| block.machine_label.as_deref().is_some_and(|label| label.starts_with(".Lcommitment_opening_verified_")))
+        .unwrap();
+    let shift = elf
+        .instructions
+        .iter()
+        .find(|instruction| verified.range.contains(instruction.address) && instruction.word == 0x4202_d293)
+        .expect("srai t0, t0, 32 after authenticating the opening");
+    // Remove either shift, then replace arithmetic shift with a logical one.
+    for (address, word) in [(shift.address - 4, 0x13), (shift.address, 0x13), (shift.address, shift.word ^ (1 << 30))] {
+        let mut changed = valid.clone();
+        changed.replace_machine_word(address, word);
+        assert_code(&changed, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
+    }
+}
+
+#[test]
 fn committed_aggregates_bind_width_domain_authentication_and_materialized_source() {
     for (ty, width, predicate) in [("[u8; 16]", 16u32, "value[0] == 7"), ("(u64, [u8; 2])", 10u32, "value.0 == 7")] {
         let source = format!("module checked_committed_aggregate;\npub action verify(witness expected: Commitment<{ty}>, witness opening: Opening<{ty}>) -> u64 {{  let value = commitment::open(expected, opening); require {predicate}; return 0; }}");

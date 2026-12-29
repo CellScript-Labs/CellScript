@@ -16,7 +16,7 @@ use serde_json::Value;
 
 const SOURCE: &str = r#"
 module policy_artifact_checker;
-pub resource Token has store, consume { amount: u64, }
+pub resource Token has store, consume, burn { amount: u64, }
 pub action check_z() {  require true; }
 pub action check_a() {  require true; }
 pub action mint(witness amount: u64, witness recipient: Address) {
@@ -24,7 +24,7 @@ pub action mint(witness amount: u64, witness recipient: Address) {
     require amount > 0;
     create Token { amount: amount, } with_lock(recipient)
 }
-pub action burn(input token: Token) {  consume token; }
+pub action burn(input token: Token) {  destroy_singleton_type(token); }
 "#;
 
 const STACK_ARGS_SOURCE: &str = r#"
@@ -85,9 +85,9 @@ fn external_fixture(source: &str, opt: cellscript::CompilerDiagnostics) -> Fixtu
 }
 const EXTERNAL_SOURCE: &str = r#"
 module external_codec;
-pub resource Token has store, consume { amount: u64, }
+pub resource Token has store, consume, burn { amount: u64, }
 pub action burn(input token: Token, witness value: u64) {
-     require token.amount > 0; require value > 0; consume token;
+     require token.amount > 0; require value > 0; destroy_singleton_type(token);
 }
 "#;
 

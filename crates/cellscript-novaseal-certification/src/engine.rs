@@ -11,6 +11,7 @@ mod endpoint_evidence;
 mod evidence_adapters;
 mod external_evidence;
 mod fiber_provenance;
+mod fiber_receipts;
 mod live_reports;
 mod package_sources;
 mod profile_certification;
@@ -1033,6 +1034,20 @@ const EXPECTED_PROFILE_OPERATOR_FIXTURES: &[ExpectedOperatorFixture] = &[
     },
 ];
 
+/// The data hash both pinned manifests record for the runtime verifier, when
+/// each names the artifact hash the local TCB review verified. The manifests
+/// disagree, or name another artifact: `None`, and nothing on chain is bound.
+fn bound_verifier_data_hash(core_manifest: &Value, agreement_manifest: &Value) -> Option<String> {
+    let recorded = |manifest: &Value| {
+        (json_pointer_bool(manifest, "/checks/matches_artifact_hash")
+            && json_pointer_bool(manifest, "/checks/data_hash_non_placeholder"))
+        .then(|| normalize_hex(json_pointer_str(manifest, "/dep/data_hash")))
+        .flatten()
+    };
+    let core = recorded(core_manifest);
+    (core.is_some() && core == recorded(agreement_manifest)).then_some(core).flatten()
+}
+
 pub fn build_report(repo_root: &Path) -> Result<Value> {
     let core_live = live_verifier_facts(repo_root, CORE_LIVE)?;
     let agreement_live = live_verifier_facts(repo_root, AGREEMENT_LIVE)?;
@@ -1054,6 +1069,7 @@ pub fn build_report(repo_root: &Path) -> Result<Value> {
         repo_root,
         PUBLIC_CELLDEP_ATTESTATION,
         artifact_hash.as_deref(),
+        bound_verifier_data_hash(&core_manifest, &agreement_manifest).as_deref(),
         tcb_repo_commit,
         &external_evidence_handoff,
     )?;

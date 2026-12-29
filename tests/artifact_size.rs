@@ -12,7 +12,11 @@ mod cost_toolchain;
 use cost_toolchain::RUST_CKB_TARGET;
 const RUST_REFERENCE_PACKAGE: &str = "rust-ckb-token-transfer";
 const TOKEN_TRANSFER_MAX_CELLSCRIPT_LOAD_BYTES: usize = 7 * 1024;
-const TOKEN_TRANSFER_MAX_VERIFIED_ELF_OVERHEAD_BYTES: usize = 320;
+/// `.rodata` is its own non-executable load image, so the artifact carries two
+/// program headers: the ELF header and both of them aligned to the text (256
+/// bytes), at most one segment alignment before the data image (128), the
+/// section names (32), and the four section headers (256).
+const TOKEN_TRANSFER_MAX_VERIFIED_ELF_OVERHEAD_BYTES: usize = 256 + 128 + 32 + 256;
 const TOKEN_TRANSFER_MAX_RUST_STRIPPED_BYTES: usize = 3 * 1024;
 /// Regression budget after the compact ELF layout and optimal `li` encoding:
 /// the CellScript artifact is no longer required to lose to the stripped Rust

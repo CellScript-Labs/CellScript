@@ -1188,10 +1188,15 @@ impl CodeGenerator {
         self.emit(format!("beq t1, t2, {}", done_label));
 
         if element_width <= 8 && fixed_scalar_operand_width(value).is_some() {
+            // Only scalar variables and unsigned literals take this path.
+            let value_ty = match value {
+                IrOperand::Var(var) => var.ty.clone(),
+                _ => IrType::Unit,
+            };
             self.emit(format!("li t2, {}", element_width));
             self.emit("mul t3, t1, t2");
             self.emit("add t4, t4, t3");
-            self.emit_unaligned_scalar_load("t4", "t0", "t2", 0, element_width);
+            self.emit_typed_scalar_load("t4", "t0", "t2", 0, element_width, &value_ty);
             self.emit_operand_to_register("t5", value);
             self.emit("sub t6, t0, t5");
             self.emit(format!("beqz t6, {}", found_label));
@@ -1200,6 +1205,11 @@ impl CodeGenerator {
                 return false;
             };
             self.emit_prepare_fixed_byte_source(&source, element_width, "stack collection contains");
+            // Reading the needle byte may run a dynamic table bounds check that
+            // replaces every scratch register; the element byte waits in a slot.
+            let Some(element_byte_offset) = self.checked_runtime_expr_temp_offset(1) else {
+                return false;
+            };
             for byte_index in 0..element_width {
                 self.emit_stack_load("t1", index_offset);
                 self.emit_stack_load("t4", self.scalar_slot_offset(collection.id));
@@ -1212,7 +1222,9 @@ impl CodeGenerator {
                     self.emit_large_addi("t2", "t4", byte_index as i64);
                     self.emit_load(LoadOp::ByteUnsigned, "t0", "t2", 0);
                 }
+                self.emit_stack_store("t0", element_byte_offset);
                 self.emit_fixed_byte_source_byte_to("t5", "t6", &source, byte_index);
+                self.emit_stack_load_with_avoid("t0", element_byte_offset, &["t5"]);
                 self.emit("sub t0, t0, t5");
                 self.emit(format!("bnez t0, {}", next_label));
             }
@@ -1278,7 +1290,7 @@ impl CodeGenerator {
         self.emit("mul t3, t1, t2");
         self.emit("add t5, t4, t3");
         if dest_scalar {
-            self.emit_unaligned_scalar_load("t5", "t6", "t2", 0, element_width);
+            self.emit_typed_scalar_load("t5", "t6", "t2", 0, element_width, &dest.ty);
             self.emit_stack_store("t6", self.scalar_slot_offset(dest.id));
         } else {
             self.emit(format!("# cellscript abi: stack collection remove snapshot fixed bytes size={}", element_width));
@@ -1368,7 +1380,7 @@ impl CodeGenerator {
         self.emit("mul t3, t1, t2");
         self.emit("add t5, t4, t3");
         if dest_scalar {
-            self.emit_unaligned_scalar_load("t5", "t6", "t2", 0, element_width);
+            self.emit_typed_scalar_load("t5", "t6", "t2", 0, element_width, &dest.ty);
             self.emit_stack_store("t6", self.scalar_slot_offset(dest.id));
         } else {
             self.emit(format!("# cellscript abi: stack collection pop snapshot fixed bytes size={}", element_width));
@@ -1598,8 +1610,16 @@ impl CodeGenerator {
         self.emit(format!("li t2, {}", element_width));
         self.emit("mul t3, t1, t2");
         self.emit("add t5, t4, t3");
+        // Loading the value may take t5 as its address scratch, or replace it
+        // with a dynamic-table field offset. The element address waits in a
+        // frame slot and comes back for every store.
+        let Some(target_offset) = self.checked_runtime_expr_temp_offset(0) else {
+            return false;
+        };
+        self.emit_stack_store("t5", target_offset);
         if value_scalar {
             self.emit_operand_to_register("t1", value);
+            self.emit_stack_load_with_avoid("t5", target_offset, &["t1"]);
             match element_width {
                 1 => self.emit_store(StoreOp::Byte, "t1", "t5", 0),
                 2 => self.emit_store(StoreOp::Half, "t1", "t5", 0),
@@ -1612,12 +1632,8 @@ impl CodeGenerator {
             self.emit(format!("# cellscript abi: stack collection set copy fixed bytes size={}", element_width));
             for byte_index in 0..element_width {
                 self.emit_fixed_byte_source_byte_to("t1", "t6", source, byte_index);
-                if byte_index <= 2047 {
-                    self.emit_store(StoreOp::Byte, "t1", "t5", byte_index);
-                } else {
-                    self.emit_large_addi("t0", "t5", byte_index as i64);
-                    self.emit_store(StoreOp::Byte, "t1", "t0", 0);
-                }
+                self.emit_stack_load_with_avoid("t5", target_offset, &["t1"]);
+                self.emit_memory_store_with_avoid(StoreOp::Byte, "t1", "t5", byte_index, &[]);
             }
         }
         true

@@ -776,13 +776,13 @@ fn fixed_cell_binding_mutations_are_rejected_after_outer_hash_rebinding() {
     let valid = Fixture::from_source(
         r#"
 module fixed_binding_mutations;
-pub resource Token has consume { amount: u64, }
+pub resource Token has consume, burn { amount: u64, }
 pub resource Config { value: u64, }
 pub action inspect(input token: Token, read config: Config, witness expected: u64) -> u64 {
 
         require token.amount == expected;
         require config.value == expected;
-        consume token;
+        destroy_singleton_type(token);
         return 0;
 }
 "#,

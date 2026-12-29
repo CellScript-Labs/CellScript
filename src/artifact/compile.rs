@@ -176,14 +176,14 @@ mod tests {
 
     const SOURCE: &str = r#"
 module policy_transport;
-pub resource Token has store, consume { amount: u64, }
+pub resource Token has store, consume, burn { amount: u64, }
 pub action common() { require true; }
 pub action mint(witness amount: u64, witness recipient: Address) {
     require amount > 0;
     create Token { amount: amount, } with_lock(recipient)
 }
 
-pub action burn(input token: Token) { consume token; }
+pub action burn(input token: Token) { destroy_singleton_type(token); }
 "#;
 
     fn declaration() -> ArtifactDeclaration {
@@ -270,7 +270,7 @@ pub action burn(input token: Token) { consume token; }
 module policy_payload_families;
 pub struct Point { x: u64, y: u64, }
 pub enum Choice { None, Some((u64, u64)), }
-pub resource Token has store, consume { amount: u64, }
+pub resource Token has store, consume, burn { amount: u64, }
 pub action mint(
     witness flag: bool, witness small: u8, witness medium: u16,
     witness word: u32, witness signed: i32, witness amount: u64,
@@ -282,7 +282,7 @@ pub action mint(
     require amount > 0;
     create Token { amount: amount, } with_lock(recipient)
 }
-pub action burn(input token: Token) { consume token; }
+pub action burn(input token: Token) { destroy_singleton_type(token); }
 "#;
         let declaration = ArtifactDeclaration { common_checks: Vec::new(), ..declaration() };
         let full = compile_artifact(source, options(), declaration.clone(), ExecutableSurfacePolicy::DenyFailClosed).unwrap();
@@ -306,7 +306,7 @@ mod wasm_tests {
 
     #[test]
     fn policy_transport_wasm_metadata_keeps_checked_policy_without_machine_claims() {
-        let source = "module browser_policy;\npub resource Token has store, consume { amount: u64, }\npub action burn(input token: Token) { consume token; }";
+        let source = "module browser_policy;\npub resource Token has store, consume, burn { amount: u64, }\npub action burn(input token: Token) { destroy_singleton_type(token); }";
         let options = CompileOptions { edition: crate::CURRENT_EDITION, ..Default::default() };
         let declaration = ArtifactDeclaration {
             name: "TokenPolicy".into(),

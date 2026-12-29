@@ -705,6 +705,16 @@ fn collect_cell_files_recursive(root: &Utf8Path, files: &mut Vec<Utf8PathBuf>, d
         }
 
         if file_type.is_file() && candidate.extension() == Some("cell") {
+            // Source file names are bound into lock identities. One holding a
+            // line break or another control character could stand for two
+            // files there, so it is refused instead of discovered.
+            if candidate.file_name().is_some_and(|name| name.chars().any(char::is_control)) {
+                return Err(CompileError::new(
+                    format!("workspace source file name {candidate:?} contains a control character"),
+                    error::Span::default(),
+                )
+                .with_code(error::DiagnosticCode::E2604));
+            }
             if files.len() >= MAX_CELL_SOURCE_FILES {
                 return Err(CompileError::new(
                     format!("workspace source discovery exceeds the admission budget of {MAX_CELL_SOURCE_FILES} files"),

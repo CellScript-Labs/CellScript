@@ -16,7 +16,7 @@ use std::sync::OnceLock;
 
 const SOURCE: &str = r#"
 module policy_vm_mechanics;
-pub resource Token has store, consume { amount: u64, }
+pub resource Token has store, consume, burn { amount: u64, }
 pub action common() { require true; }
 pub action mint(witness amount: u64, witness recipient: Address) {
     require amount == 7;
@@ -32,6 +32,7 @@ pub action transfer(input before: Token, witness amount: u64, witness recipient:
 pub action merge(input left: Token, input right: Token, witness recipient: Address) {
     require left.amount == 7;
     require right.amount == 5;
+    require left.amount <= 18446744073709551615 - right.amount;
     let amount = left.amount + right.amount;
     consume left;
     consume right;
@@ -39,7 +40,7 @@ pub action merge(input left: Token, input right: Token, witness recipient: Addre
 }
 pub action burn(input before: Token) {
     require before.amount == 7;
-    consume before;
+    destroy_singleton_type(before);
 }
 "#;
 
@@ -353,7 +354,7 @@ fn certified_fixed_cell_scalar_fields_have_real_unsigned_byte_oracles() {
             &[42, 1, 2, 1, 2, 3, 4, 121, 223, 13, 134, 72, 112, 0, 0][..],
         ),
     ] {
-        let source = format!("module unsigned_cell_fields;\npub resource Token has store, consume {{ {members} }}\npub action burn(input before: Token) {{ {predicate} consume before; }}\n");
+        let source = format!("module unsigned_cell_fields;\npub resource Token has store, consume, burn {{ {members} }}\npub action burn(input before: Token) {{ {predicate} destroy_singleton_type(before); }}\n");
         for diagnostics in [crate::CompilerDiagnostics::default(), crate::CompilerDiagnostics::without_optimizations()] {
             let mut selected = declaration();
             selected.actions.retain(|action| action.tag == BURN);
@@ -436,7 +437,7 @@ fn certified_external_scalar_reception_has_real_vm_witness_oracles() {
                 vec![255, 255, 255, 255, 0, 0, 0, 0],
             ),
         };
-        let source = format!("module external_scalar_vm;\npub resource Token has store, consume {{ amount: u64 }}\npub action burn(input before: Token, {parameters}) {{ require before.amount == 7; {predicate} consume before; }}\n");
+        let source = format!("module external_scalar_vm;\npub resource Token has store, consume, burn {{ amount: u64 }}\npub action burn(input before: Token, {parameters}) {{ require before.amount == 7; {predicate} destroy_singleton_type(before); }}\n");
         for diagnostics in [crate::CompilerDiagnostics::default(), crate::CompilerDiagnostics::without_optimizations()] {
             let mut selected = declaration();
             selected.actions.retain(|action| action.tag == BURN);
@@ -549,7 +550,7 @@ fn fixed_policy_parameter_decoder_certificate_has_real_vm_byte_oracles() {
 
 #[test]
 fn certified_shared_fixed_decoders_preserve_signed_bytes_in_vm() {
-    let mut source = "module signed_fixed_decoder;\npub resource Token has store, consume { amount: u64, }\n".to_string();
+    let mut source = "module signed_fixed_decoder;\npub resource Token has store, consume, burn { amount: u64, }\n".to_string();
     for name in ["first", "second"] {
         source.push_str(&format!("action {name}(witness signed: i32, witness zero: i32, witness recipient: Address) {{\nrequire signed < zero;\ncreate Token {{ amount: 7 }} with_lock(recipient)\n}}\n"));
     }
@@ -610,12 +611,12 @@ fn shared_policy_decoder_preserves_wide_and_outgoing_stack_arguments() {
     let parameters = (0..9).map(|index| format!("witness p{index}: u64")).collect::<Vec<_>>().join(", ");
     let checks = (0..9).map(|index| format!("require p{index} == {};\n", index + 1)).collect::<String>();
     let wide = (1u128 << 90) + 7;
-    let mut source = "module shared_stack_policy;\npub resource Token has store, consume { amount: u64, }\n".to_string();
+    let mut source = "module shared_stack_policy;\npub resource Token has store, consume, burn { amount: u64, }\n".to_string();
     for name in ["first", "second"] {
         source.push_str(&format!(
             "action {name}(input before: Token, {parameters}, witness wide: u128, witness recipient: Address) {{\n\
              require before.amount == 7;\n{checks}require wide + 3 == {};\nconsume before;\n\
-             create Token {{ amount: 7 }} with_lock(recipient)\n}}\n",
+             create Token {{ amount: before.amount }} with_lock(recipient)\n}}\n",
             wide + 3
         ));
     }

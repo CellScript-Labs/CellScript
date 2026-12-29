@@ -228,7 +228,7 @@ pub action inspect() -> u64 {
 const PERSISTENT_RUNTIME_VIEW_SOURCE: &str = r#"
 module runtime_views::persistent_complete;
 
-pub resource Token has store { amount: u64, }
+pub resource Token has store, consume { amount: u64, }
 
 pub action inspect(
     input before: Token,

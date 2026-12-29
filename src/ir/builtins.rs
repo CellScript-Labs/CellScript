@@ -686,26 +686,11 @@ impl IrGenerator<'_> {
                     });
                     Some(LoweredExpr { operand: IrOperand::Const(IrConst::Unit), current: Some(active) })
                 }
-                "verifier::btc::bip340::require_signature" if call.args.len() == 3 => {
-                    self.lower_void_runtime_call("__novaseal_bip340_require_signature", &call.args, current, blocks, vars)
+                "verifier::btc::bip340::require_signature" if call.args.len() == 4 => {
+                    self.lower_bip340_verifier_requirement(call, false, current, blocks, vars)
                 }
-                "verifier::btc::bip340::require_signature_from_cell_dep" if call.args.len() == 4 => {
-                    let index = match crate::source_bounds::bip340_dep_index(
-                        call,
-                        &self.module.name,
-                        self.nested_resolver,
-                        &self.constants,
-                        |path| vars.contains_key(path),
-                    ) {
-                        Ok(index) => index,
-                        Err(error) => {
-                            self.errors.borrow_mut().push(error);
-                            return None;
-                        }
-                    };
-                    let mut args = call.args.clone();
-                    args[0] = Expr::Integer(index.into());
-                    self.lower_void_runtime_call("__novaseal_bip340_require_signature_from_cell_dep", &args, current, blocks, vars)
+                "verifier::btc::bip340::require_signature_from_cell_dep" if call.args.len() == 5 => {
+                    self.lower_bip340_verifier_requirement(call, true, current, blocks, vars)
                 }
                 "ckb::cell_lock_hash_low" if call.args.len() == 1 => self.lower_simple_runtime_call(
                     "__ckb_cell_lock_hash_low",
@@ -2004,5 +1989,87 @@ impl IrGenerator<'_> {
             },
             _ => None,
         }
+    }
+
+    /// `verifier::btc::bip340::require_signature*` names its verifier with a
+    /// compile-time data hash. The IR binds the CellDep source and requires
+    /// that hash ahead of the verifier call: the read then belongs to the
+    /// program's recorded transaction reads, and the independent checker can
+    /// require the binding at every call site.
+    fn lower_bip340_verifier_requirement(
+        &mut self,
+        call: &CallExpr,
+        explicit_dep: bool,
+        current: BlockId,
+        blocks: &mut Vec<IrBlock>,
+        vars: &mut HashMap<String, IrVar>,
+    ) -> Option<LoweredExpr> {
+        const IMPLICIT: &str = "verifier::btc::bip340::require_signature";
+        const EXPLICIT: &str = "verifier::btc::bip340::require_signature_from_cell_dep";
+        let name = if explicit_dep { EXPLICIT } else { IMPLICIT };
+        let hash_offset = usize::from(explicit_dep);
+        let index = if explicit_dep {
+            match crate::source_bounds::bip340_dep_index(call, &self.module.name, self.nested_resolver, &self.constants, |path| {
+                vars.contains_key(path)
+            }) {
+                Ok(index) => index,
+                Err(error) => {
+                    self.errors.borrow_mut().push(error);
+                    return None;
+                }
+            }
+        } else {
+            0
+        };
+        let verifier_hash = match crate::source_bounds::compile_time_hash(
+            &call.args[hash_offset],
+            &format!("{name} verifier_data_hash"),
+            &self.module.name,
+            self.nested_resolver,
+            &self.constants,
+            |path| vars.contains_key(path),
+        ) {
+            Ok(bytes) => IrOperand::Const(IrConst::Hash(bytes)),
+            Err(error) => {
+                self.errors.borrow_mut().push(error);
+                return None;
+            }
+        };
+        let mut active = current;
+        let mut args = Vec::with_capacity(4 + hash_offset);
+        if explicit_dep {
+            args.push(IrOperand::Const(IrConst::U64(index)));
+        }
+        args.push(verifier_hash.clone());
+        for arg in &call.args[hash_offset + 1..] {
+            let lowered = self.lower_expr(arg, active, blocks, vars);
+            active = lowered.current?;
+            args.push(lowered.operand);
+        }
+        let source = self.new_var("bip340_verifier_cell_dep", IrType::context(crate::ast::ContextView::CellDep));
+        self.block_mut(blocks, active).instructions.extend([
+            IrInstruction::Call {
+                dest: Some(source.clone()),
+                func: crate::ir::IrCallTarget::Runtime(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbSourceCellDep),
+                args: vec![IrOperand::Const(IrConst::U64(index))],
+            },
+            IrInstruction::Call {
+                dest: None,
+                func: crate::ir::IrCallTarget::Runtime(
+                    cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbRequireCellDataHash,
+                ),
+                args: vec![IrOperand::Var(source), verifier_hash],
+            },
+            IrInstruction::Call {
+                dest: None,
+                func: crate::ir::IrCallTarget::runtime_symbol(if explicit_dep {
+                    "__novaseal_bip340_require_signature_from_cell_dep"
+                } else {
+                    "__novaseal_bip340_require_signature"
+                }),
+                args,
+            },
+        ]);
+        Some(LoweredExpr { operand: IrOperand::Const(IrConst::Unit), current: Some(active) })
     }
 }

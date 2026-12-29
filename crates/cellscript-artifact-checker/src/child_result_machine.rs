@@ -74,6 +74,7 @@ pub(crate) fn validate_child_word_helper(
             c.stack_adjust(544)?;
         }
         "runtime:__ckb_pipe_write" => {
+            let failed = c.label();
             c.stack_adjust(-32)?;
             c.stack_store(1, 24)?;
             c.stack_store(11, 8)?;
@@ -82,7 +83,15 @@ pub(crate) fn validate_child_word_helper(
             c.addi(11, 2, 8)?;
             c.addi(12, 2, 16)?;
             syscall(&mut c, 2605)?;
-            c.branch(0, 10, 0, done)?;
+            // WRITE reports the delivered count through the length slot. The
+            // word is delivered only when all 8 bytes were written: a short
+            // write leaves the reader waiting for the rest, so it fails.
+            c.branch(1, 10, 0, failed)?;
+            c.stack_load(5, 16)?;
+            c.constant(6, 8)?;
+            c.branch(1, 5, 6, failed)?;
+            c.jump(done)?;
+            c.bind(failed)?;
             c.constant(10, 1)?;
             c.bind(done)?;
             c.stack_load(1, 24)?;

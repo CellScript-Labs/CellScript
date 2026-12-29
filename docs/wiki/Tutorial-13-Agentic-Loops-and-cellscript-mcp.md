@@ -172,8 +172,13 @@ Each analysis is bounded. `cellscript-mcp` stops a `cellc` run after 120
 seconds and reports `timed_out`; `CELLSCRIPT_MCP_ANALYSIS_BUDGET_MS` tunes
 that from 100 ms to one hour. Output past 4 MiB is cut and reported as
 `output_truncated`. An operator who sets `CELLSCRIPT_MCP_ROOT` confines the
-`cwd` and `input` arguments to that directory once symlinks are followed;
-without it the server reaches what its own user already could.
+server to that directory after symlink resolution. Both `cwd` and `input`
+must resolve inside it. A relative `cwd` starts at the root. Omitting
+`cwd` selects the root. The server reads the gate policy and documentation
+there, and child `cellc` processes reject external path dependencies,
+package or workspace roots, and local Git repositories. The server reports
+a parse error for request lines larger than 1 MiB. Without a configured
+root, the server inherits the filesystem access of its user.
 
 ## CellScript Programming Skills
 

@@ -90,89 +90,6 @@ pub(super) fn validate_block_digests(artifact: &[u8], record: &VerifiedLoweringR
     Ok(())
 }
 
-/// Frame-slot pairing for the return address, scoped to the entry (function)
-/// that owns each lowering block. Within one entry's blocks — laid out in
-/// address order — every `ld ra, off(sp)` must have an earlier `sd ra,
-/// off(sp)`, and the slot's last writer before the load must be that `sd ra`:
-/// any overlapping store poisons it unless it saves the full return address
-/// again. This includes narrow stores and stores starting before the slot.
-/// This check models offsets through the same sp/fp base, not arbitrary
-/// register aliases or complete control-flow dataflow. Cross-function leakage cannot
-/// pair: each entry's slot map starts empty, and layout-interleaved callee
-/// bodies belong to their own entries.
-pub(super) fn validate_ra_frame_slots(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Result<(), CheckerError> {
-    let reject = |message: String| CheckerError::new(CheckerRejectionCode::V2414ControlFlowInvalid, message);
-    // Group blocks by owning entry, keeping each function's address order.
-    let mut by_entry: BTreeMap<&str, Vec<&LoweringBlock>> = BTreeMap::new();
-    for block in &record.blocks {
-        by_entry.entry(block.owner_entry.as_str()).or_default().push(block);
-    }
-    let instruction_at = |address: u64| -> Option<&crate::elf::DecodedInstruction> {
-        elf.instructions.binary_search_by_key(&address, |instruction| instruction.address).ok().map(|index| &elf.instructions[index])
-    };
-    for (entry, blocks) in by_entry {
-        // Slot maps are keyed per base register: CellScript machines mix
-        // sp-relative saves with fp-relative restores inside one frame
-        // (`addi fp, sp, K`), and cross-base aliasing cannot pair statically
-        // anyway, so pairing requires the same base and the same offset.
-        let mut slots: BTreeMap<u32, BTreeMap<i64, bool>> = BTreeMap::new();
-        for block in blocks {
-            let mut address = block.range.start;
-            while address < block.range.end {
-                let Some(instruction) = instruction_at(address) else {
-                    break;
-                };
-                let word = instruction.word;
-                let opcode = word & 0x7f;
-                let funct3 = (word >> 12) & 0x7;
-                let rs1 = (word >> 15) & 0x1f;
-                let rs2 = (word >> 20) & 0x1f;
-                let rd = (word >> 7) & 0x1f;
-                // sb/sh/sw/sd can all overlap the saved eight-byte address.
-                if opcode == 0x23 && funct3 <= 3 && matches!(rs1, 2 | 8) {
-                    let offset = sign_extend_12((((word >> 25) & 0x7f) << 5) | ((word >> 7) & 0x1f));
-                    record_ra_frame_store(slots.entry(rs1).or_default(), offset, 1 << funct3, rs2 == 1);
-                }
-                // ld ra, off(base)
-                if opcode == 0x03 && funct3 == 3 && matches!(rs1, 2 | 8) && rd == 1 {
-                    let offset = sign_extend_12(word >> 20);
-                    match slots.get(&rs1).and_then(|base| base.get(&offset)) {
-                        Some(true) => {}
-                        Some(false) => {
-                            return Err(reject(format!(
-                                "ld ra at {address:#x} in '{entry}' restores frame slot {offset} overwritten without a full return-address save"
-                            )));
-                        }
-                        None => {
-                            return Err(reject(format!(
-                                "ld ra at {address:#x} in '{entry}' restores frame slot {offset} that the function never saved"
-                            )));
-                        }
-                    }
-                }
-                address += 4;
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Offsets are decoded signed 12-bit immediates and widths are 1/2/4/8 bytes.
-pub(super) fn record_ra_frame_store(slots: &mut BTreeMap<i64, bool>, offset: i64, width: i64, stores_ra: bool) {
-    // [saved, saved + 8) overlaps [offset, offset + width) exactly when
-    // offset - 7 <= saved < offset + width. Adjacent writes remain harmless.
-    for (_, valid) in slots.range_mut((offset - 7)..(offset + width)) {
-        *valid = false;
-    }
-    if width == 8 && stores_ra {
-        slots.insert(offset, true);
-    }
-}
-
-pub(super) fn sign_extend_12(value: u32) -> i64 {
-    (i64::from(value) << 52) >> 52
-}
-
 pub(super) fn validate_control_flow(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Result<(), CheckerError> {
     let blocks = record.blocks.iter().map(|block| (block.id.as_str(), block)).collect::<BTreeMap<_, _>>();
     // Record graph validation establishes a contiguous, address-ordered text
@@ -181,6 +98,9 @@ pub(super) fn validate_control_flow(record: &VerifiedLoweringRecord, elf: &Parse
         let index = record.blocks.partition_point(|block| block.range.end <= address);
         record.blocks.get(index).filter(|block| block.range.contains(address))
     };
+    // Each function is entered at its first block: everything later in it
+    // assumes what that block establishes.
+    let entries = record.entries.iter().map(|entry| (entry.id.as_str(), entry.entry_block.as_str())).collect::<BTreeMap<_, _>>();
     for edge in record.edges.iter().filter(|edge| matches!(edge.kind, EdgeKind::Fallthrough | EdgeKind::ConditionalFallthrough)) {
         if blocks[edge.from.as_str()].range.end != blocks[edge.to.as_str()].range.start {
             return Err(CheckerError::new(
@@ -202,20 +122,41 @@ pub(super) fn validate_control_flow(record: &VerifiedLoweringRecord, elf: &Parse
                 format!("target {:#x} is outside lowering blocks", flow.target),
             ));
         };
-        // Mid-block branch targets are deliberate machine-binding
-        // territory: the typed machine binding proofs (V2420) reject jumps
-        // into the middle of guarded sequences, so the CFG layer must not
-        // preempt that contract with a different rejection code.
+        // A function is entered at its first block by a jump or a call alike:
+        // a shared helper's zero-divisor guard and a syscall helper's argument
+        // setup live in theirs, and a transfer past them is unchecked.
+        if from.owner_entry != to.owner_entry && entries.get(to.owner_entry.as_str()) != Some(&to.id.as_str()) {
+            return Err(CheckerError::new(
+                CheckerRejectionCode::V2414ControlFlowInvalid,
+                format!(
+                    "control flow at {:#x} enters entry '{}' at block '{}', past its first block",
+                    flow.address, to.owner_entry, to.id
+                ),
+            ));
+        }
+        // A lowering block has one entry, its first instruction. Control that
+        // enters past it skips every fact the earlier instructions establish:
+        // the stack-pointer delta, the saved return address, a syscall's
+        // argument setup.
+        if to.range.start != flow.target {
+            return Err(CheckerError::new(
+                CheckerRejectionCode::V2414ControlFlowInvalid,
+                format!(
+                    "control flow at {:#x} enters block '{}' at {:#x}, past its first instruction",
+                    flow.address, to.id, flow.target
+                ),
+            ));
+        }
         let allowed_kinds: &[EdgeKind] = match flow.kind {
             DecodedControlFlowKind::ConditionalBranch => {
                 &[EdgeKind::ConditionalTaken, EdgeKind::ConditionalFallthrough, EdgeKind::Fallthrough]
             }
             DecodedControlFlowKind::DirectJump => &[EdgeKind::Jump, EdgeKind::Call, EdgeKind::ConditionalTaken],
         };
-        let edge_exists = from.id == to.id
-            || allowed_kinds.iter().any(|&kind| {
-                record.edges.binary_search_by(|edge| (&edge.from, edge.kind, &edge.to).cmp(&(&from.id, kind, &to.id))).is_ok()
-            });
+        // A block that transfers to itself declares that edge like any other.
+        let edge_exists = allowed_kinds.iter().any(|&kind| {
+            record.edges.binary_search_by(|edge| (&edge.from, edge.kind, &edge.to).cmp(&(&from.id, kind, &to.id))).is_ok()
+        });
         if !edge_exists || !blocks.contains_key(to.id.as_str()) {
             return Err(CheckerError::new(
                 CheckerRejectionCode::V2414ControlFlowInvalid,
@@ -255,8 +196,32 @@ pub(super) fn validate_machine_terminators(record: &VerifiedLoweringRecord, elf:
                 format!("decoded final instruction of block '{}' disagrees with its terminator", block.id),
             ));
         }
+        // Only the terminator may leave the block. A conditional terminator is
+        // the pair `branch; j`: the branch takes its target or falls into the
+        // jump. A transfer anywhere earlier would re-enter the block or leave
+        // it with facts the block's entry does not establish; a call links and
+        // comes back.
+        let pair = block.terminator == MachineTerminator::ConditionalBranch
+            && opcode == 0x6f
+            && instructions.get(&address.saturating_sub(4)).is_some_and(|previous| previous & 0x7f == 0x63);
+        let body_end = if pair { address - 4 } else { address };
+        if let Some(instruction) = elf.instructions.iter().find(|instruction| {
+            block.range.start <= instruction.address && instruction.address < body_end && transfers_control(instruction.word)
+        }) {
+            return Err(CheckerError::new(
+                CheckerRejectionCode::V2414ControlFlowInvalid,
+                format!("instruction at {:#x} transfers control before block '{}' ends", instruction.address, block.id),
+            ));
+        }
     }
     Ok(())
+}
+
+/// A branch, a jump or a return: control does not reach the next instruction.
+/// A call stores its return address and does.
+fn transfers_control(word: u32) -> bool {
+    let opcode = word & 0x7f;
+    matches!(opcode, 0x63) || matches!(opcode, 0x6f | 0x67) && (word >> 7) & 0x1f != 1
 }
 
 pub(super) fn validate_stack_discipline(
@@ -480,46 +445,86 @@ pub(super) fn validate_header_dep_syscall_site(
     if word(0)? != 0x0000_0073 || !is_lui(word(-8)?, 17, 0x1000) || !is_addi(word(-4)?, 17, 17, syscall_lower) {
         return Err(header_dep_machine_error(site, "the machine code does not materialize the declared HeaderDep syscall number"));
     }
-    if !is_beq(word(4)?, 10, 0) || !is_addi(word(8)?, 10, 0, 45) || !machine_error_jumps_to_abort(record, elf, site.address + 8, 45) {
+    // The status check skips its handler and lands on the returned length.
+    if !is_beq(word(4)?, 10, 0)
+        || !flow_targets(elf, site.address + 4, site.address + 16)
+        || !is_addi(word(8)?, 10, 0, 45)
+        || !machine_error_jumps_to_abort(record, elf, site.address + 8, 45)
+    {
         return Err(header_dep_machine_error(site, "the HeaderDep syscall status does not terminate with error 45"));
     }
+    // The only way into the syscall sequence, from its buffer setup through
+    // the result read, is the fallthrough of the source check. Every branch
+    // inside the sequence is bound to its exact target below, so a transfer
+    // into it from anywhere else skips a check. The sequence ends before the
+    // epilogue and the error-44 stub, which earlier checks legitimately leave for.
+    let sequence_start = if expected.field_id.is_some() { site.address - 40 } else { site.address - 36 };
+    let sequence = sequence_start..site.address + 44;
+    if elf.control_flow.iter().any(|flow| sequence.contains(&flow.target) && !sequence.contains(&flow.address)) {
+        return Err(header_dep_machine_error(site, "control flow enters the HeaderDep syscall sequence past its source check"));
+    }
+    // The source check leaves for error 44 whenever the view is not HeaderDep.
+    let source_check = |word: u32, at: u64| -> bool {
+        is_bne(word, 7, 5)
+            && elf
+                .control_flow
+                .iter()
+                .find(|flow| flow.address == at)
+                .is_some_and(|flow| machine_error_jumps_to_abort(record, elf, flow.target, 44))
+    };
 
     if let Some(field_id) = expected.field_id {
         if !is_addi(word(-48)?, 5, 0, 4)
-            || !is_bne(word(-44)?, 7, 5)
+            || !source_check(word(-44)?, site.address - 44)
             || !is_addi(word(-40)?, 5, 0, 8)
             || !is_sd(word(-36)?, 5, 2, 8)
+            // The buffer sits above the returned length, the length pointer is that slot, and the offset is zero.
+            || !is_addi(word(-32)?, 10, 2, 16)
+            || !is_addi(word(-28)?, 11, 2, 8)
+            || !is_addi(word(-24)?, 12, 0, 0)
             || !is_addi(word(-20)?, 13, 6, 0)
             || !is_addi(word(-16)?, 14, 7, 0)
             || !is_addi(word(-12)?, 15, 0, field_id)
         {
             return Err(header_dep_machine_error(
                 site,
-                "the HeaderDep field selector, source, index, or 8-byte buffer contract changed",
+                "the HeaderDep field selector, source, index, buffer, or 8-byte buffer contract changed",
             ));
         }
+        // The exact-width check lands on the result read from the buffer.
         if !is_ld(word(16)?, 10, 2, 8)
             || !is_addi(word(20)?, 11, 0, 8)
             || !is_sub(word(24)?, 10, 10, 11)
             || !is_beq(word(28)?, 10, 0)
+            || !flow_targets(elf, site.address + 28, site.address + 40)
+            || !is_ld(word(40)?, 10, 2, 16)
             || !machine_error_jumps_to_abort(record, elf, site.address + 32, 4)
         {
             return Err(header_dep_machine_error(site, "the HeaderDep scalar exact-width check does not terminate with error 4"));
         }
     } else {
         if !is_addi(word(-44)?, 5, 0, 4)
-            || !is_bne(word(-40)?, 7, 5)
+            || !source_check(word(-40)?, site.address - 40)
             || !is_addi(word(-36)?, 5, 0, 208)
             || !is_sd(word(-32)?, 5, 2, 0)
+            // The buffer sits above the returned length, the length pointer is that slot, and the offset is zero.
+            || !is_addi(word(-28)?, 10, 2, 16)
+            || !is_addi(word(-24)?, 11, 2, 0)
+            || !is_addi(word(-20)?, 12, 0, 0)
             || !is_addi(word(-16)?, 13, 6, 0)
             || !is_addi(word(-12)?, 14, 7, 0)
         {
-            return Err(header_dep_machine_error(site, "the full HeaderDep source, index, or 208-byte buffer contract changed"));
+            return Err(header_dep_machine_error(
+                site,
+                "the full HeaderDep source, index, buffer, or 208-byte buffer contract changed",
+            ));
         }
         let result_stack_offset = expected.result_stack_offset.expect("full HeaderDep field offset");
+        // A length other than 208 leaves for error 4; the result is read from the buffer.
         if !is_ld(word(16)?, 5, 2, 0)
             || !is_addi(word(20)?, 6, 0, 208)
             || !is_bne(word(24)?, 5, 6)
+            || !flow_targets(elf, site.address + 24, site.address + 40)
             || !is_ld(word(28)?, 10, 2, result_stack_offset)
             || !machine_error_jumps_to_abort(record, elf, site.address + 40, 4)
         {

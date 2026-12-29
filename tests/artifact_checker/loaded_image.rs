@@ -52,7 +52,9 @@ fn loaded_image_rejects_unbacked_sections_overlaps_and_entry_skips() {
 
     let mut unbacked = valid.clone();
     let program_table = u64::from_le_bytes(unbacked.artifact[32..40].try_into().unwrap()) as usize;
-    let file_size = elf.text.offset + elf.text.size - 4;
+    // The executable image is exactly `.text`: leaving its last word out of
+    // the segment leaves a section the loader does not back.
+    let file_size = elf.text.size - 4;
     unbacked.artifact[program_table + 32..program_table + 40].copy_from_slice(&file_size.to_le_bytes());
     unbacked.bind_artifact_identity();
     assert_eq!(unbacked.check(), Err(CheckerRejectionCode::V2412ElfSectionInvalid));

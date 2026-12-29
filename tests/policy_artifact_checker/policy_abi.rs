@@ -326,8 +326,8 @@ pub action verify(witness value: Pair, witness expected: Pair) {
     let source = source.replace("    require result.left == expected.left;", &format!("{extra}    require result.left == expected.left;"));
     if tagged {
         let source = source
-            .replace("action verify(", "resource Guard has store, consume { value: u64, }\naction verify(input guard: Guard, ")
-            .replace("require result.right == expected.right;", "require result.right == expected.right; consume guard;");
+            .replace("action verify(", "resource Guard has store, consume, burn { value: u64, }\naction verify(input guard: Guard, ")
+            .replace("require result.right == expected.right;", "require result.right == expected.right; destroy_singleton_type(guard);");
         let selected = ArtifactDeclaration {
             dispatch: ArtifactDispatch::PolicyWitnessV1,
             entry: None,

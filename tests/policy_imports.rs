@@ -28,13 +28,13 @@ pub action mint(witness amount: u64, witness recipient: Address) {
 pub action burn(input token: Token) {
 
         require is_positive(token.amount);
-        consume token;
+        destroy_singleton_type(token);
 }
 "#;
 
 const TYPES: &str = r#"
 module policy_imports::types;
-pub resource Token has store, consume { amount: u64, }
+pub resource Token has store, consume, burn { amount: u64, }
 "#;
 
 const HELPERS: &str = r#"
@@ -414,7 +414,7 @@ fn imported_policy_resolution_and_declaration_errors_agree_across_compile_modes(
             ENTRY.replace("use policy_imports::types::Token;", "use policy_imports::types::Token;\nuse policy_imports::other::Token;");
         ambiguous.push(InMemorySource {
             path: "src/other.cell".into(),
-            source: "module policy_imports::other;\npub resource Token has store, consume { amount: u64, nonce: u64, }\n".into(),
+            source: "module policy_imports::other;\npub resource Token has store, consume, burn { amount: u64, nonce: u64, }\n".into(),
             role: None,
         });
         let cases = [
@@ -471,7 +471,7 @@ pub struct Pair<T: fixed_value> { amount: T, }
 
 const TEMPLATE_TOKEN: &str = r#"
 module qual::types;
-pub resource Token has store, consume { amount: u64, }
+pub resource Token has store, consume, burn { amount: u64, }
 "#;
 
 const HOLDER_MAIN: &str = r#"
@@ -482,7 +482,7 @@ use qual::types::Token;
 pub struct Holder<T: fixed_value> { first: T, }
 pub action verify(input token: Token, witness value: u64) {
 
-    consume token;
+    destroy_singleton_type(token);
     let held: Holder<Pair<u64>> = new Holder<Pair<u64>> { first: new Pair<u64> { left: value, right: value, }, };
     require value > 0;
 }
@@ -497,7 +497,7 @@ use qual::types::Token;
 pub struct Holder<T: fixed_value> { first: T, }
 pub action verify(input token: Token, witness value: u64) {
 
-    consume token;
+    destroy_singleton_type(token);
     let first: Holder<Pair<u64>> = new Holder<Pair<u64>> { first: new Pair<u64> { left: value, right: value, }, };
     let second: Holder<OtherPair<u64>> = new Holder<OtherPair<u64>> { first: new OtherPair<u64> { amount: value, }, };
     require value > 0;
@@ -626,7 +626,7 @@ use qual::types::Token;
 
 pub action verify(input token: Token, witness value: u64) {
 
-    consume token;
+    destroy_singleton_type(token);
     let held: Holder<Pair<u64>> = new Holder<Pair<u64>> { first: new Pair<u64> { left: value, right: value, }, };
     require value > 0;
 }
@@ -677,7 +677,7 @@ use qual::types::Token;
 pub struct Wrapper<phantom H: copy> { tag: u64, }
 pub action verify(input token: Token, witness value: u64) {
 
-    consume token;
+    destroy_singleton_type(token);
     let wrapped: Wrapper<ScriptHandle<qual::types>> = new Wrapper<ScriptHandle<qual::types>> { tag: value, };
     require wrapped.tag > 0;
 }
@@ -1206,7 +1206,7 @@ use qual::types::Token;
 
 pub action verify(input token: Token, witness handle: ScriptHandle<qual::types>, witness value: u64) {
 
-    consume token;
+    destroy_singleton_type(token);
     require value > 0;
 }
 "#;

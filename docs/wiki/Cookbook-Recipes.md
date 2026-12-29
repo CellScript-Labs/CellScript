@@ -232,6 +232,7 @@ zero-filled, construct the bounded 0.30 domain explicitly:
 let digest = env::sighash_all_zero_lock(4, 8, 4, 4096);
 verifier::btc::bip340::require_signature_from_cell_dep(
     3,
+    VERIFIER_DATA_HASH,
     digest,
     xonly_pubkey,
     signature,
@@ -247,20 +248,22 @@ prefix.
 
 ## Recipe: Pin And Spawn A BIP340 Verifier
 
-Use an explicit resolved CellDep index and bind its data hash before the VM2
-spawn:
+Use an explicit CellDep index and fix the data hash in the program. The
+call checks that hash before the VM2 spawn.
 
 ```cellscript
+// Example only. Replace these 32 bytes with the reviewed verifier data hash.
+private const VERIFIER_DATA_HASH: Hash = Hash::from_bytes(b"0123456789abcdef0123456789abcdef");
+
 lock verify_authority(
-    lock_args pinned_verifier_hash: Hash,
     witness message_hash: Hash,
     witness xonly_pubkey: [u8; 32],
     witness signature: [u8; 64],
 ) {
 
-        ckb::require_cell_data_hash(source::cell_dep(3), pinned_verifier_hash);
         verifier::btc::bip340::require_signature_from_cell_dep(
             3,
+            VERIFIER_DATA_HASH,
             message_hash,
             xonly_pubkey,
             signature,
@@ -269,9 +272,12 @@ lock verify_authority(
 }
 ```
 
-In production, `pinned_verifier_hash` must come from reviewed package
-configuration, not witness authority. The builder also pins the out point and
-`dep_type`. The verifier checks the supplied BIP340 prehash; the application
+`VERIFIER_DATA_HASH` must be a compile-time hash (a 32-byte literal,
+`Hash::zero()` or a `Hash` module constant). The transaction's `cell_deps` are
+spender-chosen, so a verifier hash taken from a witness, `lock_args` or a cell
+field is rejected with `E2111`. Take the literal from reviewed package
+configuration. The builder also pins the out point and `dep_type`. The verifier
+checks the supplied BIP340 prehash. The application
 still owns the domain, ScriptGroup/WitnessArgs selection, sighash, key binding,
 and replay policy. See the
 [BIP340 verifier ABI](../CELLSCRIPT_SIGNATURE_VERIFIER_ABI.md).

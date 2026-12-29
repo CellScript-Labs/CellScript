@@ -152,9 +152,7 @@ pub fn validate_transaction_against_metadata(metadata: &CompileMetadata, tx: &Va
     } else {
         metadata.runtime.builder_assumptions.clone()
     };
-    let mut report = validate_transaction_against_assumptions(&assumptions, tx);
-    validate_exact_handle_parameter_bindings(metadata, tx, &assumptions, &mut report.violations);
-    validate_deployment_line_handle_parameter_bindings(metadata, tx, &assumptions, &mut report.violations);
+    let mut report = validate_assumptions(&assumptions, tx, Some(metadata));
     let bounded_output_contracts = validate_bounded_output_plan_bindings(metadata, tx, &mut report);
     report.assumption_count += bounded_output_contracts;
     report.status = if report.violations.is_empty() { "ok".to_string() } else { "failed".to_string() };
@@ -180,15 +178,17 @@ fn validate_bounded_output_plan_bindings(metadata: &CompileMetadata, tx: &Value,
             });
         };
         let evidence = tx.get("bounded_output_plan_evidence").and_then(Value::as_array).and_then(|items| {
-            items.iter().find(|item| {
+            let mut matches = items.iter().filter(|item| {
                 item.get("action").and_then(Value::as_str) == Some(action_name.as_str())
                     && item.get("binding").and_then(Value::as_str) == Some(contract.binding.as_str())
-            })
+            });
+            let evidence = matches.next()?;
+            matches.next().is_none().then_some(evidence)
         });
         let Some(evidence) = evidence else {
             fail(
                 &mut report.violations,
-                "missing bounded_output_plan_evidence for the compiled action and witness binding".to_string(),
+                "missing or duplicate bounded_output_plan_evidence for the compiled action and witness binding".to_string(),
             );
             continue;
         };
@@ -283,6 +283,23 @@ fn validate_bounded_output_plan_bindings(metadata: &CompileMetadata, tx: &Value,
                 "bounded output current_script_hash does not match the transaction execution context".to_string(),
             );
             continue;
+        }
+        // The entry reads the witness of its own Script Group: the first input
+        // of the group, or its first output. A witness anywhere else is never
+        // read, so however well it decodes it stands for no plan.
+        match executing_group_witness_index(tx, "type") {
+            Ok(expected) if expected == witness_index => {}
+            Ok(expected) => {
+                fail(
+                    &mut report.violations,
+                    format!("bounded output evidence names witness {witness_index}, but the executing Script Group reads witness {expected}"),
+                );
+                continue;
+            }
+            Err(message) => {
+                fail(&mut report.violations, format!("bounded output evidence has no executing Script Group: {message}"));
+                continue;
+            }
         }
         let Some(outputs) = tx.get("outputs").and_then(Value::as_array) else {
             fail(&mut report.violations, "transaction has no concrete outputs array".to_string());
@@ -393,6 +410,14 @@ fn json_u64(value: &Value) -> Option<u64> {
 }
 
 pub fn validate_transaction_against_assumptions(assumptions: &[BuilderAssumptionMetadata], tx: &Value) -> TxValidationReport {
+    validate_assumptions(assumptions, tx, None)
+}
+
+fn validate_assumptions(
+    assumptions: &[BuilderAssumptionMetadata],
+    tx: &Value,
+    metadata: Option<&CompileMetadata>,
+) -> TxValidationReport {
     let input_count = json_array_len(tx, "inputs");
     let output_count = json_array_len(tx, "outputs");
     let cell_dep_count = json_array_len(tx, "cell_deps");
@@ -430,7 +455,7 @@ pub fn validate_transaction_against_assumptions(assumptions: &[BuilderAssumption
             push_violation(&mut violations, assumption, "transaction has no witnesses required by this assumption");
         }
         if requires_explicit_evidence(&assumption.kind) {
-            match validate_assumption_evidence(tx, assumption) {
+            match validate_assumption_evidence(tx, assumption, metadata) {
                 EvidenceValidation::Valid => {}
                 EvidenceValidation::Missing => {
                     push_violation(
@@ -531,14 +556,18 @@ fn json_array_len(tx: &Value, key: &str) -> usize {
     tx.get(key).and_then(Value::as_array).map_or(0, Vec::len)
 }
 
-fn validate_assumption_evidence(tx: &Value, assumption: &BuilderAssumptionMetadata) -> EvidenceValidation {
+fn validate_assumption_evidence(
+    tx: &Value,
+    assumption: &BuilderAssumptionMetadata,
+    metadata: Option<&CompileMetadata>,
+) -> EvidenceValidation {
     let mut invalid = None;
     for key in ["builder_assumption_evidence", "builder_assumptions"] {
         let Some(value) = tx.get(key) else { continue };
         match value {
             Value::Array(items) => {
                 for item in items {
-                    match validate_evidence_item(item, None, assumption, tx) {
+                    match validate_evidence_item(item, None, assumption, tx, metadata) {
                         EvidenceValidation::Valid => return EvidenceValidation::Valid,
                         EvidenceValidation::Missing => {}
                         EvidenceValidation::Invalid(message) => {
@@ -549,7 +578,7 @@ fn validate_assumption_evidence(tx: &Value, assumption: &BuilderAssumptionMetada
             }
             Value::Object(object) => {
                 if let Some(value) = object.get(&assumption.assumption_id) {
-                    match validate_evidence_item(value, Some(&assumption.assumption_id), assumption, tx) {
+                    match validate_evidence_item(value, Some(&assumption.assumption_id), assumption, tx, metadata) {
                         EvidenceValidation::Valid => return EvidenceValidation::Valid,
                         EvidenceValidation::Missing => {}
                         EvidenceValidation::Invalid(message) => {
@@ -557,7 +586,7 @@ fn validate_assumption_evidence(tx: &Value, assumption: &BuilderAssumptionMetada
                         }
                     }
                 }
-                match validate_evidence_item(value, None, assumption, tx) {
+                match validate_evidence_item(value, None, assumption, tx, metadata) {
                     EvidenceValidation::Valid => return EvidenceValidation::Valid,
                     EvidenceValidation::Missing => {}
                     EvidenceValidation::Invalid(message) => {
@@ -576,13 +605,14 @@ fn validate_evidence_item(
     map_key: Option<&str>,
     assumption: &BuilderAssumptionMetadata,
     tx: &Value,
+    metadata: Option<&CompileMetadata>,
 ) -> EvidenceValidation {
     match item {
         Value::String(id) if id == &assumption.assumption_id => EvidenceValidation::Invalid(
             "builder_assumption_evidence must be an object with assumption_id, kind, origin, feature, proof_plan_status, and evidence payload"
                 .to_string(),
         ),
-        Value::Object(object) => validate_evidence_object(object, map_key, assumption, tx),
+        Value::Object(object) => validate_evidence_object(object, map_key, assumption, tx, metadata),
         Value::Bool(true) if map_key == Some(assumption.assumption_id.as_str()) => EvidenceValidation::Invalid(
             "builder_assumption_evidence map values must be evidence objects, not booleans".to_string(),
         ),
@@ -595,6 +625,7 @@ fn validate_evidence_object(
     map_key: Option<&str>,
     assumption: &BuilderAssumptionMetadata,
     tx: &Value,
+    metadata: Option<&CompileMetadata>,
 ) -> EvidenceValidation {
     let id = object.get("assumption_id").and_then(Value::as_str).or(map_key);
     let Some(id) = id else {
@@ -624,7 +655,7 @@ fn validate_evidence_object(
         mismatches
             .push(format!("builder_assumption_evidence for {} must include non-empty evidence or payload", assumption.assumption_id));
     } else if let Some(payload) = payload {
-        validate_evidence_payload_shape(&mut mismatches, payload, assumption, tx);
+        validate_evidence_payload_shape(&mut mismatches, payload, assumption, tx, metadata);
     }
 
     if mismatches.is_empty() {
@@ -634,18 +665,24 @@ fn validate_evidence_object(
     }
 }
 
-fn validate_evidence_payload_shape(mismatches: &mut Vec<String>, payload: &Value, assumption: &BuilderAssumptionMetadata, tx: &Value) {
+fn validate_evidence_payload_shape(
+    mismatches: &mut Vec<String>,
+    payload: &Value,
+    assumption: &BuilderAssumptionMetadata,
+    tx: &Value,
+    metadata: Option<&CompileMetadata>,
+) {
     let Some(object) = payload.as_object() else {
         mismatches.push("evidence payload must be an object with concrete transaction evidence".to_string());
         return;
     };
 
     if assumption.kind == "exact_script_handle" {
-        validate_exact_handle_evidence(mismatches, object, assumption, tx);
+        validate_exact_handle_evidence(mismatches, object, assumption, tx, metadata);
         return;
     }
     if assumption.kind == "deployment_line_handle" {
-        validate_deployment_line_handle_evidence(mismatches, object, assumption, tx);
+        validate_deployment_line_handle_evidence(mismatches, object, assumption, tx, metadata);
         return;
     }
 
@@ -788,6 +825,7 @@ fn validate_exact_handle_evidence(
     object: &serde_json::Map<String, Value>,
     assumption: &BuilderAssumptionMetadata,
     tx: &Value,
+    metadata: Option<&CompileMetadata>,
 ) {
     let Some((role, expected_hash)) = exact_handle_feature(&assumption.feature) else {
         mismatches.push("exact_script_handle feature must be <lock|type|spawned-verifier>:<64 lowercase hex handle hash>".to_string());
@@ -823,7 +861,7 @@ fn validate_exact_handle_evidence(
 
     let witness = object.get("witness").and_then(Value::as_object);
     match witness {
-        Some(witness) => validate_exact_handle_witness(mismatches, witness, handle.as_deref(), tx),
+        Some(witness) => validate_handle_witness(mismatches, witness, handle.as_deref(), tx, assumption, metadata),
         None => mismatches
             .push("exact_script_handle evidence must include witness { index: <transaction index>, field: input_type }".to_string()),
     }
@@ -834,6 +872,7 @@ fn validate_deployment_line_handle_evidence(
     object: &serde_json::Map<String, Value>,
     assumption: &BuilderAssumptionMetadata,
     tx: &Value,
+    metadata: Option<&CompileMetadata>,
 ) {
     let Some((role, expected_hash)) = exact_handle_feature(&assumption.feature) else {
         mismatches
@@ -885,7 +924,7 @@ fn validate_deployment_line_handle_evidence(
     }
 
     match object.get("witness").and_then(Value::as_object) {
-        Some(witness) => validate_deployment_line_handle_witness(mismatches, witness, handle.as_deref(), tx),
+        Some(witness) => validate_handle_witness(mismatches, witness, handle.as_deref(), tx, assumption, metadata),
         None => mismatches.push(
             "deployment_line_handle evidence must include witness { index: <transaction index>, field: input_type }".to_string(),
         ),
@@ -1232,59 +1271,87 @@ fn ckb_script_hash_json(script: &Value) -> Result<[u8; 32], String> {
     Ok(ckb_blake2b256(&bytes))
 }
 
-fn validate_exact_handle_witness(
+/// Verify the same evidence object against both the deployed group and the compiled entry ABI.
+fn validate_handle_witness(
     mismatches: &mut Vec<String>,
     witness: &serde_json::Map<String, Value>,
     handle: Option<&[u8]>,
     tx: &Value,
+    assumption: &BuilderAssumptionMetadata,
+    metadata: Option<&CompileMetadata>,
 ) {
+    use crate::script_handle_contract::*;
+    let (ty, width, label) = if assumption.kind == "exact_script_handle" {
+        (EXACT_SCRIPT_HANDLE_TYPE, EXACT_SCRIPT_HANDLE_BYTES, "exact handle")
+    } else {
+        (DEPLOYMENT_LINE_HANDLE_TYPE, DEPLOYMENT_LINE_HANDLE_BYTES, "deployment line handle")
+    };
     if witness.get("field").and_then(Value::as_str) != Some("input_type") {
-        mismatches.push("exact handle witness.field must be input_type".to_string());
+        mismatches.push(format!("{label} witness.field must be input_type"));
+        return;
     }
-    let Some(index) = witness.get("index").and_then(Value::as_u64) else {
-        mismatches.push("exact handle witness must include numeric transaction index".to_string());
+    let Some(index) = witness.get("index").and_then(Value::as_u64).and_then(|i| usize::try_from(i).ok()) else {
+        mismatches.push(format!("{label} witness must include numeric transaction index"));
         return;
     };
-    let input_type = match transaction_witness_input_type(tx, index as usize) {
+    let Some((plan, params)) = metadata.and_then(|metadata| exact_handle_plan_and_params(metadata, assumption)) else {
+        mismatches.push(format!("{label} requires compiled metadata with a matching action or lock ProofPlan"));
+        return;
+    };
+    let Some(parameter) = plan.coverage.iter().find_map(|item| item.strip_prefix("parameter:")) else {
+        mismatches.push(format!("{label} ProofPlan is missing its entry parameter binding"));
+        return;
+    };
+    let role = if assumption.origin.starts_with("lock:") { "lock" } else { "type" };
+    match executing_group_witness_index(tx, role) {
+        Ok(expected) if expected == index => {}
+        Ok(expected) => {
+            mismatches
+                .push(format!("{label} evidence names witness {index}, but the executing Script Group reads witness {expected}"));
+            return;
+        }
+        Err(message) => {
+            mismatches.push(format!("{label} evidence: {message}"));
+            return;
+        }
+    }
+    let input_type = match transaction_witness_input_type(tx, index) {
         Ok(bytes) => bytes,
         Err(message) => {
             mismatches.push(format!("transaction witnesses[{index}] {message}"));
             return;
         }
     };
-    if let Some(handle) = handle
-        && !input_type.windows(handle.len()).any(|window| window == handle)
-    {
-        mismatches.push(format!("transaction witnesses[{index}].input_type does not contain the committed exact handle bytes"));
+    match entry_payload_parameter(&input_type, params, parameter, ty, width, label) {
+        Ok(actual) if Some(actual) == handle => {}
+        Ok(_) => mismatches.push(format!("{label} evidence does not match the declared parameter position in WitnessArgs.input_type")),
+        Err(message) => mismatches.push(message),
     }
 }
 
-fn validate_deployment_line_handle_witness(
-    mismatches: &mut Vec<String>,
-    witness: &serde_json::Map<String, Value>,
-    handle: Option<&[u8]>,
-    tx: &Value,
-) {
-    if witness.get("field").and_then(Value::as_str) != Some("input_type") {
-        mismatches.push("deployment line handle witness.field must be input_type".to_string());
-    }
-    let Some(index) = witness.get("index").and_then(Value::as_u64) else {
-        mismatches.push("deployment line handle witness must include numeric transaction index".to_string());
-        return;
-    };
-    let input_type = match transaction_witness_input_type(tx, index as usize) {
-        Ok(bytes) => bytes,
-        Err(message) => {
-            mismatches.push(format!("transaction witnesses[{index}] {message}"));
-            return;
+/// Group indexes map directly to transaction witness indexes. A Type group
+/// without inputs reads the witness at its first output index.
+fn executing_group_witness_index(tx: &Value, role: &str) -> Result<usize, String> {
+    let current = tx
+        .get("current_script_hash")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "transaction states no current_script_hash, so the executing Script Group is unknown".to_string())?;
+    let current = canonical_lower_hash32(current).map_err(|message| format!("current_script_hash {message}"))?;
+    for field in ["inputs", "outputs"] {
+        if field == "outputs" && role == "lock" {
+            break;
         }
-    };
-    if let Some(handle) = handle
-        && !input_type.windows(handle.len()).any(|window| window == handle)
-    {
-        mismatches
-            .push(format!("transaction witnesses[{index}].input_type does not contain the committed deployment line handle bytes"));
+        let Some(cells) = tx.get(field).and_then(Value::as_array) else { continue };
+        for (index, cell) in cells.iter().enumerate() {
+            if role == "type" && ["type", "type_hash", "type_script"].iter().all(|key| cell.get(key).is_none_or(Value::is_null)) {
+                continue;
+            }
+            if transaction_script_identity(cell, role).map_err(|message| format!("{field}[{index}] {message}"))? == current {
+                return Ok(index);
+            }
+        }
     }
+    Err("transaction has no Cell in the Script Group of the current Script".to_string())
 }
 
 fn transaction_witness_input_type(tx: &Value, index: usize) -> Result<Vec<u8>, String> {
@@ -1344,150 +1411,6 @@ fn canonical_lower_variable_hex(value: &str) -> Result<Vec<u8>, String> {
         return Err("must be canonical lowercase hexadecimal".to_string());
     }
     hex::decode(raw).map_err(|error| format!("contains invalid hexadecimal: {error}"))
-}
-
-fn validate_exact_handle_parameter_bindings(
-    metadata: &CompileMetadata,
-    tx: &Value,
-    assumptions: &[BuilderAssumptionMetadata],
-    violations: &mut Vec<TxValidationViolation>,
-) {
-    for assumption in assumptions.iter().filter(|assumption| assumption.kind == "exact_script_handle") {
-        let Some(payload) = matching_evidence_payload(tx, assumption) else {
-            continue;
-        };
-        let Some(handle_text) = payload.get("handle").and_then(Value::as_str) else {
-            continue;
-        };
-        let Ok(handle) = canonical_lower_hex_bytes(handle_text, crate::script_handle_contract::EXACT_SCRIPT_HANDLE_BYTES) else {
-            continue;
-        };
-        let Some(witness_index) =
-            payload.get("witness").and_then(Value::as_object).and_then(|witness| witness.get("index")).and_then(Value::as_u64)
-        else {
-            continue;
-        };
-        let Ok(input_type) = transaction_witness_input_type(tx, witness_index as usize) else {
-            continue;
-        };
-        let Some((plan, params)) = exact_handle_plan_and_params(metadata, assumption) else {
-            push_violation(violations, assumption, "exact handle ProofPlan cannot be resolved to its compiled action or lock entry");
-            continue;
-        };
-        let Some(parameter) = plan.coverage.iter().find_map(|item| item.strip_prefix("parameter:")) else {
-            push_violation(violations, assumption, "exact handle ProofPlan is missing its entry parameter binding");
-            continue;
-        };
-        match entry_payload_parameter(
-            &input_type,
-            params,
-            parameter,
-            crate::script_handle_contract::EXACT_SCRIPT_HANDLE_TYPE,
-            crate::script_handle_contract::EXACT_SCRIPT_HANDLE_BYTES,
-            "exact handle",
-        ) {
-            Ok(actual) if actual == handle => {}
-            Ok(_) => push_violation(
-                violations,
-                assumption,
-                "exact handle evidence does not match the declared parameter position in WitnessArgs.input_type",
-            ),
-            Err(message) => push_violation(violations, assumption, &message),
-        }
-    }
-}
-
-fn validate_deployment_line_handle_parameter_bindings(
-    metadata: &CompileMetadata,
-    tx: &Value,
-    assumptions: &[BuilderAssumptionMetadata],
-    violations: &mut Vec<TxValidationViolation>,
-) {
-    for assumption in assumptions.iter().filter(|assumption| assumption.kind == "deployment_line_handle") {
-        let Some(payload) = matching_evidence_payload(tx, assumption) else {
-            continue;
-        };
-        let Some(handle_text) = payload.get("handle").and_then(Value::as_str) else {
-            continue;
-        };
-        let Ok(handle) = canonical_lower_hex_bytes(handle_text, crate::script_handle_contract::DEPLOYMENT_LINE_HANDLE_BYTES) else {
-            continue;
-        };
-        let Some(witness_index) =
-            payload.get("witness").and_then(Value::as_object).and_then(|witness| witness.get("index")).and_then(Value::as_u64)
-        else {
-            continue;
-        };
-        let Ok(input_type) = transaction_witness_input_type(tx, witness_index as usize) else {
-            continue;
-        };
-        let Some((plan, params)) = exact_handle_plan_and_params(metadata, assumption) else {
-            push_violation(
-                violations,
-                assumption,
-                "deployment line ProofPlan cannot be resolved to its compiled action or lock entry",
-            );
-            continue;
-        };
-        let Some(parameter) = plan.coverage.iter().find_map(|item| item.strip_prefix("parameter:")) else {
-            push_violation(violations, assumption, "deployment line ProofPlan is missing its entry parameter binding");
-            continue;
-        };
-        match entry_payload_parameter(
-            &input_type,
-            params,
-            parameter,
-            crate::script_handle_contract::DEPLOYMENT_LINE_HANDLE_TYPE,
-            crate::script_handle_contract::DEPLOYMENT_LINE_HANDLE_BYTES,
-            "deployment line handle",
-        ) {
-            Ok(actual) if actual == handle => {}
-            Ok(_) => push_violation(
-                violations,
-                assumption,
-                "deployment line evidence does not match the declared parameter position in WitnessArgs.input_type",
-            ),
-            Err(message) => push_violation(violations, assumption, &message),
-        }
-    }
-}
-
-fn matching_evidence_payload<'a>(tx: &'a Value, assumption: &BuilderAssumptionMetadata) -> Option<&'a serde_json::Map<String, Value>> {
-    for key in ["builder_assumption_evidence", "builder_assumptions"] {
-        let Some(value) = tx.get(key) else {
-            continue;
-        };
-        match value {
-            Value::Object(object) => {
-                if let Some(payload) = object
-                    .get(&assumption.assumption_id)
-                    .and_then(Value::as_object)
-                    .and_then(|item| item.get("evidence").or_else(|| item.get("payload")))
-                    .and_then(Value::as_object)
-                {
-                    return Some(payload);
-                }
-                if object.get("assumption_id").and_then(Value::as_str) == Some(assumption.assumption_id.as_str())
-                    && let Some(payload) = object.get("evidence").or_else(|| object.get("payload")).and_then(Value::as_object)
-                {
-                    return Some(payload);
-                }
-            }
-            Value::Array(items) => {
-                if let Some(payload) = items.iter().find_map(|item| {
-                    let item = item.as_object()?;
-                    (item.get("assumption_id").and_then(Value::as_str) == Some(assumption.assumption_id.as_str()))
-                        .then(|| item.get("evidence").or_else(|| item.get("payload")))
-                        .flatten()
-                        .and_then(Value::as_object)
-                }) {
-                    return Some(payload);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
 }
 
 fn exact_handle_plan_and_params<'a>(
@@ -1780,8 +1703,9 @@ fn validate_matching_alias(
 }
 
 fn validate_type_id_evidence(mismatches: &mut Vec<String>, type_id: &serde_json::Map<String, Value>, tx: &Value) {
-    if type_id.get("first_input_out_point").and_then(Value::as_str).is_none_or(|value| value.is_empty()) {
-        mismatches.push("type_id evidence must include first_input_out_point".to_string());
+    match type_id.get("first_input_out_point") {
+        Some(Value::String(value)) if !value.is_empty() => validate_type_id_first_input(mismatches, value, tx),
+        _ => mismatches.push("type_id evidence must include first_input_out_point".to_string()),
     }
     match type_id.get("output_index").and_then(Value::as_u64) {
         Some(index) => {
@@ -1795,6 +1719,48 @@ fn validate_type_id_evidence(mismatches: &mut Vec<String>, type_id: &serde_json:
         Some(_) => mismatches.push("type_id expected_type_id_args must be a canonical 0x-prefixed 32-byte hex string".to_string()),
         None => mismatches.push("type_id evidence must include expected_type_id_args".to_string()),
     }
+}
+
+/// A TYPE_ID derives its args from the first input, so the evidence names
+/// that out point. It must be the transaction's own `inputs[0]`: a name the
+/// transaction does not carry derives a TYPE_ID nothing creates.
+fn validate_type_id_first_input(mismatches: &mut Vec<String>, evidence: &str, tx: &Value) {
+    let Some(input) = tx.get("inputs").and_then(Value::as_array).and_then(|items| items.first()) else {
+        mismatches
+            .push("type_id first_input_out_point cannot be checked against a transaction that exposes no first input".to_string());
+        return;
+    };
+    let actual = input.get("out_point").or_else(|| input.get("previous_output")).unwrap_or(input);
+    let Some((tx_hash, index)) = out_point_parts(actual) else {
+        mismatches.push("type_id first_input_out_point cannot be checked: transaction inputs[0] exposes no out_point".to_string());
+        return;
+    };
+    if out_point_parts(&Value::String(evidence.to_string())) != Some((tx_hash.clone(), index)) {
+        mismatches.push(format!("type_id first_input_out_point does not match transaction inputs[0].out_point (0x{tx_hash}:{index})"));
+    }
+}
+
+/// The `tx_hash` (lowercase, without `0x`) and index of an out point written
+/// as an object or as `<tx_hash>:<index>` text.
+fn out_point_parts(value: &Value) -> Option<(String, u64)> {
+    let hash = |value: &Value| {
+        value
+            .as_str()
+            .map(|text| text.trim().trim_start_matches("0x").to_ascii_lowercase())
+            .filter(|text| !text.is_empty() && text.chars().all(|character| character.is_ascii_hexdigit()))
+    };
+    let index = |value: &Value| match value {
+        Value::Number(number) => number.as_u64(),
+        Value::String(text) => {
+            text.trim().parse::<u64>().ok().or_else(|| u64::from_str_radix(text.trim().trim_start_matches("0x"), 16).ok())
+        }
+        _ => None,
+    };
+    if let Some(object) = value.as_object() {
+        return Some((hash(object.get("tx_hash")?)?, index(object.get("index")?)?));
+    }
+    let (tx_hash, position) = value.as_str()?.trim().split_once([':', '_', '-'])?;
+    Some((hash(&Value::String(tx_hash.to_string()))?, index(&Value::String(position.to_string()))?))
 }
 
 fn validate_flat_type_id_evidence(mismatches: &mut Vec<String>, object: &serde_json::Map<String, Value>, tx: &Value) {
@@ -1819,6 +1785,13 @@ fn validate_type_id_matches_output(
         return;
     };
     let Some(actual_args) = output_type_args(output) else {
+        // An output that carries no Type Script at all cannot be the TYPE_ID
+        // cell. One whose args the transaction does not expose is left to it.
+        if ["type", "type_script", "type_hash", "type_args"].iter().all(|key| output.get(key).is_none_or(Value::is_null)) {
+            mismatches.push(format!(
+                "type_id output_index {output_index} names an output without a Type Script; a TYPE_ID cell carries one"
+            ));
+        }
         return;
     };
     if actual_args != expected_args {
@@ -1880,6 +1853,59 @@ fn push_violation(violations: &mut Vec<TxValidationViolation>, assumption: &Buil
 #[cfg(test)]
 mod builder_policy_tests {
     use super::*;
+
+    #[test]
+    fn type_id_evidence_is_bound_to_the_first_input_and_to_an_output_with_a_type_script() {
+        // No output capacity claim rides on this assumption: only the TYPE_ID
+        // evidence decides.
+        let assumption = BuilderAssumptionMetadata {
+            assumption_id: "type-id".into(),
+            kind: "type_id_builder_plan".into(),
+            capacity_policy: "none".into(),
+            ..Default::default()
+        };
+        let args = format!("0x{}", "22".repeat(32));
+        let valid = serde_json::json!({
+            "inputs": [{ "index": 0, "out_point": { "tx_hash": format!("0x{}", "11".repeat(32)), "index": 3 } }],
+            "outputs": [{ "index": 0, "type": { "hash_type": "type", "args": args } }],
+            "builder_assumption_evidence": [{
+                "assumption_id": "type-id",
+                "kind": "type_id_builder_plan",
+                "origin": "",
+                "feature": "",
+                "evidence": {
+                    "type_id": { "first_input_out_point": format!("0x{}:3", "11".repeat(32)), "output_index": 0, "expected_type_id_args": args }
+                }
+            }]
+        });
+        let report = |tx: &Value| validate_transaction_against_assumptions(std::slice::from_ref(&assumption), tx);
+        assert_eq!(report(&valid).status, "ok", "{:?}", report(&valid).violations);
+
+        // Another out point derives another TYPE_ID.
+        let mut other = valid.clone();
+        other["builder_assumption_evidence"][0]["evidence"]["type_id"]["first_input_out_point"] =
+            serde_json::json!(format!("0x{}:3", "33".repeat(32)));
+        let failed = report(&other);
+        assert_eq!(failed.status, "failed");
+        assert!(failed.violations[0].message.contains("does not match transaction inputs[0].out_point"), "{failed:?}");
+
+        // An output without a Type Script is not the TYPE_ID cell.
+        let mut bare = valid.clone();
+        bare["outputs"][0].as_object_mut().unwrap().remove("type");
+        let failed = report(&bare);
+        assert_eq!(failed.status, "failed");
+        assert!(failed.violations[0].message.contains("names an output without a Type Script"), "{failed:?}");
+
+        // A transaction that exposes no first input cannot be checked.
+        for inputs in [serde_json::json!([]), serde_json::json!([{ "index": 0 }])] {
+            let mut opaque = valid.clone();
+            opaque["inputs"] = inputs;
+            assert_eq!(report(&opaque).status, "failed", "{opaque}");
+        }
+        let mut hidden = valid.clone();
+        hidden.as_object_mut().unwrap().remove("inputs");
+        assert_eq!(report(&hidden).status, "failed");
+    }
 
     #[test]
     fn policy_descriptions_are_returned_as_unverified_work_not_validated_facts() {

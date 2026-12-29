@@ -20,8 +20,8 @@
         "tests/support/ckb_script_runner.rs"
       ],
       "measured": {
-        "cycles": 41637,
-        "elf_bytes": 9696,
+        "cycles": 41573,
+        "elf_bytes": 9872,
         "max_stack_frame_bytes": 5376,
         "witness_bytes": 60,
         "transaction_bytes": 400,
@@ -55,8 +55,8 @@
         "tests/support/ckb_script_runner.rs"
       ],
       "measured": {
-        "cycles": 1373883,
-        "elf_bytes": 10208,
+        "cycles": 1374010,
+        "elf_bytes": 10464,
         "max_stack_frame_bytes": 400,
         "witness_bytes": 65556,
         "transaction_bytes": 65896,
@@ -91,7 +91,7 @@
         "tests/support/ckb_script_runner.rs"
       ],
       "measured": {
-        "cycles": 338359,
+        "cycles": 338295,
         "elf_bytes": 23064,
         "max_stack_frame_bytes": 5424,
         "witness_bytes": 732,
@@ -129,7 +129,7 @@
         "tests/support/ckb_script_runner.rs"
       ],
       "measured": {
-        "cycles": 1721098,
+        "cycles": 1721034,
         "elf_bytes": 11504,
         "max_stack_frame_bytes": 7440,
         "witness_bytes": 65588,
@@ -164,8 +164,8 @@
         "tests/support/ckb_script_runner.rs"
       ],
       "measured": {
-        "cycles": 18674,
-        "elf_bytes": 9184,
+        "cycles": 18616,
+        "elf_bytes": 9408,
         "max_stack_frame_bytes": 5376,
         "witness_bytes": 230,
         "transaction_bytes": 607,
@@ -200,7 +200,7 @@
         "tests/support/ckb_script_runner.rs"
       ],
       "measured": {
-        "cycles": 79832,
+        "cycles": 79768,
         "elf_bytes": 1400,
         "max_stack_frame_bytes": 1200,
         "witness_bytes": 0,
@@ -234,8 +234,8 @@
         "tests/support/cryptographic_resource_budgets.rs"
       ],
       "measured": {
-        "cycles": 6295186,
-        "elf_bytes": 8136,
+        "cycles": 6289645,
+        "elf_bytes": 8376,
         "max_stack_frame_bytes": 4192,
         "witness_bytes": 590,
         "transaction_bytes": 1293,

@@ -6,11 +6,11 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "spore-identity-adapter"
 version = "0.1.0"
-source_hash = "51e0ae4177f5418a0022d8e5347f4cb4d60270da80875d5fd034098887ebf9d1"
-compiler_requirement = ">=0.40.0-alpha.1"
-resolver_compiler_version = "0.40.0-alpha.1"
+source_hash = "4099b38eae19e63d4b5392c67d26a0379040e0f545caacf0b3542e080d21031c"
+compiler_requirement = ">=0.40.0"
+resolver_compiler_version = "0.40.0"
 
 [root]
-manifest_digest = "sha256:5a05a582ad00d63fd3ae49213039857136591046fb313aa31efa3ea347079747"
+manifest_digest = "sha256:0809330d137be597980840dbad3efb6c17271a66b6a831332cc3f8d8bd4a0812"
 
 [dependencies]

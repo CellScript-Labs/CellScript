@@ -114,7 +114,7 @@ pub action roll(input note: Note,  output next: Note) {
 // owner) so the two spellings lower to one instruction sequence.
 const SAME_LOCK_EXPLICIT: &str = r#"
 module authoring_replace::rollover;
-pub resource Note has store, replace, relock { owner: Address, amount: u64, }
+pub resource Note has store, consume, replace, relock { owner: Address, amount: u64, }
 
 pub action roll(input note: Note,  output next: Note) {
 
@@ -512,7 +512,7 @@ pub action transfer(input token: Token, witness recipient: Address,  output next
         (
             r#"
 module authoring_replace::looped;
-pub resource Token has store, consume { amount: u64 }
+pub resource Token has store, consume, burn { amount: u64 }
 
 pub action loopy(input token: Token, witness rounds: u64) -> u64 {
     for i in 0..rounds {

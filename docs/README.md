@@ -31,6 +31,8 @@ The community draft is not a release announcement or a published forum post.
 
 ## Release Records
 
+Start with [CellScript 0.40.0](releases/CELLSCRIPT_0_40_RELEASE_NOTES.md) for installation, migration, validation and the scope of the GitHub release.
+
 `docs/releases/` contains finalized release notes and active release-note
 drafts. Released versions should use non-draft filenames.
 

@@ -79,10 +79,10 @@ fn large_policy_fixture(count: u32) -> CompileResult {
 fn policy_fixture_with_layouts(count: u32, distinct_layouts: bool) -> CompileResult {
     use cellscript::artifact::{compile_artifact, ArtifactAction, ArtifactContext, ArtifactDeclaration, ArtifactDispatch};
     let mut source =
-        "module policy_error_labels;\npub resource Token has store, consume { amount: u64,\nexpected: [u8; 8], }\n".to_string();
+        "module policy_error_labels;\npub resource Token has store, consume, burn { amount: u64,\nexpected: [u8; 8], }\n".to_string();
     for index in 0..count {
         let extra = if distinct_layouts { format!(", witness extra: [u8; {}]", index + 1) } else { String::new() };
-        source.push_str(&format!("action check_{index}(input before: Token, witness payload: [u8; 8]{extra}) {{\nrequire before.amount == {};\nrequire payload == before.expected;\nconsume before;\n}}\n",index+1));
+        source.push_str(&format!("action check_{index}(input before: Token, witness payload: [u8; 8]{extra}) {{\nrequire before.amount == {};\nrequire payload == before.expected;\ndestroy_singleton_type(before);\n}}\n",index+1));
     }
     compile_artifact(
         &source,

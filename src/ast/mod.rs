@@ -16,6 +16,7 @@ pub use identity::DeclarationIdentity;
 pub(crate) use lifecycle::validate_pool_assignments;
 pub use lifecycle::LifecycleStmt;
 pub(crate) use lineage::action_core_input_binding_names;
+pub(crate) use lineage::ast_named_cell_type_name;
 pub use open_handle::{OpenHandleClass, OpenHandleType};
 pub use specialization::{DefinitionOrigin, SpecializationKind, SpecializationOrigin};
 pub(crate) use type_application::render_type_designation;

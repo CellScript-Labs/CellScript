@@ -1,18 +1,9 @@
 //! Evidence for a checked, one-input field update. The caller also requires
 //! complete output-field and Lock verification. No transfer, destination or
 //! cross-Cell balance is inferred from the numerical relation.
+use super::control_flow::definition;
 use crate::ast::{BinaryOp, ParamSource};
 use crate::ir::{self, BlockId, IrBody, IrInstruction as Inst, IrOperand::Var, IrParam, IrTerminator as Term, IrType, IrVar};
-
-/// A local with multiple definitions may have arrived from another branch.
-fn definition(body: &IrBody, id: usize) -> Option<(BlockId, &Inst)> {
-    let mut definitions = body
-        .blocks
-        .iter()
-        .flat_map(|block| block.instructions.iter().filter(move |inst| ir::defines_local(inst, id)).map(move |inst| (block.id, inst)));
-    let first = definitions.next()?;
-    definitions.next().is_none().then_some(first)
-}
 
 fn input_field<'a>(body: &'a IrBody, input: usize, value: &IrVar) -> Option<&'a str> {
     let (_, Inst::FieldAccess { obj: Var(cell), field, .. }) = definition(body, value.id)? else { return None };

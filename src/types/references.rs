@@ -25,6 +25,17 @@ impl TypeChecker<'_> {
             }
             Expr::Cast(cast) => self.mark_expr_as_moved(env, &cast.expr),
             Expr::Assign(assign) => self.mark_expr_as_moved(env, &assign.value),
+            // A record is one linear value when any field is, so building it
+            // moves every Cell-backed value placed into it (and its base).
+            Expr::StructInit(init) => {
+                for (_, value) in &init.fields {
+                    self.mark_expr_as_moved(env, value)?;
+                }
+                match &init.base {
+                    Some(base) => self.mark_expr_as_moved(env, base),
+                    None => Ok(()),
+                }
+            }
             Expr::Preserve(_) => Ok(()),
             Expr::Claim(_) | Expr::Settle(_) | Expr::CreateUnique(_) | Expr::ReplaceUnique(_) => Ok(()),
             Expr::Assert(assert_expr) => self.mark_expr_as_moved(env, &assert_expr.condition),
@@ -40,7 +51,17 @@ impl TypeChecker<'_> {
                 self.mark_expr_as_moved(&mut then_env, &if_expr.then_branch)?;
                 let mut else_env = env.child();
                 self.mark_expr_as_moved(&mut else_env, &if_expr.else_branch)?;
-                match (expression_fails_closed(&if_expr.then_branch), expression_fails_closed(&if_expr.else_branch)) {
+                let then_fails = expression_fails_closed(&if_expr.then_branch);
+                let else_fails = expression_fails_closed(&if_expr.else_branch);
+                // The branch value has just been moved out; whatever else the
+                // branch introduced must have been discharged inside it.
+                if !then_fails {
+                    then_env.check_linear_complete()?;
+                }
+                if !else_fails {
+                    else_env.check_linear_complete()?;
+                }
+                match (then_fails, else_fails) {
                     (true, true) => Ok(()),
                     (true, false) => {
                         env.merge_existing_linear_states_from(&else_env);

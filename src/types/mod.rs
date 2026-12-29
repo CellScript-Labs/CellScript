@@ -17,6 +17,7 @@ mod return_flow;
 mod stdlib_calls;
 mod tail_values;
 
+mod action_dispositions;
 mod actions;
 mod allocated;
 mod callable_checks;
@@ -102,6 +103,18 @@ struct ActionOutputBinding {
     type_name: String,
 }
 
+/// One Cell disposition of an action, resolved by the type checker at the
+/// source span of the statement that performs it.
+#[derive(Debug, Clone)]
+enum ActionDisposition {
+    /// A bare `consume` spent a value of this type.
+    Consumed(String),
+    /// A `destroy_singleton_type` proved that no output of this type exists.
+    Absent(String),
+    /// A `replace` continued this type into its successor.
+    Continued(String),
+}
+
 #[derive(Debug, Clone)]
 struct ResourcePolicy {
     claim_output: Option<Type>,
@@ -168,6 +181,11 @@ impl TypeEnv {
             affine_owners: HashSet::new(),
             parent: Some(Box::new(self.clone())),
         }
+    }
+
+    /// Number of enclosing scopes, counting this one.
+    fn depth(&self) -> usize {
+        1 + self.parent.as_ref().map_or(0, |parent| parent.depth())
     }
 
     pub fn lookup(&self, name: &str) -> Option<&Type> {
@@ -383,6 +401,34 @@ impl TypeEnv {
         }
         Ok(())
     }
+
+    /// Ownership must be discharged before control leaves every enclosing
+    /// scope, so a `return` answers for all visible linear bindings, not only
+    /// the ones this scope introduced.
+    pub(super) fn check_all_linear_complete(&self) -> Result<()> {
+        for name in self.linear_names() {
+            if self.linear_state(&name) == Some(LinearState::Available) && !self.is_affine_owner(&name) {
+                return Err(CompileError::new(
+                    format!("linear resource '{}' was not consumed, transferred, or destroyed", name),
+                    Span::default(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Linear bindings introduced inside the loop whose body began at
+    /// `base_depth`. They cease to exist when a `break` or `continue` leaves it.
+    fn loop_local_linear_names(&self, base_depth: usize) -> Vec<String> {
+        let mut names = Vec::new();
+        let mut scope = Some(self);
+        while let Some(current) = scope.filter(|scope| scope.depth() > base_depth) {
+            names.extend(current.linear_states.keys().cloned());
+            scope = current.parent.as_deref();
+        }
+        names.sort();
+        names
+    }
 }
 
 impl Clone for TypeEnv {
@@ -430,6 +476,12 @@ pub struct TypeChecker<'a> {
     native_lock_domains: HashMap<(usize, usize, String), LockTargetDomain>,
     active_borrows: Vec<ActiveBorrow>,
     loop_labels: Vec<Option<String>>,
+    /// Scope depth at each active loop statement, parallel to `loop_labels`.
+    loop_base_depths: Vec<usize>,
+    /// The Cell dispositions of the action being checked, by source span:
+    /// what each `consume` spent, which `destroy` proved a type absent, and
+    /// which `replace` continued a type into its successor.
+    action_dispositions: HashMap<(usize, usize), ActionDisposition>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -606,6 +658,8 @@ impl<'a> TypeChecker<'a> {
             native_lock_domains: HashMap::new(),
             active_borrows: Vec::new(),
             loop_labels: Vec::new(),
+            loop_base_depths: Vec::new(),
+            action_dispositions: HashMap::new(),
         }
     }
 

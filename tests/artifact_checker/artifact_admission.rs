@@ -617,7 +617,7 @@ fn named_data_shapes_retain_independent_codec_bounds_and_source_checks() {
     );
     for source in [
         NESTED_CELL_CODEC_SOURCE,
-        "module unused_nested_field;\npub resource Batch has store, consume { entries: NestedValues<Vec<u8>, 2, 3, 32>, }\npub action remove(input before: Batch) {  consume before; }",
+        "module unused_nested_field;\npub resource Batch has store, consume, burn { entries: NestedValues<Vec<u8>, 2, 3, 32>, }\npub action remove(input before: Batch) {  destroy_singleton_type(before); }",
     ] {
         assert_bounded_admitted(&Fixture::from_source(source));
     }

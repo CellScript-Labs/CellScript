@@ -278,6 +278,19 @@ impl TypeChecker<'_> {
                     param.span,
                 ));
             }
+            // Witness bytes are supplied by the spender. A Cell-backed value
+            // only exists as a transaction Cell bound through an input. A
+            // mutable one keeps its own, more specific diagnostic.
+            if !param.is_mut && param.ty.opening_value_type().is_none() && self.type_contains_cell_backed_value(&param.ty) {
+                return Err(CompileError::new(
+                    format!(
+                        "witness parameter '{}' cannot carry Cell-backed type {}; bind the Cell as an action input",
+                        param.name,
+                        type_repr(&param.ty)
+                    ),
+                    param.span,
+                ));
+            }
         } else if callable_kind != "lock" {
             return Err(CompileError::new(
                 format!(

@@ -233,18 +233,18 @@ fn nested_policy_transport_binds_each_selected_record_and_outgoing_argument() {
     use cellscript::artifact::{compile_artifact, ArtifactAction, ArtifactContext, ArtifactDeclaration, ArtifactDispatch};
     let source = r#"
 module nested_policy_transport;
-pub resource Token has store, consume { amount: u64, }
+pub resource Token has store, consume, burn { amount: u64, }
 pub action first(input token: Token, witness a: u64, witness b: u64, witness c: u64, witness d: u64, witness e: u64, witness values: NestedValues<Vec<u8>, 2, 3, 32>, witness tail: Hash) {
 
     require values.len() == 1;
     require token.amount == a;
-    consume token;
+    destroy_singleton_type(token);
 }
 pub action second(input token: Token, witness values: NestedValues<Vec<u8>, 3, 5, 64>, witness other: NestedValues<Vec<u8>, 2, 3, 32>, witness nonce: u16) {
 
     require values.len() == 2;
     require other.len() == 1;
-    consume token;
+    destroy_singleton_type(token);
 }
 "#;
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {

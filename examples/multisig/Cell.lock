@@ -6,11 +6,11 @@ resolver_model = "single-package-coordinate-v1"
 edition = "2027"
 name = "multisig"
 version = "0.1.0"
-source_hash = "2d55cb082b727a2daf1a468b6de2a31ee56792c8d6aacc866d94d1ea01cf262f"
-compiler_requirement = ">=0.40.0-alpha.1"
-resolver_compiler_version = "0.40.0-alpha.1"
+source_hash = "a40f3fbaa51f3a9ca42e3ada180eb950c7f6af3a0eed8db0b4d374b8c5550665"
+compiler_requirement = ">=0.40.0"
+resolver_compiler_version = "0.40.0"
 
 [root]
-manifest_digest = "sha256:b4a6b26fa1d353decadc23da3b81a1e7f0e739b1e652546ae6a4b72a32928a7d"
+manifest_digest = "sha256:a5b1554b0f663564a75ea9ce3514cca99f64ed8154dfbe5e4d8341c3d8a3eb3b"
 
 [dependencies]

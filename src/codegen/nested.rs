@@ -665,7 +665,7 @@ impl CodeGenerator {
             self.emit_schema_size_store("a1", dest_size);
         } else if let Some(width) = fixed_scalar_width(&dest.ty, type_static_length(&dest.ty)) {
             self.emit_add_immediate("a0", "t0", 0);
-            self.emit_unaligned_scalar_load("a0", "t0", "t2", 0, width);
+            self.emit_typed_scalar_load("a0", "t0", "t2", 0, width, &dest.ty);
         } else {
             self.aggregate_pointer_sources.insert(dest.id, AggregatePointerSource { ty: dest.ty.clone() });
         }

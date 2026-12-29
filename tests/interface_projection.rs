@@ -269,7 +269,7 @@ fn policy_dispatch_tags_are_required_but_unrelated_candidate_variants_are_allowe
     use cellscript::{compile_path_with_executable_surface_policy, CompileEntryScope};
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("main.cell");
-    let source = "module dispatch;\npub resource Token has store, consume { amount: u64, }\npub action mint(witness amount: u64, witness recipient: Address) {  require amount > 0; create Token { amount: amount, } with_lock(recipient) }\npub action burn(input token: Token) {  consume token; }\npub action extra(input token: Token) {  consume token; }";
+    let source = "module dispatch;\npub resource Token has store, consume, burn { amount: u64, }\npub action mint(witness amount: u64, witness recipient: Address) {  require amount > 0; create Token { amount: amount, } with_lock(recipient) }\npub action burn(input token: Token) {  destroy_singleton_type(token); }\npub action extra(input token: Token) {  destroy_singleton_type(token); }";
     std::fs::write(&path, source).unwrap();
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         let compile = |actions: Vec<ArtifactAction>| {

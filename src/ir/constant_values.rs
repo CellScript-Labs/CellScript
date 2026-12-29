@@ -46,6 +46,24 @@ impl IrGenerator<'_> {
                 let items = bytes.into_iter().map(IrConst::U8).collect::<Vec<_>>();
                 Some(IrOperand::Const(IrConst::Array(items)))
             }
+            // A Hash constant stays a compile-time value, so it can name a
+            // trusted verifier exactly as an inline hash literal does.
+            value if matches!(expected_ty, IrType::Hash) => {
+                match crate::source_bounds::compile_time_hash(
+                    &value,
+                    &format!("constant '{name}'"),
+                    &self.module.name,
+                    self.nested_resolver,
+                    &self.constants,
+                    |_| false,
+                ) {
+                    Ok(bytes) => Some(IrOperand::Const(IrConst::Hash(bytes))),
+                    Err(error) => {
+                        self.errors.borrow_mut().push(error);
+                        None
+                    }
+                }
+            }
             value => self.contextual_integer_operand(&value, &expected_ty, block).or_else(|| {
                 self.record_error(format!("constant '{name}' uses an expression IR lowering does not support"), span);
                 None

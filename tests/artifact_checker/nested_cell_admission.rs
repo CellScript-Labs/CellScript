@@ -77,7 +77,7 @@ fn nested_cell_codec_rejects_rehashed_load_table_and_decoder_mutations() {
 #[test]
 fn nested_cell_codec_requires_markers_for_unused_fields_and_group_roles() {
     use cellscript::artifact::{compile_artifact, ArtifactAction, ArtifactContext, ArtifactDeclaration, ArtifactDispatch};
-    let source = "module unused_nested_cell;\npub resource Document has store, consume { id: u64, entries: NestedValues<Vec<u8>, 2, 3, 32>, }\npub action remove(input before: Document) { \nconsume before; }";
+    let source = "module unused_nested_cell;\npub resource Document has store, consume, burn { id: u64, entries: NestedValues<Vec<u8>, 2, 3, 32>, }\npub action remove(input before: Document) { \ndestroy_singleton_type(before); }";
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         let valid = Fixture::from_result(
             compile_artifact(
@@ -299,7 +299,7 @@ fn nested_lifetime_checks_transitive_callee_memory_effects() {
 #[test]
 fn nested_lifetime_checks_fixed_copy_destinations_after_hash_rebinding() {
     use cellscript::artifact::{compile_artifact, ArtifactAction, ArtifactContext, ArtifactDeclaration, ArtifactDispatch};
-    let source = "module nested_copy_effects;\npub resource Token has store, consume { expected: Hash, }\npub action inspect(input token: Token, witness values: NestedValues<Vec<u8>, 2, 3, 32>, witness expected: Hash) { \nrequire values.len() > 0;\nrequire token.expected == expected;\nconsume token; }";
+    let source = "module nested_copy_effects;\npub resource Token has store, consume, burn { expected: Hash, }\npub action inspect(input token: Token, witness values: NestedValues<Vec<u8>, 2, 3, 32>, witness expected: Hash) { \nrequire values.len() > 0;\nrequire token.expected == expected;\ndestroy_singleton_type(token); }";
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         let valid = Fixture::from_result(
             compile_artifact(

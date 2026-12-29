@@ -14,6 +14,7 @@ impl TypeChecker<'_> {
         let previous_lock_domains = std::mem::replace(&mut self.native_lock_domains, native_lock_domains(action));
         let previous_callable = self.current_callable.replace(CallableKind::Action);
         let previous_return_type = self.current_return_type.replace(action.return_type.clone());
+        let previous_dispositions = std::mem::take(&mut self.action_dispositions);
         let result = (|| {
             let mut env = self.env.child();
             let core_evidence_bindings = action_core_evidence_binding_names(action);
@@ -43,15 +44,15 @@ impl TypeChecker<'_> {
                 self.mark_stmt_as_returned(&mut env, &tail_base, stmt)?;
             }
 
-            if statements_fail_closed(&action.body) {
-                Ok(())
-            } else {
-                env.check_linear_complete()
+            if !statements_fail_closed(&action.body) {
+                env.check_linear_complete()?;
             }
+            self.require_consumed_values_are_disposed(action)
         })();
         self.current_callable = previous_callable;
         self.current_return_type = previous_return_type;
         self.native_lock_domains = previous_lock_domains;
+        self.action_dispositions = previous_dispositions;
         result
     }
 
@@ -59,6 +60,7 @@ impl TypeChecker<'_> {
         let previous_lock_domains = std::mem::replace(&mut self.native_lock_domains, native_lock_domains(action));
         let previous_callable = self.current_callable.replace(CallableKind::Action);
         let previous_return_type = self.current_return_type.replace(action.return_type.clone());
+        let previous_dispositions = std::mem::take(&mut self.action_dispositions);
         let mut diagnostics = Vec::new();
         let mut env = self.env.child();
         let core_evidence_bindings = action_core_evidence_binding_names(action);
@@ -99,10 +101,12 @@ impl TypeChecker<'_> {
                 push_diagnostic(&mut diagnostics, env.check_linear_complete());
             }
         }
+        push_diagnostic(&mut diagnostics, self.require_consumed_values_are_disposed(action));
 
         self.current_callable = previous_callable;
         self.current_return_type = previous_return_type;
         self.native_lock_domains = previous_lock_domains;
+        self.action_dispositions = previous_dispositions;
         diagnostics
     }
 

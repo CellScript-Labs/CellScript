@@ -280,6 +280,22 @@
             "destroy absence scan did not use Output LOAD_CELL_BY_FIELD:\n{}",
             asm
         );
+        // The 32 type-hash bytes are compared by the shared fixed-byte helper, not by an
+        // unrolled byte loop at every site that retires a value.
+        let site = asm
+            .split("# cellscript abi: compare destroy successor")
+            .nth(1)
+            .expect("destroy absence scan must compare the output type hash");
+        let site = site
+            .lines()
+            .take_while(|line| !line.trim_start().starts_with(".Ldestroy_output_next"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            site.contains("li a2, 32") && site.contains("call __cellscript_memcmp_fixed"),
+            "destroy type-hash comparison must use the shared fixed-byte helper:\n{site}"
+        );
+        assert!(!site.contains("lbu "), "destroy type-hash comparison must not unroll byte loads:\n{site}");
         assert!(
             asm.contains("# cellscript abi: LOAD_CELL_DATA reason=destroy source=Input index=1"),
             "destroy input data load did not use operation-specific Input LOAD_CELL ABI:\n{}",
@@ -1587,7 +1603,7 @@ pub invariant conserved_units {
     assert_sum(group_outputs<Coin>.units) == assert_sum(group_inputs<Coin>.units);
 }
 
-pub resource Coin {
+pub resource Coin has consume {
     units: u128,
 }
 
@@ -1894,7 +1910,7 @@ pub resource Authority has store {
     minted: u64,
 }
 
-pub resource Token has store {
+pub resource Token has store, consume, burn {
     amount: u64,
     symbol: [u8; 8],
 }

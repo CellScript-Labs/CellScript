@@ -40,7 +40,7 @@ use std::sync::OnceLock;
 
 const SOURCE: &str = r#"
 module policy_spending_authorization;
-pub resource Token has store, consume { amount: u64, }
+pub resource Token has store, consume, burn { amount: u64, }
 pub action transfer(input before: Token, witness recipient: Address, witness memo: u64) {
     require before.amount == 7;
     require memo > 0;
@@ -50,7 +50,7 @@ pub action transfer(input before: Token, witness recipient: Address, witness mem
 }
 pub action burn(input before: Token) {
     require before.amount == 7;
-    consume before;
+    destroy_singleton_type(before);
 }
 "#;
 

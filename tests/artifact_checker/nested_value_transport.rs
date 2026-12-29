@@ -43,7 +43,7 @@ fn nested_value_helpers_bind_cell_fields_alongside_borrowed_cells() {
         let params = (0..padding).map(|i| format!("p{i}: u64, ")).collect::<String>();
         let args = "0, ".repeat(padding);
         let source = format!(
-            "module mixed_nested_helpers;\npub resource Document has store, consume {{ entries: {shape}, }}\npub fn count({params}values: {shape}, document: &Document) -> u64 {{ let alias = values;\nreturn alias.len() + document.entries.len(); }}\npub fn forward(document: &Document) -> u64 {{ let values = document.entries;\nreturn count({args}values, document); }}\npub action inspect(input before: Document) {{ \nlet values = before.entries;\nrequire (count({args}values, &before) == 2);\nrequire (forward(&before) == 2);\nconsume before; }}"
+            "module mixed_nested_helpers;\npub resource Document has store, consume, burn {{ entries: {shape}, }}\npub fn count({params}values: {shape}, document: &Document) -> u64 {{ let alias = values;\nreturn alias.len() + document.entries.len(); }}\npub fn forward(document: &Document) -> u64 {{ let values = document.entries;\nreturn count({args}values, document); }}\npub action inspect(input before: Document) {{ \nlet values = before.entries;\nrequire (count({args}values, &before) == 2);\nrequire (forward(&before) == 2);\ndestroy_singleton_type(before); }}"
         );
         for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
             Fixture::from_result(
@@ -344,9 +344,10 @@ fn nested_witness_inputs_bind_register_stack_and_mixed_width_arguments() {
                     (caller.address, replace_i_immediate(old_word, low as i32)),
                 ]);
             }
-            // The general ABI boundary already rejects a call into an entry's
-            // interior before the feature-specific prefix checker runs.
-            assert_code(&changed, CheckerRejectionCode::V2407AbiOrStackInvalid);
+            // A function is entered only at its first block: the structural
+            // rule rejects a call into an entry's interior before the
+            // feature-specific prefix checker runs.
+            assert_code(&changed, CheckerRejectionCode::V2414ControlFlowInvalid);
         }
     }
 }

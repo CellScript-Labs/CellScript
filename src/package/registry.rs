@@ -965,6 +965,7 @@ fn validate_public_source_snapshot_descriptor(snapshot: &PublicRegistrySourceSna
 /// The refusal for a snapshot whose bytes do not hash to the pinned digest.
 /// The received digest is not reported: the request may have reached a host
 /// the caller never chose, and the digest would describe that response.
+#[cfg(feature = "cli")]
 fn snapshot_hash_mismatch(kind: &str, expected: &str, next: &str) -> CompileError {
     CompileError::without_span(format!("{kind} hash mismatch: expected '{expected}'; the content was discarded. {next}"))
 }
@@ -1642,12 +1643,22 @@ fn default_registry_compiler_requirement() -> String {
 // ---------------------------------------------------------------------------
 
 /// Compute the source hash of a package directory.
-/// Walks all source files, concatenates their relative paths and content,
-/// then returns blake2b-256 hex digest.
+/// Walks all source files, frames every relative path and content with its
+/// length under a domain tag, then returns the blake2b-256 hex digest.
 pub fn compute_source_hash(root: &Path) -> Result<String> {
     let mut hasher = ckb_blake2b256_stream::Hasher::new();
-    let root = std::fs::canonicalize(root)?;
+    hasher.update(b"cellscript-package-source-hash-v2\0");
+    visit_source_entries(root, |path, content| {
+        hasher.update(&(path.len() as u64).to_le_bytes());
+        hasher.update(path);
+        hasher.update(&(content.len() as u64).to_le_bytes());
+        hasher.update(content);
+    })?;
+    Ok(crate::hex_encode(&hasher.finalize()))
+}
 
+fn visit_source_entries(root: &Path, mut visit: impl FnMut(&[u8], &[u8])) -> Result<()> {
+    let root = std::fs::canonicalize(root)?;
     let manifest_path = root.join("Cell.toml");
     let mut manifest = SourceHashManifest::default();
     let manifest_present = match manifest_path.symlink_metadata() {
@@ -1659,24 +1670,60 @@ pub fn compute_source_hash(root: &Path) -> Result<String> {
         let content = read_regular_package_input(&manifest_path, crate::MAX_SOURCE_BYTES)?;
         manifest = toml::from_str(&content)
             .map_err(|e| CompileError::without_span(format!("failed to parse Cell.toml for source hashing: {}", e)))?;
-        hasher.update(b"Cell.toml:");
-        hasher.update(content.as_bytes());
-        hasher.update(b"\n");
+        visit(b"Cell.toml", content.as_bytes());
     }
 
     for file_path in collect_hash_source_files(&root, &manifest)? {
         let rel = file_path
             .strip_prefix(&root)
             .map_err(|_| CompileError::without_span(format!("source '{}' resolves outside the package root", file_path.display())))?;
+        let relative = rel.to_str().ok_or_else(|| CompileError::without_span("package source path must be UTF-8"))?;
+        // A literal backslash on Unix must never alias a directory separator
+        // in a path recorded by a lock on another platform.
+        if !cfg!(windows) && relative.contains('\\') {
+            return Err(CompileError::without_span(format!("package source path {relative:?} contains a backslash"))
+                .with_code(crate::error::DiagnosticCode::E2604));
+        }
+        let relative = relative.replace('\\', "/");
+        if relative.chars().any(char::is_control) {
+            return Err(CompileError::without_span(format!("package source path {relative:?} contains a control character"))
+                .with_code(crate::error::DiagnosticCode::E2604));
+        }
         let content = read_regular_package_input(&file_path, crate::MAX_SOURCE_BYTES)?;
-        hasher.update(rel.to_string_lossy().replace('\\', "/").as_bytes());
-        hasher.update(b":");
-        hasher.update(content.as_bytes());
-        hasher.update(b"\n");
+        visit(relative.as_bytes(), content.as_bytes());
     }
 
-    let hash = hasher.finalize();
-    Ok(crate::hex_encode(&hash))
+    Ok(())
+}
+
+/// The source hash a lock written before hashing was framed records: the same
+/// walk, with each path and content only separated by `:` and ended by a
+/// newline. It is computed to recognise such a lock and name its migration;
+/// nothing is pinned with it any more.
+pub(crate) fn unframed_source_hash(root: &Path) -> Result<String> {
+    let mut hasher = ckb_blake2b256_stream::Hasher::new();
+    visit_source_entries(root, |path, content| {
+        hasher.update(path);
+        hasher.update(b":");
+        hasher.update(content);
+        hasher.update(b"\n");
+    })?;
+    Ok(crate::hex_encode(&hasher.finalize()))
+}
+
+/// A matching legacy digest is a migration hint only. It cannot establish
+/// that the current package has the same files or contents.
+pub(crate) fn lock_records_unframed_source_hash(locked: Option<&str>, root: &Path) -> bool {
+    locked.is_some_and(|locked| unframed_source_hash(root).is_ok_and(|unframed| unframed == locked))
+}
+
+/// The refusal for a lock from before source hashes were framed. `--locked`
+/// and `--frozen` never rewrite it, so the migration is one explicit re-pin.
+pub(crate) fn unframed_lock_refusal(what: &str) -> CompileError {
+    CompileError::without_span(format!(
+        "Cell.lock {what} matches a digest from before package source hashes were boundary-framed. Verify the source files and dependency revisions against a trusted copy before running `cellc lock` to re-pin them. Review the new lock before committing it."
+    ))
+    .with_code(crate::error::DiagnosticCode::E2600)
 }
 
 /// Size caps for the state files a package, a dependency or a Registry
@@ -1684,6 +1731,7 @@ pub fn compute_source_hash(root: &Path) -> Result<String> {
 /// past its cap is refused instead of being buffered without bound.
 pub(crate) const MAX_MANIFEST_INPUT_BYTES: usize = crate::MAX_SOURCE_BYTES;
 pub(crate) const MAX_LOCKFILE_INPUT_BYTES: usize = 4 * crate::MAX_SOURCE_BYTES;
+#[cfg(feature = "cli")]
 pub(crate) const MAX_UPGRADE_PLAN_INPUT_BYTES: usize = 16 * crate::MAX_SOURCE_BYTES;
 
 /// Opens one package-controlled input for a bounded read. The path must name
@@ -2018,6 +2066,35 @@ mod tests {
         }
     }
 
+    #[test]
+    fn source_hash_separates_file_boundaries_and_refuses_control_characters_in_names() {
+        let package_with = |files: &[(&str, &str)]| {
+            let package = tempfile::tempdir().unwrap();
+            for (name, content) in files {
+                let path = package.path().join("src").join(name);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, content).unwrap();
+            }
+            package
+        };
+        let hash = |package: &tempfile::TempDir| super::compute_source_hash(package.path()).unwrap();
+        // One file whose content reads like a second entry, against two files:
+        // Both inputs must exercise the old framing ambiguity.
+        let one = package_with(&[("a.cell", "1\nsrc/b.cell:2")]);
+        let two = package_with(&[("a.cell", "1"), ("b.cell", "2")]);
+        assert_eq!(super::unframed_source_hash(one.path()).unwrap(), super::unframed_source_hash(two.path()).unwrap());
+        assert_ne!(hash(&one), hash(&two));
+        assert_eq!(hash(&two), hash(&package_with(&[("b.cell", "2"), ("a.cell", "1")])), "the file order does not matter");
+        #[cfg(unix)]
+        for (path, diagnostic) in
+            [("a\nb.cell", "control character"), ("d\nx/a.cell", "control character"), ("d\\a.cell", "backslash")]
+        {
+            let package = package_with(&[(path, "1")]);
+            let error = super::compute_source_hash(package.path()).unwrap_err().to_string();
+            assert!(error.contains(diagnostic), "{error}");
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn source_hash_checks_resolved_paths_before_reading_sources() {
@@ -2037,7 +2114,7 @@ mod tests {
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(
             root.join("Cell.toml"),
-            b"[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"demo\"\nnamespace = \"cellscript\"\nversion = \"1.2.3\"\nentry = \"src/main.cell\"\n",
+            b"[package]\ncellscript_version = \">=0.40.0\"\nedition = \"2027\"\nname = \"demo\"\nnamespace = \"cellscript\"\nversion = \"1.2.3\"\nentry = \"src/main.cell\"\n",
         )
         .unwrap();
         std::fs::write(root.join("src/main.cell"), b"module demo;\n").unwrap();
@@ -2220,7 +2297,7 @@ mod tests {
     fn package_manifest_hash_is_independent_of_map_insertion_order() {
         let first: PackageManifest = toml::from_str(
             r#"[package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "1.2.3"
@@ -2237,7 +2314,7 @@ right = "b"
         .unwrap();
         let second: PackageManifest = toml::from_str(
             r#"[package]
-cellscript_version = ">=0.40.0-alpha.1"
+cellscript_version = ">=0.40.0"
 edition = "2027"
 name = "demo"
 version = "1.2.3"
@@ -2343,7 +2420,7 @@ left = "a"
     fn generated_source_snapshot_materialization_checks_paths_and_file_hashes() {
         use base64::Engine as _;
 
-        let manifest = b"[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nname = \"demo\"\nversion = \"1.2.3\"\nnamespace = \"cellscript\"\nedition = \"2027\"\nentry = \"src/main.cell\"\n";
+        let manifest = b"[package]\ncellscript_version = \">=0.40.0\"\nname = \"demo\"\nversion = \"1.2.3\"\nnamespace = \"cellscript\"\nedition = \"2027\"\nentry = \"src/main.cell\"\n";
         let source = b"script Demo {}\n";
         let file = |path: &str, content: &[u8]| {
             serde_json::json!({
@@ -2398,7 +2475,7 @@ left = "a"
 
         let source_root = tempfile::tempdir().unwrap();
         std::fs::create_dir(source_root.path().join("src")).unwrap();
-        let manifest = b"[package]\ncellscript_version = \">=0.40.0-alpha.1\"\nedition = \"2027\"\nname = \"demo\"\nnamespace = \"cellscript\"\nversion = \"1.2.3\"\nentry = \"src/main.cell\"\n";
+        let manifest = b"[package]\ncellscript_version = \">=0.40.0\"\nedition = \"2027\"\nname = \"demo\"\nnamespace = \"cellscript\"\nversion = \"1.2.3\"\nentry = \"src/main.cell\"\n";
         let source = b"script Demo {}\n";
         std::fs::write(source_root.path().join("Cell.toml"), manifest).unwrap();
         std::fs::write(source_root.path().join("src/main.cell"), source).unwrap();
@@ -2498,6 +2575,7 @@ left = "a"
     }
 
     #[test]
+    #[cfg(feature = "cli")]
     fn snapshot_hash_mismatch_does_not_report_what_was_received() {
         let refusal = snapshot_hash_mismatch("public Registry source snapshot", "sha256:expected", "run `cellc update`").to_string();
         assert!(refusal.contains("expected 'sha256:expected'") && refusal.contains("run `cellc update`"), "{refusal}");
