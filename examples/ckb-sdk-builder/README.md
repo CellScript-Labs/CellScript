@@ -110,6 +110,14 @@ alongside `--verify-sources`. [Verifying relocated sources](../../docs/wiki/Tuto
 
 ## Disposable financial node example
 
+For the full first-party suite, follow the
+[Roadmap I reproduction steps](../../docs/reports/0.40/DEFI_ROADMAP_ACCEPTANCE.md#reproduction).
+The [runner](../../scripts/cellscript_finance_roadmap.sh) lists profiles with
+`lanes`, freezes candidate identities with `pilot`, runs both assurance
+modes with `pair LANE` and checks the full set with `validate`. The pilot
+preserves the existing numeric ceilings. Keep each failed attempt and use
+new directories for both modes of any repeat.
+
 On 2026-11-07 the maintainer made external reproduction optional, cancelling
 the mandatory named outside developer's clean-checkout report and transaction
 evidence. No external reproduction is claimed. The technical gates remain in the
@@ -761,7 +769,11 @@ Recipe places the redemption, pool successor and output-only receipt
 for each order. The existing range encoder uses the layout's coordinates
 to place both receipt witnesses and both trailing proofs.
 The node checks a signed redirected payout before admitting the valid
-batch. The paired tool reads the signed predecessor and output Cells,
+batch. The second Claim at `Inputs[6].Type` and the corresponding receipt
+at `Outputs[15].Type` each enforce the destination. The checker binds the
+first rejecting group to its deployed code hash and exit 47. It also
+checks that only the second payout Lock and signing Locks differ.
+The paired tool reads the signed predecessor and output Cells,
 reconciles both vaults and reserve pairs, and compares actual node evidence
 across assurance modes.
 

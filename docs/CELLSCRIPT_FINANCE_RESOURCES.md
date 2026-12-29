@@ -1,5 +1,11 @@
 # Financial operation resource evidence
 
+The [0.40 Roadmap I report](reports/0.40/DEFI_ROADMAP_ACCEPTANCE.md)
+records a fresh run with the original numeric ceilings. It includes the
+candidate and model identities, all 90 paired profiles, both full resource
+profiles, the recovery and C4 experiments, late rejection costs and a
+failed timing sample. The historical results below retain their own pins.
+
 `tests/finance_costs.rs` measures the bounded financial fixtures separately from
 the existing compiler cost baselines. Its inputs are the exact v2 transaction
 archives described in [the replay contract](CELLSCRIPT_FINANCE_ARCHIVE_REPLAY.md).
@@ -231,7 +237,10 @@ original freeze. Six samples exceeded the packing call limits. Each of
 three contention samples and the nonconflicting control used four calls
 against three, the rebuild used six against four and the order race used
 nine against seven. The limits and the independent Recipe comparison
-remain in force. Node resource acceptance stays open.
+remain in force. This historical run left node resource acceptance open.
+The [candidate rerun](reports/0.40/DEFI_ROADMAP_ACCEPTANCE.md#recovery-and-operation-budgets)
+measured the change in duplicate SDK serialization and checked all six
+samples against the same ceilings.
 
 ## Measured node experiment policy
 
